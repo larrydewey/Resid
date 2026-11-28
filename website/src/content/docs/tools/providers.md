@@ -39,6 +39,10 @@ answer to "what time is it" is knowledge the program does not have. See
 | `is_open(File)` | `Bool`: the handle holds an open file | read |
 | `create(path)` → `File` | open for writing: created, or an existing file truncated | write |
 | `create_new(path)` → `File` | open for writing only when nothing is at the path: an existing file, directory or symbolic link (even a dangling one) is refused | write |
+| `create(path, mode)`, `create_new(path, mode)` → `File` | the same, with the file's permission bits exactly `mode` (`0` to `0x1FF`, i.e. `0o777`; `384` = `0x180` = `0o600` is owner-only) whatever the umask, and never wider at any moment | write |
+| `try_lock(File)` | `Int`: an exclusive advisory lock without waiting: `0` taken (or already held through this `File`), `1` held through another open file, `-1` the `File` is not open or the lock cannot be taken | write |
+| `unlock(File)` | `Bool`: the `File`'s lock let go (`true` also when it held none) | write |
+| `set_mode(File, mode)` | `Bool`: the open file's permission bits set to exactly `mode` (fchmod; `0` to `0x1FF`) | write |
 | `write_handle(File, bytes)` | `Bool`: all of `bytes` (`List(Int)` or `List(UInt(8))`) at the handle's offset | write |
 | `write_all(path, text)` | `Bool` | write |
 | `write_bytes(path, bytes)`, `append_bytes(path, bytes)` | `Bool` | write |
@@ -85,6 +89,81 @@ and reads through one opened by `create`, fail (the read closes it).
 `create_new` (`O_EXCL`) never does. Both make the file with mode 0666 less
 the umask; secrets go through `write_secret` (owner-only), never
 `write_handle` (`E0255`).
+
+### Permissions
+
+`create(path, mode)` and `create_new(path, mode)` give the file exactly
+`mode`, whatever the umask: it is created with `mode` (so the umask can
+only narrow it) and then set to `mode` with fchmod before the `File` is
+returned. A file that should be private is never readable by anyone else,
+not even for an instant:
+
+```resid
+@requires(filesystem)
+File open_private(Str path) { return filesystem.create_new(path, 0x180); }   // 0o600
+```
+
+`create(path, mode)` on an existing file sets its mode *before* cutting it
+to zero bytes; when the mode cannot be set (a file someone else owns) the
+`File` is not open and the file is left as it was. Changing the mode does
+not take the file away from anyone who opened it earlier, so for a file
+that must be private from the start use `create_new`. Only permission bits
+are accepted (`0` to `0x1FF`): set-user-ID, set-group-ID and sticky bits,
+and negative modes, are refused (the `File` is not open, `set_mode` is
+`false`). `set_mode(File, mode)` changes the mode of a file already open,
+by handle (fchmod), so it never follows a path that changed underneath.
+The one-argument `create` and `create_new` keep their default, 0666 less
+the umask, the same as `write_bytes` and every other verb that makes a
+file.
+
+### Locks
+
+`try_lock(File)` takes an exclusive advisory lock on the open file the
+`File` names, without waiting. It is `flock(2)` with `LOCK_EX | LOCK_NB`:
+the lock belongs to the open file, not to the process or the path, so
+
+- two `File`s opened on the same file conflict, in one process as in two
+  (a second open of a database in the same program is refused too);
+- the lock goes when the `File` is closed (`close`, the end of a `with`) or
+  the process ends in any way, `kill -9` and crashes included: there is no
+  stale lock to clean up;
+- any open `File` can hold it, one from `open` (read-only) included.
+
+`lib/filelock.resid` wraps it as a `Result`:
+
+```resid
+import "filelock.resid";
+
+// The File stays open, and locked, for as long as the database is in use.
+@requires(filesystem)
+Result(File, Str) open_database(Str path) {
+    File db = filesystem.open(path);
+    return match file_lock_exclusive(db) {
+        Ok(_) => Ok(db),
+        Err(e) => Err(if (lock_is_held(e)) { "the database is in use by another program" } else { f"cannot lock {path}: {e}" })
+    };
+}
+```
+
+`Err(e)` with `lock_is_held(e)` (or a `match` on `e`: `LockHeld`,
+`LockNotOpen`, `LockFailed`) tells "someone else has it" from a failure.
+
+The lock is advisory: it keeps out only programs that also take it. Taking
+and letting go of a lock are writes, so `filesystem(readonly)` does not
+cover them. What `flock` does not promise: on NFS (Linux 2.6.12 and later)
+it is emulated with a whole-file byte-range lock, which other NFS clients
+see but which is lost if the server forgets its lock state; on a few other
+network file systems it is local to the machine. A forked copy of the
+process shares the lock for as long as it holds the descriptor: a child of
+`process.run` holds it only between fork and exec (every runtime
+descriptor is close-on-exec, and `run_with_fds` refuses a file), so a
+`close` racing a `process.run` in another thread can leave the lock held
+until that exec. `resid_sandbox_confine` forks the whole program and the
+original process keeps its copy of every descriptor while it waits, so a
+`File` locked *before* confining stays locked after the confined program
+closes it, until the program ends: lock after confining, or `unlock`
+before closing (`unlock` acts on the shared open file). There is no
+blocking or shared (reader) lock.
 
 ## environment, args, process
 
