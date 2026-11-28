@@ -1,0 +1,4 @@
+write true
+read_at(Int(8) -1, 4): 0
+read_at(UInt(8) 200, Int(16) 4): [200, 201, 202, 203]
+read_some(UInt(8) 200): 200

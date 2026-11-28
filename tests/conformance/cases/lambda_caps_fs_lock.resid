@@ -1,6 +1,7 @@
-// try_lock and set_mode are checked at run time too (spec §21.3): a
+// try_lock, set_mode and open_rw are checked at run time too (spec §21.3): a
 // closure made in main, called in `sandbox (filesystem(readonly))`, may
-// read through a File but not lock it or change its mode. Each call is
+// read through a File but not lock it, change its mode or open one
+// for writing (open_rw). Each call is
 // made inside a spawn, so a refusal fails that region only.
 sandbox (filesystem(readonly)) {
     Int run_ro(Int closure(Int) f, Int x) { return f(x); }
@@ -9,12 +10,14 @@ sandbox (filesystem(readonly)) {
 @requires(filesystem)
 Int main() {
     Int closure(Int) rd = lambda(v) { filesystem.read_at(filesystem.open("@TMP@/in.txt"), 0, 8).len() + v };
-    Int closure(Int) lk = lambda(v) { filesystem.try_lock(filesystem.open("@TMP@/in.txt")) + v };
+    Int closure(Int) lk = lambda(v) { filesystem.try_lock(filesystem.open_rw("@TMP@/in.txt")) + v };
+    Int closure(Int) rw = lambda(v) { if (filesystem.is_open(filesystem.open_rw("@TMP@/in.txt"))) { v } else { -1 } };
     Int closure(Int) md = lambda(v) { if (filesystem.set_mode(filesystem.open("@TMP@/in.txt"), 448)) { v } else { -1 } };
     Int r = rt 0;
     println(report("read", spawn (filesystem) { return run_ro(rd, r); }));
     println(report("lock", spawn (filesystem) { return run_ro(lk, r); }));
     println(report("set_mode", spawn (filesystem) { return run_ro(md, r); }));
+    println(report("open_rw", spawn (filesystem) { return run_ro(rw, r); }));
     println(report("lock, granted", spawn (filesystem) { return lk(r); }));
     return 0;
 }

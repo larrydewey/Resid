@@ -4,8 +4,16 @@
 // once that someone else holds it. The lock belongs to the File (the open
 // file the handle names), not to a path or to the process, so:
 //
-// - it is taken on a File the caller already holds (filesystem.open,
-//   create, create_new); no path reaches this module;
+// - it is taken on a File the caller already holds and opened for
+//   writing; no path reaches this module. For a database, that File is
+//   filesystem.open_rw(path): the existing file, neither created nor cut.
+//   Never take it from create or create(path, mode) on a file that may be
+//   in use: create cuts the file before the lock can be asked for, so the
+//   holder's data is gone by the time the lock says "held". Make a new
+//   database with create_new(path, mode), which refuses an existing file,
+//   then lock that File;
+// - a File open for reading only (filesystem.open) cannot take it, so
+//   anyone who can read the file cannot lock its writers out;
 // - two Files opened on the same file conflict, in two processes or in
 //   one, so a second open of a database in the same program is refused too;
 // - it is let go when the File is closed (close, or the end of a `with`)
@@ -24,16 +32,19 @@
 /// Why an exclusive lock was not taken.
 /// `LockHeld`: another open File holds it, in this process or another;
 /// try again later or tell the user the file is in use. `LockNotOpen`: the
-/// File is not open (its open failed, or it was closed). `LockFailed`: the
-/// system refused the lock for another reason (no locks on that file
+/// File is not open (its open failed, or it was closed; a read that fails
+/// closes a File, and its lock with it). `LockReadOnly`: the File is open
+/// for reading only (filesystem.open); lock a File from open_rw. `LockFailed`:
+/// the system refused the lock for another reason (no locks on that file
 /// system, or out of lock memory).
-type LockError = LockHeld | LockNotOpen | LockFailed;
+type LockError = LockHeld | LockNotOpen | LockReadOnly | LockFailed;
 
 /// Returns a short English description of a lock error.
 pub Str lock_error_text(LockError e) {
     return match e {
         LockHeld => "the file is locked through another open file",
         LockNotOpen => "the file is not open",
+        LockReadOnly => "the file is open for reading only",
         LockFailed => "the lock could not be taken"
     };
 }
@@ -41,18 +52,20 @@ Show(LockError) = lock_error_text;
 
 /// Returns true when the error means another open File holds the lock.
 pub Bool lock_is_held(LockError e) {
-    return match e { LockHeld => true, LockNotOpen => false, LockFailed => false };
+    return match e { LockHeld => true, LockNotOpen => false, LockReadOnly => false, LockFailed => false };
 }
 
 /// Takes an exclusive lock on the open File `f` without waiting.
 /// Ok(true) once `f` holds it (also when `f` already did); Err(LockHeld)
-/// when another open File holds it. The lock lasts until `file_unlock(f)`,
+/// when another open File holds it; Err(LockReadOnly) when `f` is open for
+/// reading only. The lock lasts until `file_unlock(f)`,
 /// until `f` is closed, or until the process ends. Needs `filesystem`.
 @requires(filesystem)
 pub Result(Bool, LockError) file_lock_exclusive(File f) {
     Int r = filesystem.try_lock(f);
     if (r == 0) { return Ok(true); }
     if (r == 1) { return Err(LockHeld); }
+    if (r == 2) { return Err(LockReadOnly); }
     return Err(if (filesystem.is_open(f)) { LockFailed } else { LockNotOpen });
 }
 

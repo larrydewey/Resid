@@ -1,0 +1,6 @@
+// open_rw opens a file for writing: a read-only grant does not cover it.
+@requires(filesystem(readonly))
+Int main() {
+    File f = filesystem.open_rw("/etc/hostname");
+    return 0;
+}

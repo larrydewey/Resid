@@ -669,12 +669,56 @@ fl_run() { # fl_run <bin> [qemu]: the checks against one build
     done
     line="$($Q "$B" chmod "$D/n000" 416)"; [ "$line" = "chmod true" ] && [ "$(stat -c %a "$D/n000")" = 640 ] || { ok=0; echo "  set_mode 0640: '$line' $(stat -c %a "$D/n000")"; }
     line="$($Q "$B" chmod "$D/n000" 2496)"; [ "$line" = "chmod false" ] && [ "$(stat -c %a "$D/n000")" = 640 ] || { ok=0; echo "  set_mode 04700 refused: '$line' $(stat -c %a "$D/n000")"; }
+    # A File open for reading only cannot take the lock (2).
+    line="$($Q "$B" ro "$D/db")"; [ "$line" = "ro 2" ] || { ok=0; echo "  read-only File locks: '$line'"; }
+    # create(path, mode) never goes through a symbolic link (the target
+    # keeps its mode and contents), a hard link, a FIFO (no hang, mode
+    # kept) or a device.
+    echo keep > "$D/target"; chmod 600 "$D/target"; ln -s "$D/target" "$D/link"; ln "$D/target" "$D/hard"
+    mkfifo -m 666 "$D/fifo"; mknod -m 666 "$D/null" c 1 3 2>/dev/null || : > "$D/null"
+    for p in link hard fifo null; do
+        line="$(timeout 10 $Q "$B" create "$D/$p")"; [ "$line" = "create false false" ] || { ok=0; echo "  create over $p: '$line'"; }
+    done
+    line="$(timeout 10 $Q "$B" new "$D/link")"; [ "$line" = "new false false" ] || { ok=0; echo "  create_new over a link: '$line'"; }
+    [ "$(stat -c %a "$D/target")" = 600 ] && [ "$(cat "$D/target")" = keep ] && [ "$(stat -c %a "$D/fifo")" = 666 ] \
+        || { ok=0; echo "  target or FIFO changed: $(stat -c %a "$D/target" "$D/fifo" | tr '\n' ' ') $(cat "$D/target")"; }
+    # The cut of an existing file: fchmod to mode & old, ftruncate, then
+    # fchmod to mode, so the old contents are never under a wider mode.
+    if command -v strace > /dev/null && [ -z "$Q" ]; then
+        echo old > "$D/st"; chmod 200 "$D/st"
+        strace -f -o "$D/st.trace" -e trace=fchmod,ftruncate "$B" create "$D/st" > /dev/null 2>&1
+        [ "$(grep -oE '^[0-9]+ +(fchmod|ftruncate)\([0-9]+, [0-7x]+' "$D/st.trace" | sed -E 's/^[0-9]+ +//; s/\([0-9]+, /(/' | tr '\n' ' ')" = "fchmod(0200 ftruncate(0 fchmod(0600 " ] \
+            || { ok=0; echo "  cut order: $(tr '\n' ' ' < "$D/st.trace")"; }
+    fi
+    # Confined: the lock works there (flock is allowed), and create_new(path,
+    # mode), whose fchmod is refused, leaves no file behind.
+    line="$($Q "$B" confine "$D")"
+    case "$line" in "confine 0 "*) echo "  (no Landlock: confinement skipped)" ;; "confine 1 lock 0 new false left false") ;; *) ok=0; echo "  confined: '$line'" ;; esac
     [ "$ok" = 1 ]
+}
+# A file another user planted is not taken over, even by root (setpriv and
+# root needed; skipped otherwise).
+fl_foreign() { # fl_foreign <bin>
+    local B="$1" D line
+    D="$(mktemp -d /tmp/flforeign.XXXXXX)"; chmod 1777 "$D"
+    setpriv --reuid 65534 --regid 65534 --clear-groups sh -c "umask 0; : > $D/out.db" || return 1
+    line="$("$B" create "$D/out.db")"
+    [ "$line" = "create false false" ] && [ "$(stat -c '%U %a %s' "$D/out.db")" = "nobody 666 0" ] || { echo "  foreign file: '$line' $(stat -c '%U %a %s' "$D/out.db")"; rm -rf "$D"; return 1; }
+    rm -rf "$D"
 }
 if (cd "$ROOT" && "$COMPILER" tests/runtime/flock.resid -o "$W/flock") > "$W/flock.log" 2>&1 && fl_run "$W/flock" > "$W/flock.out" 2>&1; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL locks and modes across processes: $(grep -m1 -i error "$W/flock.log") $(tr '\n' ' ' < "$W/flock.out" 2>/dev/null)"
+fi
+if [ "$(id -u)" = 0 ] && command -v setpriv > /dev/null && [ -x "$W/flock" ]; then
+    if fl_foreign "$W/flock" > "$W/flforeign.out" 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL create(path, mode) over another user's file: $(tr '\n' ' ' < "$W/flforeign.out")"
+    fi
+else
+    echo "skip create(path, mode) over another user's file: needs root and setpriv"
 fi
 if command -v qemu-aarch64 > /dev/null; then
     if (cd "$ROOT" && "$COMPILER" tests/runtime/flock.resid --target aarch64 -o "$W/flock-a64") > "$W/flock-a64.log" 2>&1 && fl_run "$W/flock-a64" qemu-aarch64 > "$W/flock-a64.out" 2>&1; then
