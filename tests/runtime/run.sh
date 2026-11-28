@@ -548,6 +548,15 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/str_carry.resid -o "$W/str_carry
 else
     fail=$((fail + 1)); echo "FAIL loops carrying a Str: $(tail -1 "$W/str_carry.out" "$W/str_carry.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Owned lists ending in a Result or an Option (RB-37, lo_ce_con): two
+# million writes or pushes. Measured: 43 MB; before, 112 MB for the two
+# Result loops (each `with` copied a path).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/result_lists.resid -o "$W/result_lists") > "$W/result_lists.log" 2>&1 \
+    && [ "$(for m in b d p; do RESID_MEM_LIMIT=80 timeout 120 "$W/result_lists" $m; done | tr '\n' ' ')" = "2000127 2097279 2000127 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL owned lists ending in a sum: $(tail -1 "$W/result_lists.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # Owned updates of a large list a call froze (map.resid, no_thaw_cost):
 # after about one copy's worth of path copies the list is thawed and then
 # written in place, in loops that have no region. Measured: under 1 MB;

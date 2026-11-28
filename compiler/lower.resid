@@ -4379,11 +4379,46 @@ List(Str) lw_fx_rest(List(Str) ls, Int i, ListBuf(Str) acc) {
 GT lw_con(LW w, Int id, Str n, List(Str) env, GT c) {
     if (w.g.ns[id].nk != 1) { return lw_gerr(n + " arity", c); }
     Str pw = if (n == "Some") { lw_want_arg(w.want, "Option", 0) } else { if (n == "Ok") { lw_want_arg(w.want, "Result", 0) } else { lw_want_arg(w.want, "Result", 1) } };
-    GT p = lw_part(w, lw_kid(w, id, 0), pw, env, c);
+    GT p0 = lw_part(w, lw_kid(w, id, 0), pw, env, c);
+    if (p0.err != "") { return p0; }
+    GT p = lw_con_freezes(w, lw_con_refs(w, lw_kid(w, id, 0)), 0, env, p0);
     if (p.err != "") { return p; }
     Str ty = if (n == "Some") { "Option(" + p.ty + ")" } else { if (n == "Ok") { "Result(" + p.ty + ", _)" } else { "Result(_, " + p.ty + ")" } };
     Str tag = if (n == "Err") { "2" } else { "1" };
     return lw_box_one(p, ty, tag, w.fs);
+}
+
+// The variables a Some/Ok/Err payload holds that lo_ce_con lets a chain
+// end in: the payload itself, or a struct literal's fields, each a bare
+// reference.
+List(Int) lw_con_refs(LW w, Int p) {
+    Int pu = lo_unparen(w.g, p);
+    Str k = w.g.ns[pu].kind;
+    if (k == "ref") { return [pu]; }
+    if (k == "struct") { return lw_con_field_refs(w, pu, 0, []); }
+    return [];
+}
+
+List(Int) lw_con_field_refs(LW w, Int s, Int i, List(Int) acc) {
+    if (i >= w.g.ns[s].nk) { return acc; }
+    Int fi = kg_kid(w.g, s, i);
+    Int e = if (w.g.ns[fi].nk > 0) { lo_unparen(w.g, kg_kid(w.g, fi, 0)) } else { -1 };
+    return lw_con_field_refs(w, s, i + 1, if (e >= 0 && w.g.ns[e].kind == "ref") { acc.concat([e]) } else { acc });
+}
+
+// Each such variable of a Map/Set or tracked List type frozen (a no-op
+// unless an owned chain made it transient), after the payload is built.
+GT lw_con_freezes(LW w, List(Int) rs, Int i, List(Str) env, GT c) {
+    if (i >= rs.len()) { return c; }
+    // Only a variable bound to such a type is lowered again (a ref is a
+    // register or a load; a future's would wait again).
+    Str bty = ct_base_of(w.fs.ctn, w.fs.ctb, strip_owned_cg(cg_env_ty(env_lookup(env, lw_text(w, rs[i])))));
+    if (!lo_whole(w.lo, bty)) { return lw_con_freezes(w, rs, i + 1, env, c); }
+    GT r = lw_expr(w, rs[i], env, c);
+    if (r.err != "") { return r; }
+    List(Str) fl = if (lo_whole(w.lo, r.ty)) { r.lines.concat(["call ptr " + lo_freeze_fn(r.ty) + "(ptr " + r.val + ")"]) } else { r.lines };
+    GT f = GT {.pos = c.pos, .val = c.val, .ty = c.ty, .cnt = c.cnt, .err = "", .glines = r.glines, .lines = fl, .tmp = r.tmp, .lbl = r.lbl, .tail = c.tail};
+    return lw_con_freezes(w, rs, i + 1, env, f);
 }
 
 // The one-slot tagged box of payload p (tag 1 Some/Ok, 2 Err) of type ty.
@@ -9232,6 +9267,7 @@ LOC lo_ce(Kg g, Int id, LV lov, LOP lop) {
         if (!lo_args_after(g, u, 1, lov, b.bare, lop)) { return lo_cfail(); }
         return LOC {.ok = true, .mut = true, .ce = b.ce.concat(lo_with_val_ce(g, u, lop)).concat([u]), .bare = false};
     }
+    if (k == "call" && (t == "Ok" || t == "Some" || t == "Err") && g.ns[u].nk == 1 && lov.f == "" && !lov.whole && lov.mfs.len() == 0) { return lo_ce_con(g, kg_kid(g, u, 0), lov, lop); }
     if (k == "call" && lop.lin.contains(t)) { return lo_ce_call(g, u, 0, lov, lop, -1, lo_cfail(), -1, false); }
     if (k == "struct" && !lov.whole) { return lo_ce_fields(g, u, 0, lov, lop, false, lo_cfail()); }
     if (k == "ifx") { return lo_ce_ifx(g, u, lov, lop); }
@@ -9247,6 +9283,33 @@ LOC lo_ce(Kg g, Int id, LV lov, LOP lop) {
         }
     }
     return lo_cfail();
+}
+
+// `Ok(v)`, `Some(v)` or `Err(v)` of a whole Map/Set/List item v, bare or
+// as one field of a struct literal (`Ok(Pos {.out = v, .n = v.len()})`):
+// the chain ends in the sum (RB-37: a loop returning a Result owned none of
+// its lists). Lowering freezes every such variable it puts into the
+// payload (lw_con, lw_con_freezes), as a call result outside a chain is
+// frozen (lo_freeze): a sum payload never holds a transient table or list,
+// since a match on the sum may bind it again and a later owned write would
+// reach the sum's copy. Nothing writes v in place here, so the other
+// fields may read v anywhere. No record is made unique: the struct
+// literal is not part of the chain.
+LOC lo_ce_con(Kg g, Int p, LV lov, LOP lop) {
+    Int pu = lo_unparen(g, p);
+    if (lo_cls(g, pu, lov) == 1) { return LOC {.ok = true, .mut = false, .ce = [], .bare = false}; }
+    if (g.ns[pu].kind != "struct") { return lo_cfail(); }
+    return lo_ce_con_fields(g, pu, 0, lov, lop, false);
+}
+
+LOC lo_ce_con_fields(Kg g, Int s, Int i, LV lov, LOP lop, Bool seen) {
+    if (i >= g.ns[s].nk) { return if (seen) { LOC {.ok = true, .mut = false, .ce = [], .bare = false} } else { lo_cfail() }; }
+    Int fi = kg_kid(g, s, i);
+    if (g.ns[fi].nk == 0) { return lo_ce_con_fields(g, s, i + 1, lov, lop, seen); }
+    Int e = kg_kid(g, fi, 0);
+    if (!lo_has(g, e, lov) || lo_rd(g, e, lov, lop)) { return lo_ce_con_fields(g, s, i + 1, lov, lop, seen); }
+    if (seen || lo_cls(g, lo_unparen(g, e), lov) != 1) { return lo_cfail(); }
+    return lo_ce_con_fields(g, s, i + 1, lov, lop, true);
 }
 
 // An if-expression consumes V when its condition only reads V and each

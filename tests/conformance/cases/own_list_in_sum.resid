@@ -1,0 +1,85 @@
+// A loop's owned list ends in a sum (`return Ok(..)`, lo_ce_con): the list
+// is frozen as it goes into the payload (lw_con), so a later owned write to
+// a copy taken out of the sum (a match binding, a field of it) never
+// reaches the sum, nor does a write by the caller to a list the callee
+// kept in its result. Every check reads the sum again after the write.
+type Pos = { Int bp; List(Int) out; Int n; };
+
+Result(Pos, Str) fill(List(Int) out, Int n, Int m) {
+    if (n >= m) { return Ok(Pos {.bp = 0, .out = out, .n = out.len()}); }
+    if (n >= out.len()) { return fill(out.grow(max(4, out.len()), 0), n, m); }
+    return fill(out.with(n, n + 1), n + 1, m);
+}
+
+Option(List(Int)) pushed(List(Int) out, Int i, Int n) {
+    if (i >= n) { return Some(out); }
+    if (i == 999999) { return None; }
+    return pushed(out.concat([i * 2]), i + 1, n);
+}
+
+Result(List(Int), Str) bare(List(Int) out, Int i, Int n) {
+    if (i >= n) { return Ok(out); }
+    return bare(out.with(i % out.len(), i), i + 1, n);
+}
+
+// Holds its argument in its result without writing it.
+Result(List(Int), Str) keep(List(Int) xs) { return Ok(xs); }
+
+List(Int) bump(List(Int) xs, Int i) {
+    if (i >= xs.len()) { return xs; }
+    return bump(xs.with(i, xs[i] + 100), i + 1);
+}
+
+Int sum(List(Int) xs, Int i, Int acc) { if (i >= xs.len()) { return acc; } return sum(xs, i + 1, acc + xs[i]); }
+
+Str first() {
+    Result(Pos, Str) r = fill([], 0, 10);
+    Pos p = r else { Pos {.bp = 0, .out = [], .n = 0} };
+    List(Int) q = bump(p.out, 0);
+    Pos p2 = r else { Pos {.bp = 0, .out = [], .n = 0} };
+    return f"{sum(q, 0, 0)} {sum(p2.out, 0, 0)} {sum(p.out, 0, 0)} {p2.n}";
+}
+
+Str second() {
+    Option(List(Int)) o = pushed([], 0, 50);
+    List(Int) a = o else { [] };
+    List(Int) b = bump(a, 0);
+    List(Int) c = o else { [] };
+    return f"{sum(b, 0, 0)} {sum(c, 0, 0)} {c.len()}";
+}
+
+Str third() {
+    List(Int) base = [1, 2, 3, 4, 5, 6, 7, 8];
+    Result(List(Int), Str) r = bare(base, 0, 20);
+    List(Int) x = match (r) { Ok(l) => bump(l, 0), Err(_) => [] };
+    List(Int) y = r else { [] };
+    return f"{sum(x, 0, 0)} {sum(y, 0, 0)} {sum(base, 0, 0)}";
+}
+
+Str fourth() {
+    List(Int) v = bump([1, 2, 3], 0);
+    Result(List(Int), Str) r = keep(v);
+    List(Int) w = bump(v, 0);
+    List(Int) k = r else { [] };
+    return f"{sum(w, 0, 0)} {sum(k, 0, 0)} {sum(v, 0, 0)}";
+}
+
+// A list made transient by the caller's own chain, lent to keep (which
+// holds it in its Result), then written again by the caller.
+Str fifth(Int k) {
+    List(Int) v = [1, 2, 3, k].with(0, 7).with(1, k);
+    Result(List(Int), Str) r = keep(v);
+    List(Int) w = v.with(2, 9).concat([k]);
+    List(Int) got = r else { [] };
+    return f"{sum(w, 0, 0)} {sum(got, 0, 0)} {got.len()} {w.len()}";
+}
+
+@requires(args)
+Int main() {
+    println(first());
+    println(second());
+    println(third());
+    println(fourth());
+    println(fifth(args.count() + 40));
+    return 0;
+}
