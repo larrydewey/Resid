@@ -2651,6 +2651,23 @@ pub Int frozen_from(Int r, Int l, Int cost) {
 // trie copies a leaf and a node a level above it.
 pub Int path_cost(Int l) { return if (lflat(l)) { lcount(l) } else { 40 + lshift(l) * 8 }; }
 
+// What a persistent append of m elements to l copies of l (append_core):
+// nothing when l is the tip of its flat buffer and the buffer has room (the
+// buffer is shared), all of it when a flat list is copied, and a path for
+// each leaf a trie's append writes. An owned append of a frozen list
+// charges it to the list's debt as an update does, so a run of appends to
+// a frozen trie thaws once the paths cost a copy, then appends in place.
+// Before, an append cost no debt: a frozen trie copied a path at every
+// owned push, for good (670 bytes a push).
+pub Int append_cost(Int l, Int m) {
+    if (lflat(l) || lroot(l) == 0) {
+        Int f = lroot(l);
+        Int n = lcount(l);
+        return if (f != 0 && ld64(f) == n && n + m <= ld64(f + 8)) { 0 } else { n };
+    }
+    return path_cost(l) * (1 + m / 32);
+}
+
 @noinline
 Int list_with_f_slow(Int l, Int owned, Int i, Int v, Int ek) {
     Int n = lcount(l);
@@ -2684,7 +2701,8 @@ pub Int rt_list_concat_own(Int a, Int owned, Int b0) {
     if (lbytes(a) || lbytes(b0)) { return bl_concat_own(a, owned, b0); }
     Int b = cat_like(a, b0);
     Int m = lcount(b);
-    if (owned != 0 && no_thaw(a)) { return frozen_from(rt_list_concat(a, b), a, 0); }
+    Int ac = if (owned != 0 && no_thaw(a)) { append_cost(a, m) } else { 0 };
+    if (owned != 0 && no_thaw_cost(a, ac)) { return frozen_from(rt_list_concat(a, b), a, ac); }
     if (owned == 0) { return rt_list_concat(a, b); }
     if (m == 0) { return a; }
     Int n = lcount(a);
@@ -2717,7 +2735,8 @@ pub Int rt_list_push_own(Int a, Int w, Int k) {
 @noinline
 Int list_push_own_slow(Int a, Int w, Int k) {
     if (k == 4 || k == 5 || lbytes(a)) { return rt_bl_push_own(a, w); }
-    if (no_thaw(a)) { return frozen_from(rt_list_push_k(a, w, k), a, 0); }
+    Int ac = if (no_thaw(a)) { append_cost(a, 1) } else { 0 };
+    if (no_thaw_cost(a, ac)) { return frozen_from(rt_list_push_k(a, w, k), a, ac); }
     Int n = lcount(a);
     Int t = if (ltransient(a)) { a } else { with_fresh(a, max(4, n)) };
     _ = if (n == 0 && !raw_kind(ltype(a))) { st64(t + 24, k) } else { 0 };

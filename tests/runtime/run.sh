@@ -547,6 +547,17 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_grow.resid -o "$W/list_grow
 else
     fail=$((fail + 1)); echo "FAIL grow in a loop: $(tail -1 "$W/list_grow.out" "$W/list_grow.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Owned appends to a frozen trie charge their paths to the list's debt
+# (map.resid, append_cost) and thaw it after a copy's worth, as owned
+# updates do. Measured: 43 MB; before, every append copied a path for good
+# (749 MB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_push.resid -o "$W/list_push") > "$W/list_push.log" 2>&1 \
+    && RESID_MEM_LIMIT=48 timeout 120 "$W/list_push" > "$W/list_push.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/list_push.out")" = "1005001 4999 7 999999 1 5000 9 205001 7 199998 199999 1 5000 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL owned appends of a frozen list: $(tail -1 "$W/list_push.out" "$W/list_push.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by
