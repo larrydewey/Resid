@@ -132,8 +132,13 @@ Int spawn_entry_in(Int a, Int j) {
     // the job's garbage, is freed here (RB-33: adopting the job's whole
     // region kept its garbage in a loop's region until a compaction).
     Bool inr = ld64(a + 352) != 0;
+    // The job's region, under a catch: a refused push (a fresh worker's
+    // scope stack grows, marks_grow) is the job's failure, an
+    // Err(RegionError) at the join, not an abort of the process (no catch
+    // is active on a worker outside one).
+    Int d = ag_scope_depth();
+    if (under_catch(resid_raw_fn("sp_push"), 0)) { return sp_drop_region(a + 352) * 0 + spawn_abort_heap(a); }
     _ = if (inr) { st64(j + 16, a + 352) } else { 0 };
-    Int d = rt_scope_push();
     _ = st64(j, ld64(rec_at(d)));
     Bool caught = under_catch(resid_raw_fn("spawn_run"), a);
     // The move succeeded: nothing the result reaches is in the job's
@@ -145,9 +150,12 @@ Int spawn_entry_in(Int a, Int j) {
     // current region's bump): freed with it, or kept with it below.
     _ = if (inr && caught) { region_adopt_detached(a + 352, rec_at(d)) } else { 0 };
     if (caught) { return spawn_abort(a, d); }
-    // Regions this job started and left running are joined before its
-    // region leaves the thread (their blocks lie in it).
-    _ = spawn_join_from(d);
+    // Regions this job started and left running end before its region
+    // leaves the thread (their blocks lie in it). Their Results are
+    // unreachable now (a future does not outlive its scope), so none is
+    // made: nothing here allocates, so nothing here can be refused outside
+    // the job's catch.
+    _ = spawn_discard_from(d);
     Int res = ld64(a + 16);
     Int kind = if (res == 0) { 2 } else { if (ld32(res) == 1 && ld32(res + 4) == 1 && (moved || sp_scalar(ld64(res + 16)))) { 1 } else { 0 } };
     // A moved payload's region (+352) stays for the join to adopt, and
@@ -155,7 +163,11 @@ Int spawn_entry_in(Int a, Int j) {
     // spawning thread.
     Bool keep = inr && kind == 1;
     _ = if (inr && !keep) { region_adopt_detached(a + 352, rec_at(d)) } else { 0 };
-    _ = st64(a + 432, kind) + (if (keep) { 0 } else { rec_init(a + 352, 0) });
+    // Kind 3: a scalar's Ok whose +352 holds nothing (no move into it):
+    // the join gives its page straight back to the spawning thread's
+    // cache rather than to the block's region, which would hold it (and
+    // its charge) until it is popped or compacted.
+    _ = st64(a + 432, if (keep && sp_region_unused(a + 352)) { 3 } else { kind }) + (if (keep) { 0 } else { rec_init(a + 352, 0) });
     if (kind != 0) {
         _ = if (kind == 1) { st64(a + 440, ld64(res + 8)) + st64(a + 448, ld64(res + 16)) } else { 0 };
         _ = st64(a + 16, 0);
@@ -178,7 +190,7 @@ Int spawn_abort(Int a, Int d) {
     Int buf = resid_raw_tls("spawn_msg", 1024);
     _ = cstr_copy_cap(buf, if (m0 != 0) { m0 } else { resid_raw_addr("child region aborted") }, 1024);
     _ = st64(catch_msg(), buf);
-    _ = spawn_join_from(d);
+    _ = spawn_discard_from(d);
     _ = rt_scope_pop(d);
     return spawn_abort_heap(a);
 }
@@ -191,11 +203,21 @@ Int spawn_abort_heap(Int a) {
     _ = if (m0 != buf) { cstr_copy_cap(buf, if (m0 != 0) { m0 } else { resid_raw_addr("child region aborted") }, 1024) } else { 0 };
     _ = st64(a + 16, 0) + rec_init(a + 352, 0) + st64(a + 432, 2);
     if (c_strlen(buf) < 512) { return cstr_copy_cap(a + 464, buf, 512) + st64(a + 416, a + 464); }
-    return st64(a + 416, cstr_dup(buf));
+    // A longer one on the heap; if that is refused (the budget), its first
+    // 511 bytes: no catch is active here.
+    Int dw = resid_raw_tls("spawn_msg_dup", 8);
+    _ = st64(dw, 0);
+    if (under_catch(resid_raw_fn("sp_msg_dup"), buf)) { return cstr_copy_cap(a + 464, buf, 512) + st64(a + 416, a + 464); }
+    return st64(a + 416, ld64(dw));
 }
+
+pub Int sp_msg_dup(Int buf) { return st64(resid_raw_tls("spawn_msg_dup", 8), cstr_dup(buf)); }
 
 @export("resid_spawn", "ptr(ptr,ptr)")
 pub Int rt_spawn(Int worker, Int captures) { return rt_spawn_release(rt_spawn_start(worker, captures)); }
+
+@export("resid_spawn_c", "ptr(ptr,ptr,i64)")
+pub Int rt_spawn_c(Int worker, Int staged, Int n) { return rt_spawn_release(sp_start(worker, staged, n)); }
 
 // The parent's side of a join, once: the child's region goes where the
 // block lives (spawn_finish's rule above).
@@ -212,6 +234,7 @@ Int spawn_finish(Int a) {
     // A payload moved into the job's own region (+352, empty otherwise)
     // lives in t from here, with the box.
     if (kind == 1) { return st64(a + 16, sp_box(t, 1, ld64(a + 440), ld64(a + 448))) + (if (t != 0) { region_adopt_detached(c, t) } else { 0 }); }
+    if (kind == 3) { return st64(a + 16, sp_box(t, 1, ld64(a + 440), ld64(a + 448))) + sp_drop_region(c); }
     if (kind == 2) { return 0; }
     return if (t != 0) { region_adopt_detached(c, t) } else { region_abandon(c) };
 }
@@ -267,8 +290,9 @@ Int sp_tab() { return resid_raw_tls("rt_spawn_tab", 16); }
 Int sp_list(Int a) {
     Int t = sp_tab();
     Int n = spawn_pending();
-    _ = if (n == ld64(t + 8)) { st64(t, xrealloc(ld64(t), max(16, n * 2) * 8)) + st64(t + 8, max(16, n * 2)) } else { 0 };
-    // Blocks come in the order of their regions' ids (a younger region is
+    _ = sp_room(n + 1);
+    // Room is made first (sp_room), so this cannot be refused; blocks
+    // come in the order of their regions' ids (a younger region is
     // pushed later and popped, joining its spawns, sooner), which lets a
     // join scan stop early; a block out of that order turns the stop off
     // until the table empties.
@@ -289,6 +313,36 @@ Int sp_unlist(Int a) {
 }
 
 Int sp_trim(Int arr, Int n) { return if (n > 0 && ld64(arr + (n - 1) * 8) == 0) { sp_trim(arr, n - 1) } else { n }; }
+
+pub Int sp_push(Int x) { return rt_scope_push() * 0 + x; }
+
+// spawn_join_from, for blocks whose Results nothing can reach any more
+// (the end of a job, an aborted job): each is waited for and its region
+// goes where its block lies, with no Result made (no allocation).
+Int spawn_discard_from(Int d) {
+    if (spawn_pending() == 0) { return 0; }
+    return sp_discard_scan(spawn_pending() - 1, ld64(rec_at(d)));
+}
+
+Int sp_discard_scan(Int i, Int lo) {
+    if (i < 0) { return 0; }
+    Int a = ld64(ld64(sp_tab()) + i * 8);
+    Int id = if (a != 0) { region_of(a) } else { 0 };
+    if (a != 0 && id < lo && ld64(sp_unsorted()) == 0) { return 0; }
+    _ = if (a != 0 && id >= lo) { sp_discard(a) } else { 0 };
+    return sp_discard_scan(min(i - 1, spawn_pending() - 1), lo);
+}
+
+Int sp_discard(Int a) {
+    _ = futex_wait0(a + 32);
+    if (ld64(a + 424) == 0) { return 0; }
+    _ = sp_unlist(a);
+    Int msg = ld64(a + 416);
+    _ = if (msg != 0 && msg != a + 464) { c_free(msg) } else { 0 };
+    _ = st64(a + 416, 0) + st64(a + 432, 2) + st64(a + 16, 0);
+    Int t = rec_of(region_of(a));
+    return if (t != 0) { region_adopt_detached(a + 352, t) } else { region_abandon(a + 352) };
+}
 
 // Join every running region whose block lies in a region at stack depth
 // index d or deeper on this thread (about to be freed): those whose id is
@@ -352,7 +406,7 @@ Int run_job(Int a) {
     _ = str_fast_load(a + 40);
     // The starting thread's sandbox frames, under the spawn's own frame.
     _ = cap_install(ld64(a + 24));
-    _ = c_free(ld64(a + 24));
+    _ = sp_snap_free(a);
     _ = spawn_entry(a);
     return str_index_reset();
 }
@@ -403,17 +457,57 @@ Int spawn_stack_mb() {
     return if (v >= 8 && v <= 1048576) { v } else { 256 };
 }
 
+// A spawn whose captures the compiler already allocated (code compiled
+// before resid_spawn_start_c: a reseed's first round).
 @export("resid_spawn_start", "ptr(ptr,ptr)")
-pub Int rt_spawn_start(Int worker, Int captures) {
+pub Int rt_spawn_start(Int worker, Int captures) { return sp_start(worker, captures, 0 - 1); }
+
+// A spawn whose n bytes of captures the compiler staged in its own frame:
+// they are copied into the spawn's region here, under the start's catch,
+// so a refused allocation of them is the spawn's Err too.
+@export("resid_spawn_start_c", "ptr(ptr,ptr,i64)")
+pub Int rt_spawn_start_c(Int worker, Int staged, Int n) { return sp_start(worker, staged, n); }
+
+Int sp_start(Int worker, Int captures, Int n) {
     // Lazily loaded process state is loaded here, before any child can race.
     _ = args_load();
-    Int a = if (ag_scope_depth() > 0) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
-    _ = st64(a, worker);
-    _ = st64(a + 8, captures);
-    _ = st64(a + 16, 0);
-    _ = st64(a + 32, 0);
-    _ = st64(a + 416, 0);
+    Int h = sp_start_h();
+    _ = st64(h, worker) + st64(h + 8, captures) + st64(h + 16, 0) + st64(h + 24, 0) + st64(h + 32, 0) + st64(h + 40, n);
+    if (under_catch(resid_raw_fn("sp_start_in"), h)) { return sp_start_undo(h) * 0 + sp_refused(); }
+    Int a = ld64(h + 16);
+    // No thread (resources exhausted): run the region here, now, on this
+    // thread's own frames. Read before: a region run here may spawn.
+    if (ld64(h + 32) == 0) { _ = c_free(ld64(h + 24)) + sp_snap_free(a) + spawn_entry(a) + st64(a + 32, 1); }
+    return a;
+}
+
+// rt_spawn_start's words (one thread's): 0 worker, 8 captures, 16 the
+// block (0 until made), 24 a worker record made for it (0: a pooled one),
+// 32 the worker or thread that runs it (0: none, run here), 40 the size
+// of the staged captures to copy (negative: word 8 is already the array).
+Int sp_start_h() { return resid_raw_tls("rt_spawn_start_h", 48); }
+
+// The spawning thread's half of a spawn, under rt_spawn_start's catch.
+// Everything here that can be refused (the memory budget) comes before
+// the block is listed and before a worker can take it, so a refusal
+// leaves nothing running: sp_start_undo gives back what was taken and
+// the spawn's Result is Err(RegionError) (sp_refused), as for a region
+// that fails (spec §19). Before, the refusal aborted the spawning thread:
+// a whole program, when that was main.
+pub Int sp_start_in(Int h) {
+    _ = sp_room(spawn_pending() + 1);
+    Bool inr = ag_scope_depth() > 0;
+    Int a = if (inr) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
+    _ = st64(a, ld64(h)) + st64(a + 8, 0) + st64(a + 16, 0) + st64(a + 24, 0) + st64(a + 32, 0);
+    _ = st64(a + 416, 0) + st64(a + 424, 0) + rec_init(a + 352, 0);
     _ = st64(a + 456, if (cur_arena() == 0 && bulk_depth() == 0) { 1 } else { 0 });
+    _ = st64(h + 16, a);
+    // The captures, copied from the caller's frame (gmalloc: the block's
+    // region, or the heap at depth 0, where the release frees them).
+    Int n = ld64(h + 40);
+    Int cap = if (n < 0) { ld64(h + 8) } else { rt_gmalloc(n) };
+    _ = if (n > 0) { mcopy(cap, ld64(h + 8), n) } else { 0 };
+    _ = st64(a + 8, cap);
     // A block in a region: the job's result region (+352) is made here,
     // on this thread, before the job's own region exists (so its id is
     // older: no move takes a value it already moved), with a page from
@@ -422,27 +516,111 @@ pub Int rt_spawn_start(Int worker, Int captures) {
     // a loop of spawns takes no page from the kernel and gives none back
     // (a page the worker took was given back to the kernel at every
     // compaction: an madvise per spawn). The 8 bytes it takes are unused.
-    _ = rec_init(a + 352, 0);
-    _ = if (ag_scope_depth() > 0 && ld64(a + 456) != 0) { rec_init(a + 352, new_region_id()) + region_grow(a + 352, 8) * 0 } else { 0 };
+    // region_grow links the page before charging it: a refused charge
+    // leaves it in +352, which sp_start_undo frees.
+    _ = if (inr && ld64(a + 456) != 0) { rec_init(a + 352, new_region_id()) + region_grow(a + 352, 8) * 0 } else { 0 };
     _ = str_fast_save(a + 40);
     // A pooled worker starts with no frames; it runs the region under a
     // copy of this thread's, so a spawn inside a sandbox stays inside it.
-    _ = st64(a + 24, cap_snapshot());
-    _ = sp_list(a);
+    _ = st64(a + 24, sp_snapshot(inr));
     Int idle = pool_pop();
     if (idle != 0) {
+        _ = sp_list(a) + st64(h + 32, idle);
         _ = st64(idle + 8, a);
         _ = resid_raw_fetch_add(idle + 16, 1);
-        _ = futex_wake(idle + 16);
-        return a;
+        return futex_wake(idle + 16);
     }
     Int w = xmalloc(24);
-    _ = st64(w, 0) + st64(w + 8, a) + st64(w + 16, 0);
+    _ = st64(w, 0) + st64(w + 8, a) + st64(w + 16, 0) + st64(h + 24, w);
+    // Listed before the thread can start; thread_spawn's own allocations
+    // come before its clone, so a refusal there finds the block unstarted.
+    _ = sp_list(a);
     Int t = thread_spawn(resid_raw_fn("pool_main"), w, spawn_stack_mb() * 1048576);
-    // No thread (resources exhausted): run the region here, now, on this
-    // thread's own frames.
-    _ = if (t == 0) { c_free(w) + c_free(ld64(a + 24)) + st64(a + 24, 0) + spawn_entry(a) + st64(a + 32, 1) } else { 0 };
-    return a;
+    return st64(h + 32, t) + (if (t != 0) { st64(h + 24, 0) } else { 0 });
+}
+
+// This thread's sandbox frames, copied for the job: into the block's
+// region when the block lies in one (it lives as long as the block, and
+// nothing frees it), else on the heap, which the worker frees. A heap copy
+// the worker freed went onto the worker's free lists, never back to this
+// thread's: a thread spawning in a loop kept taking new heap memory
+// (about 50 bytes a spawn, 16 KB for each job a budget aborted mid-way).
+Int sp_snapshot(Bool inr) {
+    Int s = cap_snapshot();
+    if (s == 0 || !inr) { return s; }
+    Int n = sp_snap_size(s, 0, ld64(s), 8 + ld64(s) * 8);
+    Int r = ralloc(n);
+    _ = mcopy(r, s, n);
+    return c_free(s) * 0 + r;
+}
+
+// The job's copy of the frames, once installed: freed when on the heap.
+Int sp_snap_free(Int a) {
+    Int s = ld64(a + 24);
+    _ = if (s != 0 && !rg_in_range(s)) { c_free(s) } else { 0 };
+    return st64(a + 24, 0);
+}
+
+Int sp_snap_size(Int s, Int i, Int d, Int acc) {
+    if (i >= d) { return acc; }
+    return sp_snap_size(s, i + 1, d, acc + ld64(s + 8 + i * 8) * 8);
+}
+
+// What a refused start had taken, given back: the block's listing, its
+// result region's page, the frames' copy, a worker record, and the block
+// itself when it was malloc'd (at depth 0; in a region it is the
+// region's to free).
+Int sp_start_undo(Int h) {
+    Int a = ld64(h + 16);
+    _ = c_free(ld64(h + 24)) + st64(h + 24, 0);
+    if (a == 0) { return 0; }
+    _ = if (ld64(a + 424) != 0) { sp_unlist(a) } else { 0 };
+    _ = sp_drop_region(a + 352);
+    _ = if (ld64(a + 24) != 0 && !rg_in_range(ld64(a + 24))) { c_free(ld64(a + 24)) } else { 0 };
+    Int cap = ld64(a + 8);
+    _ = if (ld64(h + 40) >= 0 && cap != 0 && !rg_in_range(cap)) { c_free(cap) } else { 0 };
+    return if (!rg_in_range(a)) { c_free(a) } else { 0 };
+}
+
+// Whether the result region holds only rt_spawn_start's 8 bytes: one page,
+// its bump just past them, no large run.
+Bool sp_region_unused(Int c) {
+    Int pg = ld64(c + 8);
+    return pg != 0 && ld64(pg) == 0 && ld64(c + 16) == pg + 24 && ld64(c + 56) == 0;
+}
+
+// A detached region record's pages and large runs given back, and the
+// record emptied (no region ever adopted it).
+Int sp_drop_region(Int c) {
+    if (ld64(c) == 0) { return 0; }
+    _ = if (ld64(c + 8) != 0) { pages_free(ld64(c + 8), 0, ld64(c + 16)) } else { 0 };
+    _ = if (ld64(c + 56) != 0) { lg_free(ld64(c + 56), 0) } else { 0 };
+    return rec_init(c, 0);
+}
+
+// Room in this thread's table of running regions for n blocks.
+Int sp_room(Int n) {
+    Int t = sp_tab();
+    if (n <= ld64(t + 8)) { return 0; }
+    Int cap = max(16, n * 2);
+    _ = st64(t, xrealloc(ld64(t), cap * 8));
+    return st64(t + 8, cap);
+}
+
+// The block of a refused spawn, shared by all of them: done, listed
+// nowhere, not to be freed (word 456 is 0), its Result the one constant
+// Err(RegionError) (a box, the record, a static message). Nothing writes
+// a Result or a RegionError after it is made, so one copy serves every
+// refused spawn; rebuilding it each time writes the same words.
+Int sp_refused() {
+    Int g = resid_raw_global("rt_spawn_refused", 1024);
+    Int box = g + 976;
+    Int rec = g + 1000;
+    _ = st64(rec, resid_raw_addr("the region could not start: out of memory (memory budget exceeded)"));
+    _ = st32(box, 2) + st32(box + 4, 1) + st64(box + 8, resid_raw_addr("Result")) + st64(box + 16, rec);
+    _ = st64(g + 16, box) + st64(g + 424, 0) + st64(g + 456, 0) + st64(g + 8, 0) + st64(g + 24, 0);
+    _ = st32(g + 32, 1);
+    return g;
 }
 
 // The region's Result, waiting for it the first time (and taking its

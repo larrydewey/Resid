@@ -571,6 +571,19 @@ if command -v strace > /dev/null 2>&1 && [ -x "$W/spawn_depth0" ]; then
         fail=$((fail + 1)); echo "FAIL spawn result pages from the spawning thread's cache: ${nmad:-no count} madvise calls"
     fi
 fi
+# Spawns under a used-up budget (ctl.resid, rt_spawn_start's catch;
+# region.resid, region_grow; ctl.resid, sp_snapshot): a refused start is
+# the spawn's Err(RegionError), from main and from a job, and 1500 jobs the
+# budget aborts while their regions run leave room for a 12 MB job. Before,
+# main aborted at the first refused start, a job at its own, and the
+# aborted jobs' lost pages and heap left no room.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_refused.resid -o "$W/spawn_refused") > "$W/spawn_refused.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 300 "$W/spawn_refused" > "$W/spawn_refused.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/spawn_refused.out")" = "main: refused some true job: ran true, refused some true aborted 1500: 12 MB before true, after true " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL spawns under a used-up budget: $(tail -1 "$W/spawn_refused.out" "$W/spawn_refused.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # Large results of spawns in a loop with a region (ctl.resid, rt_spawn_out:
 # a large run moves into the job's result region by adoption), read back.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_big.resid -o "$W/spawn_big") > "$W/spawn_big.log" 2>&1 \

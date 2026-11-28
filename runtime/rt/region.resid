@@ -338,6 +338,13 @@ pub Int region_grow(Int r, Int n) {
     Int pg = pages_take(k, ld64(r), 1);
     _ = st64(pg, ld64(r + 8)) + st64(pg + 8, k);
     _ = st64(r + 8, pg) + st64(r + 32, ld64(r + 32) + (1 << k));
+    // The current region's page list head is also the live allocator word
+    // (ag 5), which a later save writes back to the record (rec_save): set
+    // now, so a charge refused below (page_charge aborts) leaves the page
+    // on the list its region frees. Before, the save put the old head back
+    // and the page stayed owned by the region for good, its charge counted
+    // (about two pages for each job a budget aborted).
+    _ = rec_top_sync(r, pg);
     _ = st64(r + 24, page_charge(pg, 16 + n)) + st64(r + 16, pg + 16 + n);
     Int d = ag_scope_depth();
     _ = if (d > 0 && r == rec_at(d - 1)) { due_sync(d) } else { 0 };

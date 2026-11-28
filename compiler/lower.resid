@@ -5703,11 +5703,15 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     LSC sc0 = lw_share_caps(w, cap0.vals, cap0.tys, 0, LSC {.g = lw_step(c, "", "", c.lines, imax(c.tmp, body.tmp)), .vals = nil_list()});
     Int tf0 = sc0.g.tmp + 1;
     Str arr = f"%t{tf0}";
-    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat([arr + f" = call ptr @resid_gmalloc(i64 {(ncap + 1) * 8})"]));
+    // The captures are staged in this frame (an argument array, which a
+    // loop's lowering moves to the entry block) and copied by the runtime
+    // under the start's catch: a refused allocation of them is then the
+    // spawn's Err(RegionError), not an abort of this thread.
+    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat([arr + f" = alloca [{ncap + 1} x ptr]"]));
     Int tn = tf0 + 1 + ncap * 2;
     Str r = f"%t{tn}";
-    Str rtf = if (start) { "@resid_spawn_start" } else { "@resid_spawn" };
-    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]), .lines = cl5.concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + ")"]), .tmp = tn, .lbl = body.lbl, .tail = false};
+    Str rtf = if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" };
+    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]), .lines = cl5.concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + f", i64 {(ncap + 1) * 8})"]), .tmp = tn, .lbl = body.lbl, .tail = false};
 }
 
 // Captured values made shared (frozen maps, shared records), in order.

@@ -1,0 +1,70 @@
+import "clock.resid";
+// Spawns under a used-up memory budget (run.sh sets RESID_MEM_LIMIT=40).
+// A spawn whose start is refused is Err(RegionError) at its join, from
+// main and from a job, and nothing it took stays taken (ctl.resid,
+// rt_spawn_start's catch, sp_start_undo); a job the budget aborts gives
+// back everything it had (region.resid, region_grow sets the live page
+// list head; ctl.resid, sp_snapshot copies the frames into the block's
+// region). Before: the refusal aborted the spawning thread (the whole
+// program, from main); and each job the budget aborted while it had
+// regions running kept about two region pages and 16 KB of heap.
+List(Str) fill(Int i, Int n, Str seed, List(Str) acc) {
+    return if (i >= n) { acc } else { fill(i + 1, n, seed, acc.concat([seed + str_repeat("z", 2000) + f"{i}"])) };
+}
+
+// Holders that fill 1 MB and sleep, all started before any is joined:
+// the budget runs out, later starts are refused. How many were refused.
+@requires(clock)
+Int burst(Int i, Int n, Int per) {
+    if (i >= n) { return 0; }
+    Int w0 = clock_sleep_ms(10);
+    Result(Int, RegionError) r = spawn (clock) {
+        List(Str) xs = fill(0, per, "h", []);
+        Int w = clock_sleep_ms(1500);
+        return xs.len() + w * 0;
+    };
+    Int rest = burst(i + 1, n, per);
+    Int v = r else { 0 - 1 };
+    return rest + (if (v < 0) { 1 } else { 0 }) + w0 * 0;
+}
+
+// Pending regions (joined as the recursion unwinds).
+Int chain(Int i, Int n) {
+    if (i >= n) { return 0; }
+    Result(Int, RegionError) r = spawn () { return i; };
+    Int rest = chain(i + 1, n);
+    Int v = r else { 0 - 1 };
+    return rest + (if (v < 0) { 1 } else { 0 });
+}
+
+// A job that keeps starting regions, each pending until the recursion
+// unwinds, until the budget aborts it (its frames' scope stack or a
+// frame's allocation) while they run.
+Int doomed() { return chain(0, 100000); }
+
+Int aborts(Int i, Int n, Int got) {
+    if (i >= n) { return got; }
+    Result(Int, RegionError) r = spawn () { return doomed(); };
+    Int v = r else { 0 - 1 };
+    return aborts(i + 1, n, got + (if (v < 0) { 1 } else { 0 }));
+}
+
+// One job holding k strings of 2 KB: whether it ran.
+Bool holds(Int k) {
+    Result(Int, RegionError) r = spawn () { return fill(0, k, "p", []).len(); };
+    Int v = r else { 0 - 1 };
+    return v == k;
+}
+
+@requires(clock)
+Int main() {
+    Int m = burst(0, 60, 500);
+    println(f"main: refused some {m > 0}");
+    Result(Int, RegionError) j = spawn (clock) { return burst(0, 60, 500); };
+    Int jr = j else { 0 - 1 };
+    println(f"job: ran {jr >= 0}, refused some {jr > 0}");
+    Bool before = holds(6000);
+    Int ab = aborts(0, 1500, 0);
+    println(f"aborted {ab}: 12 MB before {before}, after {holds(6000)}");
+    return 0;
+}

@@ -216,6 +216,10 @@ pub Int rec_save(Int r) { return st64(r + 8, ag(5)) + st64(r + 16, ag(6)) + st64
 // Region r's bump: the live allocator word when r is the current region
 // (its record is saved only on a switch), else the record's.
 pub Int rec_bump(Int r) { return if (ag(10) == r) { ag(6) } else { ld64(r + 16) }; }
+// Region r's page list head set to pg in the live allocator word too
+// when r is the current region (region_grow), so no save (rec_save) can
+// put an older head back.
+pub Int rec_top_sync(Int r, Int pg) { return if (ag(10) == r) { as_(5, pg) } else { 0 }; }
 pub Int rec_load(Int r) { return as_(5, ld64(r + 8)) + as_(6, ld64(r + 16)) + as_(7, ld64(r + 24)); }
 
 @export("resid_scope_push", "i64()")
