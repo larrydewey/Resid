@@ -1,1 +1,1 @@
-E0212: a lambda cannot capture r, a running spawn region
+error[E0212]: a lambda cannot capture r, a running spawn region
