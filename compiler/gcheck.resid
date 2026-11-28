@@ -1249,7 +1249,7 @@ GKT gk_expr0(GK k, Int id, Str exp) {
         if (b.err != "") { return b; }
         // Lowered as a heap-list slice: anything else is not that memory.
         Str st = sec_inner(b.ty);
-        if (!str_has_prefix(st, "List(") || is_list_fixed(st)) { return gterr(b.k, "a slice [..hi] takes a list, got " + b.ty, id); }
+        if (!ty_is(st, "List(") || is_list_fixed(st)) { return gterr(b.k, "a slice [..hi] takes a list, got " + b.ty, id); }
         if (g.ns[id].nk > 1) {
             GKT h = gk_expr(b.k, gk_kid(k, id, 1), "Int");
             if (h.err != "") { return h; }
@@ -1262,7 +1262,7 @@ GKT gk_expr0(GK k, Int id, Str exp) {
     if (kind == "spawn") {
         // The region's value type comes from where its Result goes (a
         // binding or a return): its returns are checked against it.
-        Bool has = str_has_prefix(exp, "Result(") && str_ends_with(exp, ", RegionError)");
+        Bool has = ty_is(exp, "Result(") && str_ends_with(exp, ", RegionError)");
         if (!has) { return gterr(k, "a spawn's Result needs a declared type: Result(T, RegionError) r = spawn (...) { ... };", id); }
         Str vt = str_slice(exp, 7, str_len(exp) - 14);
         if (vt == "File") { return gterr(k, "a spawn region returns values, not handles (spec §19)", id); }
@@ -1601,16 +1601,16 @@ GKT gk_call(GK k, Int id, Str exp) {
     // StrBuf() is the growing builder unless a fixed StrBuf(N) is expected.
     if (n == "StrBuf" && ck_fn_index(k.fs, n) < 0) {
         if (argn != 0) { return gterr(k, "StrBuf() takes no arguments", id); }
-        return gt(k, if (str_has_prefix(exp, "StrBuf(")) { exp } else { "StrBuf" }, id);
+        return gt(k, if (ty_is(exp, "StrBuf(")) { exp } else { "StrBuf" }, id);
     }
     if (n == "ListBuf" && ck_fn_index(k.fs, n) < 0) {
         if (argn != 0) { return gterr(k, "ListBuf() takes no arguments", id); }
-        if (!str_has_prefix(exp, "ListBuf(")) { return gterr(k, "ListBuf() needs an expected type: ListBuf(T) b = ListBuf();", id); }
+        if (!ty_is(exp, "ListBuf(")) { return gterr(k, "ListBuf() needs an expected type: ListBuf(T) b = ListBuf();", id); }
         return gt(k, exp, id);
     }
     if (n == "BytesBuf" && ck_fn_index(k.fs, n) < 0) {
         if (argn != 0) { return gterr(k, "BytesBuf() takes no arguments", id); }
-        if (!str_has_prefix(exp, "BytesBuf(")) { return gterr(k, "BytesBuf() needs an expected type: BytesBuf(N) b = BytesBuf();", id); }
+        if (!ty_is(exp, "BytesBuf(")) { return gterr(k, "BytesBuf() needs an expected type: BytesBuf(N) b = BytesBuf();", id); }
         return gt(k, exp, id);
     }
     VOwn vo = gk_find_variant(k, n);
@@ -1760,7 +1760,7 @@ GKV gk_variant_args(GK k, Int id, Str n, List(Str) pays, Int i, GU u) {
     Bool exact = ty_same(v.ty, want);
     Bool intok = is_num(v.ty) && is_num(want) && int_adopt_ok(v.ty, want, "");
     // A payload with holes (`None`, `[]`) fits a declared type it unifies with.
-    Bool holes = str_contains(v.ty, "_") || str_contains(v.ty, "Unknown");
+    Bool holes = str_contains(v.ty, "_") || ty_names(v.ty, "Unknown");
     Bool hok = !exact && holes && gk_unify(want, v.ty) != "";
     // The position only matters when there is more than one to confuse.
     Str pos = if (pays.len() > 1) { " in position " + gk_pos(i) } else { "" };
@@ -1831,7 +1831,7 @@ GKT gk_sort(GK k0, Int id) {
     GKT v = gk_expr(k0, gk_kid(k0, id, 0), "");
     if (v.err != "") { return v; }
     GK k = v.k;
-    if (!str_has_prefix(v.ty, "List(")) { return gterr(k, "sort expects a List, found " + v.ty, id); }
+    if (!ty_is(v.ty, "List(")) { return gterr(k, "sort expects a List, found " + v.ty, id); }
     Str elem = str_slice(v.ty, 5, str_len(v.ty) - 1);
     Int u = if (g.ns[id].nk == 2) { gk_kid(k, id, 1) } else { -1 };
     if (u < 0 && gm_has_var(elem)) {
@@ -1952,7 +1952,7 @@ GKT gk_struct_seen(GK k, Int id, Str ty, Int i, Str seen) {
     Bool vempty = v.ty == "List(Unknown)";
     Bool fok = is_num(ft) && is_num(v.ty) && int_adopt_ok(v.ty, ft, "");
     // A value with holes (`None`, `Ok(x)`) fits a field it unifies with.
-    Bool hok = !ty_same(v.ty, ft) && (str_contains(v.ty, "_") || str_contains(v.ty, "Unknown")) && gk_unify(ft, v.ty) != "";
+    Bool hok = !ty_same(v.ty, ft) && (str_contains(v.ty, "_") || ty_names(v.ty, "Unknown")) && gk_unify(ft, v.ty) != "";
     if (!vempty && !fok && !hok && !ty_same(v.ty, ft)) { return gterr(v.k, "field " + f + ": expected " + ft + ", got " + v.ty, fi); }
     return gk_struct_seen(gk_mem(v.k, fi, gk_sfield(k, ty, f)), id, ty, i + 1, gs_add_field(seen, f));
 }
@@ -2006,10 +2006,10 @@ Bool gs_same_at(Str seen, Str f, Int at, Int i) {
 GKT gk_list(GK k, Int id, Str exp) {
     if (gv_is(exp)) { return gv_list(k, id, exp, 0); }
     // An empty literal takes the expected list type when there is one.
-    Bool heap_exp = str_has_prefix(exp, "List(") && !gm_has_var(exp) && !str_contains(exp, "_");
+    Bool heap_exp = ty_is(exp, "List(") && !gm_has_var(exp) && !str_contains(exp, "_");
     // ... and so does a fixed list, zero-filled (its capacity may be a
     // type parameter in a generic body).
-    Bool fixed_exp = is_list_fixed(exp) || (str_has_prefix(exp, "List(") && ty_args(exp).len() == 2);
+    Bool fixed_exp = is_list_fixed(exp) || (ty_is(exp, "List(") && ty_args(exp).len() == 2);
     if (k.g.ns[id].nk == 0) { return gt(k, if (fixed_exp || heap_exp) { exp } else { "List(Unknown)" }, id); }
     Str want = if (is_list_fixed(exp)) { fixed_elem(exp) } else { gk_arg_exp(exp, "List", 0) };
     return gk_list_at(k, id, 0, want, "", exp);
@@ -2057,12 +2057,12 @@ GKT gv_list(GK k, Int id, Str vt, Int i) {
 }
 
 GKT gk_emptyb(GK k, Int id, Str exp) {
-    if (str_has_prefix(exp, "Map(")) {
+    if (ty_is(exp, "Map(")) {
         Str inner = str_slice(exp, 4, str_len(exp) - 1);
         Int c = str_find_char(inner, 44, 0);
         return gt(k, "Map(" + str_slice(inner, 0, c) + ", " + str_slice(inner, c + 2, str_len(inner)) + ")", id);
     }
-    if (str_has_prefix(exp, "Set(")) { return gt(k, "Set(" + str_slice(exp, 4, str_len(exp) - 1) + ")", id); }
+    if (ty_is(exp, "Set(")) { return gt(k, "Set(" + str_slice(exp, 4, str_len(exp) - 1) + ")", id); }
     return gterr(k, "cannot infer element type of an empty set literal (add an explicit type)", id);
 }
 
@@ -2071,7 +2071,7 @@ GKT gk_emptyb(GK k, Int id, Str exp) {
 // container with concrete arguments ("" otherwise, and for a plain number
 // type, so literals keep their default spelling).
 Str gk_arg_exp(Str exp, Str head, Int i) {
-    if (ty_head(exp) != head || gm_has_var(exp) || str_contains(exp, "_") || str_contains(exp, "Unknown")) { return ""; }
+    if (ty_head(exp) != head || gm_has_var(exp) || str_contains(exp, "_") || ty_names(exp, "Unknown")) { return ""; }
     List(Str) as = ty_args(exp);
     if (i >= as.len()) { return ""; }
     Str a = str_trim(as[i]);
@@ -2270,7 +2270,7 @@ GKT gk_try(GK k, Int id, Str exp) {
     // error type left open (`Got(T, F) g = decode(s)?;` then infers T
     // through a Result-returning verb or generic call).
     Str r = k.gx.ret;
-    Str wrapped = if (exp == "") { "" } else { if (str_has_prefix(r, "Result(")) { "Result(" + exp + ", _)" } else { if (str_has_prefix(r, "Option(")) { "Option(" + exp + ")" } else { exp } } };
+    Str wrapped = if (exp == "") { "" } else { if (ty_is(r, "Result(")) { "Result(" + exp + ", _)" } else { if (ty_is(r, "Option(")) { "Option(" + exp + ")" } else { exp } } };
     GKT e = gk_expr(k, gk_kid(k, id, 0), wrapped);
     if (e.err != "") { return e; }
     Bool is_opt = is_opt_ty(e.ty);
@@ -2290,7 +2290,7 @@ GKT gk_orelse(GK k, Int id, Str exp) {
     GKT f = gk_expr(e.k, gk_kid(k, id, 1), pt);
     if (f.err != "") { return f; }
     // An empty list adopts the payload's list type, as a binding would.
-    Bool empty_ok = f.ty == "List(Unknown)" && str_has_prefix(pt, "List(");
+    Bool empty_ok = f.ty == "List(Unknown)" && ty_is(pt, "List(");
     if (!ty_same(f.ty, pt) && !empty_ok) { return gterr(f.k, "`else` block yields " + f.ty + ", need payload " + pt, id); }
     return gt(f.k, pt, id);
 }
@@ -2389,8 +2389,8 @@ GKT gk_match(GK k0, Int id, Str exp0) {
     GKT sc = gk_expr(k0, gk_kid(k0, id, 0), "");
     if (sc.err != "") { return sc; }
     GK k = sc.k;
-    if (sc.ty == "Option(_)" || str_has_prefix(sc.ty, "Option(")) { return gk_opt_arms(k, id, 1, opt_elem(sc.ty), "", exp); }
-    if (str_has_prefix(sc.ty, "Result(")) {
+    if (sc.ty == "Option(_)" || ty_is(sc.ty, "Option(")) { return gk_opt_arms(k, id, 1, opt_elem(sc.ty), "", exp); }
+    if (ty_is(sc.ty, "Result(")) {
         List(Str) rvn = ["Ok", "Err"];
         List(Str) rvt = [res_elem_ok(sc.ty), res_elem_err(sc.ty)];
         return gk_arms(k, id, 1, rvn, rvt, "", "", exp);
@@ -2582,12 +2582,12 @@ GKT gk_index_on(GK k, Int id, Str bt, Str ixty) {
         return gt(k, "Int", id);
     }
     // List(T, N), N a number or (in a generic body) a type parameter.
-    Bool fixed_list = is_list_fixed(bt) || (str_has_prefix(bt, "List(") && ty_args(bt).len() == 2);
+    Bool fixed_list = is_list_fixed(bt) || (ty_is(bt, "List(") && ty_args(bt).len() == 2);
     if (fixed_list) {
         if (!is_int_ty(ix.ty)) { return gterr(k, "fixed list index must be numeric, found " + ix.ty, id); }
         return gt(k, str_trim(ty_args(bt)[0]), id);
     }
-    if (is_list_type(bt) && str_has_prefix(ix.ty, "Range")) { return gt(k, bt, id); }
+    if (is_list_type(bt) && gk_is_range(ix.ty)) { return gt(k, bt, id); }
     if (is_list_type(bt) && !is_int_ty(ix.ty)) { return gterr(k, "list index must be an integer, found " + ix.ty, id); }
     if (is_list_type(bt)) { return gt(k, inner_of(bt), id); }
     if (is_map_type(bt)) {
@@ -2614,7 +2614,7 @@ GKT gk_marg_as(GK k, Int id, Int i, Str want) {
 // `t` as the expected type of a part when fully known, else "" (a plain
 // number type is left to the literal).
 Str gk_part_exp(Str t) {
-    if (gm_has_var(t) || str_contains(t, "_") || str_contains(t, "Unknown")) { return ""; }
+    if (gm_has_var(t) || str_contains(t, "_") || ty_names(t, "Unknown")) { return ""; }
     Bool plain = is_num(t) && num_norm(t) != t;
     return if (plain) { "" } else { t };
 }
@@ -2761,11 +2761,11 @@ GKM gk_mcall_r(GK k0, Int id, Str exp) {
         return gkm(gt(k, "Int", id), true);
     }
     // xs.with(i, x): xs with element i replaced (spec §17, §44.3).
-    if (m == "with" && str_has_prefix(bt, "List(")) { return gkm(gk_list_with(k, id, bt, na), true); }
+    if (m == "with" && ty_is(bt, "List(")) { return gkm(gk_list_with(k, id, bt, na), true); }
     // xs.fill(from, n, x) and xs.grow(n, x): a run of one value (spec §17).
-    if ((m == "fill" || m == "grow") && str_has_prefix(bt, "List(")) { return gkm(gk_list_run(k, id, bt, m, na), true); }
+    if ((m == "fill" || m == "grow") && ty_is(bt, "List(")) { return gkm(gk_list_run(k, id, bt, m, na), true); }
     if (m == "concat") {
-        if (!str_has_prefix(bt, "List(") || is_list_fixed(bt)) { return gkm(gterr(k, ".concat() joins two lists, got " + bt + "; use + for text", id), false); }
+        if (!ty_is(bt, "List(") || is_list_fixed(bt)) { return gkm(gterr(k, ".concat() joins two lists, got " + bt + "; use + for text", id), false); }
         GKT a = gk_marg_as(k, id, 0, bt);
         if (a.err != "") { return gkm(a, false); }
         // The argument must be a list of the same element type: lowering
@@ -2781,7 +2781,7 @@ GKM gk_mcall_r(GK k0, Int id, Str exp) {
     // Behavior verbs take precedence over free functions (spec §11).
     if (k.gx.verbs.contains(m)) { return gkm(gk_vcall_r(k, id, m, exp, bt), false); }
     Int mfidx = ck_fn_index(k.fs, m);
-    if (mfidx < 0 && gk_list_verb(m) && str_has_prefix(bt, "List(") && !is_list_fixed(bt)) { return gkm(gk_list_method(k, id, bt, m, na), true); }
+    if (mfidx < 0 && gk_list_verb(m) && ty_is(bt, "List(") && !is_list_fixed(bt)) { return gkm(gk_list_method(k, id, bt, m, na), true); }
     if (mfidx >= 0) {
         if (na == 0) { return gkm(gk_finish_call(k, id, m, bt, 1, true, ""), false); }
         List(Str) mpl = if (gm_generic_fn_k(k, mfidx)) { gk_nopts() } else { split_type_list(k.fs.pts[mfidx], 0, 0, 0, "", gk_nopts()) };
@@ -2803,11 +2803,11 @@ Str gk_list_join(Str bt, Str at) {
     // A width parameter's element meets a plain literal's in a generic
     // body (each copy is checked again with the width known).
     Str be = str_slice(bt, 5, str_len(bt) - 1);
-    Str ae = if (str_has_prefix(at, "List(")) { str_slice(at, 5, str_len(at) - 1) } else { "" };
+    Str ae = if (ty_is(at, "List(")) { str_slice(at, 5, str_len(at) - 1) } else { "" };
     Bool wvar = gm_has_var(be) && ((is_int_ty(be) && is_int_ty(ae)) || (is_float_ty(be) && is_float_ty(ae)));
     Str u = if (u0 == "" && wvar) { bt } else { u0 };
-    if (u == "" || !str_has_prefix(u, "List(")) { return ""; }
-    Bool open = gm_has_var(bt) || str_contains(bt, "_") || str_contains(bt, "Unknown");
+    if (u == "" || !ty_is(u, "List(")) { return ""; }
+    Bool open = gm_has_var(bt) || str_contains(bt, "_") || ty_names(bt, "Unknown");
     if (!open) { return if (ty_same(u, bt)) { bt } else { "" }; }
     return u;
 }
@@ -2816,8 +2816,8 @@ Str gk_list_join(Str bt, Str at) {
 // maps and sets. Text counts codepoints, as str_len does. Anything else
 // would be lowered as a list read of memory that is no list.
 Bool gk_len_recv(Str bt) {
-    if (str_has_prefix(bt, "List(") || is_map_type(bt) || is_set_type(bt)) { return true; }
-    return bt == "Str" || bt == "Bytes" || str_has_prefix(bt, "Str(") || str_has_prefix(bt, "Bytes(");
+    if (ty_is(bt, "List(") || is_map_type(bt) || is_set_type(bt)) { return true; }
+    return bt == "Str" || bt == "Bytes" || ty_is(bt, "Str(") || ty_is(bt, "Bytes(");
 }
 
 GKT gk_list_with(GK k, Int id, Str bt, Int na) {
@@ -2857,7 +2857,7 @@ GKT gk_list_run(GK k, Int id, Str bt, Str m, Int na) {
 
 Bool gk_run_elem(Str et) {
     Str t = num_norm(et);
-    return list_rep(et) != "" || t == "Bool" || str_has_prefix(t, "Float(");
+    return list_rep(et) != "" || t == "Bool" || ty_is(t, "Float(");
 }
 
 // List verbs, by element representation: a word (integers up to 64 bits),
@@ -2896,7 +2896,7 @@ GKT gk_list_method(GK k, Int id, Str bt, Str m, Int na) {
 // Lane masks are Vec(Bool, N). A vector never appears inside another
 // type (E0411).
 
-pub Bool gv_is(Str t) { return str_has_prefix(t, "Vec("); }
+pub Bool gv_is(Str t) { return ty_is(t, "Vec("); }
 
 pub Str gv_elem(Str t) {
     Int c = str_find_char(t, 44, 4);
@@ -3024,8 +3024,8 @@ Bool gv_cast_ok(Str from, Str to) {
     Str b = gv_elem(to);
     if (is_float_ty(b)) { return true; }
     if (is_float_ty(a)) { return false; }
-    Bool su = str_has_prefix(num_norm(a), "Int(");
-    Bool tu = str_has_prefix(num_norm(b), "Int(");
+    Bool su = ty_is(num_norm(a), "Int(");
+    Bool tu = ty_is(num_norm(b), "Int(");
     Bool wider = gv_bits(b) > gv_bits(a) || (gv_bits(b) == gv_bits(a) && su == tu);
     return wider && (su == tu || (!su && tu && gv_bits(b) > gv_bits(a)));
 }
@@ -3189,8 +3189,8 @@ Bool gv_call_is(GK k, Str n) { return ck_fn_index(k.fs, n) < 0 && (n == "splat" 
 
 // Str(N), Bytes(N), List(T, N), with N a number or a type parameter.
 Bool gk_fixed_like(Str t) {
-    if (str_has_prefix(t, "Str(") || str_has_prefix(t, "Bytes(")) { return true; }
-    return str_has_prefix(t, "List(") && ty_args(t).len() == 2;
+    if (ty_is(t, "Str(") || ty_is(t, "Bytes(")) { return true; }
+    return ty_is(t, "List(") && ty_args(t).len() == 2;
 }
 
 // No user function named m (a user `capacity` wins over the method).
@@ -3203,7 +3203,7 @@ Bool gk_has_zero(GK k, Str t0, Int depth) {
     Str t = str_trim(t0);
     if (depth > 32) { return false; }
     if (is_num(t) || t == "Bool" || t == "Str" || t == "Bytes" || is_str_fixed(t) || is_bytes_fixed(t)) { return true; }
-    if (str_has_prefix(t, "List(") || str_has_prefix(t, "Map(") || str_has_prefix(t, "Set(") || str_has_prefix(t, "Option(") || str_has_prefix(t, "Vec(")) { return true; }
+    if (ty_is(t, "List(") || ty_is(t, "Map(") || ty_is(t, "Set(") || ty_is(t, "Option(") || ty_is(t, "Vec(")) { return true; }
     if (gm_has_var(t)) { return true; }
     Int sd = k.sd.get(ty_head(t)) else { -1 };
     if (sd < 0) { return false; }
@@ -3369,7 +3369,7 @@ GKT gk_expect_method(GK k, Int id, Str bt, Str m, Int na) {
     if (m == "toHaveLength") {
         GKT a = gk_marg(k, id, 0);
         if (a.err != "") { return a; }
-        Bool isheap = str_has_prefix(et, "List(") && !is_list_fixed(et);
+        Bool isheap = ty_is(et, "List(") && !is_list_fixed(et);
         if (!isheap && et != "Str") { return gterr(a.k, "toHaveLength expects Expect(List(T)) or Expect(Str), got " + bt, id); }
         if (a.ty != "Int") { return gterr(a.k, "toHaveLength expects an Int length, got " + a.ty, id); }
         if (na != 1) { return gterr(a.k, "toHaveLength takes 1 argument", id); }
@@ -3381,8 +3381,8 @@ GKT gk_expect_method(GK k, Int id, Str bt, Str m, Int na) {
         if (na < 2) { return gterr(e2.k, "toBeCloseTo expects (Float, Int), got (" + e2.ty + ")", id); }
         GKT p2 = gk_marg(e2.k, id, 1);
         if (p2.err != "") { return p2; }
-        Bool etf = et == "Float" || str_has_prefix(et, "Float(");
-        Bool e2f = e2.ty == "Float" || str_has_prefix(e2.ty, "Float(");
+        Bool etf = et == "Float" || ty_is(et, "Float(");
+        Bool e2f = e2.ty == "Float" || ty_is(e2.ty, "Float(");
         Bool tol_ok = p2.ty == "Int" || is_float_ty(p2.ty);
         if (!etf || !e2f || !tol_ok) { return gterr(p2.k, "toBeCloseTo expects Expect(Float), arg (Float, Float tolerance or Int digits), got " + bt + " and (" + e2.ty + ", " + p2.ty + ")", id); }
         if (na != 2) { return gterr(p2.k, "toBeCloseTo takes 2 arguments", id); }
@@ -3390,12 +3390,12 @@ GKT gk_expect_method(GK k, Int id, Str bt, Str m, Int na) {
     }
     if (m == "toBeNull") {
         if (na != 0) { return gterr(k, "toBeNull takes no arguments", id); }
-        if (!str_has_prefix(et, "Option(")) { return gterr(k, "toBeNull expects Expect(Option(T)), got " + bt, id); }
+        if (!ty_is(et, "Option(")) { return gterr(k, "toBeNull expects Expect(Option(T)), got " + bt, id); }
         return gk_void(k, id);
     }
     if (m == "toContain") {
         Bool cset = is_set_type(et);
-        if (!(str_has_prefix(et, "List(") && !is_list_fixed(et)) && !cset) { return gterr(k, "toContain expects Expect(List(T)) or Expect(Set(T)), got " + bt, id); }
+        if (!(ty_is(et, "List(") && !is_list_fixed(et)) && !cset) { return gterr(k, "toContain expects Expect(List(T)) or Expect(Set(T)), got " + bt, id); }
         Str cet = if (cset) { set_elem_type(et) } else { inner_of(et) };
         // A list is searched as `.contains` searches it, by element
         // representation; another element type has no search to use.
@@ -3478,10 +3478,10 @@ Bool gk_ret_ok(Str vt, Str ret, Str whole) {
     Bool rhole = if (vt == ret) { true } else { ty_unify(vt, ret) == ty_canon(ret) };
     if (ty_same(vt, ret) || rfwiden || rhole) { return true; }
     Bool riok = is_int_ty(ret) && is_int_ty(vt) && int_adopt_ok(vt, ret, whole);
-    Bool opt_ret_ok = vt == "Option(_)" && str_has_prefix(ret, "Option(");
-    Bool empty_ret_ok = vt == "List(Unknown)" && str_has_prefix(ret, "List(");
-    Bool vres = str_has_prefix(vt, "Result(");
-    Bool res_expected = str_has_prefix(ret, "Result(");
+    Bool opt_ret_ok = vt == "Option(_)" && ty_is(ret, "Option(");
+    Bool empty_ret_ok = vt == "List(Unknown)" && ty_is(ret, "List(");
+    Bool vres = ty_is(vt, "Result(");
+    Bool res_expected = ty_is(ret, "Result(");
     Str vok = res_elem_ok(vt);
     Str ver = res_elem_err(vt);
     Bool res_ok_hole = vres && (ver == "_" || ver == " _");
@@ -3511,10 +3511,10 @@ Bool gk_bind_ok(Str vt, Str ety, Str whole) {
     Bool fwiden = (is_float_ty(vt) && is_float_ty(ety) && float_bits(vt) <= float_bits(ety)) || (is_dec_ty(vt) && is_dec_ty(ety));
     Bool bhole = if (vt == ety) { true } else { ty_unify(vt, ety) == ty_canon(ety) };
     if (ty_same(vt, ety) || fwiden || bhole) { return true; }
-    Bool coerce = vt == "List(Unknown)" && str_has_prefix(ety, "List(");
-    Bool opt_ok = vt == "Option(_)" && str_has_prefix(ety, "Option(");
-    Bool vres = str_has_prefix(vt, "Result(");
-    Bool res_expected = str_has_prefix(ety, "Result(");
+    Bool coerce = vt == "List(Unknown)" && ty_is(ety, "List(");
+    Bool opt_ok = vt == "Option(_)" && ty_is(ety, "Option(");
+    Bool vres = ty_is(vt, "Result(");
+    Bool res_expected = ty_is(ety, "Result(");
     Bool res_bind_ok = vres && res_elem_ok(vt) == "_" && res_expected && res_elem_err(vt) == res_elem_err(ety);
     Str vok = res_elem_ok(vt);
     Str ver = res_elem_err(vt);
@@ -3609,7 +3609,7 @@ pub GKS gk_stmt(GK k, Int id, Str ret) {
     if (kind == "for") {
         GKT it = gk_expr(k, kg_kid(g, id, 1), "");
         if (it.err != "") { return gs_of(it); }
-        if (!str_has_prefix(it.ty, "Range") && !is_list_type(it.ty)) { return gs_err(it.k, "for-in over non-iterable " + it.ty, id); }
+        if (!gk_is_range(it.ty) && !is_list_type(it.ty)) { return gs_err(it.k, "for-in over non-iterable " + it.ty, id); }
         // The loop variable is read as its declared type: it must be the
         // list's element type (an integer for a range).
         Str lvt = g.ns[kg_kid(g, id, 0)].text;
@@ -3635,9 +3635,13 @@ pub GKS gk_stmt(GK k, Int id, Str ret) {
     return gs_err(k, "unexpected statement " + kind, id);
 }
 
+// A range itself: not a record whose name starts with Range (a for-in over
+// it passed the checker and failed in LLVM), not a closure returning one.
+Bool gk_is_range(Str t) { return t == "Range" || ty_is(t, "Range("); }
+
 // Why a for-in loop variable declared `lvt` cannot range over `it`, or "".
 Str gk_for_elem(Str it, Str lvt) {
-    if (str_has_prefix(it, "Range")) {
+    if (gk_is_range(it)) {
         if (is_int_ty(lvt)) { return ""; }
         return "for-in over a range binds an integer, not " + lvt;
     }
@@ -3706,7 +3710,7 @@ GKS gk_fn_body(GK k0, Int d) {
     GKS b = gk_stmt(k2, gk_kid(k, d, n - 1), rbase);
     if (b.err != "") { return b; }
     Bool falls = rbase != "Void" && !gk_returns(k.g, gk_kid(k, d, n - 1));
-    Bool opt_ret = str_has_prefix(rbase, "Option(") || str_has_prefix(rbase, "Result(");
+    Bool opt_ret = ty_is(rbase, "Option(") || ty_is(rbase, "Result(");
     Int tq = if (opt_ret) { -1 } else { gk_find_try(k.g, gk_kid(k, d, n - 1)) };
     if (tq >= 0) { return gs_err(b.k, "`?` returns early, so it needs a function that returns an Option or Result; " + k.g.ns[d].text + " returns " + rbase + " (handle the value with else or match)", tq); }
     if (falls) { return gs_err(b.k, "function " + k.g.ns[d].text + " can reach its end without a return (it returns " + rbase + ")", d); }
@@ -4271,7 +4275,7 @@ Bool gk_link_type_ok(Str t0, Bool ret) {
     if (t == "UInt(8)" || t == "UInt(16)" || t == "UInt(32)" || t == "UInt(64)") { return true; }
     if (t == "Float(32)" || t == "Float(64)") { return true; }
     if (ret && t == "Void") { return true; }
-    Bool fx = (str_starts_with(t, "Str(") || str_starts_with(t, "Bytes(")) && str_ends_with(t, ")");
+    Bool fx = (ty_is(t, "Str(") || ty_is(t, "Bytes(")) && str_ends_with(t, ")");
     if (!fx) { return false; }
     Str n = str_slice(t, str_find_char(t, 40, 0) + 1, str_len(t) - 1);
     return str_is_int(n) && str_parse_int(n) >= 0 && str_parse_int(n) <= 16777216;
@@ -5137,6 +5141,23 @@ Bool gk_case_all(Kg g, Int id, Str src, Str smap, Bool acc) {
     return gk_case_all(g, id + 1, src, smap, acc || bad);
 }
 
+// Whether type text t names w as a whole identifier: the hole `Unknown`
+// in `List(Unknown)`, never a record named UnknownRec (a substring test
+// took one for a hole, and a map keyed by it compared keys by address).
+pub Bool ty_names(Str t, Str w) { return ty_names_at(t, w, 0); }
+
+Bool ty_names_at(Str t, Str w, Int i) {
+    Int n = str_len(t);
+    if (i >= n) { return false; }
+    Int c = str_char_at(t, i);
+    if (is_alpha(c) || c == 95) {
+        Int e = scan_ident(t, i, n);
+        if (str_slice(t, i, e) == w) { return true; }
+        return ty_names_at(t, w, e);
+    }
+    return ty_names_at(t, w, i + 1);
+}
+
 // ─── Unknown type names ─────────────────────────────────────────────
 // A type name is built in, declared, or a type parameter (one letter);
 // anything else is a mistake, never an implicit parameter.
@@ -5387,7 +5408,7 @@ pub Str gk_dump_types(Kg g, GKR r, Int id, Str sb, Int lim) {
 // flow, an address or an output. Secrecy travels in the type column, so
 // the checks below sit only where a value could leave it.
 
-pub Bool sec_is(Str t) { return str_starts_with(str_trim(t), "Secret("); }
+pub Bool sec_is(Str t) { return ty_is(str_trim(t), "Secret("); }
 
 pub Str sec_inner(Str t) {
     Str c = str_trim(t);
@@ -5940,7 +5961,7 @@ GKT sec_select(GK k, Int id, Str exp) {
 // A method on a secret: only its public length, for lists, bytes and text.
 GKT sec_method(GK k, Int id, Str bt, Str m, Int na) {
     Str in = sec_inner(bt);
-    Bool seq = is_list_type(in) || in == "Str" || in == "Bytes" || str_starts_with(in, "Bytes(") || str_starts_with(in, "Str(");
+    Bool seq = is_list_type(in) || in == "Str" || in == "Bytes" || ty_is(in, "Bytes(") || ty_is(in, "Str(");
     if (m == "len" && seq) {
         if (na != 0) { return gterr(k, ".len() takes no arguments", id); }
         return gt(k, "Int", id);
@@ -6161,7 +6182,7 @@ Str sec_key_err(Str t) {
 // (compared by the functions made for its type instead).
 pub Int key_list_kind(Str kt0) {
     Str kt = str_trim(kt0);
-    if (!str_has_prefix(kt, "List(") || !str_ends_with(kt, ")") || is_list_fixed(kt)) { return 0; }
+    if (!ty_is(kt, "List(") || !str_ends_with(kt, ")") || is_list_fixed(kt)) { return 0; }
     Str e = str_trim(str_slice(kt, 5, str_len(kt) - 1));
     if (key_str(e)) { return 6; }
     if (key_scalar(e)) { return 5; }
@@ -6176,10 +6197,10 @@ pub Int key_list_kind(Str kt0) {
 // as its declassified type's slot).
 pub Bool key_scalar(Str e) {
     Str t = num_norm(sec_inner(e));
-    return is_int_ty(t) || str_has_prefix(t, "Float(") || t == "Bool";
+    return is_int_ty(t) || ty_is(t, "Float(") || t == "Bool";
 }
 
-pub Bool key_str(Str e) { Str t = str_trim(e); return t == "Str" || str_has_prefix(t, "Str("); }
+pub Bool key_str(Str e) { Str t = str_trim(e); return t == "Str" || ty_is(t, "Str("); }
 
 // Why `t` cannot be a key, or "" when it can (or is not known yet: a type
 // parameter is checked in each copy, a secret by E0253). `seen`: the
@@ -6190,9 +6211,9 @@ Str key_bad(Sigs fs, Str t0, Int depth) { return key_bad_in(fs, t0, depth, []); 
 Str key_bad_in(Sigs fs, Str t0, Int depth, List(Str) seen) {
     Str t = str_trim(t0);
     if (t == "" || sec_is(t) || gm_has_var(t) || key_unresolved(t) || seen.contains(t) || depth > 64) { return ""; }
-    if (key_str(t) || key_scalar(t) || t == "Bytes" || t == "Dec" || str_has_prefix(t, "Dec(")) { return ""; }
+    if (key_str(t) || key_scalar(t) || t == "Bytes" || t == "Dec" || ty_is(t, "Dec(")) { return ""; }
     if (is_fn_type(t)) { return "a function, which has no value to compare"; }
-    if (str_has_prefix(t, "List(")) {
+    if (ty_is(t, "List(")) {
         if (is_list_fixed(t)) { return "a fixed-capacity list"; }
         return key_bad_in(fs, str_slice(t, 5, str_len(t) - 1), depth + 1, seen);
     }
@@ -6243,7 +6264,7 @@ Int key_comma(Str t, Int i, Int depth) {
     return key_comma(t, i + 1, if (c == 40) { depth + 1 } else { if (c == 41) { depth - 1 } else { depth } });
 }
 
-Bool key_unresolved(Str t) { return t == "_" || str_contains(t, "Unknown") || str_contains(t, "(_") || str_contains(t, "_)") || str_contains(t, " _"); }
+Bool key_unresolved(Str t) { return t == "_" || ty_names(t, "Unknown") || str_contains(t, "(_") || str_contains(t, "_)") || str_contains(t, " _"); }
 
 Int key_index(List(Str) ns, Str h, Int i) {
     if (i >= ns.len()) { return 0 - 1; }

@@ -1,0 +1,13 @@
+// A generic record may not take a built-in type's name either (RB-44):
+// inkwarren's PDF filter chain, `type Dec(B) = { List(B) data; .. }`, was
+// laid out as a decimal by a compiler without E0222 and lost its data.
+type Dec(B) = { List(B) data; Str image; Str err; };
+Dec(B) chain(List(B) d, Int i) {
+    if (i >= 3) { return Dec { .data = d, .image = "", .err = "" }; }
+    return chain(d.concat(d), i + 1);
+}
+Int main() {
+    Dec(Int) r = chain([1, 2], 0);
+    println(f"{r.data.len()}");
+    return 0;
+}

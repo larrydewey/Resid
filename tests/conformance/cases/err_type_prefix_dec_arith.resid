@@ -1,0 +1,10 @@
+// A record whose name starts with "Dec" is not a number (RB-44): the
+// checker passed `+` and `<` on two of them and lowering failed.
+type Decimal = { Str digits; Int scale; };
+Int main() {
+    Decimal a = Decimal { .digits = "1", .scale = 0 };
+    Decimal b = Decimal { .digits = "2", .scale = 0 };
+    Decimal c = a + b;
+    println(c.digits);
+    return 0;
+}

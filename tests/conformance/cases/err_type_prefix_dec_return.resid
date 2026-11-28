@@ -1,0 +1,12 @@
+// A type is a Dec only if it is Dec or Dec(N) (RB-44). The checker took
+// any type whose name starts with "Dec" for a decimal, and lets a decimal
+// widen to another, so a function returning Deck returned a Decoy as is:
+// an Int read back as a Str pointer (a forged pointer from safe code).
+type Deck = { Str name; Int n; };
+type Decoy = { Int addr; Int len; };
+Deck as_deck(Decoy x) { return x; }
+Int main() {
+    Deck f = as_deck(Decoy { .addr = rt(1094795585), .len = 0 });
+    println(f.name);
+    return 0;
+}

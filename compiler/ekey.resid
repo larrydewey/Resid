@@ -984,16 +984,16 @@ Bool ek_record_list(EkC c, Int bn) {
     Int tk = kg_kid(c.g, d, 0);
     if (c.g.ns[tk].kind != "ty") { return false; }
     Str ty = c.g.ns[tk].text;
-    if (!str_starts_with(ty, "List(") || !str_ends_with(ty, ")")) { return false; }
+    if (!ty_is(ty, "List(") || !str_ends_with(ty, ")")) { return false; }
     Str el = str_slice(ty, 5, str_len(ty) - 1);
-    Str inner = if (str_starts_with(el, "Secret(") && str_ends_with(el, ")")) { str_slice(el, 7, str_len(el) - 1) } else { el };
+    Str inner = if (ty_is(el, "Secret(") && str_ends_with(el, ")")) { str_slice(el, 7, str_len(el) - 1) } else { el };
     return !ek_scalar_ty(inner) && !str_contains(inner, ",");
 }
 
 // A scalar type holds no key bytes: a value of one is empty of them.
 Bool ek_scalar_ty(Str t) {
     if (t == "Int" || t == "UInt" || t == "Bool" || t == "Str" || t == "Float" || t == "Bytes") { return true; }
-    return str_starts_with(t, "Int(") || str_starts_with(t, "UInt(") || str_starts_with(t, "Float(") || str_starts_with(t, "Dec(") || str_starts_with(t, "Str(");
+    return ty_is(t, "Int(") || ty_is(t, "UInt(") || ty_is(t, "Float(") || ty_is(t, "Dec(") || ty_is(t, "Str(");
 }
 
 EkT ek_params(EkC c, Int f, Int i, EkT t) {

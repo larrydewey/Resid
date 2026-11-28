@@ -1,0 +1,8 @@
+// A record whose name starts with "Range" is not a range (RB-44): the
+// checker passed a for-in over one and lowering failed.
+type Ranger = { Str a; Str b; };
+Int main() {
+    Ranger r = Ranger { .a = "hello", .b = "world" };
+    for (Int i in r) { println(f"{i}"); }
+    return 0;
+}
