@@ -1,0 +1,52 @@
+// A list made by grow and then written in place (inkwarren's decoders:
+// `List(UInt(8)) z = []; ... z.grow(size, 0)` passed to a loop of owned
+// `with`s). The grow hands its result on as the only reference, so it
+// makes a transient list the loop writes in place (runtime/rt/map.resid
+// list_grow_own, bytelist.resid bl_grow_own; lo_anon in
+// compiler/lower.resid). Before, a grow's list was never transient: the
+// loop's first `with` copied it whole and the first copy stayed until its
+// region ended, twice the list's size. Three shapes, 16 MB each, all kept
+// to the end: an owned grow (the empty receiver dead after it), two grows
+// of one empty receiver bound to two names, and a list of words. run.sh
+// checks the peak: 48 MB now, 96 MB before.
+List(UInt(8)) store(Int n) {
+    List(UInt(8)) z = [];
+    return z.grow(n, (UInt(8)) 0);
+}
+
+List(UInt(8)) put(List(UInt(8)) cf, Int i, Int n) {
+    if (i >= n) { return cf; }
+    return put(cf.with(i, wrapping_u8(i)).with(i + 1, wrapping_u8(i >> 8)), i + 2, n);
+}
+
+List(Int) put_w(List(Int) xs, Int i, Int n) {
+    if (i >= n) { return xs; }
+    return put_w(xs.with(i, i * 3), i + 1, n);
+}
+
+Int owned(Int n) {
+    List(UInt(8)) s = put(store(n), 0, n);
+    return (Int) s[n - 1];
+}
+
+Int rooted(Int n) {
+    List(UInt(8)) z = [];
+    List(UInt(8)) a = put(z.grow(n / 2, (UInt(8)) 0), 0, n / 2);
+    List(UInt(8)) b = put(z.grow(n / 2, (UInt(8)) 0), 0, n / 2);
+    return (Int) a[a.len() - 2] + (Int) b[b.len() - 1] + z.len();
+}
+
+Int words(Int n) {
+    List(Int) none = [];
+    List(Int) xs = put_w(none.grow(n / 8, 0), 0, n / 8);
+    return xs[n / 8 - 1] + none.len();
+}
+
+// The size comes from the argument count (1), so the compiler cannot
+// work it out ahead.
+@requires(args)
+Int main() {
+    Int n = 16000000 * args.count();
+    println(f"{owned(n)} {rooted(n)} {words(n)}");
+    return 0;
+}

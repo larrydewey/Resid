@@ -1,0 +1,103 @@
+// xs.grow(n, x) that the compiler hands on as the only reference to its
+// result writes into a transient list (runtime/rt/map.resid list_grow_own,
+// bytelist.resid bl_grow_own): an owned grow (xs is dead after it) grows a
+// transient in place, and a grow rooting an anonymous chain (its result
+// passed to a parameter the callee updates, bound to a linear local or
+// returned; lo_anon in compiler/lower.resid) makes a fresh transient of an
+// empty receiver. The receiver must never change: it may be read again,
+// grown again, or be a transient another function lent. Each line prints
+// what the names that must not change hold, then what the updates made.
+List(Int) mk(List(Int) xs, Int i, Int n) { if (i >= n) { return xs; } return mk(xs.concat([i]), i + 1, n); }
+List(UInt(8)) mkb(List(UInt(8)) xs, Int i, Int n) { if (i >= n) { return xs; } return mkb(xs.concat([(UInt(8)) i]), i + 1, n); }
+
+// Owned updates of the parameter, every index in turn.
+List(Int) upd(List(Int) xs, Int i, Int n) { if (i >= n) { return xs; } return upd(xs.with(i % xs.len(), 0 - i - 1), i + 1, n); }
+List(Str) upds(List(Str) xs, Int i, Int n) { if (i >= n) { return xs; } return upds(xs.with(i % xs.len(), f"x{i}"), i + 1, n); }
+List(Bool) updz(List(Bool) xs, Int i, Int n) { if (i >= n) { return xs; } return updz(xs.with(i % xs.len(), i % 3 == 0), i + 1, n); }
+List(UInt(8)) updb(List(UInt(8)) xs, Int i, Int n) { if (i >= n) { return xs; } return updb(xs.with(i % xs.len(), (UInt(8)) (200 + i % 50)), i + 1, n); }
+
+// One empty receiver grown twice into two arguments, each updated by its
+// callee: the two results are separate lists.
+Str two_from_empty(Int k) {
+    List(Int) z = [];
+    Str s = pair(upd(z.grow(4 * k, 7), 0, 3), upd(z.grow(3 * k, 8), 0, 5));
+    return f"two from empty: {z.len()} {s}";
+}
+
+Str pair(List(Int) a, List(Int) b) { return f"{a[0]} {a[3]} {a.len()} | {b[0]} {b[2]} {b.len()}"; }
+
+Str two_bytes(Int k) {
+    List(UInt(8)) z = [];
+    List(UInt(8)) a = updb(z.grow(5 * k, (UInt(8)) 1), 0, 2);
+    List(UInt(8)) b = updb(z.grow(5 * k, (UInt(8)) 2), 0, 7);
+    return f"two bytes: {z.len()} {a[0]} {a[1]} {a[2]} {a.len()} | {b[0]} {b[4]} {b.len()}";
+}
+
+// A receiver with elements, read after a root's grow: it keeps them.
+Str kept(Int k) {
+    List(Int) a = mk([], 0, 6 * k);
+    List(Int) h = upd(a.grow(2, 9), 0, 10);
+    List(UInt(8)) b = mkb([], 0, 6 * k);
+    List(UInt(8)) hb = updb(b.grow(2, (UInt(8)) 9), 0, 10);
+    return f"kept: {a.len()} {a[0]} {a[5]} {b.len()} {b[0]} {b[5]} | {h.len()} {h[0]} {h[6]} {h[7]} {hb.len()} {hb[0]} {hb[7]}";
+}
+
+// A transient lent to a function that reads it after growing it into an
+// argument (a parameter only read): the lender's list keeps its length
+// and elements. `lent` takes xs, made transient by its owned update.
+Int peek(List(Int) p) {
+    List(Int) q = upd(p.grow(3, 4), 0, 4);
+    return p.len() * 1000 + q.len() * 10 + p[0];
+}
+
+Str lent(Int k) {
+    List(Int) xs = mk([], 0, 5 * k).with(0, 6);
+    Int r = peek(xs);
+    List(Int) ys = xs.with(1, 8);
+    return f"lent: {r} {ys.len()} {ys[0]} {ys[1]} {ys[4]}";
+}
+
+// An owned grow of a transient grows it in place; one of a list another
+// name still holds copies it.
+List(Int) grow_loop(List(Int) xs, Int i, Int n) { if (i >= n) { return xs; } return grow_loop(xs.grow(1, i).with(0, i), i + 1, n); }
+
+Str owned(Int k) {
+    List(Int) base = mk([], 0, 3 * k);
+    List(Int) g = grow_loop(base, 0, 1000 * k);
+    List(Int) z = [];
+    List(Int) e = grow_loop(z, 0, 10 * k);
+    return f"owned: {base.len()} {base[0]} {base[2]} | {g.len()} {g[0]} {g[3]} {g[1002]} {e.len()} {e[0]} {e[9]}";
+}
+
+// The grow kept by name and read after its callee updated it: not a
+// root (the name is not linear), so the callee copies.
+Str named(Int k) {
+    List(Int) z = [];
+    List(Int) g = z.grow(4 * k, 3);
+    List(Int) h = upd(g, 0, 4);
+    return f"named: {g[0]} {g[3]} | {h[0]} {h[3]}";
+}
+
+// Str and Bool elements.
+Str others(Int k) {
+    List(Str) zs = [];
+    List(Str) s = upds(zs.grow(3 * k, "a"), 0, 2);
+    List(Str) t = upds(zs.grow(2 * k, "b"), 0, 1);
+    List(Bool) zb = [];
+    List(Bool) u = updz(zb.grow(4 * k, false), 0, 4);
+    return f"others: {zs.len()} {s[0]} {s[1]} {s[2]} {t[0]} {t[1]} {zb.len()} {u[0]} {u[1]} {u[3]}";
+}
+
+// k is 1 (the program's own name): sizes the compiler cannot fold.
+@requires(args)
+Int main() {
+    Int k = args.count();
+    println(two_from_empty(k));
+    println(two_bytes(k));
+    println(kept(k));
+    println(lent(k));
+    println(owned(k));
+    println(named(k));
+    println(others(k));
+    return 0;
+}

@@ -2650,6 +2650,47 @@ pub Int rt_list_grow_w(Int l, Int n, Int w, Int k) { return if (k == 4 || k == 5
 @export("resid_list_grow", "ptr(ptr,i64,ptr,i64)")
 pub Int rt_list_grow(Int l, Int n, Int v, Int k) { return list_grow(l, n, v, k); }
 
+// xs.grow(n, x) whose update is owned (the compiler proved xs dead after
+// it, as for xs.concat): what rt_list_concat_own does with n copies of the
+// word. A transient grows in place, doubling its buffer when full; any
+// other list is copied once into a fresh transient with room for the run
+// (a list frozen before, no_thaw, takes the shared path and stays
+// marked). Before, an owned grow made a buffer that was not transient, so
+// the next owned update copied the whole list again and the first copy
+// stayed until its region ended: twice the list's size for a list grown
+// to its size and then written in place (inkwarren's coefficient store).
+// Not owned, it is list_grow. owned == 2 is a grow whose result the
+// compiler hands on as an anonymous chain's only reference while its
+// receiver lives on (lo_anon): an empty receiver gives a fresh transient
+// of exactly the run, which nothing else refers to; any other is
+// list_grow, so the receiver's buffer is never written. The value is a
+// raw word on raw slots (_w), else a boxed word moved into the buffer's
+// region (bar_keep).
+@export("resid_list_grow_o_w", "ptr(ptr,i8,i64,i64,i64)")
+pub Int rt_list_grow_o_w(Int l, Int owned, Int n, Int w, Int k) {
+    if (k == 4 || k == 5 || lbytes(l)) { return bl_grow_own(l, owned, n, w); }
+    return list_grow_own(l, owned, n, w, k, false);
+}
+
+@export("resid_list_grow_o", "ptr(ptr,i8,i64,ptr,i64)")
+pub Int rt_list_grow_o(Int l, Int owned, Int n, Int v, Int k) { return list_grow_own(l, owned, n, v, k, true); }
+
+Int list_grow_own(Int l, Int owned, Int n, Int w, Int k, Bool boxed) {
+    Int c = lcount(l);
+    if (n < 0) { return rt_index_abort(n, c, 0); }
+    if (n > 1152921504606846972 - c) { return rt_index_abort(n, c, 0); }
+    if (n == 0) { return l; }
+    if (owned == 0 || (owned == 2 && c > 0) || rec_words(ltype(l)) != 0) { return list_grow(l, n, w, k); }
+    if (no_thaw(l)) { return frozen_from(list_grow(l, n, w, k), l, 0); }
+    Int t = if (owned == 1 && ltransient(l)) { l } else { with_fresh(l, max(n, c)) };
+    _ = if (c == 0 && k != 0) { st64(t + 24, k) } else { 0 };
+    Int f0 = lroot(t);
+    Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { with_grow(t, f0, c, c + n) };
+    _ = words_fill(f + 24 + c * 8, n, if (boxed) { bar_keep(f, w) } else { w });
+    _ = st64(f, c + n) + st64(f + 16, c + n);
+    return sync_elems(st64(t, c + n) * 0 + t);
+}
+
 Int list_grow(Int l, Int n, Int w, Int k) {
     Int c = lcount(l);
     if (n < 0) { return rt_index_abort(n, c, 0); }

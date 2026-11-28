@@ -547,6 +547,22 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_grow.resid -o "$W/list_grow
 else
     fail=$((fail + 1)); echo "FAIL grow in a loop: $(tail -1 "$W/list_grow.out" "$W/list_grow.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A list made by grow and then written in place by owned updates: the
+# grow hands its result on as the only reference, so it is a transient the
+# updates write (map.resid list_grow_own, lower.resid lo_anon). Measured:
+# 48 MB; before, the first update copied each list whole (96 MB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_owned.resid -o "$W/grow_owned") > "$W/grow_owned.log" 2>&1 \
+    && python3 -I -c '
+import resource, subprocess, sys, os
+r = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=120, env=dict(os.environ, RESID_MEM_LIMIT="200"))
+peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+print(r.stdout.strip(), "peak", peak, "MB")
+sys.exit(0 if r.returncode == 0 and r.stdout.strip() == "35 271 5999997" and peak <= 64 else 1)
+' "$W/grow_owned" > "$W/grow_owned.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a grown list written in place: $(tail -1 "$W/grow_owned.out" "$W/grow_owned.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by

@@ -1,0 +1,7 @@
+two from empty: 0 -1 7 4 | -4 -3 3
+two bytes: 0 200 201 1 5 | 205 204 5
+kept: 6 0 5 6 0 5 | 8 -9 -7 -8 8 208 207
+lent: 5086 5 6 8 4
+owned: 3 0 2 | 1003 999 0 999 10 9 9
+named: 3 3 | -1 -4
+others: 0 x0 x1 a x0 b 0 true false true
