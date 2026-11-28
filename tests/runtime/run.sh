@@ -563,6 +563,17 @@ sys.exit(0 if r.returncode == 0 and r.stdout.strip() == "35 271 5999997" and pea
 else
     fail=$((fail + 1)); echo "FAIL a grown list written in place: $(tail -1 "$W/grow_owned.out" "$W/grow_owned.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A grow that copies its list out takes exactly the new length
+# (map.resid grow_cap); only one extending a full buffer doubles it. Two
+# 64 MB grows of empty lists under RESID_MEM_LIMIT=200: 128 MB charged;
+# before, each copy was doubled and the second was refused (256 MB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_exact.resid -o "$W/grow_exact") > "$W/grow_exact.log" 2>&1 \
+    && RESID_MEM_LIMIT=200 timeout 120 "$W/grow_exact" > "$W/grow_exact.out" 2>&1 \
+    && [ "$(cat "$W/grow_exact.out")" = "3 5 0" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a copying grow takes its exact length: $(tail -1 "$W/grow_exact.out" "$W/grow_exact.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by

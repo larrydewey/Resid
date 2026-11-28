@@ -4,8 +4,10 @@
 // transient in place, and a grow rooting an anonymous chain (its result
 // passed to a parameter the callee updates, bound to a linear local or
 // returned; lo_anon in compiler/lower.resid) makes a fresh transient of an
-// empty receiver. The receiver must never change: it may be read again,
-// grown again, or be a transient another function lent. Each line prints
+// empty receiver. The receiver must never change: it may be read again or
+// grown again. (A transient never reaches a grow that is not its owned
+// step: a parameter the caller lends without freezing is linear and never
+// updated, and a grow of it would be its update.) Each line prints
 // what the names that must not change hold, then what the updates made.
 List(Int) mk(List(Int) xs, Int i, Int n) { if (i >= n) { return xs; } return mk(xs.concat([i]), i + 1, n); }
 List(UInt(8)) mkb(List(UInt(8)) xs, Int i, Int n) { if (i >= n) { return xs; } return mkb(xs.concat([(UInt(8)) i]), i + 1, n); }
@@ -42,9 +44,9 @@ Str kept(Int k) {
     return f"kept: {a.len()} {a[0]} {a[5]} {b.len()} {b[0]} {b[5]} | {h.len()} {h[0]} {h[6]} {h[7]} {hb.len()} {hb[0]} {hb[7]}";
 }
 
-// A transient lent to a function that reads it after growing it into an
-// argument (a parameter only read): the lender's list keeps its length
-// and elements. `lent` takes xs, made transient by its owned update.
+// A list passed to a function that reads it after growing it into an
+// argument (so the parameter is not linear, and the caller freezes xs
+// before the call): the caller's list keeps its length and elements.
 Int peek(List(Int) p) {
     List(Int) q = upd(p.grow(3, 4), 0, 4);
     return p.len() * 1000 + q.len() * 10 + p[0];
@@ -88,6 +90,18 @@ Str others(Int k) {
     return f"others: {zs.len()} {s[0]} {s[1]} {s[2]} {t[0]} {t[1]} {zb.len()} {u[0]} {u[1]} {u[3]}";
 }
 
+// Grows and a fill of no elements, of lists read after: each returns a
+// list the callee's owned updates copy, never the receiver itself
+// transient (frozen_or_self).
+Str zero(Int k) {
+    List(Int) a = mk([], 0, 4 * k);
+    List(Int) h = upd(a.grow(k - 1, 9), 0, 3);
+    List(UInt(8)) b = mkb([], 0, 4 * k);
+    List(UInt(8)) hb = updb(b.grow(k - 1, (UInt(8)) 9), 0, 3);
+    List(Int) f = upd(a.fill(0, k - 1, 5), 0, 2);
+    return f"zero: {a[0]} {a[1]} {a.len()} {b[0]} {b[1]} {b.len()} | {h[0]} {h[2]} {hb[0]} {f[0]}";
+}
+
 // k is 1 (the program's own name): sizes the compiler cannot fold.
 @requires(args)
 Int main() {
@@ -99,5 +113,6 @@ Int main() {
     println(owned(k));
     println(named(k));
     println(others(k));
+    println(zero(k));
     return 0;
 }

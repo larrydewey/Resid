@@ -9357,8 +9357,9 @@ LOC lo_anon(Kg g, Int id, LOP lop) {
         LOC b = lo_anon(g, kg_kid(g, u, 0), lop);
         // A grow of any other list roots one: its result is a new list
         // when the receiver is empty, which nothing else refers to. Its
-        // receiver may still be read (or be a borrowed transient), so the
-        // grow is flagged a root (lo_flag, bit 32), not an owned step.
+        // receiver may still be read, so the grow is flagged a root
+        // (lo_flag, bit 32), not an owned step, and the runtime never
+        // writes the receiver or hands it back transient.
         if (!b.ok && t == "grow") { return LOC {.ok = true, .mut = false, .ce = [lo_root_mark(u)], .bare = false}; }
         if (!b.ok) { return b; }
         return LOC {.ok = true, .mut = true, .ce = b.ce.concat(lo_with_val_ce(g, u, lop)).concat([u]), .bare = false};
