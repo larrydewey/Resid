@@ -1,0 +1,87 @@
+// Loops whose body spawns have a region (RB-33): results of every kind,
+// made by children and carried on through the loop's compactions, read
+// back intact; children reading what the step made and what the loop
+// carries; a for loop and a while loop that spawn; a Str carried by a
+// spawning loop (RB-32). Each loop makes garbage at every step so its
+// region is compacted many times.
+type Pair = { List(Int) xs; Str name; };
+
+List(Int) build(Int n, List(Int) acc) { if (acc.len() >= n) { return acc; } return build(n, acc.concat([acc.len() * 3])); }
+
+Int sum(List(Int) xs, Int i, Int acc) { if (i >= xs.len()) { return acc; } return sum(xs, i + 1, acc + xs[i]); }
+
+// A list result kept every 50th step, read at the end.
+Int lists(Int i, Int n, List(List(Int)) kept, Int acc) {
+    if (i >= n) { return acc + kept.len() * 1000000 + sum(kept[kept.len() - 1], 0, 0); }
+    List(Int) junk = build(60, [i]);
+    Result(List(Int), RegionError) r = spawn () { return build(20 + i % 5, [i, junk[3]]); };
+    List(Int) got = r else { [] };
+    List(List(Int)) k2 = if (i % 50 == 0) { kept.concat([got]) } else { kept };
+    return lists(i + 1, n, k2, acc + got[0] + got.len());
+}
+
+// A record, a string and a map made by the child, carried on.
+Str records(Int i, Int n, Pair p, Map(Str, Int) m, Str s) {
+    if (i >= n) { return f"{sum(p.xs, 0, 0)} {p.name} {m.len()} {m.get("k7") else { -1 }} {s}"; }
+    List(Int) junk = build(40, [i]);
+    Result(Pair, RegionError) rp = spawn () { return Pair {.xs = build(5, [i]), .name = f"n{i}"}; };
+    Result(Map(Str, Int), RegionError) rm = spawn () { return m.insert(f"k{i % 9}", i + junk[2]); };
+    Result(Str, RegionError) rs = spawn () { return f"{s}{i % 10}"; };
+    Pair q = rp else { p };
+    Map(Str, Int) m2 = rm else { m };
+    Str s2 = rs else { s };
+    return records(i + 1, n, q, m2, str_slice(s2, str_len(s2) - 6, str_len(s2)));
+}
+
+// The spawn is taken on some steps only.
+Int sometimes(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) junk = build(50, [i]);
+    if (i % 7 != 0) { return sometimes(i + 1, n, acc + junk[49] % 5); }
+    Result(Int, RegionError) r = spawn () { return sum(junk, 0, 0) % 1000; };
+    return sometimes(i + 1, n, acc + (r else { 0 - 1000000 }));
+}
+
+// A for loop and a while loop that spawn, returning from inside.
+Int fan(Int n) {
+    for (Int i in 0..n) {
+        List(Int) junk = build(30, [i]);
+        Result(List(Int), RegionError) r = spawn () { return [junk[29], i]; };
+        List(Int) got = r else { [] };
+        if (got[1] == n - 1) { return got[0] + got[1]; }
+    }
+    return 0 - 1;
+}
+
+Str waiting(Int n) {
+    while (n > 0) {
+        Result(Str, RegionError) r0 = spawn () { return f"w{n}"; };
+        for (Int i in 0..n) {
+            List(Int) junk = build(30, [i]);
+            Result(Str, RegionError) r = spawn () { return f"w{junk[2]}"; };
+            Str got = r else { "" };
+            if (i == n - 1) { return got + (r0 else { "" }); }
+        }
+        return "none";
+    }
+    return "never";
+}
+
+// An aborting child, every 3rd step.
+Int aborts(Int i, Int n, Int bad) {
+    if (i >= n) { return bad; }
+    List(Int) junk = build(30, [i]);
+    Result(Int, RegionError) r = spawn () { List(Int) xs = [1]; return if (i % 3 == 0) { xs[i + 5] } else { junk[1] }; };
+    Int b = match (r) { Ok(v) => 0, Err(e) => if (str_len(e.message) > 0) { 1 } else { 0 } };
+    return aborts(i + 1, n, bad + b);
+}
+
+Int main() {
+    println(f"{lists(0, 3000, [[0]], 0)}");
+    Map(Str, Int) m0 = {};
+    println(records(0, 2000, Pair {.xs = [], .name = ""}, m0, "abcdef"));
+    println(f"{sometimes(0, 5000, 0)}");
+    println(f"{fan(2000)} {waiting(2000)}");
+    println(f"{aborts(0, 900, 0)}");
+    return 0;
+}

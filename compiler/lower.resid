@@ -4676,7 +4676,19 @@ ST lw_ret(LW w, Int id, List(Str) env, Bool in_main, ST g) {
     Str reg = f"%t{t1}";
     List(Str) wrel = with_release_lines(env, env.len() - 1, 0, []);
     Bool im = in_main && num_norm_cg(vty) == "Int(64)" && fam_head(vty) == "Int";
-    List(Str) lv0 = v2.lines.concat(wrel).concat(lw_fut_waits(env, env.len() - 1, 0, nil_list()));
+    // A self call returned as it is stays a tail call (a jump, tco_scan):
+    // the running regions this step started are released after its
+    // arguments are made and before the call, not after it returns. Its
+    // arguments are registers by then (a use of a future already waited),
+    // the callee cannot name this frame's futures (no closure or spawn
+    // captures one), and a Result lies apart from its block
+    // (resid_spawn_release), so nothing reads a released block. After the
+    // call, each step's blocks stayed until the whole recursion returned
+    // and the loop was no loop: every step a stack frame.
+    List(Str) fwl = lw_fut_waits(env, env.len() - 1, 0, nil_list());
+    Int nv2 = v2.lines.len();
+    Bool self_tail = !in_main && fwl.len() > 0 && nv2 > 0 && w.fname != "" && str_starts_with(v2.lines[nv2 - 1], v2.val + " = call ") && str_contains(v2.lines[nv2 - 1], " @" + w.fname + "(");
+    List(Str) lv0 = if (self_tail) { v2.lines[0..nv2 - 1].concat(fwl).concat([v2.lines[nv2 - 1]]).concat(wrel) } else { v2.lines.concat(wrel).concat(fwl) };
     List(Str) base = if (im) { lv0.concat([reg + " = trunc i64 " + v2.val + " to i32"]) } else { lv0 };
     Str rn_main = if (in_main) { "ret i32 0" } else { "ret " + ll_ty(vty) + " " + v2.val };
     // A call that wrote the result slot itself is returned as it is.
@@ -4925,10 +4937,10 @@ ST lw_for(LW w, Int id, List(Str) env, Bool in_main, ST g) {
 // older objects go through the runtime's region tests (bar_keep,
 // region_use); own.resid takes no binder bound outside a loop as cur
 // inside it (ow_stmt), so no owned write skips them. Refused (and named
-// by --loop-report): a body that spawns (as lr_region_ok), a `return` of
-// a value with no move, of a fixed-capacity value or from a spawn's body,
-// and a `return` of a call of the function itself (a tail call, which
-// stays a jump).
+// by --loop-report): a `return` of a value with no move, of a
+// fixed-capacity value or from a spawn's body, and a `return` of a call
+// of the function itself (a tail call, which stays a jump). A body that
+// spawns has a region (lr_region_ok says why that is sound).
 type LIT = { List(Str) lines; Bool on; };
 
 LIT lw_iter(LW w, Int id, List(Str) ls0, Int st, List(Int) nodes, Str rety, Str tag, Str what, Str pre) {
@@ -4961,7 +4973,6 @@ List(Str) lw_iter_hoist(List(Str) ls, Int i, ListBuf(Str) acc) {
 // (or is in the runtime, which manages its own memory).
 Str lw_iter_why(LW w, List(Str) ls, Int st, List(Int) nodes, Str rety, Str rev) {
     if (resid_rtmod() || !lw_iter_allocs(w, ls, st)) { return "-"; }
-    if (lw_iter_spawns(w.g, nodes, 0)) { return "its body spawns"; }
     return lw_iter_rets_why(w, ls, st, rety, rev);
 }
 
@@ -4978,11 +4989,6 @@ Str lw_outer_builder_kids(LW w, Int id, Int i, List(Str) env) {
     Str b = lw_outer_builder(w, lw_kid(w, id, i), env);
     if (b != "") { return b; }
     return lw_outer_builder_kids(w, id, i + 1, env);
-}
-
-Bool lw_iter_spawns(Kg g, List(Int) nodes, Int i) {
-    if (i >= nodes.len()) { return false; }
-    return lg_spawns(g, nodes[i]) || lw_iter_spawns(g, nodes, i + 1);
 }
 
 // lr_allocates, where a push or a box is garbage too (in a tail loop it
@@ -6180,7 +6186,6 @@ Bool lr_report(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev, List(Str) cmv,
 
 Str lr_why_not(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev, List(Str) cmv, List(Str) evs, Int h) {
     if (tyl.contains("StrBuf")) { return "it carries a StrBuf"; }
-    if (lg_spawns(w.g, lw_kid(w, d, w.g.ns[d].nk - 1))) { return "its body spawns"; }
     Str rty = lw_text(w, lw_kid(w, d, 0));
     Bool newc = lr_new_changing(w.fs, ls, h + 1, tyl);
     Bool newr = lr_new_kind(w.fs, rty, []);
@@ -6252,9 +6257,17 @@ Bool lr_region_ok(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev) {
     if (resid_rtmod()) { return false; }
     // A builder carried by value holds a heap buffer the region must not free.
     if (tyl.contains("StrBuf")) { return false; }
-    // A spawn's region runs on with what it captured: nothing may move.
+    // A body that spawns may have a region (RB-33): a spawn's block lies in
+    // the region current at the spawn, and every region a step starts is
+    // released before the step's back edge or exit (lw_fut_waits, lw_ret);
+    // the runtime also joins every running region whose block lies in what
+    // a compaction or a pop frees before freeing it (spawn_join_from in
+    // resid_loop_move and resid_scope_pop). A joined child's pages join
+    // its block's region, L (region_adopt_detached), and what the step
+    // carries on is moved out of L like anything else made in it. So
+    // nothing a running child reads or writes is freed or moved under it,
+    // as for a spawn in a function the loop calls (spawn_result_regions).
     // A lambda's environment moves with its mover (lw_clo_mover).
-    if (lg_spawns(w.g, lw_kid(w, d, w.g.ns[d].nk - 1))) { return false; }
     Int h = lw_find_line(ls, "tco.head:", 1);
     // A sum or closure (lr_new_kind) earns a region only where the loop
     // carries one that changes: a loop that only returns one, or one that
@@ -8941,17 +8954,6 @@ type LOC = { Bool ok; Bool mut; List(Int) ce; Bool bare; };
 // One item over statements; chain: linear locals it is bound into; fw: a
 // struct item linear field-wise.
 type LOS = { Bool ok; Bool mut; List(Int) ce; List(Int) chain; Bool fw; };
-
-Bool lg_spawns(Kg g, Int id) {
-    if (g.ns[id].kind == "spawn") { return true; }
-    return lg_spawns_kids(g, id, 0);
-}
-
-Bool lg_spawns_kids(Kg g, Int id, Int i) {
-    if (i >= g.ns[id].nk) { return false; }
-    if (lg_spawns(g, kg_kid(g, id, i))) { return true; }
-    return lg_spawns_kids(g, id, i + 1);
-}
 
 Bool lg_closure(Kg g, Int id) {
     Str k = g.ns[id].kind;

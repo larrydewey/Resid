@@ -1,0 +1,60 @@
+// Loops whose body spawns (RB-33): each step makes a 20,000-element list
+// it drops, and spawns on no step, on every step or on every 100th. A
+// tail loop's spawn branch is a jump (its regions are released before the
+// self call, lw_ret), and the loop has a region (lr_region_ok), as a for
+// loop does (lw_iter). run.sh sets RESID_MEM_LIMIT. Before, every such
+// loop kept all its garbage (4000 steps: 644 MB, even when the spawn was
+// never taken), and a tail loop that spawned every step recursed instead
+// of looping, a stack frame a step.
+Int work(Int n) { return n * 2; }
+
+Int lp(Int mode, Int rounds, Int done) {
+    if (rounds == 0) { return done; }
+    List(Int) z = [];
+    List(Int) g = z.grow(20000, rounds);
+    Str s = f"pass {rounds} " + f"{g[rounds % 20000]}";
+    Bool go = mode == 1 || (mode == 2 && rounds % 100 == 0);
+    if (!go) {
+        return lp(mode, rounds - 1, done + str_len(s));
+    }
+    Result(Int, RegionError) got = spawn () { return work(rounds); };
+    Str out = match (got) { Ok(v) => f"ok {v} " + s, Err(_) => "err" };
+    return lp(mode, rounds - 1, done + str_len(out));
+}
+
+// A spawn result carried on: each step's list result replaces the last.
+List(Int) carry(Int i, Int n, List(Int) kept) {
+    if (i >= n) { return kept; }
+    List(Int) z = [];
+    List(Int) g = z.grow(20000, i);
+    Result(List(Int), RegionError) r = spawn () { return [i, g[i % 20000], kept.len()]; };
+    List(Int) got = r else { [] };
+    return carry(i + 1, n, if (i % 7 == 0) { got } else { kept });
+}
+
+// A for loop whose body spawns.
+Int fan(Int n) {
+    for (Int i in 0..n) {
+        List(Int) z = [];
+        List(Int) g = z.grow(20000, i);
+        Result(Int, RegionError) r = spawn () { return g[i % 20000] + 1; };
+        Int v = r else { 0 };
+        if (v == 0) { return 0 - 1; }
+    }
+    return n;
+}
+
+// Many steps that each spawn: a loop, not a recursion.
+Int deep(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    Result(Int, RegionError) r = spawn () { return i % 3; };
+    return deep(i + 1, n, acc + (r else { 0 }));
+}
+
+Int main() {
+    println(f"{lp(0, 4000, 0)} {lp(1, 4000, 0)} {lp(2, 4000, 0)}");
+    List(Int) k = carry(0, 4000, []);
+    println(f"{k[0]} {k[1]} {k[2]} {fan(4000)}");
+    println(f"{deep(0, 300000, 0)}");
+    return 0;
+}

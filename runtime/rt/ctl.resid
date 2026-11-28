@@ -101,21 +101,24 @@ Int sp_size() { return 976; }
 
 pub Int spawn_run(Int a) { return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0)); }
 
-// The running job's words (sp_job): 0 the id of its region when its
-// result must move out to the heap (the block is on the heap: a spawn made
-// at depth 0), else 0; 1 set once its return asked for that move
-// (resid_spawn_out). A job run inline inside another (no thread) keeps the
-// outer job's words for it.
-Int sp_job() { return resid_raw_tls("rt_spawn_job", 16); }
+// The running job's words (sp_job): 0 the id of its region, whose values
+// its result moves out of; 1 set once its return asked for that move
+// (resid_spawn_out); 2 where they move to: 0 the heap (the block is on the
+// heap: a spawn made at depth 0), else the block's region record at +352,
+// a detached region of the job's own, made before its region so its id is
+// older (no move takes a value already moved). A job run inline inside
+// another (no thread) keeps the outer job's words for it.
+Int sp_job() { return resid_raw_tls("rt_spawn_job", 24); }
 
 // The child's side, on its own thread (or inline on the parent's).
 pub Int spawn_entry(Int a) {
     Int j = sp_job();
     Int o0 = ld64(j);
     Int o1 = ld64(j + 8);
-    _ = st64(j, 0) + st64(j + 8, 0);
+    Int o2 = ld64(j + 16);
+    _ = st64(j, 0) + st64(j + 8, 0) + st64(j + 16, 0);
     _ = spawn_entry_in(a, j);
-    return st64(j, o0) + st64(j + 8, o1);
+    return st64(j, o0) + st64(j + 8, o1) + st64(j + 16, o2);
 }
 
 Int spawn_entry_in(Int a, Int j) {
@@ -124,20 +127,33 @@ Int spawn_entry_in(Int a, Int j) {
         if (under_catch(resid_raw_fn("spawn_run"), a)) { return spawn_abort_heap(a); }
         return 0;
     }
+    // A block in a region: the result moves into a region of the job's
+    // own (+352), which the join adopts, and the job's region, with all
+    // the job's garbage, is freed here (RB-33: adopting the job's whole
+    // region kept its garbage in a loop's region until a compaction).
+    Bool inr = region_of(a) != 0;
+    _ = if (inr) { rec_init(a + 352, new_region_id()) + st64(j + 16, a + 352) } else { 0 };
     Int d = rt_scope_push();
-    _ = if (region_of(a) == 0) { st64(j, ld64(rec_at(d))) } else { 0 };
+    _ = st64(j, ld64(rec_at(d)));
     Bool caught = under_catch(resid_raw_fn("spawn_run"), a);
     // The move succeeded: nothing the result reaches is in the job's
     // regions (mv_failed reads and clears the word only this move set).
     Bool moved = ld64(j + 8) != 0 && !mv_failed();
-    _ = st64(j, 0) + st64(j + 8, 0);
+    _ = st64(j, 0) + st64(j + 8, 0) + st64(j + 16, 0);
+    // What an abort, a failed move or a payload that was not moved left in
+    // +352 goes into the job's region (region_adopt_detached keeps the
+    // current region's bump): freed with it, or kept with it below.
+    _ = if (inr && caught) { region_adopt_detached(a + 352, rec_at(d)) } else { 0 };
     if (caught) { return spawn_abort(a, d); }
     // Regions this job started and left running are joined before its
     // region leaves the thread (their blocks lie in it).
     _ = spawn_join_from(d);
     Int res = ld64(a + 16);
     Int kind = if (res == 0) { 2 } else { if (ld32(res) == 1 && ld32(res + 4) == 1 && (moved || sp_scalar(ld64(res + 16)))) { 1 } else { 0 } };
-    _ = st64(a + 432, kind) + rec_init(a + 352, 0);
+    // A moved payload's region (+352) stays for the join to adopt.
+    Bool keep = inr && moved && kind == 1;
+    _ = if (inr && !keep) { region_adopt_detached(a + 352, rec_at(d)) } else { 0 };
+    _ = st64(a + 432, kind) + (if (keep) { 0 } else { rec_init(a + 352, 0) });
     if (kind != 0) {
         _ = if (kind == 1) { st64(a + 440, ld64(res + 8)) + st64(a + 448, ld64(res + 16)) } else { 0 };
         _ = st64(a + 16, 0);
@@ -191,7 +207,9 @@ Int spawn_finish(Int a) {
         return if (msg != a + 464) { c_free(msg) } else { 0 };
     }
     Int kind = ld64(a + 432);
-    if (kind == 1) { return st64(a + 16, sp_box(t, 1, ld64(a + 440), ld64(a + 448))); }
+    // A payload moved into the job's own region (+352, empty otherwise)
+    // lives in t from here, with the box.
+    if (kind == 1) { return st64(a + 16, sp_box(t, 1, ld64(a + 440), ld64(a + 448))) + (if (t != 0) { region_adopt_detached(c, t) } else { 0 }); }
     if (kind == 2) { return 0; }
     return if (t != 0) { region_adopt_detached(c, t) } else { region_abandon(c) };
 }
@@ -207,7 +225,7 @@ pub Int rt_spawn_out() {
     Int id = ld64(j);
     if (id == 0) { return mv_ctx(c, 1, 0, 0); }
     _ = st64(j + 8, 1) + fwd_reset() + st64(mv_fail_word(), 0);
-    return mv_ctx(c, id, 9223372036854775807, 0);
+    return mv_ctx(c, id, 9223372036854775807, ld64(j + 16));
 }
 
 // A payload word that points at nothing in the child's region.

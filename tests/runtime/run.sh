@@ -400,7 +400,7 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/loop_report.resid -o "$W/loop_re
     && [ "$(grep -c '^note: loop: ' "$W/loop_report.log")" = 3 ] \
     && grep -q '^note: loop: probe keeps .*: it returns Result(Int, Str) and carries no heap value that changes' "$W/loop_report.log" \
     && grep -q '^note: loop: join keeps .*: it carries a StrBuf' "$W/loop_report.log" \
-    && grep -q '^note: loop: fan keeps each step.s garbage of its for loop over i until it returns: its body spawns' "$W/loop_report.log" \
+    && grep -q '^note: loop: again keeps each step.s garbage of its for loop over i until it returns: it returns a call of itself from the loop' "$W/loop_report.log" \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/loop_report.resid -o "$W/loop_report2") > "$W/loop_report2.log" 2>&1 \
     && ! grep -q '^note: loop: ' "$W/loop_report2.log" \
     && [ "$("$W/loop_report")" = "true true 3 4" ]; then
@@ -523,6 +523,19 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_depth0.resid -o "$W/spawn_
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL depth-0 spawns returning region values: $(tail -1 "$W/spawn_depth0.out" "$W/spawn_depth0.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# Loops whose body spawns (RB-33, lower.resid lr_region_ok and lw_ret;
+# ctl.resid moves a job's result out of its region when its block lies in
+# one): tail loops spawning on no step, every step or every 100th, each
+# step making 160 KB of garbage, a loop carrying spawn results, a for loop,
+# and 300k spawning steps. Measured: 7 MB; before, 4000 steps kept 644 MB
+# whether the spawn ran or not, and a loop spawning every step recursed.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_loops.resid -o "$W/spawn_loops") > "$W/spawn_loops.log" 2>&1 \
+    && RESID_MEM_LIMIT=32 timeout 120 "$W/spawn_loops" > "$W/spawn_loops.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/spawn_loops.out")" = "53786 85234 54102 3997 3997 3 4000 300000 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loops whose body spawns: $(tail -1 "$W/spawn_loops.out" "$W/spawn_loops.log" 2>/dev/null | tr '\n' ' ')"
 fi
 # Owned updates of a large list a call froze (map.resid, no_thaw_cost):
 # after about one copy's worth of path copies the list is thawed and then
