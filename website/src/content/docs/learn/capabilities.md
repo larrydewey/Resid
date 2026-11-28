@@ -48,7 +48,7 @@ capabilities.
 
 | Family | Grants |
 |---|---|
-| `filesystem` | the `filesystem.*` provider: `read_all`, `write_all`, `read_bytes`, `write_bytes`, `append_bytes`, `write_secret`, `exists`, `is_dir`, `list_dir`, `create_dir`, `remove`, `rename`, `size`, `modified_ms`, `read_range`, `write_at`, `sync`, `truncate`, `sha256`, `open` / `read_handle` / `close`, and files in pieces: `create` / `create_new` (each with an optional mode) / `write_handle`, `read_some` / `read_at` / `size` / `is_open`, and `try_lock` / `unlock` / `set_mode` on an open `File` |
+| `filesystem` | the `filesystem.*` provider: `read_all`, `write_all`, `read_bytes`, `write_bytes`, `append_bytes`, `write_secret`, `exists`, `is_dir`, `list_dir`, `create_dir`, `remove`, `rename`, `size`, `modified_ms`, `read_range`, `write_at`, `sync`, `truncate`, `sha256`, `open` / `read_handle` / `close`, and files in pieces: `create` / `create_new` (each with an optional mode) / `write_handle`, `read_some` / `read_at` / `size` / `is_open`, `open_rw`, and `try_lock` / `unlock` / `set_mode` on an open `File` |
 | `environment` | `environment.get(name)`, `environment.has(name)` |
 | `args` | `args.count()`, `args.get(i)` |
 | `process` | `process.run(cmd)`, `process.run_with_fds(cmd, fds)` and the native debugger builtins |

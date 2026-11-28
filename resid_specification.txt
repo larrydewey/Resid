@@ -2032,27 +2032,36 @@ or the end of a `with` closes it.
 
 create(path, mode) and create_new(path, mode) (write) are create
 and create_new with the file's permission bits exactly mode,
-whatever the umask: the file is made with mode (the umask can only
-narrow it) and set to mode (fchmod) before the File is returned,
-so it is never wider than mode; an existing file is set to mode
-before create cuts it, and is left as it was when that fails. Only
-permission bits are accepted (0 to 0x1FF): any other mode gives a
-File that is not open. Without a mode, a file is made 0666 less
-the umask. set_mode(f, mode) (write) sets an open file's
-permission bits (fchmod), the same modes accepted; false when f
-is not open or the mode is refused.
+whatever the umask. Neither follows a symbolic link at the last
+component or waits on a FIFO. A new file is made with O_EXCL and
+mode (the umask can only narrow it) and set to mode (fchmod)
+before the File is returned. create takes an existing file only
+when it is a regular file owned by the effective user with one
+link (anything else, a file another user owns included, gives a
+File that is not open and is left as it was); it is set to mode
+masked by its old mode, cut, then set to mode. A failure after a
+new file was made unlinks it. Only permission bits are accepted
+(0 to 0x1FF): any other mode gives a File that is not open.
+Without a mode, a file is made 0666 less the umask. set_mode(f,
+mode) (write; mode an Int) sets an open file's permission bits
+(fchmod), the same modes accepted; false when f is not open or
+the mode is refused. open_rw(path) (write) opens an existing
+regular file for reading and writing, neither created nor cut,
+never through a symbolic link at the last component. Provider
+integer arguments narrower than 64 bits are widened with their
+sign; wider ones are refused.
 
 try_lock(f) (write) takes an exclusive advisory lock on the open
 file f names, without waiting: 0 when f holds it (it may already
-have), 1 when another open file holds it, -1 when f is not open
-or the lock cannot be taken. The lock belongs to the open file
-(flock(2)), not to the process or the path: two Files opened on
-one file conflict in one process as in two, any open File may
-hold it, and it is let go when the File is closed or the process
-ends, however it ends. unlock(f) (write) lets go of it, keeping f
-open (true also when f held none). lib/filelock.resid gives the
-lock as Result(Bool, LockError), where LockHeld means another
-open file holds it.
+have), 1 when another open file holds it, 2 when f is open for
+reading only, -1 when f is not open or the lock cannot be taken.
+The lock belongs to the open file (flock(2)), not to the process
+or the path: two Files opened on one file conflict in one process
+as in two, and it is let go when the File is closed (a failed
+read closes it) or the process ends, however it ends. unlock(f)
+(write) lets go of it, keeping f open (true also when f held
+none). lib/filelock.resid gives the lock as Result(Bool,
+LockError), where LockHeld means another open file holds it.
 
 clock verbs: now_ns (nanoseconds since the Unix epoch, as one
 Int, so 1677-09-21 to 2262-04-11), now_sec (whole seconds,

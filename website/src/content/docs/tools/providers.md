@@ -39,10 +39,11 @@ answer to "what time is it" is knowledge the program does not have. See
 | `is_open(File)` | `Bool`: the handle holds an open file | read |
 | `create(path)` → `File` | open for writing: created, or an existing file truncated | write |
 | `create_new(path)` → `File` | open for writing only when nothing is at the path: an existing file, directory or symbolic link (even a dangling one) is refused | write |
-| `create(path, mode)`, `create_new(path, mode)` → `File` | the same, with the file's permission bits exactly `mode` (`0` to `0x1FF`, i.e. `0o777`; `384` = `0x180` = `0o600` is owner-only) whatever the umask, and never wider at any moment | write |
-| `try_lock(File)` | `Int`: an exclusive advisory lock without waiting: `0` taken (or already held through this `File`), `1` held through another open file, `-1` the `File` is not open or the lock cannot be taken | write |
+| `create(path, mode)`, `create_new(path, mode)` → `File` | the same, with the file's permission bits exactly `mode` (`0` to `0x1FF`, i.e. `0o777`; `384` = `0x180` = `0o600` is owner-only) whatever the umask; never through a symbolic link, and `create` takes an existing file only when it is a regular file the program's user owns, with one link (see [Permissions](#permissions)) | write |
+| `open_rw(path)` → `File` | an existing regular file open for reading and writing, neither created nor cut; never through a symbolic link at the path, never waiting on a FIFO | write |
+| `try_lock(File)` | `Int`: an exclusive advisory lock without waiting: `0` taken (or already held through this `File`), `1` held through another open file, `2` the `File` is open for reading only, `-1` the `File` is not open or the lock cannot be taken | write |
 | `unlock(File)` | `Bool`: the `File`'s lock let go (`true` also when it held none) | write |
-| `set_mode(File, mode)` | `Bool`: the open file's permission bits set to exactly `mode` (fchmod; `0` to `0x1FF`) | write |
+| `set_mode(File, mode)` | `Bool`: the open file's permission bits set to exactly `mode` (fchmod; `0` to `0x1FF`; `mode` is an `Int`, never a narrower integer) | write |
 | `write_handle(File, bytes)` | `Bool`: all of `bytes` (`List(Int)` or `List(UInt(8))`) at the handle's offset | write |
 | `write_all(path, text)` | `Bool` | write |
 | `write_bytes(path, bytes)`, `append_bytes(path, bytes)` | `Bool` | write |
@@ -93,24 +94,34 @@ the umask; secrets go through `write_secret` (owner-only), never
 ### Permissions
 
 `create(path, mode)` and `create_new(path, mode)` give the file exactly
-`mode`, whatever the umask: it is created with `mode` (so the umask can
-only narrow it) and then set to `mode` with fchmod before the `File` is
-returned. A file that should be private is never readable by anyone else,
-not even for an instant:
+`mode`, whatever the umask. A new file is made with `O_EXCL` and `mode`
+(the umask can only narrow it), then set to `mode` with fchmod before the
+`File` is returned, so a new private file is never readable by anyone
+else, not even for an instant:
 
 ```resid
 @requires(filesystem)
 File open_private(Str path) { return filesystem.create_new(path, 0x180); }   // 0o600
 ```
 
-`create(path, mode)` on an existing file sets its mode *before* cutting it
-to zero bytes; when the mode cannot be set (a file someone else owns) the
-`File` is not open and the file is left as it was. Changing the mode does
-not take the file away from anyone who opened it earlier, so for a file
-that must be private from the start use `create_new`. Only permission bits
-are accepted (`0` to `0x1FF`): set-user-ID, set-group-ID and sticky bits,
-and negative modes, are refused (the `File` is not open, `set_mode` is
-`false`). `set_mode(File, mode)` changes the mode of a file already open,
+Neither form ever follows a symbolic link at the last component of the
+path (`O_NOFOLLOW`), or waits on a FIFO (`O_NONBLOCK`, cleared once the
+file is checked). `create(path, mode)` takes an existing file only when it
+is a regular file owned by the program's effective user with exactly one
+link: a symbolic link, a hard link, a FIFO, a device, a directory or a
+file another user owns (even when the program runs as root) gives a
+`File` that is not open, with the file left exactly as it was, its mode
+included. Such a file is then set to `mode & old mode` (never wider than
+it was while it still holds its old contents), cut to zero bytes, and set
+to `mode`. When a step after making a new file fails, the file is
+unlinked again (when the path still names it), so a failed call leaves
+nothing behind. Changing the mode does not take the file away from anyone
+who opened it earlier, so for a file that must be private from the start
+use `create_new`. Only permission bits are accepted (`0` to `0x1FF`):
+set-user-ID, set-group-ID and sticky bits, and negative modes, are refused
+(the `File` is not open, `set_mode` is `false`). Inside
+`resid_sandbox_confine` fchmod is refused, so both forms and `set_mode`
+fail there (and leave no file). `set_mode(File, mode)` changes the mode of a file already open,
 by handle (fchmod), so it never follows a path that changed underneath.
 The one-argument `create` and `create_new` keep their default, 0666 less
 the umask, the same as `write_bytes` and every other verb that makes a
@@ -127,7 +138,16 @@ the lock belongs to the open file, not to the process or the path, so
 - the lock goes when the `File` is closed (`close`, the end of a `with`) or
   the process ends in any way, `kill -9` and crashes included: there is no
   stale lock to clean up;
-- any open `File` can hold it, one from `open` (read-only) included.
+- only a `File` open for writing can take it (`create`, `create_new`,
+  `open_rw`): one from `open` (read-only) gets `2`, so anyone who can read
+  a file cannot lock its writers out.
+
+A database opens its file with `open_rw(path)` (the existing file, neither
+created nor cut) and locks that `File`. Never take the lock on a `File`
+from `create` or `create(path, mode)` for a file that may be in use: the
+cut happens at the open, before the lock is asked for, so the holder's
+data would already be gone. Make a new database with `create_new(path,
+mode)`, which refuses anything already at the path, and lock that.
 
 `lib/filelock.resid` wraps it as a `Result`:
 
@@ -137,7 +157,7 @@ import "filelock.resid";
 // The File stays open, and locked, for as long as the database is in use.
 @requires(filesystem)
 Result(File, Str) open_database(Str path) {
-    File db = filesystem.open(path);
+    File db = filesystem.open_rw(path);
     return match file_lock_exclusive(db) {
         Ok(_) => Ok(db),
         Err(e) => Err(if (lock_is_held(e)) { "the database is in use by another program" } else { f"cannot lock {path}: {e}" })
@@ -146,7 +166,13 @@ Result(File, Str) open_database(Str path) {
 ```
 
 `Err(e)` with `lock_is_held(e)` (or a `match` on `e`: `LockHeld`,
-`LockNotOpen`, `LockFailed`) tells "someone else has it" from a failure.
+`LockNotOpen`, `LockReadOnly`, `LockFailed`) tells "someone else has it"
+from a failure.
+
+A read through a `File` that fails closes it (an empty piece from an open
+`File` is the end of the file; see above), and closing lets go of its
+lock. A read through a `File` open for writing only (`create`,
+`create_new`) is such a failure, so read through an `open_rw` `File`.
 
 The lock is advisory: it keeps out only programs that also take it. Taking
 and letting go of a lock are writes, so `filesystem(readonly)` does not
@@ -161,8 +187,9 @@ descriptor is close-on-exec, and `run_with_fds` refuses a file), so a
 until that exec. `resid_sandbox_confine` forks the whole program and the
 original process keeps its copy of every descriptor while it waits, so a
 `File` locked *before* confining stays locked after the confined program
-closes it, until the program ends: lock after confining, or `unlock`
-before closing (`unlock` acts on the shared open file). There is no
+closes it, until the program ends: lock after confining (flock is allowed
+in confinement), or `unlock` before closing (`unlock` acts on the shared
+open file). There is no
 blocking or shared (reader) lock.
 
 ## environment, args, process
