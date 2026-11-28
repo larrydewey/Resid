@@ -182,3 +182,11 @@ pub Int rt_term_restore() {
 
 // Process exit and uncaught aborts leave the terminal as they found it.
 pub Int term_exit() { return rt_term_restore(); }
+
+// The same from a signal handler (start.resid, stack_overflow): no wait
+// for a save in progress, which may be the interrupted code's own.
+pub Int term_restore_now() {
+    Int t = tm();
+    if (ld64(t) != 1) { return 0; }
+    return resid_raw_syscall(16, 0, 21507, t + 8, 0, 0, 0);
+}

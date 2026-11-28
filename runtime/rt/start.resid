@@ -222,12 +222,16 @@ pub Int thread_spawn(Int fn, Int arg, Int stack) {
     Int rec = xmalloc(48);
     _ = st64(rec, fn) + st64(rec + 8, arg) + st64(rec + 16, 0) + st64(rec + 24, 0);
     // A 64 KB guard below the stack: an overflow faults instead of running
-    // into whatever the kernel mapped next (the heap, another stack).
-    Int guard = 65536;
-    Int stk = sys_mmap(stack + guard);
+    // into whatever the kernel mapped next (the heap, another stack). The
+    // thread's alternate signal stack sits above the stack, in the same
+    // mapping, where the overflow handler runs (segv_handler).
+    Int guard = guard_size();
+    Int size = stack + guard + alt_size();
+    Int stk = sys_mmap(size);
     if (stk == 0) { return c_free(rec) * 0; }
     _ = resid_raw_syscall(10, stk, guard, 0, 0, 0, 0);   // mprotect PROT_NONE
-    _ = st64(rec + 32, stk) + st64(rec + 40, stack + guard);
+    _ = st64(rec + 32, stk) + st64(rec + 40, size);
+    _ = segv_install();
     // The child pops its entry and argument off its new stack.
     Int top = (stk + guard + stack) & (0 - 16);
     Int sp = top - 16;
@@ -235,14 +239,15 @@ pub Int thread_spawn(Int fn, Int arg, Int stack) {
     _ = ensure_tls();
     Int tp = tls_block();
     Int r = c_clone(clone_flags(), sp, rec + 24, rec + 24, tp);
-    if (r < 0) { return sys_munmap(stk, stack + guard) * 0 + c_free(rec) * 0; }
+    if (r < 0) { return sys_munmap(stk, size) * 0 + c_free(rec) * 0; }
     return rec;
 }
 
 // A thread's body: fn(arg), its result kept, the exit hooks run.
 pub Int thread_main(Int rec) {
     _ = heap_adopt();
-    _ = st64(stack_floor(), ld64(rec + 32) + 65536);
+    _ = st64(stack_floor(), ld64(rec + 32) + guard_size());
+    _ = alt_stack_on(ld64(rec + 32) + ld64(rec + 40) - alt_size());
     Int res = resid_raw_call2(ld64(rec), ld64(rec + 8), 0);
     _ = st64(rec + 16, res);
     _ = scope_thread_exit(0);
@@ -252,6 +257,72 @@ pub Int thread_main(Int rec) {
 // The lowest usable stack address of this thread, above its guard (0 on
 // the process's first thread, whose stack the kernel made).
 Int stack_floor() { return resid_raw_tls("stk_floor", 8); }
+
+// ─── Stack overflow ────────────────────────────────────────────────────
+// A thread thread_spawn makes (main's, a spawn's, a pool worker's) has a
+// guard below its stack and an alternate signal stack above it, and the
+// process has a SIGSEGV handler, installed with the first thread. A fault
+// in the running thread's own guard is a stack overflow: the handler, on
+// the alternate stack, reports it on stderr (and in a test run the test
+// that overflowed, ctl.resid) and ends the process with exit code 121,
+// without a core. The fault address tells it apart from any other
+// SIGSEGV (a read after free under RESID_UNMAP_FREED, a null pointer):
+// those die of SIGSEGV as before (SA_RESETHAND put the default action
+// back on entry, and the fault happens again when the handler returns).
+// The first thread of the process (the kernel's stack) has no guard of
+// its own; Resid's main does not run there (resid_run_main).
+
+Int guard_size() { return 65536; }
+Int alt_size() { return 65536; }
+
+// The exit code of a stack overflow.
+pub Int overflow_exit_code() { return 121; }
+
+Int segv_install() {
+    Int on = resid_raw_global("rt_segv_on", 8);
+    if (ld64(on) != 0) { return 0; }
+    Int sa = resid_raw_global("rt_segv_sa", 32);
+    _ = st64(sa, resid_raw_fn("segv_handler"));
+    _ = st64(sa + 8, 4 | 67108864 | 134217728 | 2147483648);   // SA_SIGINFO|SA_RESTORER|SA_ONSTACK|SA_RESETHAND
+    _ = st64(sa + 16, resid_raw_fn("resid_sigreturn"));
+    _ = st64(sa + 24, 0);                                         // no signal blocked beyond SIGSEGV
+    _ = st64(on, 1);
+    return resid_raw_syscall(13, 11, sa, 0, 8, 0, 0);            // rt_sigaction(SIGSEGV)
+}
+
+// sigaltstack: this thread's handlers run on [base, base + alt_size()).
+Int alt_stack_on(Int base) {
+    Int ss = resid_raw_tls("alt_ss", 24);
+    _ = st64(ss, base) + st64(ss + 8, 0) + st64(ss + 16, alt_size());
+    return resid_raw_syscall(131, ss, 0, 0, 0, 0, 0);
+}
+
+// The SIGSEGV handler (sa_sigaction): info is the siginfo, its si_code at
+// 8 (positive when the kernel raised it for a fault) and si_addr at 16.
+pub Int segv_handler(Int sig, Int info, Int ctx) {
+    Int lo = ld64(stack_floor());
+    Int code = ld32(info + 8) & 4294967295;
+    Bool fault = code > 0 && code < 2147483648;
+    Int a = ld64(info + 16);
+    if (fault && lo != 0 && a >= lo - guard_size() && a < lo) { return stack_overflow(); }
+    // Not an overflow. A fault happens again on return and now kills the
+    // process; a SIGSEGV sent by a process is sent again, to the same end.
+    if (fault) { return 0; }
+    Int pid = resid_raw_syscall(39, 0, 0, 0, 0, 0, 0);
+    Int tid = resid_raw_syscall(186, 0, 0, 0, 0, 0, 0);
+    return resid_raw_syscall(234, pid, tid, 11, 0, 0, 0);           // tgkill: delivered once the handler returns
+}
+
+// Nothing here allocates: the overflow may have hit inside the allocator.
+Int stack_overflow() {
+    _ = test_overflow_report();
+    Int tn = test_running_name();
+    Bool w0 = write_cstr(2, resid_raw_addr("resid: abort: stack overflow"));
+    Bool w1 = tn == 0 || (write_cstr(2, resid_raw_addr(" in test \"")) && write_cstr(2, tn) && write_cstr(2, resid_raw_addr("\"")));
+    Bool w2 = write_cstr(2, resid_raw_addr(" (RESID_STACK_MB sets main's stack, RESID_SPAWN_STACK_MB a spawn's)\n"));
+    _ = term_restore_now();
+    return resid_raw_syscall(231, overflow_exit_code(), 0, 0, 0, 0, 0);   // exit_group
+}
 
 // Bytes of stack left below the caller, or -1 where the floor is unknown.
 // The reducer stops before an evaluation would run off the end (E0902).

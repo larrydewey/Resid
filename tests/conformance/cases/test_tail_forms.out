@@ -1,0 +1,9 @@
+TAP version 13
+1..7
+ok 1 test_tail_forms.if expression
+ok 2 test_tail_forms.match expression
+ok 3 test_tail_forms.block
+ok 4 test_tail_forms.if statement
+ok 5 test_tail_forms.if then
+ok 6 test_tail_forms.else if
+ok 7 test_tail_forms.nested if

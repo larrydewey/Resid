@@ -1,0 +1,12 @@
+// The same in a spawn: its thread has its own guard and alternate signal
+// stack, and the overflow ends the process (spec §19: a fault of the
+// process, not the region's Err).
+Int deep(Int n) { return deep(n + 1) * 2 + 1; }
+
+Int main() {
+    println("before");
+    Result(Int, RegionError) r = spawn () { return deep(rt 0); };
+    Int v = r else { -1 };
+    println(f"{v}");
+    return 0;
+}

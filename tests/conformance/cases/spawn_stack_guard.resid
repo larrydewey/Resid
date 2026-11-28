@@ -1,4 +1,5 @@
-// A region that overflows its stack faults on the guard page (SIGSEGV)
+// A region that overflows its stack faults on the guard page, which the
+// runtime reports as a stack overflow (exit 121, start.resid)
 // instead of running into memory mapped below it.
 Int deep(Int n) {
     if (n == 0) { return 0; }
