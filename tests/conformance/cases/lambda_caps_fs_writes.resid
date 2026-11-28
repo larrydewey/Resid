@@ -1,0 +1,69 @@
+// Every filesystem write verb is refused at run time under a read-only
+// frame (spec §21.3), not only at compile time: a closure made in main,
+// where the full grant holds, is called inside
+// `sandbox (filesystem(readonly))`, which the compile-time check cannot
+// see. Each call runs in a spawn, so a refusal fails that region only,
+// and the files are checked afterwards to be untouched. sync, truncate,
+// remove and rename were missed by the run-time guard before.
+sandbox (filesystem(readonly)) {
+    Int run_ro(Int closure(Int) f, Int x) { return f(x); }
+}
+
+Int b(Bool v) { return if (v) { 1 } else { 0 }; }
+
+@requires(filesystem)
+Str try_ro(Str what, Int closure(Int) f, Int r) { return report(what, spawn (filesystem) { return run_ro(f, r); }); }
+
+@requires(filesystem)
+Int main() {
+    Str t = "@TMP@/in.txt";
+    Int r = rt 0;
+    Int closure(Int) c0 = lambda(v) { b(filesystem.write_all("@TMP@/w.txt", "x")) + v };
+    println(try_ro("write_all", c0, r));
+    Int closure(Int) c1 = lambda(v) { b(filesystem.write_bytes("@TMP@/w.txt", [1])) + v };
+    println(try_ro("write_bytes", c1, r));
+    Int closure(Int) c2 = lambda(v) { b(filesystem.write_secret("@TMP@/w.txt", [1])) + v };
+    println(try_ro("write_secret", c2, r));
+    Int closure(Int) c3 = lambda(v) { b(filesystem.append_bytes(t, [1])) + v };
+    println(try_ro("append_bytes", c3, r));
+    Int closure(Int) c4 = lambda(v) { b(filesystem.write_hex(t, "00")) + v };
+    println(try_ro("write_hex", c4, r));
+    Int closure(Int) c5 = lambda(v) { b(filesystem.append_hex(t, "00")) + v };
+    println(try_ro("append_hex", c5, r));
+    Int closure(Int) c6 = lambda(v) { b(filesystem.create_dir("@TMP@/d")) + v };
+    println(try_ro("create_dir", c6, r));
+    Int closure(Int) c7 = lambda(v) { b(filesystem.is_open(filesystem.create("@TMP@/w.txt"))) + v };
+    println(try_ro("create", c7, r));
+    Int closure(Int) c8 = lambda(v) { b(filesystem.is_open(filesystem.create_new("@TMP@/w.txt"))) + v };
+    println(try_ro("create_new", c8, r));
+    Int closure(Int) c9 = lambda(v) { b(filesystem.is_open(filesystem.create("@TMP@/w.txt", 384))) + v };
+    println(try_ro("create(path, mode)", c9, r));
+    Int closure(Int) c10 = lambda(v) { b(filesystem.is_open(filesystem.create_new("@TMP@/w.txt", 384))) + v };
+    println(try_ro("create_new(path, mode)", c10, r));
+    Int closure(Int) c11 = lambda(v) { b(filesystem.write_handle(filesystem.open(t), [1])) + v };
+    println(try_ro("write_handle", c11, r));
+    Int closure(Int) c12 = lambda(v) { b(filesystem.remove(t)) + v };
+    println(try_ro("remove", c12, r));
+    Int closure(Int) c13 = lambda(v) { b(filesystem.rename(t, "@TMP@/moved.txt")) + v };
+    println(try_ro("rename", c13, r));
+    Int closure(Int) c14 = lambda(v) { b(filesystem.write_at(t, 0, [1])) + v };
+    println(try_ro("write_at", c14, r));
+    Int closure(Int) c15 = lambda(v) { b(filesystem.sync(t)) + v };
+    println(try_ro("sync", c15, r));
+    Int closure(Int) c16 = lambda(v) { b(filesystem.truncate(t, 0)) + v };
+    println(try_ro("truncate", c16, r));
+    Int closure(Int) c17 = lambda(v) { filesystem.try_lock(filesystem.open(t)) + v };
+    println(try_ro("try_lock", c17, r));
+    Int closure(Int) c18 = lambda(v) { b(filesystem.unlock(filesystem.open(t))) + v };
+    println(try_ro("unlock", c18, r));
+    Int closure(Int) c19 = lambda(v) { b(filesystem.set_mode(filesystem.open(t), 448)) + v };
+    println(try_ro("set_mode", c19, r));
+    Int closure(Int) rd = lambda(v) { str_len(filesystem.read_all(t)) + v };
+    println(try_ro("read_all", rd, r));
+    println(f"untouched: [{filesystem.read_all(t)}] made {filesystem.exists("@TMP@/w.txt")} {filesystem.exists("@TMP@/d")} {filesystem.exists("@TMP@/moved.txt")}");
+    return 0;
+}
+
+Str report(Str what, Result(Int, RegionError) r) {
+    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
+}

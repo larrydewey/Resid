@@ -4846,22 +4846,66 @@ Str cap_str_global(Str nm, Str payload) {
     return nm + f" = unnamed_addr constant [{n1} x i8] c\"" + body + "\\00\"";
 }
 
+// The provider verbs that write, as "family.verb": the one list behind
+// both the compile-time check (is_write_verb: a read-only grant does not
+// cover them, E0219) and the run-time guard (provider_family_of_line: a
+// call to the verb's runtime entry, p_sym, needs `family!`). A verb added
+// here is a write in both places; one left out is a read in both.
+List(Str) write_verbs() {
+    return ["filesystem.write_all", "filesystem.write_bytes", "filesystem.write_secret", "filesystem.append_bytes",
+        "filesystem.write_hex", "filesystem.append_hex", "filesystem.create_dir",
+        "filesystem.create", "filesystem.create_new", "filesystem.write_handle",
+        "filesystem.remove", "filesystem.rename", "filesystem.write_at", "filesystem.sync", "filesystem.truncate",
+        "filesystem.try_lock", "filesystem.unlock", "filesystem.set_mode",
+        "process.run", "process.run_with_fds", "clock.sleep_ns"];
+}
+
+Bool str_listed(List(Str) l, Str s, Int i) {
+    if (i >= l.len()) { return false; }
+    return l[i] == s || str_listed(l, s, i + 1);
+}
+
+// The function a `call` line calls: "resid_fs_sync" from
+// "%t3 = call i8 @resid_fs_sync(ptr %t2)"; "" when there is none.
+Str callee_of_line(Str line) {
+    Int at = str_index_of(line, " @", 0);
+    if (at < 0) { return ""; }
+    Int open = str_find_char(line, 40, at);
+    if (open < 0) { return ""; }
+    return str_slice(line, at + 2, open);
+}
+
+// The family of the write verb whose runtime entry is `sym` (a verb's
+// p_sym, or create's and create_new's `_mode` forms), else "".
+Str write_family_of_sym(Str sym) {
+    Bool provider = str_starts_with(sym, "resid_fs_") || str_starts_with(sym, "resid_process_") || str_starts_with(sym, "resid_clock_");
+    return if (provider) { write_family_at(write_verbs(), sym, 0) } else { "" };
+}
+
+Str write_family_at(List(Str) l, Str sym, Int i) {
+    if (i >= l.len()) { return ""; }
+    List(Str) fv = str_split(l[i], ".");
+    Str ps = p_sym(fv[0], fv[1]);
+    if (sym == ps || sym == ps + "_mode") { return fv[0]; }
+    return write_family_at(l, sym, i + 1);
+}
+
 // Which capability family (if any) does this already-emitted LLVM line
 // invoke? Detected by the runtime symbol it calls.
 // The capability a call line needs; `fam!` marks a write, which a
 // read-only grant does not cover.
 Str provider_family_of_line(Str line) {
     if (!str_contains(line, "call ")) { return ""; }
-    if (str_contains(line, "@resid_fs_write") || str_contains(line, "@resid_fs_append") || str_contains(line, "@resid_fs_create")) { return "filesystem!"; }   // create_dir, create, create_new (and their _mode forms); write_handle is a write
-    if (str_contains(line, "@resid_fs_try_lock") || str_contains(line, "@resid_fs_unlock") || str_contains(line, "@resid_fs_set_mode")) { return "filesystem!"; }
+    // A provider verb that writes (write_verbs, which is_write_verb reads
+    // too) is a write here, by the runtime entry it calls.
+    Str wf = write_family_of_sym(callee_of_line(line));
+    if (wf != "") { return wf + "!"; }
     if (str_contains(line, "@resid_fs_")) { return "filesystem"; }
     if (str_contains(line, "@resid_dbg_")) { return "process"; }
     if (str_contains(line, "@resid_pty_read") || str_contains(line, "@resid_pty_wait") || str_contains(line, "@resid_pty_status")) { return "process"; }
     if (str_contains(line, "@resid_pty_")) { return "process!"; }
-    if (str_contains(line, "@resid_process_run")) { return "process!"; }   // run, run_with_fds (resid_process_run_fds)
     if (str_contains(line, "@resid_env_")) { return "environment"; }
     if (str_contains(line, "@resid_args_")) { return "args"; }
-    if (str_contains(line, "@resid_process_run")) { return "process"; }
     if (str_contains(line, "@resid_git_")) { return "git"; }
     if (str_contains(line, "@resid_tcp_listen_at") || str_contains(line, "@resid_unix_listen") || str_contains(line, "@resid_udp_bind_at")) { return "network!"; }
     if (str_contains(line, "@resid_tcp_") || str_contains(line, "@resid_unix_") || str_contains(line, "@resid_udp_")) { return "network"; }
@@ -4874,7 +4918,6 @@ Str provider_family_of_line(Str line) {
     if (str_contains(line, "@resid_device_secret(")) { return "device"; }
     if (str_contains(line, "@resid_device_drv_store(")) { return "device!"; }
     if (str_contains(line, "@resid_device_drv_can(") || str_contains(line, "@resid_device_drv_load(")) { return "device"; }
-    if (str_contains(line, "@resid_clock_sleep_ns")) { return "clock!"; }
     if (str_contains(line, "@resid_clock_")) { return "clock"; }
     return "";
 }
@@ -8608,20 +8651,9 @@ Bool grant_readonly_only(Str caps_csv, Str family) {
     return grant_readonly_only_at(str_split(caps_csv, ","), family, 0, false);
 }
 
-Bool is_write_verb(Str family, Str verb) {
-    if (family == "filesystem" && verb == "write_all") { return true; }
-    if (family == "filesystem" && (verb == "write_bytes" || verb == "write_secret")) { return true; }
-    if (family == "filesystem" && verb == "append_bytes") { return true; }
-    if (family == "filesystem" && (verb == "write_hex" || verb == "append_hex")) { return true; }
-    if (family == "filesystem" && verb == "create_dir") { return true; }
-    if (family == "filesystem" && (verb == "create" || verb == "create_new" || verb == "write_handle")) { return true; }
-    if (family == "filesystem" && (verb == "try_lock" || verb == "unlock" || verb == "set_mode")) { return true; }
-    if (family == "filesystem" && (verb == "remove" || verb == "rename")) { return true; }
-    if (family == "filesystem" && (verb == "write_at" || verb == "sync" || verb == "truncate")) { return true; }
-    if (family == "process" && (verb == "run" || verb == "run_with_fds")) { return true; }
-    if (family == "clock" && verb == "sleep_ns") { return true; }
-    return false;
-}
+// The provider verbs that write are codegen.resid's write_verbs, the list
+// the run-time guard (provider_family_of_line) reads too.
+Bool is_write_verb(Str family, Str verb) { return str_listed(write_verbs(), family + "." + verb, 0); }
 
 // Meet (set intersection by family, with readonly-wins mode lattice):
 // caps present in both `a` and `b`; readonly if either operand is.

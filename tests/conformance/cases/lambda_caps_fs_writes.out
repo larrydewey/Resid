@@ -1,0 +1,23 @@
+write_all: failed: capability not granted: filesystem (write)
+write_bytes: failed: capability not granted: filesystem (write)
+write_secret: failed: capability not granted: filesystem (write)
+append_bytes: failed: capability not granted: filesystem (write)
+write_hex: failed: capability not granted: filesystem (write)
+append_hex: failed: capability not granted: filesystem (write)
+create_dir: failed: capability not granted: filesystem (write)
+create: failed: capability not granted: filesystem (write)
+create_new: failed: capability not granted: filesystem (write)
+create(path, mode): failed: capability not granted: filesystem (write)
+create_new(path, mode): failed: capability not granted: filesystem (write)
+write_handle: failed: capability not granted: filesystem (write)
+remove: failed: capability not granted: filesystem (write)
+rename: failed: capability not granted: filesystem (write)
+write_at: failed: capability not granted: filesystem (write)
+sync: failed: capability not granted: filesystem (write)
+truncate: failed: capability not granted: filesystem (write)
+try_lock: failed: capability not granted: filesystem (write)
+unlock: failed: capability not granted: filesystem (write)
+set_mode: failed: capability not granted: filesystem (write)
+read_all: ok 3
+untouched: [hi
+] made false false false
