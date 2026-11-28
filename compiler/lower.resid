@@ -9370,6 +9370,13 @@ LOC lo_anon(Kg g, Int id, LOP lop) {
             if (inner.ok) { return LOC {.ok = true, .mut = inner.mut, .ce = inner.ce, .bare = false}; }
         }
     }
+    // Either branch's own anonymous chain (`f(if (c) { mk(a) } else {
+    // mk(b) })`): whichever runs, its value is referred to from here only.
+    if (k == "ifx" && g.ns[u].nk == 3) {
+        LOC a = lo_anon(g, lo_branch_val(g, kg_kid(g, u, 1)), lop);
+        LOC b = if (a.ok) { lo_anon(g, lo_branch_val(g, kg_kid(g, u, 2)), lop) } else { a };
+        if (b.ok) { return LOC {.ok = true, .mut = a.mut || b.mut, .ce = a.ce.concat(b.ce), .bare = false}; }
+    }
     if (k == "struct") {
         // A struct literal is new: its record is referred to from here only.
         LOC fa = lo_anon_fields(g, u, 0, lop, lo_cfail());
@@ -9400,6 +9407,9 @@ List(Int) lo_with_val_ce(Kg g, Int u, LOP lop) {
     if (!a.ok) { return []; }
     return a.ce;
 }
+
+// A branch's value: a block of one expression is that expression.
+Int lo_branch_val(Kg g, Int b) { return if (g.ns[b].kind == "bexpr" && g.ns[b].nk == 1) { kg_kid(g, b, 0) } else { b }; }
 
 // The struct type of a call result or a field path on one, else "".
 Str lo_anon_ty(Kg g, Int id, LOP lop) {
@@ -11614,6 +11624,15 @@ Map(Int, Int) lo_rets(Kg g, Int id, LOP lop, Map(Int, Int) fl) {
     Str k = g.ns[id].kind;
     if (k == "lambda" || k == "spawn") { return fl; }
     if (k == "ret" && g.ns[id].nk > 0) {
+        LOC a = lo_anon(g, kg_kid(g, id, 0), lop);
+        if (a.ok) { return lo_rets_kids(g, id, 0, lop, lo_flag(fl, a.ce, 0, 1)); }
+    }
+    // An anonymous chain indexed where it ends (`fill(mk(n), 0, k)[i]`):
+    // the index only reads its value, and nothing else can refer to it,
+    // so its steps update in place as a returned chain's do. Before, mk's
+    // result was frozen before fill and fill's after, and each update of
+    // a frozen list copied a path until its debt thawed it (RB-35).
+    if (k == "index" && g.ns[id].nk == 2) {
         LOC a = lo_anon(g, kg_kid(g, id, 0), lop);
         if (a.ok) { return lo_rets_kids(g, id, 0, lop, lo_flag(fl, a.ce, 0, 1)); }
     }

@@ -571,6 +571,18 @@ else
     fail=$((fail + 1)); echo "FAIL a late read freezes only its local (RESID_UNMAP_FREED=$unm): $(tail -1 "$W/late_read.out" "$W/late_read.log" 2>/dev/null | tr '\n' ' ')"
 fi
 done
+# An anonymous chain indexed where it ends, or chosen by an if, is not
+# frozen (lower.resid, lo_rets and lo_anon): the IR of by_index and
+# by_choice calls no resid_list_freeze. Before, each froze both call
+# results (RB-35's minimal reproduction).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/anon_chain.resid -o "$W/anon_chain" --emit-llvm) > "$W/anon_chain.log" 2>&1 \
+    && [ "$(awk '/^define/{fn=$3} /resid_list_freeze\(ptr %/{print fn}' "$W/anon_chain.ll" | grep -c '@by_\(index\|choice\)(')" = 0 ] \
+    && RESID_MEM_LIMIT=32 timeout 120 "$W/anon_chain" > "$W/anon_chain.out" 2>&1 \
+    && [ "$(cat "$W/anon_chain.out")" = "999999 1001999 1999" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL anonymous chains not frozen: $(tail -1 "$W/anon_chain.out" "$W/anon_chain.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by

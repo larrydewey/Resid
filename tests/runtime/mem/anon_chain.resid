@@ -1,0 +1,33 @@
+// Anonymous chains (compiler/lower.resid, lo_anon and lo_rets): a list a
+// call makes, passed straight on to a call that updates it, is referred to
+// from nowhere else, so neither result is frozen and every update is in
+// place. Two shapes were frozen before (RB-35's minimal reproduction):
+// the chain indexed where it ends (`fill(mk(1000), 0, n)[999]`: mk's
+// result frozen before fill, fill's after) and a choice between two call
+// results (`fill(if (c) { mk(a) } else { mk(b) }, ...)`). With the runtime
+// the report was made against, each owned update of the frozen list then
+// copied a path for good (2.2 GB for 4M updates). run.sh checks the IR
+// has no freeze in by_index and by_choice, and runs it under
+// RESID_MEM_LIMIT=32.
+List(Int) mk(Int n) { List(Int) z = []; return z.grow(n, 0); }
+
+List(Int) fill(List(Int) a, Int k, Int n) {
+    if (k >= n) { return a; }
+    return fill(a.with(k % 1000, k), k + 1, n);
+}
+
+Int by_index(Int n) { return fill(mk(1000), 0, n)[999]; }
+
+Int by_choice(Int n, Bool big) {
+    List(Int) r = fill(if (big) { mk(2000) } else { mk(1000) }, 0, n);
+    return r[999] + r.len();
+}
+
+// The sizes come from the argument count (1), so the compiler cannot work
+// the loops out ahead.
+@requires(args)
+Int main() {
+    Int k = args.count();
+    println(f"{by_index(1000000 * k)} {by_choice(1000000 * k, k > 0)} {by_choice(1000 * k, k > 5)}");
+    return 0;
+}
