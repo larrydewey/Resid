@@ -16,17 +16,8 @@ type HttpResponse = { Int status; Str headers; Str body; };
 /// Index of the first occurrence of `sub` in `s` at or after `i`.
 /// Returns -1 when absent, and `i` itself when `sub` is empty.
 pub Int http_find_from(Str s, Str sub, Int i) {
-    Int n = str_len(s);
-    Int m = str_len(sub);
-    Int limit = n - m;
-    if (m == 0) { return i; }
-    if (limit < 0) { return 0 - 1; }
-    if (i > limit) { return 0 - 1; }
-    Int e = i + m;
-    Str window = str_slice(s, i, e);
-    if (window == sub) { return i; }
-    Int ni = i + 1;
-    return http_find_from(s, sub, ni);
+    if (str_len(sub) == 0) { return i; }
+    return str_index_of(s, sub, i);
 }
 
 /// Index of the first occurrence of `sub` in `s`; -1 when absent.

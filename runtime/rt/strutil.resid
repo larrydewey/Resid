@@ -55,11 +55,15 @@ Int repeat_at(Int w, Int s, Int ls, Int k) {
     return repeat_at(w + ls, s, ls, k - 1);
 }
 
-// Non-overlapping occurrences of needle (length ln > 0) from q.
-Int count_hits(Int q, Int needle, Int ln, Int n) {
-    Int h = c_strstr(q, needle);
+// Non-overlapping occurrences of needle (length ln > 0) in [q, e). Each
+// search starts where the last match ended and is linear (c_memmem), so
+// the whole walk is.
+Int count_hits(Int q, Int e, Int needle, Int ln, Int n) { return count_from(q, e, needle, ln, needle_rare(needle, ln), n); }
+
+Int count_from(Int q, Int e, Int needle, Int ln, Int r, Int n) {
+    Int h = memmem_at(q, e - q, needle, ln, r);
     if (h == 0) { return n; }
-    return count_hits(h + ln, needle, ln, n + 1);
+    return count_from(h + ln, e, needle, ln, r, n + 1);
 }
 
 @export("str_replace", "ptr(ptr,ptr,ptr)")
@@ -67,23 +71,25 @@ pub Int rt_str_replace(Int s, Int from, Int to) {
     Int lf = c_strlen(from);
     Int lt = c_strlen(to);
     if (lf == 0) { return cstr_from(s, c_strlen(s), 1); }
-    Int hits = count_hits(s, from, lf, 0);
     Int ls = c_strlen(s);
+    Int hits = count_hits(s, s + ls, from, lf, 0);
     Int add = if (lt > lf) { hits * (lt - lf) } else { 0 };
     Int p = ralloc(ls + add + 1);
-    Int e = replace_at(p, s, from, lf, to, lt);
+    Int e = replace_at(p, s, s + ls, from, lf, needle_rare(from, lf), to, lt);
     return p;
 }
 
-Int replace_at(Int w, Int q, Int from, Int lf, Int to, Int lt) {
-    Int h = c_strstr(q, from);
+// The text [q, e) (and its NUL) with each match of from replaced, written
+// at w: one pass, each piece copied once.
+Int replace_at(Int w, Int q, Int e, Int from, Int lf, Int r, Int to, Int lt) {
+    Int h = memmem_at(q, e - q, from, lf, r);
     if (h == 0) {
-        Int n = c_strlen(q);
+        Int n = e - q;
         return mcopy(w, q, n + 1) + w + n;
     }
     _ = mcopy(w, q, h - q);
     _ = mcopy(w + (h - q), to, lt);
-    return replace_at(w + (h - q) + lt, h + lf, from, lf, to, lt);
+    return replace_at(w + (h - q) + lt, h + lf, e, from, lf, r, to, lt);
 }
 
 // Split s on sep into a List(Str); an empty sep gives [s].
@@ -96,19 +102,20 @@ pub Int rt_str_split(Int s, Int sep) {
         _ = st64(one, s);
         return c_list_new(1, one, ty);
     }
-    Int parts = count_hits(s, sep, lsep, 0) + 1;
+    Int e = s + c_strlen(s);
+    Int parts = count_hits(s, e, sep, lsep, 0) + 1;
     Int arr = xmalloc(parts * 8);
-    _ = split_at(arr, 0, s, sep, lsep);
+    _ = split_at(arr, 0, s, e, sep, lsep, needle_rare(sep, lsep));
     Int out = c_list_new(parts, arr, ty);
     _ = c_free(arr);
     return out;
 }
 
-Int split_at(Int arr, Int i, Int q, Int sep, Int lsep) {
-    Int h = c_strstr(q, sep);
+Int split_at(Int arr, Int i, Int q, Int e, Int sep, Int lsep, Int r) {
+    Int h = memmem_at(q, e - q, sep, lsep, r);
     if (h == 0) { return st64(arr + i * 8, rdup(q)); }
     _ = st64(arr + i * 8, cstr_from(q, h - q, 1));
-    return split_at(arr, i + 1, h + lsep, sep, lsep);
+    return split_at(arr, i + 1, h + lsep, e, sep, lsep, r);
 }
 
 // Join a List(Str) with sep.
@@ -209,7 +216,7 @@ pub Float rt_str_parse_float(Int s) {
 pub Int rt_str_count(Int s, Int needle) {
     Int ln = c_strlen(needle);
     if (ln == 0) { return 0; }
-    return count_hits(s, needle, ln, 0);
+    return count_hits(s, s + c_strlen(s), needle, ln, 0);
 }
 
 @export("str_reverse", "ptr(ptr)")

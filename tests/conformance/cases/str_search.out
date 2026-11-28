@@ -1,0 +1,11 @@
+0 3 -1 0 -1
+0 3 16
+1 6 3 6
+2 2 0 true false
+bba  xyz
+5 [a] [b] [] [c] []
+3 3 2
+6 2 -1 2 4 4
+-1 900000 900000 10 false
+250000 -1 -1
+random: 6600 cases, 0 disagreements
