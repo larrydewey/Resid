@@ -1,0 +1,9 @@
+// In a test run the test that overflowed is reported failed, after the
+// ones before it, and the run ends there.
+Int deep(Int n) { return deep(n + 1) * 2 + 1; }
+
+test "fine" { expect(1 + 1).toEqual(2); }
+
+test "too deep" { expect(deep(rt 0)).toEqual(0); }
+
+test "never runs" { expect(2).toEqual(2); }

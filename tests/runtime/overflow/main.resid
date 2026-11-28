@@ -1,0 +1,9 @@
+// A recursion with no end on main's thread: the guard page is hit and the
+// runtime says so (start.resid, segv_handler), exit 121.
+Int deep(Int n) { return deep(n + 1) * 2 + 1; }
+
+Int main() {
+    println("before");
+    println(f"{deep(rt 0)}");
+    return 0;
+}

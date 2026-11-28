@@ -3327,15 +3327,19 @@ List(Str) td_run_calls(List(Str) syms, Int i, List(Str) acc) {
 
 // The generated entry point (SPEC-testing.md §4.1's `test_main`): plan, run
 // each discovered test, then let the runtime print the summary and decide
-// the exit code (§7.2 — 0 all passed, 1 any failure).
+// the exit code (§7.2 — 0 all passed, 1 any failure). The tests run on the
+// same large-stack thread as a program's main (resid_run_main), so a test
+// recurses as deep as the code it tests does in a normal build: on the
+// process's own 8 MB stack, a recursion a normal build ran overflowed.
 List(Str) td_main_ir(List(Str) names, List(Str) syms, Str module, Bool sec) {
     List(Str) g0 = td_name_globals(names, 0, nil_list());
     List(Str) g1 = g0.concat([td_str_const("@.tmod", module)]).concat(secret_mode_decl(sec));
-    List(Str) b0 = g1.concat(["define i64 @main() {", "entry:"]).concat(secret_mode_call(sec));
+    List(Str) m0 = g1.concat(["define i32 @main() {", "entry:"]).concat(secret_mode_call(sec));
+    List(Str) b0 = m0.concat(["  %r = call i32 @resid_run_main(ptr @resid_test_main)", "  ret i32 %r", "}", "define i32 @resid_test_main() {", "entry:"]);
     List(Str) b1 = b0.concat([f"%tplan = call i8 @resid_test_plan(i64 {names.len()}, ptr @.tmod)"]);
     List(Str) b2 = td_run_calls(syms, 0, b1);
-    List(Str) b3 = b2.concat(["%trc = call i64 @resid_test_summary()"]);
-    return b3.concat(["ret i64 %trc", "}"]);
+    List(Str) b3 = b2.concat(["%trc = call i64 @resid_test_summary()", "%trc32 = trunc i64 %trc to i32"]);
+    return b3.concat(["ret i32 %trc32", "}"]);
 }
 
 type LamC = { List(Str) ids; List(Str) tys; List(Str) vals; Int n; };

@@ -343,8 +343,9 @@ PY
 fi
 # Secret mode turns core dumps off (runtime/rt/malloc.resid): a program
 # holding a secret aborts with exit 134 and its message, not SIGABRT, and a
-# stack overflow in it dumps no core; the control without a secret still
-# aborts with SIGABRT (needs python3 to tell an exit from a signal).
+# stack overflow in it dumps no core (it exits 121, start.resid); the
+# control without a secret still aborts with SIGABRT (needs python3 to tell
+# an exit from a signal).
 if command -v python3 > /dev/null; then
     nd_ok=1; nd_why=""
     for p in secret_abort public_abort secret_overflow; do
@@ -357,10 +358,46 @@ if command -v python3 > /dev/null; then
         || { nd_ok=0; nd_why="$nd_why secret_abort: $(tr '\n' ' ' < "$W/nd_secret_abort.out")"; }
     head -1 "$W/nd_public_abort.out" 2>/dev/null | grep -q '^signal 6 ' && grep -qF "$msg" "$W/nd_public_abort.out" \
         || { nd_ok=0; nd_why="$nd_why public_abort: $(tr '\n' ' ' < "$W/nd_public_abort.out")"; }
-    [ "$(head -1 "$W/nd_secret_overflow.out" 2>/dev/null)" = "signal 11 nocore" ] \
+    [ "$(head -1 "$W/nd_secret_overflow.out" 2>/dev/null)" = "exit 121" ] && grep -qF "resid: abort: stack overflow" "$W/nd_secret_overflow.out" \
         || { nd_ok=0; nd_why="$nd_why secret_overflow: $(tr '\n' ' ' < "$W/nd_secret_overflow.out")"; }
     if [ "$nd_ok" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL secret mode core dumps:$nd_why"; fi
 fi
+# A stack overflow fails loudly (start.resid, segv_handler): a recursion
+# with no end, on main's thread and in a spawn, prints "stack overflow" on
+# stderr and exits 121, its earlier output kept; in a test run the test
+# that overflowed is reported failed after the ones before it. A fault
+# outside every guard (a wild read, as RESID_UNMAP_FREED makes of a read
+# after free) still dies of SIGSEGV. Before, an overflow was a silent
+# SIGSEGV (exit 139), and in `residc test` exit 255 with the report lost.
+ov_ok=1; ov_why=""
+ov_msg="resid: abort: stack overflow"
+for p in main spawn; do
+    (cd "$ROOT" && "$COMPILER" "tests/runtime/overflow/$p.resid" -o "$W/ov_$p") > "$W/ov_$p.log" 2>&1 \
+        || { ov_ok=0; ov_why="$ov_why $p: $(grep -m1 -i error "$W/ov_$p.log")"; continue; }
+    RESID_STACK_MB=16 RESID_SPAWN_STACK_MB=16 timeout 60 "$W/ov_$p" > "$W/ov_$p.out" 2> "$W/ov_$p.err"
+    rc=$?
+    [ "$rc" = 121 ] && [ "$(cat "$W/ov_$p.out")" = "before" ] && grep -qF "$ov_msg" "$W/ov_$p.err" \
+        || { ov_ok=0; ov_why="$ov_why $p: exit $rc $(tr '\n' ' ' < "$W/ov_$p.out") $(tr '\n' ' ' < "$W/ov_$p.err")"; }
+done
+(cd "$ROOT" && RESID_STACK_MB=16 timeout 120 "$COMPILER" test tests/runtime/overflow/in_test.resid -o "$W/ov_test") > "$W/ov_test.log" 2>&1
+rc=$?
+[ "$rc" = 121 ] && grep -qF "✓ fine" "$W/ov_test.log" && grep -qF "✗ too deep (stack overflow)" "$W/ov_test.log" \
+    && grep -qF "$ov_msg in test \"too deep\"" "$W/ov_test.log" && ! grep -qF "never runs" "$W/ov_test.log" \
+    || { ov_ok=0; ov_why="$ov_why in_test: exit $rc $(tr '\n' ' ' < "$W/ov_test.log")"; }
+if [ -x "$W/ov_test" ]; then
+    RESID_STACK_MB=16 RESID_TEST_FORMAT=tap timeout 60 "$W/ov_test" > "$W/ov_tap.out" 2>&1
+    rc=$?
+    [ "$rc" = 121 ] && grep -qx "ok 1 in_test.fine" "$W/ov_tap.out" && grep -qx "not ok 2 in_test.too deep" "$W/ov_tap.out" \
+        && grep -qx "Bail out! stack overflow" "$W/ov_tap.out" \
+        || { ov_ok=0; ov_why="$ov_why in_test tap: exit $rc $(tr '\n' ' ' < "$W/ov_tap.out")"; }
+fi
+if command -v python3 > /dev/null; then
+    (cd "$ROOT" && "$COMPILER" tests/runtime/rt/wild_fault.resid -o "$W/ov_wild" --runtime-internals) > "$W/ov_wild.log" 2>&1 \
+        && python3 nodump/check.py "$W/ov_wild" > "$W/ov_wild.out" 2>&1
+    head -1 "$W/ov_wild.out" 2>/dev/null | grep -q '^signal 11 ' && ! grep -qF "stack overflow" "$W/ov_wild.out" \
+        || { ov_ok=0; ov_why="$ov_why wild_fault: $(tr '\n' ' ' < "$W/ov_wild.out" 2>/dev/null) $(grep -m1 -i error "$W/ov_wild.log")"; }
+fi
+if [ "$ov_ok" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL stack overflow reports:$ov_why"; fi
 # Large objects (region.resid): a 64 MB list made inside a loop and carried
 # through its compactions is adopted, not copied, so the loop stays within
 # 220 MB. Measured: the adopting runtime needs 175-200 MB depending on the

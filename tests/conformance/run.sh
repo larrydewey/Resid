@@ -17,6 +17,9 @@
 #                  combined stdout/stderr
 #   NAME.args      extra compiler arguments
 #   NAME.nobin     marker: compilation must succeed without producing a binary
+#   NAME.test      marker: a test file, built with `residc test` (which runs
+#                  it too) and run again with RESID_TEST_FORMAT=tap, so
+#                  NAME.out holds TAP (no durations)
 #
 # Each case is compiled in a fresh temp dir holding lib/*.resid and the helper
 # modules, so `import "crypto.resid"` and `import "_mod_a.resid"` resolve. The
@@ -75,8 +78,10 @@ run_case() {
     [ -f "$CASES/$name.args" ] && args="$(sed "s#@TMP@#$dir#g" "$CASES/$name.args")"
     # A cross build links the native fixtures built for its target.
     [ -n "$RESID_TARGET" ] && args="$(sed "s#native/\([a-z_]*\)\.ll#native/$RESID_TARGET/\1.ll#g" <<< "$args")"
+    local tmode=""
+    [ -f "$CASES/$name.test" ] && tmode="test"
     # Run from the repo root, as a user of the checkout would.
-    (cd "$ROOT" && timeout 600 "$COMPILER" "$dir/$name.resid" ${COMPILER_SUBCMD:-} -o "$dir/bin" $args $TARGET_ARGS) \
+    (cd "$ROOT" && timeout 600 "$COMPILER" $tmode "$dir/$name.resid" ${COMPILER_SUBCMD:-} -o "$dir/bin" $args $TARGET_ARGS) \
         > "$dir/compile.log" 2>&1
     local crc=$?
     local why=""
@@ -97,7 +102,7 @@ run_case() {
     elif [ -f "$CASES/$name.nobin" ]; then
         [ -e "$dir/bin" ] && why="expected no binary"
     else
-        (cd "$dir" && timeout 60 ./bin > "$dir/stdout" 2> "$dir/stderr")
+        (cd "$dir" && env ${tmode:+RESID_TEST_FORMAT=tap} timeout 60 ./bin > "$dir/stdout" 2> "$dir/stderr")
         local rrc=$?
         local want_rc=0
         [ -f "$CASES/$name.exit" ] && want_rc="$(cat "$CASES/$name.exit")"

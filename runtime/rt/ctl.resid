@@ -444,8 +444,8 @@ pub Int rt_ok_box(Int payload) {
 // ─── Test state ────────────────────────────────────────────────────────
 // Words: 0 in_test, 1 passed, 2 failed, 3 skipped, 4 index, 5 total ms
 // (Float bits), 6 format (-1 unread, 0 pretty, 1 TAP, 2 JSON), 7 json
-// first, 8 module, 9 closure env, 10 closure fn. The failure text is a
-// separate 1024-byte buffer.
+// first, 8 module, 9 closure env, 10 closure fn, 11 the running test's
+// name. The failure text is a separate 1024-byte buffer.
 Int ts() { return resid_raw_global("rt_test", 96); }
 Int tget(Int i) { return ld64(ts() + i * 8); }
 Int tset(Int i, Int v) { return st64(ts() + i * 8, v); }
@@ -607,6 +607,7 @@ pub Int rt_test_run(Int body, Int name0) {
     }
     _ = st8(fail_buf(), 0);
     _ = tset(0, 1);
+    _ = tset(11, name);
     Int prev_msg = ld64(catch_msg());
     Float t0 = now_ms();
     Int fnp = if (body != 0) { body } else { cfn };
@@ -615,6 +616,7 @@ pub Int rt_test_run(Int body, Int name0) {
     _ = if (failed && ld8(fail_buf()) == 0) { cstr_copy_cap(fail_buf(), if (m != 0) { m } else { resid_raw_addr("aborted") }, 1024) } else { 0 };
     _ = st64(catch_msg(), prev_msg);
     _ = tset(0, 0);
+    _ = tset(11, 0);
     Float ms = now_ms() - t0;
     Float tot = resid_raw_bits_f64(tget(5)) + ms;
     _ = tset(5, resid_raw_f64_bits(tot));
@@ -642,6 +644,53 @@ pub Int rt_test_summary() {
     _ = if (fmt == 0) { summary_pretty(sb, total) } else { 0 };
     _ = out_sb(sb);
     return if (tget(2) != 0) { 1 } else { 0 };
+}
+
+// The test running now, or 0 outside one.
+pub Int test_running_name() { return if (tget(0) != 0) { tget(11) } else { 0 }; }
+
+// A stack overflow ends the process from its signal handler (start.resid,
+// stack_overflow): the test that overflowed is reported failed and the run
+// ends here, in the chosen format, with the tests already reported kept
+// (each report is written whole as it ends). Plain writes only: the
+// overflow may have hit inside the allocator.
+pub Int test_overflow_report() {
+    Int name = test_running_name();
+    if (name == 0) { return 0; }
+    Int fmt = fmt_init();
+    _ = if (fmt == 1) { ov_tap(name) } else { if (fmt == 2) { ov_json(name) } else { ov_pretty(name) } };
+    return 0;
+}
+
+Bool ow(Int s) { return write_cstr(1, s); }
+
+// n in decimal on stdout.
+Bool onum(Int n) {
+    Int e = resid_raw_global("rt_test_num", 24) + 23;
+    Int p = ov_digits(if (n < 0) { 0 } else { n }, e);
+    return write_all(1, p, e - p);
+}
+
+// The digits of n (n >= 0) ending just before e; their first address.
+Int ov_digits(Int n, Int e) {
+    _ = st8(e - 1, 48 + n % 10);
+    return if (n < 10) { e - 1 } else { ov_digits(n / 10, e - 1) };
+}
+
+Bool ov_tap(Int name) {
+    return ow(resid_raw_addr("not ok ")) && onum(tget(4)) && ow(resid_raw_addr(" ")) && ow(module_name()) && ow(resid_raw_addr(".")) && ow(name)
+        && ow(resid_raw_addr("\n  ---\n  message: |\n    stack overflow\n  ...\nBail out! stack overflow\n"));
+}
+
+Bool ov_json(Int name) {
+    Bool c = if (tget(7) != 0) { true } else { ow(resid_raw_addr(",")) };
+    return c && ow(resid_raw_addr("{\"name\":\"")) && ow(name) && ow(resid_raw_addr("\",\"status\":\"failed\",\"error\":\"stack overflow\"}],\"passed\":")) && onum(tget(1))
+        && ow(resid_raw_addr(",\"failed\":")) && onum(tget(2) + 1) && ow(resid_raw_addr(",\"skipped\":")) && onum(tget(3)) && ow(resid_raw_addr(",\"aborted\":\"stack overflow\"}\n"));
+}
+
+Bool ov_pretty(Int name) {
+    return ow(resid_raw_addr("  ✗ ")) && ow(name) && ow(resid_raw_addr(" (stack overflow)\n\nFailures: ")) && onum(tget(2) + 1) && ow(resid_raw_addr(" | Passed: ")) && onum(tget(1))
+        && ow(resid_raw_addr(" | Aborted: stack overflow\n"));
 }
 
 Int summary_pretty(Int sb, Float total) {

@@ -238,6 +238,9 @@ Discovery is a compile-time rewrite of the merged source: each
 are collected in order, and a generated `main` calls
 `resid_test_plan(n, module)`, then `resid_test_run` per test, then
 `resid_test_summary` to decide the exit code. Nothing is interpreted.
+The tests run on the same large-stack thread as a program's `main`
+(`resid_run_main`: 1 GiB reserved, `RESID_STACK_MB` overrides), so a test
+recurses exactly as deep as the code it tests does in a normal build.
 
 `TestInfo` as a struct with `module`, `tags`, `is_property` and
 `property_config` fields is **not** implemented; the generated entry point
@@ -352,6 +355,7 @@ lines above are each that file's own runner output, passed through.
 | 1 | a test ran and failed |
 | 2 | a file did not compile, or the invocation was malformed |
 | 3 | internal error — not produced; reserved |
+| 121 | a stack overflow: the test that overflowed is reported failed (pretty, TAP with `Bail out!`, or JSON with `"aborted"`), the run ends there, and stderr says `resid: abort: stack overflow in test "<name>"` |
 | 124 | timeout — not produced; no per-test timeout exists |
 
 A file that does not compile exits **2**, not 1, so a broken file is never

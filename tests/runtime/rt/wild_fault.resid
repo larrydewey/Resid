@@ -1,0 +1,10 @@
+// A fault outside every stack guard (here a read of an address nothing is
+// mapped at, as RESID_UNMAP_FREED makes of a read after free) is not a
+// stack overflow: the SIGSEGV handler (start.resid, segv_handler) lets it
+// die of SIGSEGV as before.
+Int main() {
+    println("before");
+    Int v = resid_raw_load64(4096);
+    println(f"{v}");
+    return 0;
+}

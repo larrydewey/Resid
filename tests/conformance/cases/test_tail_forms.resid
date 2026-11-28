@@ -1,0 +1,82 @@
+// RB-30: a test build recurses as deep as a normal build. Each tail
+// position form runs a million levels inside `test` blocks; the depth
+// comes from args, so nothing folds at compile time. The compiler loops
+// the statement forms (tco.head) in every build; it leaves an if or match
+// expression returned whole as a call, and a list argument chosen by an if
+// keeps clang from looping it too, so those recurse for real, a million
+// frames deep, as they do in a normal build. Before, a test ran on the
+// process's own 8 MB stack instead of main's large one (resid_run_main)
+// and those four died of SIGSEGV with no message, their output lost.
+// test_tail_forms_o0 is the same at -O0.
+
+type Step = Stop | Go;
+
+Step step_of(Int n) { return if (n == 0) { Stop } else { Go }; }
+
+// return if (c) { .. } else { f(..) };
+List(Int) by_if_expr(Int n, List(Int) acc) {
+    return if (n == 0) { acc } else { by_if_expr(n - 1, if (acc.len() >= 4) { [n] } else { acc.concat([n]) }) };
+}
+
+// return match (..) { .. => f(..) };
+List(Int) by_match_expr(Int n, List(Int) acc) {
+    return match (step_of(n)) {
+        Stop => acc,
+        Go => by_match_expr(n - 1, if (acc.len() >= 4) { [n] } else { acc.concat([n]) }),
+    };
+}
+
+// An early return, then the call as the block's last statement.
+List(Int) by_block(Int n, List(Int) acc) {
+    if (n == 0) { return acc; }
+    return by_block(n - 1, if (acc.len() >= 4) { [n] } else { acc.concat([n]) });
+}
+
+// The call returned from an arm of an if statement.
+List(Int) by_if_stmt(Int n, List(Int) acc) {
+    if (n > 0) {
+        return by_if_stmt(n - 1, if (acc.len() >= 4) { [n] } else { acc.concat([n]) });
+    } else {
+        return acc;
+    }
+}
+
+// The call returned from an if statement with no else, the base case after.
+List(Int) by_if_then(Int n, List(Int) acc) {
+    if (n > 0) { return by_if_then(n - 1, if (acc.len() >= 4) { [n] } else { acc.concat([n]) }); }
+    return acc;
+}
+
+// The call in the middle arm of an else-if expression.
+List(Int) by_else_if(Int n, List(Int) acc) {
+    return if (n == 0) { acc } else if (n % 2 == 0) { by_else_if(n - 1, if (acc.len() >= 4) { [n] } else { acc.concat([n]) }) } else { by_else_if(n - 1, acc) };
+}
+
+// The call inside a nested if expression's arm.
+List(Int) by_nested(Int n, List(Int) acc) {
+    return if (n > 0) { if (n % 3 == 0) { by_nested(n - 1, if (acc.len() >= 4) { [n] } else { acc.concat([n]) }) } else { by_nested(n - 1, acc) } } else { acc };
+}
+
+@requires(args)
+Int depth() { return args.count() * 1000000; }
+
+@requires(args)
+test "if expression" { expect(by_if_expr(depth(), []).len()).toEqual(4); }
+
+@requires(args)
+test "match expression" { expect(by_match_expr(depth(), []).len()).toEqual(4); }
+
+@requires(args)
+test "block" { expect(by_block(depth(), []).len()).toEqual(4); }
+
+@requires(args)
+test "if statement" { expect(by_if_stmt(depth(), []).len()).toEqual(4); }
+
+@requires(args)
+test "if then" { expect(by_if_then(depth(), []).len()).toEqual(4); }
+
+@requires(args)
+test "else if" { expect(by_else_if(depth(), []).len()).toEqual(4); }
+
+@requires(args)
+test "nested if" { expect(by_nested(depth(), []).len()).toEqual(1); }
