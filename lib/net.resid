@@ -1,0 +1,105 @@
+// ─── lib/net.resid — name lookup, and dialling an address you checked ──
+//
+// resid_tcp_connect(name, port) looks the name up and dials what it finds,
+// and the caller never sees the addresses. A program that must not reach
+// some addresses (a fetcher given URLs by strangers must not reach this
+// machine, its private network or a cloud metadata service) needs them
+// first, and must dial exactly the address it checked: a second lookup,
+// even a connect to the name, may answer differently (DNS rebinding).
+//
+//   1. net_resolve(name): every address, by the very lookup connect makes
+//      (an address literal, localhost, /etc/hosts, then DNS; at most 16
+//      IPv6 then 16 IPv4 addresses, in the order connect tries them);
+//   2. check each address (the bytes, 4 for IPv4, 16 for IPv6; an
+//      IPv4-mapped IPv6 address comes back as its 4 IPv4 bytes);
+//   3. net_connect_addr(address, port): a connect to that literal address,
+//      with no lookup of any kind;
+//   4. for TLS, tls_client_on(fd, tls_client_cfg(name, store, alpn)) on
+//      that socket, which checks the certificate against the name.
+//
+// Everything is `network(readonly)`: a lookup is the one connect makes.
+
+/// Why a name gave no addresses.
+/// `ResolveBadName`: the host is neither an address literal nor a name
+/// (empty, or a character no host name has). `ResolveNotFound`: a
+/// nameserver answered that the name does not exist or has no address.
+/// `ResolveNoAnswer`: no nameserver answered (none is configured, or none
+/// could be reached); trying again later may help.
+type ResolveError = ResolveBadName | ResolveNotFound | ResolveNoAnswer;
+
+/// Returns a short English description of a lookup error.
+pub Str resolve_error_text(ResolveError e) {
+    return match e {
+        ResolveBadName => "the host is neither an address nor a name",
+        ResolveNotFound => "the name has no address",
+        ResolveNoAnswer => "no nameserver answered"
+    };
+}
+Show(ResolveError) = resolve_error_text;
+
+/// Every address `host` resolves to, by the lookup resid_tcp_connect makes:
+/// an IPv4 or IPv6 literal (brackets allowed) is itself and is never
+/// looked up; `localhost` is 127.0.0.1; otherwise every /etc/hosts line
+/// naming it, else AAAA and A queries to the nameservers of
+/// /etc/resolv.conf. Each address is its bytes: 4 for IPv4 (an
+/// IPv4-mapped IPv6 address included), 16 for IPv6; IPv6 ones first, at
+/// most 16 of each family, each once. Ok is never empty.
+@requires(network(readonly))
+pub Result(List(List(Int)), ResolveError) net_resolve(Str host) {
+    List(Int) r = resid_tcp_resolve(host);
+    Int st = if (r.len() > 0) { r[0] } else { 3 };
+    if (st == 1) { return Err(ResolveBadName); }
+    if (st == 2) { return Err(ResolveNotFound); }
+    if (st != 0 || r.len() < 2) { return Err(ResolveNoAnswer); }
+    List(List(Int)) none = [];
+    return Ok(net_records(r, 1, none));
+}
+
+// The [n, address (n bytes)] records of r from i on.
+List(List(Int)) net_records(List(Int) r, Int i, List(List(Int)) acc) {
+    if (i >= r.len()) { return acc; }
+    Int n = r[i];
+    if (i + 1 + n > r.len()) { return acc; }
+    return net_records(r, i + 1 + n, acc.concat([r[i + 1..i + 1 + n]]));
+}
+
+/// The address `a` (4 or 16 bytes, each 0..255) as the literal text
+/// resid_tcp_connect dials without a lookup: "a.b.c.d", or eight hex
+/// groups "x:x:x:x:x:x:x:x". "" for anything else.
+pub Str net_addr_text(List(Int) a) {
+    if (!net_addr_ok(a, 0)) { return ""; }
+    if (a.len() == 4) { return f"{a[0]}.{a[1]}.{a[2]}.{a[3]}"; }
+    return net_groups(a, 0, "");
+}
+
+Bool net_addr_ok(List(Int) a, Int i) {
+    if (i == 0 && a.len() != 4 && a.len() != 16) { return false; }
+    if (i >= a.len()) { return true; }
+    return a[i] >= 0 && a[i] <= 255 && net_addr_ok(a, i + 1);
+}
+
+Str net_groups(List(Int) a, Int i, Str acc) {
+    if (i >= 16) { return acc; }
+    Int g = a[i] * 256 + a[i + 1];
+    return net_groups(a, i + 2, acc + (if (i == 0) { "" } else { ":" }) + f"{g:hex}");
+}
+
+/// A connection to the address `a` (4 or 16 bytes, as net_resolve gives
+/// them) on `port`, or -1. The address is dialled as it is: no name is
+/// looked up, in /etc/hosts or DNS, so the socket reaches the address the
+/// caller checked and no other. -1 also when `a` is no address.
+@requires(network(readonly))
+pub Int net_connect_addr(List(Int) a, Int port) {
+    Str t = net_addr_text(a);
+    if (t == "") { return 0 - 1; }
+    return resid_tcp_connect(t, port);
+}
+
+/// The address a connected socket's peer has, as net_resolve gives
+/// addresses (4 or 16 bytes); empty when `fd` is not a connected socket.
+@requires(network(readonly))
+pub List(Int) net_peer_addr(Int fd) {
+    List(Int) p = resid_tcp_peer(fd);
+    if (p.len() < 3) { List(Int) none = []; return none; }
+    return p[1..1 + p[0]];
+}

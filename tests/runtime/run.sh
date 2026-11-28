@@ -151,11 +151,11 @@ if [ "$ux_ok" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAI
 if unshare -rn true 2> /dev/null; then
     if (cd "$ROOT" && "$COMPILER" tests/runtime/dns_search.resid -o "$W/dns_search") > "$W/dns.log" 2>&1 \
         && unshare -rn sh -c '
-            ip link set lo up || exit 1
+            ip link set lo up 2> /dev/null || python3 -I "$3" || exit 1
             python3 -I "$1" 20 > "$2/dns_q.log" 2>&1 & p=$!
             n=0; until grep -q ready "$2/dns_q.log" || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
             RESID_RESOLV_CONF="$(printf "nameserver 127.0.0.1\nsearch first.test second.test")" timeout 30 "$2/dns_search"
-            r=$?; kill $p 2> /dev/null; exit $r' _ "$PWD/dns_fake.py" "$W" > "$W/dns.out" 2>&1 \
+            r=$?; kill $p 2> /dev/null; exit $r' _ "$PWD/dns_fake.py" "$W" "$PWD/lo_up.py" > "$W/dns.out" 2>&1 \
         && [ "$(cat "$W/dns.out")" = "true true true true" ] \
         && grep -qx "pylonhost.first.test 1" "$W/dns_q.log" && grep -qx "nohost 1" "$W/dns_q.log" \
         && ! grep -q "pylonhost.second.first.test" "$W/dns_q.log"; then
@@ -165,6 +165,32 @@ if unshare -rn true 2> /dev/null; then
     fi
 else
     echo "skip RESID_RESOLV_CONF lookup: no user and network namespace"
+fi
+# Every address of a name (resolve_hosts.resid: resid_tcp_resolve,
+# lib/net.resid, and resid_tcp_connect dialling the same list), with
+# resolve_hosts.txt bound over /etc/hosts and dns_many.py on port 53, in a
+# user, mount and network namespace of its own (skipped without one).
+# Literals and /etc/hosts names never reach the nameserver; a name with no
+# address and a nameserver that does not answer are told apart.
+if unshare -rmn true 2> /dev/null; then
+    if (cd "$ROOT" && "$COMPILER" tests/runtime/resolve_hosts.resid -o "$W/resolve_hosts") > "$W/rh.log" 2>&1 \
+        && unshare -rmn sh -c '
+            mount --bind "$4" /etc/hosts || exit 1
+            ip link set lo up 2> /dev/null || python3 -I "$3" || exit 1
+            python3 -I "$1" 20 > "$2/rh_q.log" 2>&1 & p=$!
+            n=0; until grep -q ready "$2/rh_q.log" || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+            RESID_RESOLV_CONF="nameserver 127.0.0.1" timeout 60 "$2/resolve_hosts"
+            r=$?
+            RESID_RESOLV_CONF="nameserver 127.0.0.2" timeout 30 "$2/resolve_hosts" dead || r=1
+            kill $p 2> /dev/null; exit $r' _ "$PWD/dns_many.py" "$W" "$PWD/lo_up.py" "$PWD/resolve_hosts.txt" > "$W/rh.out" 2>&1 \
+        && cmp -s "$W/rh.out" resolve_hosts.out \
+        && ! grep -q "hosts.test\|alias.test\|big.test\|1.2.3.4\|127.0.0.1\|localhost" "$W/rh_q.log"; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL every address of a name: $(grep -m1 -i error "$W/rh.log") $(diff "$W/rh.out" resolve_hosts.out 2>/dev/null | head -4 | tr '\n' ' ')"
+    fi
+else
+    echo "skip every address of a name: no user, mount and network namespace"
 fi
 # With no display named in the environment, connecting is refused rather
 # than guessed at.

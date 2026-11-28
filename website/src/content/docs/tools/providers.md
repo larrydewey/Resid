@@ -258,7 +258,8 @@ address needs `network`'s write (`resid_tcp_listen_at`). See
 
 | Builtin | Returns | Mode |
 |---|---|---|
-| `resid_tcp_connect(host, port)` | a connected socket, or -1; `host` is an IPv4 or IPv6 literal (brackets allowed) or a name, whose IPv6 and IPv4 addresses are tried in turn | read |
+| `resid_tcp_connect(host, port)` | a connected socket, or -1; `host` is an IPv4 or IPv6 literal (brackets allowed), dialled with no lookup, or a name, whose IPv6 and IPv4 addresses are tried in turn | read |
+| `resid_tcp_resolve(host)` | `List(Int)`: `[status, then n, address (n bytes) per address]`, the addresses `resid_tcp_connect` would try, in its order; status 0 found, 1 `host` is no name, 2 not found, 3 no nameserver answered | read |
 | `resid_tcp_send(fd, s)`, `resid_tcp_send_bin(fd, bytes)` | `Bool`; at most 1 MB of bytes per call | read |
 | `resid_tcp_recv_all(fd)` | `Str`: everything until the peer closes, at most 4 MB | read |
 | `resid_tcp_recv_bin(fd, n)` | `List(Int)`: exactly `n` bytes, zero-filled past EOF | read |
@@ -281,9 +282,69 @@ address needs `network`'s write (`resid_tcp_listen_at`). See
 
 Sockets have a 30 s timeout on any one receive or blocked send, and a
 connect gives up after 30 s (5 s for an address of a name when another
-is left to try). Names are looked up in `/etc/hosts`, then with AAAA
-and A queries to the nameservers of `/etc/resolv.conf` (IPv4 or IPv6). `network(readonly)` grants every row
-marked read: exposing a port to other machines is the only write.
+is left to try). An address literal is never looked up. `localhost` is
+127.0.0.1; other names are looked up in `/etc/hosts` (every line naming
+them), then with AAAA and A queries to the nameservers of
+`/etc/resolv.conf` (IPv4 or IPv6); at most 16 IPv6 and 16 IPv4
+addresses are kept, each once, IPv6 first, and an IPv4-mapped IPv6
+address counts as its IPv4 address. `network(readonly)` grants every row
+marked read: exposing a port to other machines is the only write; a
+lookup is a read, like the connect that makes it.
+
+### Checking where a name leads
+
+A program that fetches what strangers name (a URL in a message) must not
+reach this machine, its private network or a metadata service, and must
+dial the address it checked: a second lookup, a connect to the name
+included, may answer differently (DNS rebinding). `lib/net.resid` gives
+the addresses first, by connect's own lookup, and dials a checked address
+as a literal, which is never looked up again. For TLS, the handshake runs
+on that socket against the name:
+
+```resid
+import "net.resid";
+import "tlsclient.resid";
+
+// Public unicast IPv4 only, as an example; a real policy covers IPv6 too.
+Bool allowed(List(Int) a) {
+    if (a.len() != 4) { return false; }
+    Bool blocked = a[0] == 0 || a[0] == 10 || a[0] == 127 || (a[0] == 169 && a[1] == 254)
+        || (a[0] == 172 && a[1] >= 16 && a[1] < 32) || (a[0] == 192 && a[1] == 168) || a[0] >= 224;
+    return !blocked;
+}
+
+// A socket to the first address of `name` that `allowed` accepts, or -1.
+@requires(network(readonly))
+Int dial_checked(Str name, Int port) {
+    return match net_resolve(name) {             // every address, once
+        Ok(xs) => dial_first(xs, 0, port),
+        Err(e) => 0 - 1
+    };
+}
+
+@requires(network(readonly))
+Int dial_first(List(List(Int)) xs, Int i, Int port) {
+    if (i >= xs.len()) { return 0 - 1; }
+    if (!allowed(xs[i])) { return dial_first(xs, i + 1, port); }
+    Int fd = net_connect_addr(xs[i], port);       // the checked address, no lookup
+    return if (fd >= 0) { fd } else { dial_first(xs, i + 1, port) };
+}
+
+// TLS on the checked socket; the certificate must be the name's.
+@requires(network(readonly), clock(readonly), declassify)
+Str fetch_hello(Str name, TrustStore store) {
+    Int fd = dial_checked(name, 443);
+    if (fd < 0) { return "refused: no allowed address"; }
+    TlsDial d = tls_client_on(fd, tls_client_cfg(name, store, ["http/1.1"]));
+    return if (d.err == "") { "connected" } else { d.err };
+}
+```
+
+`net_resolve` returns `Err(ResolveNotFound)` when a nameserver says the
+name has no address, `Err(ResolveNoAnswer)` when none answered, and
+`Err(ResolveBadName)` for a host no name could be; `Ok` always holds at
+least one address. `net_peer_addr(fd)` gives a connected socket's peer in
+the same form, to compare with what was checked.
 `lib/http.resid`, `lib/httpserv.resid` and `lib/tls.resid` are built on
 these builtins.
 

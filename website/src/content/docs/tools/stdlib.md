@@ -50,6 +50,7 @@ aGk=
 | `tlsclient.resid` | a TLS 1.3 client: `tls_client_connect`, `Wire(TlsClient)`, and one HTTPS GET (`tls_https_get`, `tls_https_get_within`) |
 | `tlsserver.resid`, `tlswire.resid`, `tlskey.resid` | a TLS 1.3 server (`TLS_AES_128_GCM_SHA256`, x25519), its transport for `httpserv.resid`, and key loading (`tls_key_load`: PKCS#8 or SEC1, PEM or DER, Ed25519, P-256 or P-384) |
 | `wire.resid` | `Wire(T)` and `Session(S, C)`: what a connection is, and plain TCP |
+| `net.resid` | name lookup you can check before dialling: `net_resolve` (every address of a name, by connect's own lookup), `net_connect_addr` (dial a checked address, no lookup), `net_addr_text`, `net_peer_addr` (see [network](/Resid/tools/providers/#network)) |
 | `http.resid` | an HTTP/1.1 client (`http_get`) |
 | `httpserv.resid` | an HTTP/1.1 server: request parsing, keep-alive, chunked bodies, routing, `http_accept_loop`, streamed replies with `http_stream_loop` (see [HTTP server](/Resid/tools/http-server/)) |
 | `spdm_requester.resid`, `spdm_msg.resid`, `spdm_session.resid`, `spdm_transport.resid` | an SPDM 1.0-1.3 requester (DMTF DSP0274/DSP0277) over MCTP, PCI DOE or TCP: negotiation, certificates, challenge, measurements, sessions |

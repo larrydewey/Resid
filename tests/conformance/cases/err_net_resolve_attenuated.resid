@@ -1,0 +1,8 @@
+// lib/net.resid imported under a ceiling without `network`: its lookup is
+// refused like a connect would be.
+import "net.resid" @requires(filesystem);
+
+@requires(network)
+Int main() {
+    return match net_resolve("localhost") { Ok(xs) => xs.len(), Err(e) => 0 };
+}

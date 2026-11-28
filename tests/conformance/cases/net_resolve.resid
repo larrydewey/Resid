@@ -1,0 +1,46 @@
+// resid_tcp_resolve and lib/net.resid's net_resolve: an address literal is
+// itself (IPv4, IPv6 with or without brackets, an IPv4-mapped IPv6 address
+// as its IPv4 bytes), localhost is 127.0.0.1 in any case, and a host no
+// name could be is refused before anything is looked up. net_addr_text
+// spells an address as the literal connect dials without a lookup, and
+// net_connect_addr reaches exactly the address it was given: the peer the
+// socket reports is the address net_resolve returned.
+// (/etc/hosts entries, DNS answers, many addresses and the two failures a
+// lookup can end in run in tests/runtime: resolve_hosts.resid.)
+import "net.resid";
+
+@requires(network(readonly))
+Int main() {
+    println(f"{resid_tcp_resolve("127.0.0.1")} {resid_tcp_resolve("10.200.3.4")}");
+    println(f"{resid_tcp_resolve("::1")}");
+    println(f"{resid_tcp_resolve("[2001:db8::7]")}");
+    println(f"{resid_tcp_resolve("::ffff:10.1.2.3")} {resid_tcp_resolve("localhost")} {resid_tcp_resolve("LocalHost")}");
+    println(f"{resid_tcp_resolve("")} {resid_tcp_resolve("a b")} {resid_tcp_resolve("x/y")} {resid_tcp_resolve("x\ny")}");
+    println(rshow(net_resolve("127.0.0.1")));
+    println(rshow(net_resolve("[::1]")));
+    println(rshow(net_resolve("")));
+    println(f"{resolve_error_text(ResolveNotFound)}; {resolve_error_text(ResolveNoAnswer)}");
+    println(f"{net_addr_text([127, 0, 0, 1])} {net_addr_text([32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 255])}");
+    println(f"[{net_addr_text([])}] [{net_addr_text([1, 2, 3])}] [{net_addr_text([256, 0, 0, 1])}] [{net_addr_text([0 - 1, 0, 0, 1])}]");
+    // A literal round-trips: the text of an address resolves to it.
+    List(Int) v6 = [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 255];
+    println(f"{same(resid_tcp_resolve(net_addr_text(v6)), [0, 16].concat(v6))}");
+    // Resolve, check, connect to the checked address.
+    Int lfd = resid_tcp_listen(0);
+    Int port = resid_tcp_bound_port(lfd);
+    List(Int) addr = match net_resolve("localhost") { Ok(xs) => xs[0], Err(e) => [] };
+    Int c = net_connect_addr(addr, port);
+    Int a = resid_tcp_accept(lfd);
+    println(f"{addr} {c >= 0} {a >= 0} {same(net_peer_addr(c), addr)} {net_peer_addr(0 - 1).len()}");
+    println(f"{net_connect_addr([1, 2, 3], port)} {net_connect_addr([127, 0, 0, 256], port)}");
+    _ = resid_tcp_close(a);
+    _ = resid_tcp_close(c);
+    _ = resid_tcp_close(lfd);
+    return 0;
+}
+
+Str rshow(Result(List(List(Int)), ResolveError) r) {
+    return match r { Ok(xs) => f"ok {xs}", Err(e) => "err " + resolve_error_text(e) };
+}
+
+Bool same(List(Int) a, List(Int) b) { return f"{a}" == f"{b}"; }
