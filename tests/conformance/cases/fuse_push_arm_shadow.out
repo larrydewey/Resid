@@ -1,0 +1,5 @@
+key_shadow [10, 2]
+map_shadow [10, 3]
+list_shadow [600, 601, 4]
+iflet_shadow [10, 5]
+plain [1, 2] [9]

@@ -1,0 +1,60 @@
+// A map-of-lists push fused into one runtime call (lp_fusible,
+// `List(T) l = m.get(k) else { d }; ... m.insert(k, l.concat([e]))`) is
+// lowered at the insert, so it is made only when nothing between the get
+// and the insert binds l, m or k again: here a match arm rebinds each of
+// them, and each insert must use the arm's binding (no fusion).
+Map(Int, List(Int)) key_shadow(Map(Int, List(Int)) m, Option(Int) o, Int k) {
+    List(Int) l = m.get(k) else { [] };
+    return match (o) {
+        Some(k) => m.insert(k, l.concat([2])),
+        None => m,
+    };
+}
+
+Map(Int, List(Int)) map_shadow(Map(Int, List(Int)) m, Option(Map(Int, List(Int))) o, Int k) {
+    List(Int) l = m.get(k) else { [] };
+    return match (o) {
+        Some(m) => m.insert(k, l.concat([3])),
+        None => m,
+    };
+}
+
+Map(Int, List(Int)) list_shadow(Map(Int, List(Int)) m, Option(List(Int)) o, Int k) {
+    List(Int) l = m.get(k) else { [] };
+    return match (o) {
+        Some(l) => m.insert(k, l.concat([4])),
+        None => m,
+    };
+}
+
+// An if-let pattern and a lambda parameter rebinding the key.
+Map(Int, List(Int)) iflet_shadow(Map(Int, List(Int)) m, Option(Int) o, Int k) {
+    List(Int) l = m.get(k) else { [] };
+    if (Some(k) = o) { return m.insert(k, l.concat([5])); }
+    return m;
+}
+
+// The ordinary push still appends (fused).
+Map(Int, List(Int)) plain(Map(Int, List(Int)) m, Int k, Int e) {
+    List(Int) l = m.get(k) else { [] };
+    return m.insert(k, l.concat([e]));
+}
+
+@requires(args)
+Int main() {
+    Int n = args.count();
+    Map(Int, List(Int)) m0 = {};
+    Map(Int, List(Int)) m = m0.insert(1, [10 * n]).insert(7, [70, 71]);
+    Map(Int, List(Int)) r1 = key_shadow(m, Some(7), 1);
+    Map(Int, List(Int)) o = m0.insert(1, [500, 501, 502]);
+    Map(Int, List(Int)) r2 = map_shadow(m, Some(o), 1);
+    Map(Int, List(Int)) r3 = list_shadow(m, Some([600 * n, 601]), 1);
+    Map(Int, List(Int)) r4 = iflet_shadow(m, Some(7), 1);
+    println(f"key_shadow {r1.get(7) else { [] }}");
+    println(f"map_shadow {r2.get(1) else { [] }}");
+    println(f"list_shadow {r3.get(1) else { [] }}");
+    println(f"iflet_shadow {r4.get(7) else { [] }}");
+    Map(Int, List(Int)) p = plain(plain(plain(m0, 3, n), 3, 2 * n), 4, 9);
+    println(f"plain {p.get(3) else { [] }} {p.get(4) else { [] }}");
+    return 0;
+}

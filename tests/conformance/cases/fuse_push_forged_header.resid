@@ -1,0 +1,22 @@
+// A fused map-of-lists push (lp_fusible) must not take a record a match
+// arm binds under the default's name as the default list's header: its
+// count, flat mark, buffer address and type would all be the program's.
+type Fake = { Int count; Int mark; Int root; Int ty; };
+
+Map(Int, List(Int)) forge(Map(Int, List(Int)) m, Option(Fake) o, List(Int) d, Int k) {
+    List(Int) l = m.get(k) else { d };
+    return match (o) {
+        Some(d) => m.insert(k, l.concat([3])),
+        None => m,
+    };
+}
+
+@requires(args)
+Int main() {
+    Int n = args.count();
+    Map(Int, List(Int)) e = {};
+    Fake f = Fake { .count = 2 * n, .mark = 0 - 1, .root = 4702111234474983745 + n, .ty = 1 };
+    Map(Int, List(Int)) r = forge(e, Some(f), [7 * n, 8], 5 * n);
+    println(f"forge {r.get(5 * n) else { [] }} {f.count}");
+    return 0;
+}

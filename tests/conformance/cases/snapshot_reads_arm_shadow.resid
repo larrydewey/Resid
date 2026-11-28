@@ -1,0 +1,37 @@
+// A record read from a list and handed on whole has its later field
+// reads hoisted to right after it (lo_snap), found by its name: a match
+// arm or a pattern that binds the same name reads its own record.
+type Cell = { Int v; Int w; };
+
+Cell mkc(Int v) { return Cell { .v = v, .w = 0 }; }
+List(Cell) keep(List(Cell) a, Cell c) { return a.concat([c]); }
+
+Str arm(List(Cell) xs, Option(Cell) o, Int i) {
+    Cell t = xs[i];
+    List(Cell) ys = keep([], t);
+    Int r = match (o) { Some(t) => t.v, None => 0 };
+    return f"{r} {ys.len()}";
+}
+
+Str iflet(List(Cell) xs, Option(Cell) o, Int i) {
+    Cell t = xs[i];
+    List(Cell) ys = keep([], t);
+    if (Some(t) = o) { return f"{t.v} {ys.len()}"; }
+    return "none";
+}
+
+Str forv(List(Cell) xs, List(Cell) zs, Int i) {
+    Cell t = xs[i];
+    List(Cell) ys = keep([], t);
+    for (Cell t in zs) { println(f"for {t.v}"); }
+    return f"{ys.len()} {t.v}";
+}
+
+Int main() {
+    Int z = rt 0;
+    List(Cell) xs = [mkc(1 + z), mkc(2)];
+    println(f"arm {arm(xs, Some(mkc(77)), 0)}");
+    println(f"iflet {iflet(xs, Some(mkc(88)), 0)}");
+    println(f"forv {forv(xs, [mkc(99)], 0)}");
+    return 0;
+}
