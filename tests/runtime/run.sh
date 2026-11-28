@@ -731,6 +731,20 @@ if [ "$ss_ok" = 1 ]; then
 else
     fail=$((fail + 1)); echo "FAIL substring search is not linear:$ss_why"
 fi
+# A large buffer shared by two carried lists, the shorter moved first, at
+# a loop's first compaction: the longer list's new slots settle where the
+# buffer was adopted, not on the heap (map.resid, flat_move).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/adopt_settle.resid -o "$W/adopt_settle") > "$W/adopt_settle.log" 2>&1 \
+    && python3 -I -c '
+import resource, subprocess, sys
+r = subprocess.run([sys.argv[1], "30"], capture_output=True, text=True, timeout=120)
+p = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+print(f"rc {r.returncode} peak {p} KB: {r.stdout.strip()} {r.stderr.strip()}")
+sys.exit(0 if r.returncode == 0 and r.stdout == "bad 0\n" and p < 100 * 1024 else 1)' "$W/adopt_settle" > "$W/adopt_settle.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a shared large buffer's new slots settle where it was adopted: $(tail -1 "$W/adopt_settle.out" "$W/adopt_settle.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # Volatile raw loads and stores (lower.resid): two processes pass a counter
 # through a shared page, each polling with resid_raw_loadv64; a plain load
 # is hoisted out of the loop and the program never ends. Built from its own

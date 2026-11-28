@@ -1898,11 +1898,18 @@ Int list_move(Int l, Int ek0, Int ctx) {
 // A flat buffer outside the moving regions keeps its place; the slots
 // appended since its last move (from `kept`, word 2) may hold younger
 // values, which move into the buffer's own region and are then settled.
+// A buffer already in the move's destination (a large one adopted by an
+// earlier list of this move, flat_copy) settles by the move itself: its
+// young slots point into the regions moving, whose values the move puts
+// where the buffer lies. A move into the buffer's region found by
+// region (mv_into) would take a fresh destination (rg_next, on no stack)
+// for none and copy them to the heap, never freed.
 Int flat_move(Int f, Int n, Int ek, Int ctx) {
     if (!mv_src(ctx, f)) {
         Int kept = ld64(f + 16);
         if (kept >= n) { return f; }
-        _ = mv_done(move_elems(f, f, kept, n, ek, mv_into_fw(region_of(f), fw_mode(ctx))));
+        Int d = ld64(ctx + 16);
+        _ = if (d != 0 && region_of(f) == ld64(d)) { move_elems(f, f, kept, n, ek, ctx) } else { mv_done(move_elems(f, f, kept, n, ek, mv_into_fw(region_of(f), fw_mode(ctx)))) };
         return st64(f + 16, n) * 0 + f;
     }
     Int g = fwb_get(ctx, f);
