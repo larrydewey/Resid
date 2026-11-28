@@ -1,0 +1,57 @@
+// A list read after it is passed on (compiler/lower.resid, lo_stmts):
+// `a1 = bump(ar, 0)`, then `bump(a1, 1)`, then `a1[1]` again. a1 is not
+// linear, so it is frozen as it is bound (lw_bind) and the second bump
+// copies it; ar, and walk's parameter, stay linear. Before, a1 made ar's
+// whole chain fail, so walk's parameter was not linear, every call result
+// in walk was frozen, and each step's update copied the 100,000-element
+// list: past RESID_MEM_LIMIT=3000 in 4 s (inkwarren's JBIG2 decoder, one
+// late `a1[8]` in `text`, passed a 6 GB budget the same way: RB-35). Now
+// it takes 16 MB. run.sh sets RESID_MEM_LIMIT=32.
+//
+// The checks inside see that a1 never changed under the second update,
+// for a list and for a map. The loops are written `return if ... else
+// { loop(...) }`, which gets no loop region, so a copy is never freed.
+
+// Bumped by a loop of its own, so the calls are not inlined.
+List(Int) bump(List(Int) ar, Int i) { return add(ar, i, 0, 1 + i % 2); }
+List(Int) add(List(Int) ar, Int i, Int j, Int n) { return if (j >= n) { ar } else { add(ar.with(i, ar[i] + 1), i, j + 1, n) }; }
+
+List(Int) walk(List(Int) ar, Int mode, Int n) {
+    if (n == 0) { return ar; }
+    if (mode == 1) {
+        List(Int) a1 = bump(ar, 0);
+        Int seen = a1[1];
+        List(Int) a2 = bump(a1, 1);
+        return if (a1[1] == seen && a2[1] == seen + 2) { walk(a2, 0, n - 1) } else { a2.with(3, -1) };
+    }
+    List(Int) b1 = bump(ar, 4 + n % 64);
+    return if (n % 1000 == 0) { walk(b1, 1, n - 1) } else { walk(b1, 0, n - 1) };
+}
+
+Map(Int, Int) put(Map(Int, Int) m, Int k, Int j, Int n) { return if (j >= n) { m } else { put(m.insert(k + j, j), k, j + 1, n) }; }
+
+Map(Int, Int) mwalk(Map(Int, Int) m, Int mode, Int n) {
+    if (n == 0) { return m; }
+    if (mode == 1) {
+        Map(Int, Int) m1 = put(m, 0 - 1, 0, 2);
+        Int seen = m1.len();
+        Map(Int, Int) m2 = put(m1, 0 - n * 10, 0, 3);
+        return if (m1.len() == seen && !m1.contains(0 - n * 10) && m2.contains(0 - n * 10)) { mwalk(m2, 0, n - 1) } else { m2.insert(0 - 7, 0 - 7) };
+    }
+    Map(Int, Int) b1 = put(m, n % 500, 0, 1);
+    return if (n % 1000 == 0) { mwalk(b1, 1, n - 1) } else { mwalk(b1, 0, n - 1) };
+}
+
+// The sizes come from the argument count (1), so the compiler cannot work
+// the loops out ahead.
+@requires(args)
+Int main() {
+    Int k = args.count();
+    List(Int) z = [];
+    List(Int) r = walk(z.grow(100000 * k, 0), 1, 20000 * k);
+    Map(Int, Int) e = {};
+    Map(Int, Int) mr = mwalk(put(e, 0, 0, 20000 * k), 1, 20000 * k);
+    println(f"{r[0]} {r[1]} {r[3]} {r[4]} {r[67]} {r.len()}");
+    println(f"{mr.len()} {mr.contains(0 - 7)} {mr.get(5) else { -1 }}");
+    return 0;
+}

@@ -584,6 +584,42 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_grow.resid -o "$W/list_grow
 else
     fail=$((fail + 1)); echo "FAIL grow in a loop: $(tail -1 "$W/list_grow.out" "$W/list_grow.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Owned appends to a frozen trie charge their paths to the list's debt
+# (map.resid, append_cost) and thaw it after a copy's worth, as owned
+# updates do. Measured: 43 MB; before, every append copied a path for good
+# (749 MB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_push.resid -o "$W/list_push") > "$W/list_push.log" 2>&1 \
+    && RESID_MEM_LIMIT=48 timeout 120 "$W/list_push" > "$W/list_push.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/list_push.out")" = "1005001 4999 7 999999 1 5000 9 205001 7 199998 199999 1 5000 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL owned appends of a frozen list: $(tail -1 "$W/list_push.out" "$W/list_push.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# A list or map read after it is passed on is frozen where it is bound,
+# and only it (lower.resid, lo_stmts and lw_bind): the chain it came from
+# stays linear. Measured: 16 MB; before, every call result in the
+# function was frozen and each update copied the list (over 3 GB).
+for unm in 0 1; do
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/late_read.resid -o "$W/late_read") > "$W/late_read.log" 2>&1 \
+    && RESID_UNMAP_FREED=$unm RESID_MEM_LIMIT=32 timeout 120 "$W/late_read" > "$W/late_read.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/late_read.out")" = "20 40 0 312 620 100000 20061 false 0 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a late read freezes only its local (RESID_UNMAP_FREED=$unm): $(tail -1 "$W/late_read.out" "$W/late_read.log" 2>/dev/null | tr '\n' ' ')"
+fi
+done
+# An anonymous chain indexed where it ends, or chosen by an if, is not
+# frozen (lower.resid, lo_rets and lo_anon): the IR of by_index and
+# by_choice calls no resid_list_freeze. Before, each froze both call
+# results (RB-35's minimal reproduction).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/anon_chain.resid -o "$W/anon_chain" --emit-llvm) > "$W/anon_chain.log" 2>&1 \
+    && [ "$(awk '/^define/{fn=$3} /resid_list_freeze\(ptr %/{print fn}' "$W/anon_chain.ll" | grep -c '@by_\(index\|choice\)(')" = 0 ] \
+    && RESID_MEM_LIMIT=32 timeout 120 "$W/anon_chain" > "$W/anon_chain.out" 2>&1 \
+    && [ "$(cat "$W/anon_chain.out")" = "999999 1001999 1999" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL anonymous chains not frozen: $(tail -1 "$W/anon_chain.out" "$W/anon_chain.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by
@@ -601,6 +637,23 @@ sys.exit(0 if ok else 1)' "$W/big_alloc" > "$W/big_alloc.out" 2>&1; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL large allocations under RESID_MEM_LIMIT: $(tail -1 "$W/big_alloc.out" "$W/big_alloc.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# A ListBuf growing past RESID_MEM_LIMIT is refused at the take of each
+# doubling, whatever is resident (RB-27): in a spawn as Err(RegionError),
+# with a job that fits run afterwards, and at the top level by the
+# budget's abort; the peak stays under the limit (129 MB). The runtime the
+# report was made against peaked at 266 MB here.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/listbuf_budget.resid -o "$W/listbuf_budget") > "$W/listbuf_budget.log" 2>&1 \
+    && python3 -I -c '
+import resource, subprocess, sys, os
+r = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=120, env=dict(os.environ, RESID_MEM_LIMIT="200"))
+peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+ok = r.returncode != 0 and r.stdout == "refused refused ok 1000000\n" and "memory budget exceeded (200 MB)" in r.stdout + r.stderr and peak < 200 * 1024
+print(f"rc {r.returncode} peak {peak} KB: {r.stdout.strip()} {r.stderr.strip()}")
+sys.exit(0 if ok else 1)' "$W/listbuf_budget" > "$W/listbuf_budget.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL ListBuf growth under RESID_MEM_LIMIT: $(tail -1 "$W/listbuf_budget.out" "$W/listbuf_budget.log" 2>/dev/null | tr '\n' ' ')"
 fi
 # RESID_MEM_LIMIT under concurrent spawns (malloc.resid mem_take,
 # region.resid page_charge): 100 jobs that each fill a fresh region page

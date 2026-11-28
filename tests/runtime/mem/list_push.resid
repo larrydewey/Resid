@@ -1,0 +1,37 @@
+// Owned appends to a large list a call boundary froze (runtime/rt/map.resid,
+// append_cost): xs.concat([x]) (resid_list_push_own) and xs.concat(ys)
+// (resid_list_concat_own) on a frozen trie charge what each persistent
+// append copies to the list's debt, as an owned xs.with does, so after
+// about one copy's worth of paths the list is thawed and then appended in
+// place. The loops are written `return if ... else { loop(...) }`, which
+// gets no loop region, so what a step leaves behind is never freed.
+// Before, an append cost no debt: every owned append of a frozen trie
+// copied a path and stayed frozen, for good (about 670 bytes a push: 671
+// MB for the first loop, 1.1 GB in all). run.sh sets RESID_MEM_LIMIT=32.
+List(Int) mk(List(Int) xs, Int i, Int n) { return if (i >= n) { xs } else { mk(xs.concat([i]), i + 1, n) }; }
+List(Int) push_loop(List(Int) xs, Int i, Int n) { return if (i >= n) { xs } else { push_loop(xs.concat([i]), i + 1, n) }; }
+List(Int) cat_loop(List(Int) xs, Int i, Int n) { return if (i >= n) { xs } else { cat_loop(xs.concat([i, i + 1]), i + 2, n) }; }
+
+// Lists are tracked for owned updates only in a program that replaces
+// list elements (lo_uses_with in compiler/lower.resid).
+List(Int) set0(List(Int) xs, Int v) { return xs.with(0, v); }
+
+// A frozen trie: an append to a list that is no longer its buffer's tip
+// (another append took the tip first), returned by a call.
+List(Int) oc(List(Int) xs) { return xs.concat([7]); }
+
+// The sizes come from the argument count (1), so the compiler cannot work
+// the loops out ahead.
+@requires(args)
+Int main() {
+    Int k = args.count();
+    List(Int) ta = if (k > 0) { mk([], 0, 5000 * k) } else { [] };
+    List(Int) ta_tip = ta.concat([1]);
+    List(Int) t = if (k > 0) { push_loop(oc(ta), 0, 1000000 * k) } else { [] };
+    List(Int) ua = if (k > 0) { mk([], 0, 5000 * k) } else { [] };
+    List(Int) ua_tip = ua.concat([1]);
+    List(Int) u = if (k > 0) { cat_loop(oc(ua), 0, 200000 * k) } else { [] };
+    println(f"{t.len()} {t[4999]} {t[5000]} {t[1005000]} {ta_tip[5000]} {ta.len()} {set0(ta, 9)[0]}");
+    println(f"{u.len()} {u[5000]} {u[204999]} {u[205000]} {ua_tip[5000]} {ua.len()}");
+    return 0;
+}
