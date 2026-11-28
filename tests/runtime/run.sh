@@ -537,6 +537,17 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_loops.resid -o "$W/spawn_l
 else
     fail=$((fail + 1)); echo "FAIL loops whose body spawns: $(tail -1 "$W/spawn_loops.out" "$W/spawn_loops.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Tail loops carrying a Str that changes (RB-32, lower.resid lr_evac_tys):
+# 300k steps of 16 KB garbage each, in three shapes, in a spawn too, and an
+# in-place accumulator (which keeps no region). Measured: 9 MB; before,
+# each loop kept every step's garbage (about 5 GB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/str_carry.resid -o "$W/str_carry") > "$W/str_carry.log" 2>&1 \
+    && RESID_MEM_LIMIT=32 timeout 120 "$W/str_carry" > "$W/str_carry.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/str_carry.out")" = "ok 2000 299999 even 01234560 100000 012345678901 ok 2000 299999 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loops carrying a Str: $(tail -1 "$W/str_carry.out" "$W/str_carry.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # Owned updates of a large list a call froze (map.resid, no_thaw_cost):
 # after about one copy's worth of path copies the list is thawed and then
 # written in place, in loops that have no region. Measured: under 1 MB;

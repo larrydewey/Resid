@@ -6118,7 +6118,7 @@ PG lw_fn_body(LW w0, Int d, PG g) {
     // "k|size|hdr" each; a region loop moves them into its region when it
     // takes one, and cannot be one if a mover is missing.
     List(Str) cmv = lr_cur_moves(w, w.own.get(0 - 2199023255552 - d) else { lw_noro() }, tyl);
-    List(Str) evs = lr_evac_tys(w.fs, tyl, 0, []);
+    List(Str) evs = lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(fn_lines0, 0));
     // A cur record moved into L may be what an exit returns: every exit
     // must then move its result out (rev), as a returned parameter is no
     // longer an older value.
@@ -6192,7 +6192,7 @@ Str lr_why_not(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev, List(Str) cmv,
     Bool carr = newc || (newr && lr_ptr_changing(ls, h + 1));
     if (newr && !carr) { return "it returns " + rty + " and carries no heap value that changes (taken for a short call)"; }
     if (carr && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "(")) { return "it also calls itself outside the tail"; }
-    Int bad = lr_phi_bad(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, []));
+    Int bad = lr_phi_bad(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(ls, 0)));
     if (bad >= 0 && bad < tyl.len()) { return f"parameter {bad + 1} changes and has no move: " + lr_why_ty(w.fs, tyl[bad], []); }
     if (bv_has(ls, h + 1, " = musttail call ")) { return "one of its exits is a tail call of another function"; }
     if (!lr_exits_ok(ls, h + 1, rev != "")) { return "it returns a new value that has no move: " + lr_why_ty(w.fs, rty, []); }
@@ -6280,7 +6280,7 @@ Bool lr_region_ok(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev) {
     // (a protocol round returning a Result kept every step's otherwise).
     Bool carr = newc || (newr && lr_ptr_changing(ls, h + 1));
     if ((newr && !carr) || (carr && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "("))) { return false; }
-    return lr_phis_ok(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [])) && lr_exits_ok(ls, h + 1, rev != "") && lr_allocates(w, ls, h + 1);
+    return lr_phis_ok(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(ls, 0))) && lr_exits_ok(ls, h + 1, rev != "") && lr_allocates(w, ls, h + 1);
 }
 
 // A changing loop parameter (a phi with another value in) of a type that
@@ -8024,13 +8024,28 @@ Str lr_evac_fn(Str ty) {
 // to something is moved by its own type's move. A record type whose
 // fields all have one gets a compiled `resid.rec.evac.T` (lw_program).
 
-// Each parameter's move ("" for none, or a carried Str: an in-place string
-// accumulator keeps its own buffer).
-List(Str) lr_evac_tys(Funcs fs, List(Str) tyl, Int i, List(Str) acc) {
+// Each parameter's move ("" for none). A carried Str moves as any string
+// does (resid_mv_str), except in a loop that appends to a string in place
+// (sacc: it calls resid_sacc_*, the accumulator rewrite's worker f__sacc):
+// an accumulator's buffer has a header before it ({arena, len, cap},
+// runtime text.resid) and grows where it lies, which a plain string's
+// move would drop. Only that worker holds an accumulator (resid_sacc_from
+// makes one at its entry and it is returned to the wrapper), so no other
+// loop's Str is one. Without the move a loop carrying a changing Str kept
+// every step's garbage until it returned (RB-32: a spawn running such a
+// loop held the whole of it until the join).
+List(Str) lr_evac_tys(Funcs fs, List(Str) tyl, Int i, List(Str) acc, Bool sacc) {
     if (i >= tyl.len()) { return acc; }
     Str t = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(tyl[i]));
-    Str e = if (t == "Str" && !lr_user_ty(fs, t)) { "" } else { lr_move(fs, t, []) };
-    return lr_evac_tys(fs, tyl, i + 1, acc.concat([if (e == "-") { "" } else { e }]));
+    Str e = if (t == "Str" && sacc && !lr_user_ty(fs, t)) { "" } else { lr_move(fs, t, []) };
+    return lr_evac_tys(fs, tyl, i + 1, acc.concat([if (e == "-") { "" } else { e }]), sacc);
+}
+
+// Whether a function's lines append to a string in place (lr_evac_tys).
+Bool lr_sacc(List(Str) ls, Int i) {
+    if (i >= ls.len()) { return false; }
+    if (str_contains(ls[i], "@resid_sacc_")) { return true; }
+    return lr_sacc(ls, i + 1);
 }
 
 // A spawn's result's move (lw_ret), on its boxed slot value: a scalar's
