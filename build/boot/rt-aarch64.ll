@@ -88908,4 +88908,8 @@ define i64 @resid_clone(i64, ptr, ptr, ptr, ptr) naked noinline nounwind {
   call void asm sideeffect "mov x5, x3\0Amov x3, x4\0Amov x4, x5\0Amov x8, #220\0Asvc #0\0Acbnz x0, 1f\0Amov x29, #0\0Amov x30, #0\0Aldp x9, x0, [sp], #16\0Ablr x9\0Amov x0, #0\0Amov x8, #93\0Asvc #0\0Audf #0\0A1:\0Aret", "~{memory}"()
   unreachable
 }
+define void @resid_sigreturn() naked noinline nounwind {
+  call void asm sideeffect "mov x8, #139\0Asvc #0\0Audf #0", "~{memory}"()
+  unreachable
+}
 @llvm.compiler.used = appending global [3 x ptr] [ptr @memcpy, ptr @memmove, ptr @memset], section "llvm.metadata"

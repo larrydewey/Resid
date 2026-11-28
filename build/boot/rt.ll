@@ -88962,6 +88962,10 @@ define i64 @resid_clone(i64, ptr, ptr, ptr, ptr) naked noinline nounwind {
   call void asm sideeffect "mov %rcx, %r10\0Amov $$56, %eax\0Asyscall\0Atest %rax, %rax\0Ajnz 1f\0Axor %ebp, %ebp\0Apop %rax\0Apop %rdi\0Acall *%rax\0Amov $$60, %eax\0Axor %edi, %edi\0Asyscall\0Ahlt\0A1:\0Aret", "~{memory}"()
   unreachable
 }
+define void @resid_sigreturn() naked noinline nounwind {
+  call void asm sideeffect "mov $$15, %eax\0Asyscall\0Ahlt", "~{memory}"()
+  unreachable
+}
 @llvm.compiler.used = appending global [3 x ptr] [ptr @memcpy, ptr @memmove, ptr @memset], section "llvm.metadata"
 define internal preserve_mostcc i64 @__mruntime_rt_text_resid__char_at_slow.pm(i64, i64) naked noinline nounwind {
   call void asm sideeffect "push %rcx\0Apush %rdx\0Apush %rsi\0Apush %rdi\0Apush %r8\0Apush %r9\0Apush %r10\0Acall ${0:P}\0Apop %r10\0Apop %r9\0Apop %r8\0Apop %rdi\0Apop %rsi\0Apop %rdx\0Apop %rcx\0Aret", "X,~{memory}"(ptr @__mruntime_rt_text_resid__char_at_slow)

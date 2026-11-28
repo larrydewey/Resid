@@ -5390,7 +5390,7 @@ Str rt_catch_def() {
 
 // The runtime module's assembly helpers (x86-64 Linux): memcpy / memmove /
 // memset (which LLVM itself emits calls to), setjmp / longjmp for catchable
-// aborts, and clone for threads.
+// aborts, clone for threads, and rt_sigreturn for a signal handler's return.
 Str asm_fn(Str name, Str sig, Str params, Str body) {
     return "define " + sig + " @" + name + "(" + params + ") naked noinline nounwind {\n  call void asm sideeffect \"" + body + "\", \"~{memory}\"()\n  unreachable\n}";
 }
@@ -5404,9 +5404,11 @@ List(Str) rt_asm_defs() {
     Str set = "mov %rdi, %r9" + nl + "movzbl %sil, %eax" + nl + "cmp $$32, %rdx" + nl + "ja 3f" + nl + "movabs $$0x0101010101010101, %rcx" + nl + "imul %rcx, %rax" + nl + "cmp $$16, %rdx" + nl + "jb 5f" + nl + "mov %rax, (%rdi)" + nl + "mov %rax, 8(%rdi)" + nl + "mov %rax, -16(%rdi,%rdx)" + nl + "mov %rax, -8(%rdi,%rdx)" + nl + "mov %r9, %rax" + nl + "ret" + nl + "5:" + nl + "cmp $$8, %rdx" + nl + "jb 1f" + nl + "mov %rax, (%rdi)" + nl + "mov %rax, -8(%rdi,%rdx)" + nl + "mov %r9, %rax" + nl + "ret" + nl + "1:" + nl + "cmp $$4, %rdx" + nl + "jb 2f" + nl + "mov %eax, (%rdi)" + nl + "mov %eax, -4(%rdi,%rdx)" + nl + "mov %r9, %rax" + nl + "ret" + nl + "2:" + nl + "test %rdx, %rdx" + nl + "jz 4f" + nl + "mov %al, (%rdi)" + nl + "mov %al, -1(%rdi,%rdx)" + nl + "mov %rdx, %rcx" + nl + "shr $$1, %rcx" + nl + "mov %al, (%rdi,%rcx)" + nl + "4:" + nl + "mov %r9, %rax" + nl + "ret" + nl + "3:" + nl + "mov %rdx, %rcx" + nl + "rep stosb" + nl + "mov %r9, %rax" + nl + "ret";
     Str sj = "mov %rbx, (%rdi)" + nl + "mov %rbp, 8(%rdi)" + nl + "mov %r12, 16(%rdi)" + nl + "mov %r13, 24(%rdi)" + nl + "mov %r14, 32(%rdi)" + nl + "mov %r15, 40(%rdi)" + nl + "lea 8(%rsp), %rdx" + nl + "mov %rdx, 48(%rdi)" + nl + "mov (%rsp), %rdx" + nl + "mov %rdx, 56(%rdi)" + nl + "xor %eax, %eax" + nl + "ret";
     Str lj = "mov %esi, %eax" + nl + "test %eax, %eax" + nl + "jnz 1f" + nl + "inc %eax" + nl + "1:" + nl + "mov (%rdi), %rbx" + nl + "mov 8(%rdi), %rbp" + nl + "mov 16(%rdi), %r12" + nl + "mov 24(%rdi), %r13" + nl + "mov 32(%rdi), %r14" + nl + "mov 40(%rdi), %r15" + nl + "mov 48(%rdi), %rsp" + nl + "jmp *56(%rdi)";
+    // A signal handler returns here (its sa_restorer): rt_sigreturn.
+    Str sr = "mov $$15, %eax" + nl + "syscall" + nl + "hlt";
     Str cl = "mov %rcx, %r10" + nl + "mov $$56, %eax" + nl + "syscall" + nl + "test %rax, %rax" + nl + "jnz 1f" + nl + "xor %ebp, %ebp" + nl + "pop %rax" + nl + "pop %rdi" + nl + "call *%rax" + nl + "mov $$60, %eax" + nl + "xor %edi, %edi" + nl + "syscall" + nl + "hlt" + nl + "1:" + nl + "ret";
     if (tgt_a64()) { return rt_asm_a64(); }
-    return [asm_fn("memcpy", "ptr", "ptr, ptr, i64", cpy), asm_fn("memmove", "ptr", "ptr, ptr, i64", mov), asm_fn("memset", "ptr", "ptr, i32, i64", set), asm_fn("resid_setjmp", "i32", "ptr", sj), asm_fn("resid_longjmp", "void", "ptr, i32", lj), asm_fn("resid_clone", "i64", "i64, ptr, ptr, ptr, ptr", cl), "@llvm.compiler.used = appending global [3 x ptr] [ptr @memcpy, ptr @memmove, ptr @memset], section \"llvm.metadata\""];
+    return [asm_fn("memcpy", "ptr", "ptr, ptr, i64", cpy), asm_fn("memmove", "ptr", "ptr, ptr, i64", mov), asm_fn("memset", "ptr", "ptr, i32, i64", set), asm_fn("resid_setjmp", "i32", "ptr", sj), asm_fn("resid_longjmp", "void", "ptr, i32", lj), asm_fn("resid_clone", "i64", "i64, ptr, ptr, ptr, ptr", cl), asm_fn("resid_sigreturn", "void", "", sr), "@llvm.compiler.used = appending global [3 x ptr] [ptr @memcpy, ptr @memmove, ptr @memset], section \"llvm.metadata\""];
 }
 
 // The same helpers for AArch64 Linux. The jump buffer holds x19-x30, sp
@@ -5418,8 +5420,9 @@ List(Str) rt_asm_a64() {
     Str set = "mov x3, x0" + nl + "and x1, x1, #255" + nl + "orr x1, x1, x1, lsl #8" + nl + "orr x1, x1, x1, lsl #16" + nl + "orr x1, x1, x1, lsl #32" + nl + "1:" + nl + "cmp x2, #16" + nl + "b.lo 2f" + nl + "stp x1, x1, [x3], #16" + nl + "sub x2, x2, #16" + nl + "b 1b" + nl + "2:" + nl + "cbz x2, 3f" + nl + "strb w1, [x3], #1" + nl + "sub x2, x2, #1" + nl + "b 2b" + nl + "3:" + nl + "ret";
     Str sj = "stp x19, x20, [x0, #0]" + nl + "stp x21, x22, [x0, #16]" + nl + "stp x23, x24, [x0, #32]" + nl + "stp x25, x26, [x0, #48]" + nl + "stp x27, x28, [x0, #64]" + nl + "stp x29, x30, [x0, #80]" + nl + "mov x2, sp" + nl + "str x2, [x0, #96]" + nl + "stp d8, d9, [x0, #104]" + nl + "stp d10, d11, [x0, #120]" + nl + "stp d12, d13, [x0, #136]" + nl + "stp d14, d15, [x0, #152]" + nl + "mov w0, #0" + nl + "ret";
     Str lj = "ldp x19, x20, [x0, #0]" + nl + "ldp x21, x22, [x0, #16]" + nl + "ldp x23, x24, [x0, #32]" + nl + "ldp x25, x26, [x0, #48]" + nl + "ldp x27, x28, [x0, #64]" + nl + "ldp x29, x30, [x0, #80]" + nl + "ldr x2, [x0, #96]" + nl + "mov sp, x2" + nl + "ldp d8, d9, [x0, #104]" + nl + "ldp d10, d11, [x0, #120]" + nl + "ldp d12, d13, [x0, #136]" + nl + "ldp d14, d15, [x0, #152]" + nl + "cmp w1, #0" + nl + "csinc w0, w1, wzr, ne" + nl + "br x30";
+    Str sr = "mov x8, #139" + nl + "svc #0" + nl + "udf #0";
     Str cl = "mov x5, x3" + nl + "mov x3, x4" + nl + "mov x4, x5" + nl + "mov x8, #220" + nl + "svc #0" + nl + "cbnz x0, 1f" + nl + "mov x29, #0" + nl + "mov x30, #0" + nl + "ldp x9, x0, [sp], #16" + nl + "blr x9" + nl + "mov x0, #0" + nl + "mov x8, #93" + nl + "svc #0" + nl + "udf #0" + nl + "1:" + nl + "ret";
-    return [asm_fn("memcpy", "ptr", "ptr, ptr, i64", cpy), asm_fn("memmove", "ptr", "ptr, ptr, i64", mov), asm_fn("memset", "ptr", "ptr, i32, i64", set), asm_fn("resid_setjmp", "i32", "ptr", sj), asm_fn("resid_longjmp", "void", "ptr, i32", lj), asm_fn("resid_clone", "i64", "i64, ptr, ptr, ptr, ptr", cl), "@llvm.compiler.used = appending global [3 x ptr] [ptr @memcpy, ptr @memmove, ptr @memset], section \"llvm.metadata\""];
+    return [asm_fn("memcpy", "ptr", "ptr, ptr, i64", cpy), asm_fn("memmove", "ptr", "ptr, ptr, i64", mov), asm_fn("memset", "ptr", "ptr, i32, i64", set), asm_fn("resid_setjmp", "i32", "ptr", sj), asm_fn("resid_longjmp", "void", "ptr, i32", lj), asm_fn("resid_clone", "i64", "i64, ptr, ptr, ptr, ptr", cl), asm_fn("resid_sigreturn", "void", "", sr), "@llvm.compiler.used = appending global [3 x ptr] [ptr @memcpy, ptr @memmove, ptr @memset], section \"llvm.metadata\""];
 }
 
 Str rt_itoa_def() {
