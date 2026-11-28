@@ -1,0 +1,64 @@
+// A large buffer that two carried lists share, the shorter one moved
+// first, at a loop's first or full compaction: the shorter list's move
+// adopts the buffer into the compaction's fresh region (flat_copy), and
+// the longer list then settles the slots it adds where the buffer now
+// lies, by the compaction itself (flat_move). Settling them by a move into
+// the buffer's region found by region (mv_into) found none (the fresh
+// region is on no stack) and copied them to the heap, never freed: 30
+// runs of `go` here, each leaving 200 strings of 20 KB on the heap, peaked
+// at 175 MB, against 58 MB.
+
+type Out = { List(Str) a; List(Str) b; Int z; };
+
+Str junk(Int i) { return f"garbage {i} " + str_repeat("x", 20000 + i % 50); }
+Str el(Int i) { return if (i < 150000) { f"e{i}" } else { f"e{i}-" + str_repeat("p", 20000) }; }
+
+List(Str) fill(Int i, Int n, List(Str) acc) {
+    if (i >= n) { return acc; }
+    return fill(i + 1, n, acc.concat([el(i)]));
+}
+
+List(Str) copy(List(Str) xs, Int i, List(Str) acc) {
+    if (i >= xs.len()) { return acc; }
+    return copy(xs, i + 1, acc.concat([xs[i]]));
+}
+
+// Every hundred steps b is copied into a fresh large buffer in the
+// loop's region and grows by 201 elements there; a keeps the first of
+// them (one longer than the copy) and is moved first. The copy makes the
+// loop's region due at once, so a compaction follows with both sharing.
+Out go(Int i, Int n, List(Str) a, List(Str) b, Int z) {
+    if (i >= n) { return Out {.a = a, .b = b, .z = z}; }
+    Str g = junk(i);
+    List(Str) e = [];
+    Bool cp = i % 100 == 50;
+    List(Str) b2 = if (cp) { copy(b, 0, e) } else { b };
+    List(Str) mid = b2.concat([el(b.len())]);
+    List(Str) next = if (cp) { mid.concat(fill(b.len() + 1, b.len() + 201, e)) } else { mid };
+    List(Str) a2 = if (cp) { mid } else { a };
+    return go(i + 1, n, a2, next, z + str_len(g) % 3);
+}
+
+Int check(List(Str) xs, Int i, Int acc) {
+    if (i >= xs.len()) { return acc; }
+    return check(xs, i + 1, acc + (if (xs[i] == el(i)) { 0 } else { 1 }));
+}
+
+// Each run's lists are dropped; the driver's region takes what is left.
+Int drive(Int j, Int m, List(Str) base, Int bad) {
+    if (j >= m) { return bad; }
+    Str g = junk(j);
+    List(Str) e = [];
+    Out o = go(0, 300, e, base, 0);
+    Int b = check(o.b, base.len() - 5, 0) + (if (o.a.len() == base.len() + 251 + 400 && o.b.len() == base.len() + 300 + 600) { 0 } else { 1 });
+    return drive(j + 1, m, base, bad + b + str_len(g) % 1);
+}
+
+@requires(args)
+Int main() {
+    Int m = str_parse_int(args.get(1));
+    List(Str) e = [];
+    List(Str) base = fill(0, 150000, e);
+    println(f"bad {drive(0, m, base, 0)}");
+    return 0;
+}
