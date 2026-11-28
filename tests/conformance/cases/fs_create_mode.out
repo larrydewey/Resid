@@ -1,0 +1,8 @@
+create_new 0o600: open true write true
+set_mode 0o640 true, 0o600 true
+set_mode refused: setuid false sticky false setgid false negative false
+file [1, 2, 3]
+create_new again: open false
+create over it: open true size 0 close true
+bad modes: open false false made false false
+empty path: open false set_mode false

@@ -1,0 +1,30 @@
+// Locks and modes across processes (run.sh drives it):
+//   flock hold PATH   locks PATH, prints the result, then waits for stdin
+//                     to end (run.sh kills it with SIGKILL instead)
+//   flock try PATH    prints what try_lock says for a fresh open of PATH
+//   flock new PATH    create_new(PATH, 0o600)
+//   flock create PATH create(PATH, 0o600), over an existing file too
+//   flock chmod PATH M set_mode on an open PATH to M (decimal)
+@requires(filesystem, args)
+Int main() {
+    Str what = args.get(1);
+    Str path = args.get(2);
+    if (what == "new" || what == "create") {
+        File f = if (what == "new") { filesystem.create_new(path, 384) } else { filesystem.create(path, 384) };
+        println(f"{what} {filesystem.is_open(f)} {filesystem.write_handle(f, [104, 105])}");
+        return 0;
+    }
+    File f = filesystem.open(path);
+    if (what == "chmod") {
+        println(f"chmod {filesystem.set_mode(f, str_parse_int(args.get(3)))}");
+        return 0;
+    }
+    println(f"{what} {filesystem.try_lock(f)}");
+    if (what == "hold") { return wait_eof(); }
+    return 0;
+}
+
+Int wait_eof() {
+    Int c = resid_read_byte();
+    return if (c < 0) { 0 } else { wait_eof() };
+}

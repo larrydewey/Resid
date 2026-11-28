@@ -1,0 +1,28 @@
+// create(path, mode) and create_new(path, mode) give the file exactly
+// that mode (tests/runtime checks the bits with stat under several
+// umasks); a mode outside 0..0o777 (set-user-ID, set-group-ID, sticky,
+// negative) gives a File that is not open and makes nothing. set_mode
+// changes an open file's mode (fchmod) and refuses the same modes.
+// create(path, mode) on an existing file cuts it, as create does.
+import "word.resid";
+
+@requires(filesystem)
+Int main() {
+    Str p = "@TMP@/private.bin";
+    with (File f = filesystem.create_new(p, 384)) {
+        println(f"create_new 0o600: open {filesystem.is_open(f)} write {filesystem.write_handle(f, bytes_u8([1, 2, 3]))}");
+        println(f"set_mode 0o640 {filesystem.set_mode(f, 0x1A0)}, 0o600 {filesystem.set_mode(f, 0x180)}");
+        println(f"set_mode refused: setuid {filesystem.set_mode(f, 0x800)} sticky {filesystem.set_mode(f, 0x200)} setgid {filesystem.set_mode(f, 0x400)} negative {filesystem.set_mode(f, 0 - 1)}");
+    }
+    println(f"file {filesystem.read_bytes(p)}");
+    File again = filesystem.create_new(p, 384);
+    println(f"create_new again: open {filesystem.is_open(again)}");
+    File cut = filesystem.create(p, 0x180);
+    println(f"create over it: open {filesystem.is_open(cut)} size {filesystem.size(cut)} close {filesystem.close(cut)}");
+    File bad = filesystem.create_new("@TMP@/setuid.bin", 0x9C0);
+    File neg = filesystem.create("@TMP@/neg.bin", 0 - 384);
+    println(f"bad modes: open {filesystem.is_open(bad)} {filesystem.is_open(neg)} made {filesystem.exists("@TMP@/setuid.bin")} {filesystem.exists("@TMP@/neg.bin")}");
+    File none = filesystem.create_new("", 384);
+    println(f"empty path: open {filesystem.is_open(none)} set_mode {filesystem.set_mode(none, 384)}");
+    return 0;
+}

@@ -643,5 +643,47 @@ if (cd "$ROOT/tests/runtime/internals" && RESID_HOME="$RH" "$COMPILER" runtime/r
 else
     fail=$((fail + 1)); echo "FAIL volatile raw loads: $(grep -m1 -i error "$W/volatile_poll.log")"
 fi
+# Locks and modes on a File (runtime/rt/fsio.resid): a lock held by one
+# process refuses another (1), and goes with the holder when it is killed
+# with SIGKILL; create_new/create with a mode give exactly 0600 under any
+# umask (000, 022, 077, 277), an existing 0644 file included; set_mode
+# (fchmod) on an open file. The same program on AArch64 under qemu-user.
+fl_run() { # fl_run <bin> [qemu]: the checks against one build
+    local B="$1" Q="${2:-}" D="$W/fl$RANDOM" ok=1 holder line
+    mkdir -p "$D"; : > "$D/db"
+    mkfifo "$D/in" "$D/ready"
+    $Q "$B" hold "$D/db" < "$D/in" > "$D/ready" 2>&1 & holder=$!
+    exec 8> "$D/in"
+    read -r line < "$D/ready" || true
+    [ "$line" = "hold 0" ] || { ok=0; echo "  holder: '$line'"; }
+    line="$($Q "$B" try "$D/db")"; [ "$line" = "try 1" ] || { ok=0; echo "  second process while held: '$line'"; }
+    kill -9 "$holder"; wait "$holder" 2>/dev/null
+    exec 8>&-
+    line="$($Q "$B" try "$D/db")"; [ "$line" = "try 0" ] || { ok=0; echo "  after kill -9: '$line'"; }
+    for m in 000 022 077 277; do
+        rm -f "$D/n$m" "$D/c$m"; : > "$D/c$m"; chmod 644 "$D/c$m"
+        line="$(umask "$m"; $Q "$B" new "$D/n$m")"; [ "$line" = "new true true" ] || { ok=0; echo "  new under $m: '$line'"; }
+        line="$(umask "$m"; $Q "$B" create "$D/c$m")"; [ "$line" = "create true true" ] || { ok=0; echo "  create under $m: '$line'"; }
+        [ "$(stat -c %a "$D/n$m")" = 600 ] && [ "$(stat -c %a "$D/c$m")" = 600 ] && [ "$(cat "$D/c$m")" = hi ] \
+            || { ok=0; echo "  umask $m: $(stat -c %a "$D/n$m" "$D/c$m" | tr '\n' ' ')"; }
+    done
+    line="$($Q "$B" chmod "$D/n000" 416)"; [ "$line" = "chmod true" ] && [ "$(stat -c %a "$D/n000")" = 640 ] || { ok=0; echo "  set_mode 0640: '$line' $(stat -c %a "$D/n000")"; }
+    line="$($Q "$B" chmod "$D/n000" 2496)"; [ "$line" = "chmod false" ] && [ "$(stat -c %a "$D/n000")" = 640 ] || { ok=0; echo "  set_mode 04700 refused: '$line' $(stat -c %a "$D/n000")"; }
+    [ "$ok" = 1 ]
+}
+if (cd "$ROOT" && "$COMPILER" tests/runtime/flock.resid -o "$W/flock") > "$W/flock.log" 2>&1 && fl_run "$W/flock" > "$W/flock.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL locks and modes across processes: $(grep -m1 -i error "$W/flock.log") $(tr '\n' ' ' < "$W/flock.out" 2>/dev/null)"
+fi
+if command -v qemu-aarch64 > /dev/null; then
+    if (cd "$ROOT" && "$COMPILER" tests/runtime/flock.resid --target aarch64 -o "$W/flock-a64") > "$W/flock-a64.log" 2>&1 && fl_run "$W/flock-a64" qemu-aarch64 > "$W/flock-a64.out" 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL locks and modes on aarch64: $(grep -m1 -i error "$W/flock-a64.log") $(tr '\n' ' ' < "$W/flock-a64.out" 2>/dev/null)"
+    fi
+else
+    echo "skip locks and modes on aarch64: no qemu-aarch64"
+fi
 echo "runtime: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

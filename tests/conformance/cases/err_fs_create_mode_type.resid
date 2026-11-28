@@ -1,0 +1,6 @@
+// A mode is an Int: create(path, "600") is refused.
+@requires(filesystem)
+Int main() {
+    File f = filesystem.create("/tmp/resid_err_fs_create_mode_type", "600");
+    return 0;
+}

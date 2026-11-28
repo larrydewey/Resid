@@ -1,5 +1,6 @@
 // Files in pieces (the filesystem provider's create, create_new,
-// write_handle, read_some, read_at, size and is_open), on the File boxes
+// write_handle, read_some, read_at, size and is_open) and locks and
+// permissions on them (try_lock, unlock, set_mode), on the File boxes
 // of sys.resid. Kept in a file of its own, imported last, so the runtime
 // IR of every program that does not use them stays byte-identical.
 
@@ -153,3 +154,78 @@ Int read_upto(Int fd, Int p, Int got, Int want, Int at) {
     if (r < 0) { return 0 - got - 1; }
     return read_upto(fd, p, got + r, want, at);
 }
+
+// ─── Locks and permissions on an open File ────────────────────────────
+// An advisory lock is flock(2) on the File's open file description, not
+// fcntl's per-process record locks: two opens of one file conflict even in
+// one process, a File opened read-only (open) can hold the lock, and the
+// kernel drops it when the last descriptor of that open file closes --
+// close, the end of a `with`, or the process ending however it ends.
+
+// flock's operations.
+Int lock_ex() { return 2; }
+Int lock_nb() { return 4; }
+Int lock_un() { return 8; }
+
+// flock(fd, op), again when a signal interrupts it.
+Int fio_flock(Int fd, Int op) {
+    Int r = sc(73, fd, op, 0);
+    return if (r == 0 - 4) { fio_flock(fd, op) } else { r };
+}
+
+// An exclusive lock, without waiting: 0 taken (or already held through
+// this File), 1 held through another open file (EWOULDBLOCK), -1 when the
+// File is not open or the lock cannot be taken.
+@export("resid_fs_try_lock", "i64(ptr)")
+pub Int rt_fs_try_lock(Int h) {
+    Int fd = fio_take(h, 0 - 2);
+    if (fd < 0) { return 0 - 1; }
+    Int r = fio_flock(fd, lock_ex() | lock_nb());
+    _ = st64(h + 16, fd);
+    if (r == 0) { return 0; }
+    return if (r == 0 - 11) { 1 } else { 0 - 1 };
+}
+
+// The File's lock let go (true also when it held none).
+@export("resid_fs_unlock", "i8(ptr)")
+pub Int rt_fs_unlock(Int h) {
+    Int fd = fio_take(h, 0 - 2);
+    if (fd < 0) { return 0; }
+    Int r = fio_flock(fd, lock_un());
+    return st64(h + 16, fd) * 0 + fio_b8(r == 0);
+}
+
+// Permission bits only: no set-user-ID, set-group-ID or sticky bit.
+Bool mode_ok(Int mode) { return mode >= 0 && mode <= 511; }
+
+// The open file's permission bits set to exactly mode (fchmod).
+@export("resid_fs_set_mode", "i8(ptr,i64)")
+pub Int rt_fs_set_mode(Int h, Int mode) {
+    if (!mode_ok(mode)) { return 0; }
+    Int fd = fio_take(h, 0 - 2);
+    if (fd < 0) { return 0; }
+    Int r = sc(91, fd, mode, 0);
+    return st64(h + 16, fd) * 0 + fio_b8(r == 0);
+}
+
+// An fd opened with mode given to open (so never wider than mode while
+// the umask applies), then set to exactly mode whatever the umask; a file
+// whose mode cannot be set is closed (-1). `cut` truncates afterwards, so
+// an existing file whose mode cannot be changed keeps its contents.
+Int open_moded(Int path, Int flags, Int mode, Bool cut) {
+    if (!fio_path_ok(path) || !mode_ok(mode)) { return 0 - 1; }
+    Int fd = sys_open(path, flags, mode);
+    if (fd < 0) { return 0 - 1; }
+    Bool ok = sc(91, fd, mode, 0) == 0 && (!cut || sc(77, fd, 0, 0) == 0);
+    return if (ok) { fd } else { sys_close(fd) * 0 - 1 };
+}
+
+// create(path, mode): created, or an existing file truncated, with exactly
+// that mode. O_WRONLY | O_CREAT, no O_TRUNC: the cut follows the fchmod.
+@export("resid_fs_create_mode", "ptr(ptr,i64)")
+pub Int rt_fs_create_mode(Int path, Int mode) { return fs_handle(open_moded(path, 524288 | 1 | 64, mode, true)); }
+
+// create_new(path, mode): only when nothing is at the path, with exactly
+// that mode.
+@export("resid_fs_create_new_mode", "ptr(ptr,i64)")
+pub Int rt_fs_create_new_mode(Int path, Int mode) { return fs_handle(open_moded(path, o_create_new(), mode, false)); }

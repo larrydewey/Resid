@@ -2829,9 +2829,12 @@ GT lw_set_method(LW w, Int id, GT base, Str m, List(Str) env) {
 
 // cg_provider.
 GT lw_provider(LW w, Int id, Str pname, Str m, List(Str) env, GT c) {
-    Str sym = p_sym(pname, m);
+    // filesystem.create(path, mode) and create_new(path, mode) are the
+    // two-argument forms of create and create_new.
+    Bool moded = pname == "filesystem" && (m == "create" || m == "create_new") && w.g.ns[id].nk == 3;
+    Str sym = if (moded) { p_sym(pname, m) + "_mode" } else { p_sym(pname, m) };
     Str rty = p_rty(pname, m);
-    Int nargs = p_nargs(pname, m);
+    Int nargs = if (moded) { 2 } else { p_nargs(pname, m) };
     if (sym == "") { return gt_err("unsupported provider call " + pname + "." + m, c); }
     if (w.g.ns[id].nk - 1 != nargs) { return lw_gerr("provider arity", c); }
     if (nargs == 0) { return lw_rawify_ret(lw_rt1(c, ll_ty(rty), "@" + sym + "()", rty)); }

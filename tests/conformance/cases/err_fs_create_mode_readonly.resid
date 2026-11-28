@@ -1,0 +1,6 @@
+// create(path, mode) is create: a write, refused under a read-only grant.
+@requires(filesystem(readonly))
+Int main() {
+    File f = filesystem.create_new("/tmp/resid_err_fs_create_mode_readonly", 384);
+    return 0;
+}
