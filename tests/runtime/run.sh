@@ -558,6 +558,19 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_push.resid -o "$W/list_push
 else
     fail=$((fail + 1)); echo "FAIL owned appends of a frozen list: $(tail -1 "$W/list_push.out" "$W/list_push.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A list or map read after it is passed on is frozen where it is bound,
+# and only it (lower.resid, lo_stmts and lw_bind): the chain it came from
+# stays linear. Measured: 16 MB; before, every call result in the
+# function was frozen and each update copied the list (over 3 GB).
+for unm in 0 1; do
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/late_read.resid -o "$W/late_read") > "$W/late_read.log" 2>&1 \
+    && RESID_UNMAP_FREED=$unm RESID_MEM_LIMIT=32 timeout 120 "$W/late_read" > "$W/late_read.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/late_read.out")" = "20 40 0 312 620 100000 20061 false 0 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a late read freezes only its local (RESID_UNMAP_FREED=$unm): $(tail -1 "$W/late_read.out" "$W/late_read.log" 2>/dev/null | tr '\n' ' ')"
+fi
+done
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by
