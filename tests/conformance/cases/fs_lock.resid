@@ -1,0 +1,43 @@
+// filesystem.try_lock takes an exclusive lock on the open file a File
+// names (flock): a second File on the same file is refused in the same
+// process (1), whether opened for reading or writing; the holder taking it
+// again is fine (0); unlock and close let it go; a closed File gives -1.
+// lib/filelock.resid gives the same as a Result whose LockHeld means
+// another open file holds it.
+import "filelock.resid";
+
+Str res(Result(Bool, LockError) r) {
+    return match r { Ok(b) => f"Ok({b})", Err(e) => f"Err({e})" };
+}
+
+@requires(filesystem)
+Int main() {
+    Str db = "@TMP@/db.bin";
+    File w = filesystem.create_new(db, 0x180);
+    File a = filesystem.open(db);
+    File b = filesystem.open(db);
+    println(f"open: {filesystem.is_open(w)} {filesystem.is_open(a)} {filesystem.is_open(b)}");
+    println(f"a locks: {filesystem.try_lock(a)}, again: {filesystem.try_lock(a)}");
+    println(f"b while a holds it: {filesystem.try_lock(b)}, writer: {filesystem.try_lock(w)}");
+    println(f"a unlocks: {filesystem.unlock(a)}, b locks: {filesystem.try_lock(b)}, a now: {filesystem.try_lock(a)}");
+    println(f"b closes: {filesystem.close(b)}, a locks: {filesystem.try_lock(a)}");
+    println(f"closed b: lock {filesystem.try_lock(b)} unlock {filesystem.unlock(b)}");
+    File missing = filesystem.open("@TMP@/no-such-file");
+    println(f"never opened: {filesystem.try_lock(missing)}");
+
+    // The same through lib/filelock.resid.
+    File c = filesystem.open(db);
+    println(f"lib: c {res(file_lock_exclusive(c))}, while a holds it");
+    println(f"lib: a again {res(file_lock_exclusive(a))}");
+    println(f"lib: missing {res(file_lock_exclusive(missing))}");
+    with (File d = filesystem.open(db)) {
+        println(f"lib: a unlocks {file_unlock(a)}, d {res(file_lock_exclusive(d))}, c {res(file_lock_exclusive(c))}");
+    }
+    // d closed at the end of the with: c gets the lock.
+    println(f"lib: after d's with, c {res(file_lock_exclusive(c))}");
+    match file_lock_exclusive(a) {
+        Ok(_) => println("a: locked"),
+        Err(e) => println(if (lock_is_held(e)) { "a: in use elsewhere" } else { f"a: {e}" })
+    };
+    return 0;
+}

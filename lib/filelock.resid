@@ -1,0 +1,63 @@
+// --- lib/filelock.resid - an exclusive lock on an open File ------------
+// One writer at a time for a file several processes may open, such as a
+// database: the process that takes the lock writes, the others are told at
+// once that someone else holds it. The lock belongs to the File (the open
+// file the handle names), not to a path or to the process, so:
+//
+// - it is taken on a File the caller already holds (filesystem.open,
+//   create, create_new); no path reaches this module;
+// - two Files opened on the same file conflict, in two processes or in
+//   one, so a second open of a database in the same program is refused too;
+// - it is let go when the File is closed (close, or the end of a `with`)
+//   and when the process ends in any way, a kill -9 or a crash included,
+//   because the kernel drops it with the last descriptor of the open file.
+//   There is never a stale lock file to clean up.
+//
+// The lock is advisory: it keeps out only programs that also ask for it.
+// It is flock(2) underneath (filesystem.try_lock); see the provider
+// reference for what that means on network file systems and across fork.
+//
+// Locking and unlocking are writes of `filesystem`: a read-only grant does
+// not cover them, so a dependency given `filesystem(readonly)` cannot lock
+// a writer out.
+
+/// Why an exclusive lock was not taken.
+/// `LockHeld`: another open File holds it, in this process or another;
+/// try again later or tell the user the file is in use. `LockNotOpen`: the
+/// File is not open (its open failed, or it was closed). `LockFailed`: the
+/// system refused the lock for another reason (no locks on that file
+/// system, or out of lock memory).
+type LockError = LockHeld | LockNotOpen | LockFailed;
+
+/// Returns a short English description of a lock error.
+pub Str lock_error_text(LockError e) {
+    return match e {
+        LockHeld => "the file is locked through another open file",
+        LockNotOpen => "the file is not open",
+        LockFailed => "the lock could not be taken"
+    };
+}
+Show(LockError) = lock_error_text;
+
+/// Returns true when the error means another open File holds the lock.
+pub Bool lock_is_held(LockError e) {
+    return match e { LockHeld => true, LockNotOpen => false, LockFailed => false };
+}
+
+/// Takes an exclusive lock on the open File `f` without waiting.
+/// Ok(true) once `f` holds it (also when `f` already did); Err(LockHeld)
+/// when another open File holds it. The lock lasts until `file_unlock(f)`,
+/// until `f` is closed, or until the process ends. Needs `filesystem`.
+@requires(filesystem)
+pub Result(Bool, LockError) file_lock_exclusive(File f) {
+    Int r = filesystem.try_lock(f);
+    if (r == 0) { return Ok(true); }
+    if (r == 1) { return Err(LockHeld); }
+    return Err(if (filesystem.is_open(f)) { LockFailed } else { LockNotOpen });
+}
+
+/// Lets go of the lock `f` holds while keeping `f` open.
+/// Returns true also when `f` held none, false when `f` is not open.
+/// Closing `f` lets go of it too. Needs `filesystem`.
+@requires(filesystem)
+pub Bool file_unlock(File f) { return filesystem.unlock(f); }
