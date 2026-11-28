@@ -1,0 +1,8 @@
+// A lambda may not capture a running spawn region (its future): the
+// region's block is released when its name goes out of scope.
+Int call(Int closure() f) { return f(); }
+Int main() {
+    Result(Int, RegionError) r = spawn () { return 21; };
+    Int closure() g = lambda() { r else { 0 } };
+    return call(g) - 42;
+}

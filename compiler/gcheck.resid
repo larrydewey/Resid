@@ -1271,6 +1271,8 @@ GKT gk_expr0(GK k, Int id, Str exp) {
         if (b.err != "") { return gt_of(b); }
         Int svc = gv_captured(b.k, id, id);
         if (svc >= 0) { return gterr(b.k, "E0411: a spawn region cannot capture the vector " + k.g.ns[svc].text + " (spec §46)", svc); }
+        Int sfc = gf_captured(b.k, id, id);
+        if (sfc >= 0) { return gterr(b.k, gf_msg("a spawn region", k.g.ns[sfc].text), sfc); }
         if (!gk_returns(k.g, gk_kid(k, id, 0))) { return gterr(b.k, "a spawn region can reach its end without a return (it returns " + vt + ")", id); }
         return gt(gk_scope(k, b.k), exp, id);
     }
@@ -2507,6 +2509,8 @@ GKT gk_lambda(GK k, Int id, Str exp) {
     if (body.err != "") { return body; }
     Int vc = gv_captured(body.k, id, id);
     if (vc >= 0) { return gterr(body.k, "E0411: a lambda cannot capture the vector " + k.g.ns[vc].text + " (spec §46)", vc); }
+    Int fc = gf_captured(body.k, id, id);
+    if (fc >= 0) { return gterr(body.k, gf_msg("a lambda", k.g.ns[fc].text), fc); }
     GK kb = gk_scope(k, body.k);
     // An open result type (a generic call's parameter) is the body's.
     Str ret0 = str_trim(fn_ret(exp));
@@ -3142,6 +3146,42 @@ Int gv_captured_kids(GK k, Int root, Int id, Int i) {
     if (r >= 0) { return r; }
     return gv_captured_kids(k, root, id, i + 1);
 }
+
+// A running spawn region's name (a binding of a `spawn`) used inside a
+// lambda or spawn `root` but bound outside it, or -1. Its block is
+// released where its name goes out of scope, so a closure or child that
+// kept it would wait on freed memory: refused (E0212), as lowering never
+// passes a future into a closure's or a region's captures.
+Int gf_captured(GK k, Int root, Int id) {
+    KN n = k.g.ns[id];
+    if (n.kind == "ref") {
+        Int d = kg_def(k.rs, id);
+        Bool outside = d >= 0 && (k.g.ns[d].sp < k.g.ns[root].sp || k.g.ns[d].sp >= k.g.ns[root].ep);
+        if (outside && gf_is_future(k.g, d)) { return id; }
+    }
+    return gf_captured_kids(k, root, id, 0);
+}
+
+Int gf_captured_kids(GK k, Int root, Int id, Int i) {
+    if (i >= k.g.ns[id].nk) { return -1; }
+    Int r = gf_captured(k, root, kg_kid(k.g, id, i));
+    if (r >= 0) { return r; }
+    return gf_captured_kids(k, root, id, i + 1);
+}
+
+Bool gf_is_future(Kg g, Int d) {
+    KN n = g.ns[d];
+    if ((n.kind != "bind" && n.kind != "rbind") || n.nk < 2) { return false; }
+    return g.ns[gf_unparen(g, kg_kid(g, d, n.nk - 1))].kind == "spawn";
+}
+
+Int gf_unparen(Kg g, Int id) {
+    Str k = g.ns[id].kind;
+    if (k == "paren" || k == "rt") { return gf_unparen(g, kg_kid(g, id, 0)); }
+    return id;
+}
+
+Str gf_msg(Str who, Str name) { return "E0212: " + who + " cannot capture " + name + ", a running spawn region: take its value first (`T v = " + name + " else { ... };`) and capture that (spec §19)"; }
 
 // The end of the type starting at i in a comma-joined type list.
 Int gv_type_end(Str s, Int i, Int depth) {

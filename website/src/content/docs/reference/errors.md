@@ -12,7 +12,7 @@ network]`.
 |---|---|
 | `E0001` | a type or structure error: a mismatch, an unknown name, shadowing, a missing return, `?` outside an Option/Result function, an `if` expression without `else`, `==` on a composite value without `Eq`, a duplicate function or behavior instance, an instance whose functions do not match its behavior, a malformed program |
 | `E0211` | a call exceeds the caller's sandbox ceiling |
-| `E0212` | a region violation: a handle entering a sandbox it exceeds, or a write under a read-only grant |
+| `E0212` | a region violation: a handle entering a sandbox it exceeds, a write under a read-only grant, or a lambda or `spawn` capturing a running `spawn` region (take its value first) |
 | `E0213` | a malformed capability list (unknown family or mode) |
 | `E0214` | a `spawn` lists more capabilities than its parent holds |
 | `E0215` | a call inside a `spawn` needs a capability the region lacks |

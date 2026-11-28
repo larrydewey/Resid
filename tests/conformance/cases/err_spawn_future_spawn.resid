@@ -1,0 +1,7 @@
+// A spawn region may not capture another running spawn region.
+Int main() {
+    Result(Int, RegionError) r = spawn () { return 20; };
+    Result(Int, RegionError) r2 = spawn () { return (r else { 0 }) + 1; };
+    Int v = r2 else { 0 };
+    return v - 21;
+}
