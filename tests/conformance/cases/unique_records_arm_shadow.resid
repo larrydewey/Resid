@@ -1,0 +1,46 @@
+// Statically unique records (W2) are tracked by name, so a name bound
+// twice in a function is never taken for one: a match arm's, an if-let
+// pattern's or a closure parameter's binding counts as a binding. Here
+// each binds `a` to a record something else still holds, and a later
+// local `a` is unique; the binding must not be rewritten in place.
+type Pt = { Int x; Int y; List(Int) t; };
+
+Pt bump(Pt p) { return Pt {.x = p.x + 1, .y = p.y, .t = p.t}; }
+Pt mk(Int x, List(Int) t) { return Pt {.x = x, .y = 0, .t = t}; }
+Int px(Pt p) { return p.x; }
+
+Str arm_then_local(Option(Pt) o, Int z, List(Int) e) {
+    Pt q = match (o) { Some(a) => bump(a), None => mk(0, e) };
+    Pt a = mk(z, e);
+    Pt b = bump(a);
+    return f"{q.x} {b.x}";
+}
+
+Str iflet_then_local(Option(Pt) o, Int z, List(Int) e) {
+    if (Some(a) = o) { Pt q = bump(a); println(f"iflet q {q.x}"); }
+    Pt a = mk(z, e);
+    Pt b = bump(a);
+    return f"{b.x}";
+}
+
+Str lambda_then_local(Pt s, Int z, List(Int) e) {
+    Pt closure(Pt) f = lambda(a) { bump(a) };
+    Pt q = f(s);
+    Pt a = mk(z, e);
+    Pt b = bump(a);
+    return f"{q.x} {b.x}";
+}
+
+Int main() {
+    Int z = rt 0;
+    List(Int) e = [];
+    Pt s = mk(10, e);
+    Option(Pt) o = Some(s);
+    println(f"arm {arm_then_local(o, z, e)} {px(s)}");
+    println(f"arm {arm_then_local(o, z, e)} {px(s)}");
+    println(f"iflet {iflet_then_local(o, z, e)} {px(s)}");
+    println(f"iflet {iflet_then_local(o, z, e)} {px(s)}");
+    println(f"lambda {lambda_then_local(s, z, e)} {px(s)}");
+    println(f"lambda {lambda_then_local(s, z, e)} {px(s)}");
+    return 0;
+}

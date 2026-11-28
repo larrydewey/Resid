@@ -1,0 +1,22 @@
+// A one-line helper inlined at a call (lo_inline_prog) takes a scalar
+// argument's name in place of its parameter only when every declaration
+// of that name in the caller has the parameter's type: an if-let or a
+// match arm binding the name to an Int(32) counts, so the argument is
+// widened to Int first and the product does not overflow Int(32).
+Int tiny(Int p) { return p * 100000; }
+
+Int f(Option(Int(32)) o, Int x) {
+    if (Some(x) = o) {
+        Int r = tiny(x);
+        return r;
+    }
+    return tiny(x);
+}
+
+Int main() {
+    Int z = rt 0;
+    Int(32) a = 100000;
+    List(Int) w = [1].with(0, z);
+    println(f"{f(Some(a), z)} {f(None, 3 + z)} {w[0]}");
+    return 0;
+}

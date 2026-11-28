@@ -1,0 +1,34 @@
+// A fused map-of-lists push (lp_fusible) evaluates its default at the
+// insert. A match arm that rebinds the default's name to a Str, or the
+// key's to an Int, must not make the insert take the arm's value: the
+// Str would be read as the default list's header.
+Map(Str, List(Int)) key_int(Map(Str, List(Int)) m, Option(Int) o, Str k) {
+    List(Int) l = m.get(k) else { [] };
+    return match (o) {
+        Some(k) => m.insert(f"{k}", l.concat([1])),
+        None => m,
+    };
+}
+
+Map(Int, List(Int)) dflt_str(Map(Int, List(Int)) m, Option(Str) o, List(Int) d, Int k) {
+    List(Int) l = m.get(k) else { d };
+    return match (o) {
+        Some(d) => m.insert(k, l.concat([3])),
+        None => m,
+    };
+}
+
+@requires(args)
+Int main() {
+    Int n = args.count();
+    Map(Str, List(Int)) m0 = {};
+    Map(Str, List(Int)) m = m0.insert("a", [10 * n]);
+    Map(Str, List(Int)) r1 = key_int(m, Some(42), "a");
+    List(Int) k42 = r1.get("42") else { [] };
+    println(f"key_int {k42}");
+    Map(Int, List(Int)) e = {};
+    Str s = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" + f"{n}";
+    Map(Int, List(Int)) r3 = dflt_str(e, Some(s), [7 * n, 8], 5 * n);
+    println(f"dflt_str {r3.get(5 * n) else { [] }}");
+    return 0;
+}

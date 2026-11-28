@@ -1933,7 +1933,55 @@ Bool lp_push_from(Kg g, Int blk, Int i, Str v, Int mref, Int key) {
     return lp_push_from(g, blk, i + 1, v, mref, key);
 }
 
-// Statement `i` of block `blk` binds such a list.
+// The name a plain default (lp_plain) reads, or "" for `[]`.
+Str lp_plain_name(Kg g, Int id) {
+    Str k = g.ns[id].kind;
+    if (k == "ref") { return g.ns[id].text; }
+    if (k == "bexpr" || k == "estmt" || k == "paren") { return lp_plain_name(g, kg_kid(g, id, 0)); }
+    return "";
+}
+
+// Node kinds whose text (resp. aux) is never a name they bind.
+Bool kg_text_nobind(Str k) {
+    return k == "ref" || k == "mcall" || k == "field" || k == "call" || k == "struct" || k == "named" || k == "finit" || k == "lit" || k == "fpart" || k == "fspec" || k == "ty" || k == "bin" || k == "un" || k == "arm" || k == "destr" || k == "rangefrom" || k == "pat" || k == "letpat" || k == "sandbox";
+}
+
+Bool kg_aux_nobind(Str k) {
+    return k == "lit" || k == "bexpr" || k == "bind" || k == "rbind" || k == "spawn" || k == "sandbox";
+}
+
+// A binding under `id` of a name in `ns`: a match arm's or destructuring's
+// names, a lambda parameter, a for variable, an if/while/let pattern's
+// name, a let or with binding. Any node whose text or aux is such a name
+// counts unless its kind never binds one, so a new binding form refuses
+// a rewrite that finds a variable by its name (lp_fusible, lo_snap_bind)
+// instead of slipping past it.
+Bool kg_rebinds(Kg g, Int id, List(Str) ns) {
+    Str k = g.ns[id].kind;
+    if (!kg_text_nobind(k) && ns.contains(g.ns[id].text)) { return true; }
+    if (!kg_aux_nobind(k) && ns.contains(g.ns[id].aux)) { return true; }
+    return kg_rebinds_kids(g, id, 0, ns);
+}
+
+Bool kg_rebinds_kids(Kg g, Int id, Int i, List(Str) ns) {
+    if (i >= g.ns[id].nk) { return false; }
+    if (kg_rebinds(g, kg_kid(g, id, i), ns)) { return true; }
+    return kg_rebinds_kids(g, id, i + 1, ns);
+}
+
+Bool kg_rebinds_from(Kg g, Int blk, Int i, List(Str) ns) {
+    if (i >= g.ns[blk].nk) { return false; }
+    if (kg_rebinds(g, kg_kid(g, blk, i), ns)) { return true; }
+    return kg_rebinds_from(g, blk, i + 1, ns);
+}
+
+// Statement `i` of block `blk` binds such a list. The insert is lowered
+// in its own scope: it reads the map, the key and the default where it
+// stands (the get is never evaluated) and finds the list by its name. So
+// no statement after the get may bind any of those names again (match
+// arms, lambda parameters and for variables may reuse a name a let could
+// not), or the insert would append to another map, key or list, or take
+// a value of another type for the default list's header.
 Bool lp_fusible(Kg g, Int blk, Int i) {
     Int s = kg_kid(g, blk, i);
     if (g.ns[s].kind != "bind" || g.ns[s].nk != 2) { return false; }
@@ -1946,7 +1994,11 @@ Bool lp_fusible(Kg g, Int blk, Int i) {
     Int key = kg_kid(g, get, 1);
     if (g.ns[mref].kind != "ref" || (g.ns[key].kind != "ref" && g.ns[key].kind != "lit") || !lp_plain(g, kg_kid(g, ini, 1))) { return false; }
     Str v = g.ns[s].text;
-    return lp_refs_from(g, blk, i + 1, v) == 1 && lp_push_from(g, blk, i + 1, v, mref, key);
+    if (lp_refs_from(g, blk, i + 1, v) != 1 || !lp_push_from(g, blk, i + 1, v, mref, key)) { return false; }
+    // (`v` stands in for a literal key or a `[]` default: "" would match.)
+    Str dn = lp_plain_name(g, kg_kid(g, ini, 1));
+    List(Str) ns = [v, g.ns[mref].text, if (g.ns[key].kind == "ref") { g.ns[key].text } else { v }, if (dn == "") { v } else { dn }];
+    return !kg_rebinds_from(g, blk, i + 1, ns);
 }
 
 GT lw_list_push(LW w, Int id, GT base, GT ka, Int cv, Int sid, Str kt, Str vt, Bool owned, List(Str) env) {
@@ -1963,6 +2015,9 @@ GT lw_list_push(LW w, Int id, GT base, GT ka, Int cv, Int sid, Str kt, Str vt, B
     GT eb = lw_step(e, bx, et, e.lines.concat(lst_box_lines(et, e.val, tb)), tb + 3);
     GT d = lw_arm(w, lw_kid(w, lw_kid(w, sid, 1), 1), env, eb);
     if (d.err != "") { return d; }
+    // The default becomes the list's header: it must be one of this type
+    // (lp_fusible keeps its name bound as at the get).
+    if (d.ty != "List(Unknown)" && strip_owned_cg(d.ty) != strip_owned_cg(vt)) { return gt_err("internal: fused list default of type " + d.ty + " for " + vt, d); }
     Int t = d.tmp + 1;
     Str r = f"%t{t}";
     Str own = if (owned) { "1" } else { "0" };
@@ -9975,8 +10030,10 @@ Map(Str, Int) su_pcount(Kg g, Int d, Int i, Int np, Map(Str, Int) acc) {
 Map(Str, Int) su_bcount(Kg g, Int id, Map(Str, Int) acc) {
     Str k = g.ns[id].kind;
     Str v = g.ns[id].text;
-    Bool b = k == "bind" || k == "rbind" || k == "letpat" || k == "pat" || k == "for" || k == "arm" || k == "lambda" || k == "spawn";
-    Map(Str, Int) a1 = if (b && v != "") { acc.insert(v, (acc.get(v) else { 0 }) + 1) } else { acc };
+    // A pattern's name is its aux (its text is the variant); a match arm's
+    // and a destructuring's names are `name` kids, a closure's `lparam`s.
+    Str bn = if (k == "letpat" || k == "pat") { g.ns[id].aux } else { if (k == "bind" || k == "rbind" || k == "for" || k == "name" || k == "lparam") { v } else { "" } };
+    Map(Str, Int) a1 = if (bn != "") { acc.insert(bn, (acc.get(bn) else { 0 }) + 1) } else { acc };
     return su_bcount_kids(g, id, 0, a1);
 }
 
@@ -11103,6 +11160,9 @@ Kg lo_snap_bind(Kg g, Int blk, Int i, Int s, LOP lop, Funcs fs) {
     Str ty = strip_owned_cg(lo_bind_ty(g, s, fs));
     if (!lop.lists || !lo_plain(lop, ty)) { return g; }
     if (!lo_bpath(g, lo_unparen(g, kg_kid(g, e, 0))) || !lo_pure(g, kg_kid(g, e, 1))) { return g; }
+    // Each `t.f` after it is taken for this t's by its name: none may name
+    // another binding of t (a match arm's, a pattern's, a closure's).
+    if (kg_rebinds_from(g, blk, i + 1, [g.ns[s].text])) { return g; }
     List(Int) rs = lo_snap_reads(g, blk, i + 1, g.ns[s].text);
     if (rs.len() == 0) { return g; }
     return lo_snap_apply(g, blk, i, s, ty, rs, 0, [], lop);
@@ -11341,7 +11401,9 @@ Int lo_bdecl(Kg g, Int id, Str name, Str ty, Int acc) {
     KN n = g.ns[id];
     Bool decl = (n.kind == "bind" || n.kind == "rbind") && n.text == name;
     Int a = if (!decl) { acc } else { if (n.nk == 2 && g.ns[kg_kid(g, id, 0)].text == ty) { acc + 1 } else { -1 } };
-    Bool other = (n.kind == "letpat" || n.kind == "pat" || n.kind == "lparam" || n.kind == "for") && n.text == name;
+    // A pattern's name is its aux; a match arm's and a destructuring's are
+    // `name` kids.
+    Bool other = ((n.kind == "letpat" || n.kind == "pat") && n.aux == name) || ((n.kind == "lparam" || n.kind == "for" || n.kind == "name") && n.text == name);
     return lo_bdecl_kids(g, id, 0, name, ty, if (other) { -1 } else { a });
 }
 
