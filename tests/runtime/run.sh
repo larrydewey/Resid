@@ -558,13 +558,28 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_push.resid -o "$W/list_push
 else
     fail=$((fail + 1)); echo "FAIL owned appends of a frozen list: $(tail -1 "$W/list_push.out" "$W/list_push.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A list frozen again after every thaw, a few updates apart, is kept
+# persistent and updated by paths (map.resid, no_thaw_cost: freeze
+# cycles) instead of copied whole at each freeze. Measured: 150 MB;
+# before, 2.5 GB.
+for unm in 0 1; do
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/thaw_levels.resid -o "$W/thaw_levels") > "$W/thaw_levels.log" 2>&1 \
+    && RESID_UNMAP_FREED=$unm RESID_MEM_LIMIT=256 timeout 120 "$W/thaw_levels" > "$W/thaw_levels.out" 2>&1 \
+    && [ "$(cat "$W/thaw_levels.out")" = "20000 200 2017 2017" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a list frozen after every thaw (RESID_UNMAP_FREED=$unm): $(tail -1 "$W/thaw_levels.out" "$W/thaw_levels.log" 2>/dev/null | tr '\n' ' ')"
+fi
+done
 # A list or map read after it is passed on is frozen where it is bound,
 # and only it (lower.resid, lo_stmts and lw_bind): the chain it came from
-# stays linear. Measured: 16 MB; before, every call result in the
-# function was frozen and each update copied the list (over 3 GB).
+# stays linear. Measured: 35 MB (16 MB when every thaw after a freeze was
+# whole; map.resid's freeze cycles now probe one cycle in four with
+# paths); before, every call result in the function was frozen and each
+# update copied the list (over 3 GB).
 for unm in 0 1; do
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/late_read.resid -o "$W/late_read") > "$W/late_read.log" 2>&1 \
-    && RESID_UNMAP_FREED=$unm RESID_MEM_LIMIT=32 timeout 120 "$W/late_read" > "$W/late_read.out" 2>&1 \
+    && RESID_UNMAP_FREED=$unm RESID_MEM_LIMIT=48 timeout 120 "$W/late_read" > "$W/late_read.out" 2>&1 \
     && [ "$(tr '\n' ' ' < "$W/late_read.out")" = "20 40 0 312 620 100000 20061 false 0 " ]; then
     pass=$((pass + 1))
 else

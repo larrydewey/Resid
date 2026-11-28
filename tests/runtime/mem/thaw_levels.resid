@@ -1,0 +1,41 @@
+// A decoder's state record whose 7990-word probability list is frozen at
+// every step and updated after (runtime/rt/map.resid, freeze cycles; the
+// shape of inkwarren's LZMA decoder). The loops are written `return if
+// ... else { loop(...) }`, which gets no loop region, so nothing a step
+// leaves is freed. Before levels, each step's first update thawed the
+// list whole (64 KB) and the next freeze marked the copy again: 2.5 GB
+// for 20000 steps. Now a list thawed before is converted to a trie and
+// kept persistent while its freeze cycles are short (map.resid,
+// no_thaw_cost): a path an update, 150 MB, as before thawing existed
+// (328b5f1d). run.sh sets RESID_MEM_LIMIT=256.
+type Lz = { List(Int) p; List(Int) out; Int code; Int v; };
+
+ListBuf(Int) filled(Int n, Int i, ListBuf(Int) acc) { return if (i >= n) { acc } else { filled(n, i + 1, acc.push(1024)) }; }
+
+Lz bit(Lz z, Int i) {
+    Int pr = z.p[i];
+    Bool zero = (z.code & 1) == 0;
+    return Lz {.p = z.p.with(i, if (zero) { pr + ((2048 - pr) >> 5) } else { pr - (pr >> 5) }), .out = z.out, .code = (z.code * 1103515245 + 12345) & 4294967295, .v = if (zero) { 0 } else { 1 }};
+}
+
+Lz bits(Lz z, Int base, Int n) { return if (n == 0) { z } else { bits(bit(z, base + (z.code & 255)), base, n - 1) }; }
+
+// m's probabilities are read after bits consumed m: m is not linear,
+// and its list is frozen where m is bound, at every step.
+Lz step(Lz z) {
+    Lz m = bit(z, z.out.len() & 15);
+    Lz l = bits(m, 1846, 8);
+    Int seen = m.p[(m.out.len() & 15)];
+    return Lz {.p = l.p, .out = l.out.concat([(l.code + seen) & 255]), .code = l.code, .v = l.v};
+}
+
+Lz run(Lz z, Int left) { return if (left == 0) { z } else { run(step(z), left - 1) }; }
+
+@requires(args)
+Int main() {
+    Int n = 20000 * args.count();
+    List(Int) none = [];
+    Lz z = run(Lz {.p = filled(7990, 0, ListBuf()).finish(), .out = none, .code = 7, .v = 0}, n);
+    println(f"{z.out.len()} {z.out[n - 1]} {z.p[1900]} {z.p[3]}");
+    return 0;
+}
