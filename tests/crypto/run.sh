@@ -216,7 +216,7 @@ fi
 # A at both types, both paths and the packed entry points
 # (tools/gen_aead_ref.py), and against their v0.13.0 implementations on
 # random inputs (aead_cmp_test.resid, tests/crypto/aead_ref/).
-for t in sha3 mlkem aead aead_cmp; do
+for t in sha3 sha3kdf mlkem pqhybrid aead aead_cmp; do
     if (cd "$ROOT" && "$COMPILER" test tests/crypto/${t}_test.resid) > "$W/$t.log" 2>&1 && grep -q "Failures: 0 " "$W/$t.log"; then
         pass=$((pass + 1))
     else

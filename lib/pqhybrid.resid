@@ -1,0 +1,203 @@
+// pqhybrid.resid — hybrid post-quantum key encapsulation and signatures at
+// NIST category 5: ML-KEM-1024 with X25519, and ML-DSA-87 with Ed25519.
+// Each hybrid holds while either of its halves does.
+//
+// The KEM (HybridKem) follows the X-Wing construction (draft-connolly-
+// cfrg-xwing-kem) with ML-KEM-1024 in place of ML-KEM-768, which is the
+// QSF combiner of the CFRG hybrid-KEM draft:
+//
+//   ss = SHA3-256(label || ss_mlkem || ss_x25519 || ct_x25519 || pk_x25519)
+//
+// with `label` = "QSF-SHA3-256 ML-KEM-1024 X25519" in ASCII. The ML-KEM
+// half is IND-CCA and its ciphertext binds the ML-KEM public key, so, as in
+// X-Wing, neither the ML-KEM ciphertext nor its key enters the hash. The
+// decapsulation key is a 32-byte seed, expanded with SHAKE256 into the
+// ML-KEM seeds d and z and the X25519 private key each time it is used.
+//
+// The signature (HybridSig) is a composite: both halves sign the same
+// message M* = prefix || len(ctx) || ctx || msg, where the prefix names the
+// construction, so neither half verifies as a signature of anything else.
+// A signature is valid only if both halves verify. The secret key is a
+// 32-byte seed, expanded with SHAKE256 into the ML-DSA seed xi and the
+// Ed25519 seed.
+//
+// Sizes: KEM encapsulation key 1600 bytes (ML-KEM 1568 || X25519 32),
+// ciphertext 1600 (1568 || 32), shared secret 32. Signature public key
+// 2624 bytes (ML-DSA 2592 || Ed25519 32), signature 4691 (4627 || 64).
+
+import "keccakg.resid";
+import "mlkem.resid";
+import "mldsa.resid";
+import "x25519g.resid";
+import "ed25519g.resid";
+import "ed25519.resid";
+import "crypto.resid";
+import "word.resid";
+import "random.resid";
+
+/// A hybrid KEM key pair: the public encapsulation key `ek` (1600 bytes)
+/// and the secret 32-byte seed `seed` it was made from.
+pub type HybridKemKeys = { List(Int) ek; List(Secret(UInt(8))) seed; };
+
+/// A hybrid encapsulation: the public ciphertext `ct` (1600 bytes) and the
+/// secret 32-byte shared key `k`. Both are empty when the encapsulation
+/// key was refused.
+pub type HybridEncaps = { List(Int) ct; List(Secret(UInt(8))) k; };
+
+/// A hybrid signature key pair: the public key `pk` (2624 bytes) and the
+/// secret 32-byte seed `seed`.
+pub type HybridSigKeys = { List(Int) pk; List(Secret(UInt(8))) seed; };
+
+// "QSF-SHA3-256 ML-KEM-1024 X25519"
+List(Int) hy_kem_label() { return [81, 83, 70, 45, 83, 72, 65, 51, 45, 50, 53, 54, 32, 77, 76, 45, 75, 69, 77, 45, 49, 48, 50, 52, 32, 88, 50, 53, 53, 49, 57]; }
+
+// "Resid hybrid signature ML-DSA-87 Ed25519 v1"
+List(Int) hy_sig_prefix() { return [82, 101, 115, 105, 100, 32, 104, 121, 98, 114, 105, 100, 32, 115, 105, 103, 110, 97, 116, 117, 114, 101, 32, 77, 76, 45, 68, 83, 65, 45, 56, 55, 32, 69, 100, 50, 53, 53, 49, 57, 32, 118, 49]; }
+
+List(Secret(UInt(8))) hy_lift(List(Int) b, Int i, ListBuf(Secret(UInt(8))) out) {
+    if (i >= b.len()) { return out.finish(); }
+    return hy_lift(b, i + 1, out.push(classify(wrapping_u8(b[i]))));
+}
+
+// ─── KEM ─────────────────────────────────────────────────────────────
+
+// The seed's three parts: d (0..32), z (32..64), the X25519 key (64..96).
+List(Secret(UInt(8))) hy_kem_expand(List(Secret(UInt(8))) seed) { return shake256g(seed, 96); }
+
+/// The hybrid KEM key pair from a 32-byte seed.
+///
+/// It is for known-answer tests and for keys derived from other secrets;
+/// use hybrid_kem_keygen() for a fresh pair. Empty keys for a seed of the
+/// wrong length.
+@requires(declassify)
+pub HybridKemKeys hybrid_kem_keygen_internal(List(Secret(UInt(8))) seed) {
+    List(Secret(UInt(8))) none = [];
+    if (seed.len() != 32) { return HybridKemKeys {.ek = [], .seed = none}; }
+    List(Secret(UInt(8))) e = hy_kem_expand(seed);
+    MlkemKeys m = mlkem1024_keygen_internal(e[0..32], e[32..64]);
+    return HybridKemKeys {.ek = m.ek.concat(x25519g_public(e[64..96])), .seed = seed};
+}
+
+/// A fresh hybrid KEM key pair (the seed from the operating system).
+@requires(declassify)
+pub HybridKemKeys hybrid_kem_keygen() { return hybrid_kem_keygen_internal(random_secret(32)); }
+
+@requires(declassify)
+List(Secret(UInt(8))) hy_combine(List(Secret(UInt(8))) ssm, List(Secret(UInt(8))) ssx, List(Int) ctx, List(Int) pkx) {
+    return sha3_256g(hy_lift(hy_kem_label(), 0, ListBuf()).concat(ssm).concat(ssx).concat(hy_lift(ctx, 0, ListBuf())).concat(hy_lift(pkx, 0, ListBuf())));
+}
+
+/// Hybrid encapsulation with the ML-KEM message m and the ephemeral
+/// X25519 key ex (32 bytes each).
+///
+/// It is for known-answer tests; use hybrid_kem_encaps() otherwise. Both
+/// results are empty when ek has the wrong length, fails ML-KEM's input
+/// check, or has a low-order X25519 point.
+@requires(declassify)
+pub HybridEncaps hybrid_kem_encaps_internal(List(Int) ek, List(Secret(UInt(8))) m, List(Secret(UInt(8))) ex) {
+    List(Secret(UInt(8))) none = [];
+    HybridEncaps refused = HybridEncaps {.ct = [], .k = none};
+    if (ek.len() != 1600 || m.len() != 32 || ex.len() != 32) { return refused; }
+    List(Int) pkx = ek[1568..1600];
+    MlkemEncaps me = mlkem1024_encaps_internal(ek[0..1568], m);
+    List(Secret(UInt(8))) ssx = x25519g_shared(ex, pkx);
+    if (me.ct.len() == 0 || ssx.len() == 0) { return refused; }
+    List(Int) ctx = x25519g_public(ex);
+    return HybridEncaps {.ct = me.ct.concat(ctx), .k = hy_combine(me.k, ssx, ctx, pkx)};
+}
+
+/// Encapsulate a fresh 32-byte shared secret to the hybrid key ek.
+@requires(declassify)
+pub HybridEncaps hybrid_kem_encaps(List(Int) ek) { return hybrid_kem_encaps_internal(ek, random_secret(32), random_secret(32)); }
+
+/// The 32-byte shared secret for the hybrid ciphertext ct under the key
+/// made from seed.
+///
+/// The ML-KEM half rejects implicitly (a bad ML-KEM ciphertext gives an
+/// unrelated key, and which happened is never revealed). Empty for a seed
+/// or ciphertext of the wrong length, or a low-order X25519 point in ct
+/// (public by design).
+@requires(declassify)
+pub List(Secret(UInt(8))) hybrid_kem_decaps(List(Secret(UInt(8))) seed, List(Int) ct) {
+    List(Secret(UInt(8))) none = [];
+    if (seed.len() != 32 || ct.len() != 1600) { return none; }
+    List(Secret(UInt(8))) e = hy_kem_expand(seed);
+    MlkemKeys m = mlkem1024_keygen_internal(e[0..32], e[32..64]);
+    List(Int) ctx = ct[1568..1600];
+    List(Secret(UInt(8))) ssx = x25519g_shared(e[64..96], ctx);
+    if (ssx.len() == 0) { return none; }
+    List(Secret(UInt(8))) ssm = mlkem1024_decaps(m.dk, ct[0..1568]);
+    return hy_combine(ssm, ssx, ctx, x25519g_public(e[64..96]));
+}
+
+// ─── Signatures ──────────────────────────────────────────────────────
+
+// The seed's two parts: the ML-DSA seed xi (0..32), the Ed25519 seed (32..64).
+List(Secret(UInt(8))) hy_sig_expand(List(Secret(UInt(8))) seed) {
+    return shake256g(seed.concat(hy_lift([115, 105, 103], 0, ListBuf())), 64);
+}
+
+List(Int) hy_message(List(Int) msg, List(Int) ctx) { return hy_sig_prefix().concat([ctx.len()]).concat(ctx).concat(msg); }
+
+/// The hybrid signature key pair from a 32-byte seed.
+///
+/// It is for known-answer tests and for keys derived from other secrets;
+/// use hybrid_sig_keygen() for a fresh pair. Empty keys for a seed of the
+/// wrong length.
+@requires(declassify)
+pub HybridSigKeys hybrid_sig_keygen_internal(List(Secret(UInt(8))) seed) {
+    List(Secret(UInt(8))) none = [];
+    if (seed.len() != 32) { return HybridSigKeys {.pk = [], .seed = none}; }
+    List(Secret(UInt(8))) e = hy_sig_expand(seed);
+    MldsaKeys m = mldsa_keygen_internal(mldsa87(), e[0..32]);
+    return HybridSigKeys {.pk = m.pk.concat(ed25519g_pub(e[32..64])), .seed = seed};
+}
+
+/// A fresh hybrid signature key pair (the seed from the operating system).
+@requires(declassify)
+pub HybridSigKeys hybrid_sig_keygen() { return hybrid_sig_keygen_internal(random_secret(32)); }
+
+@requires(declassify)
+List(Int) hy_sign(List(Secret(UInt(8))) seed, List(Int) msg, List(Int) ctx, Bool hedged) {
+    List(Int) none = [];
+    if (seed.len() != 32 || ctx.len() > 255) { return none; }
+    List(Secret(UInt(8))) e = hy_sig_expand(seed);
+    MldsaKeys m = mldsa_keygen_internal(mldsa87(), e[0..32]);
+    List(Int) mstar = hy_message(msg, ctx);
+    List(Int) empty = [];
+    List(Int) sm = if (hedged) { mldsa_sign(mldsa87(), m.sk, mstar, empty) } else { mldsa_sign_deterministic(mldsa87(), m.sk, mstar, empty) };
+    if (sm.len() == 0) { return none; }
+    return sm.concat(ed25519g_sign(e[32..64], mstar));
+}
+
+/// The 4691-byte hybrid signature of msg with the context string ctx (at
+/// most 255 bytes), hedged (ML-DSA with fresh randomness).
+///
+/// Empty for a seed of the wrong length or a context that is too long.
+@requires(declassify)
+pub List(Int) hybrid_sign(List(Secret(UInt(8))) seed, List(Int) msg, List(Int) ctx) { return hy_sign(seed, msg, ctx, true); }
+
+/// The deterministic hybrid signature (ML-DSA's deterministic variant;
+/// Ed25519 is deterministic anyway). For known-answer tests.
+@requires(declassify)
+pub List(Int) hybrid_sign_deterministic(List(Secret(UInt(8))) seed, List(Int) msg, List(Int) ctx) { return hy_sign(seed, msg, ctx, false); }
+
+/// Whether sig is a valid hybrid signature of msg with the context ctx
+/// under the public key pk: both halves must verify.
+///
+/// Total on untrusted input: wrong lengths give false.
+pub Bool hybrid_verify(List(Int) pk, List(Int) msg, List(Int) ctx, List(Int) sig) {
+    if (pk.len() != 2624 || sig.len() != 4691 || ctx.len() > 255) { return false; }
+    List(Int) mstar = hy_message(msg, ctx);
+    List(Int) empty = [];
+    if (!mldsa_verify(mldsa87(), pk[0..2592], mstar, empty, sig[0..4627])) { return false; }
+    return verify_sig_bytes(mstar, sig[4627..4691], pk[2592..2624]);
+}
+
+/// The ML-DSA-87 half of a hybrid public key (2592 bytes), for checking a
+/// half on its own against another implementation.
+pub List(Int) hybrid_sig_mldsa_pk(List(Int) pk) { return if (pk.len() == 2624) { pk[0..2592] } else { [] }; }
+
+/// The message both halves of a hybrid signature sign, for checking a half
+/// on its own against another implementation.
+pub List(Int) hybrid_sig_message(List(Int) msg, List(Int) ctx) { return hy_message(msg, ctx); }
