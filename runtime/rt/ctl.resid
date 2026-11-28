@@ -122,7 +122,7 @@ pub Int spawn_entry(Int a) {
 }
 
 Int spawn_entry_in(Int a, Int j) {
-    _ = st64(a + 416, 0) + st64(a + 432, 0) + rec_init(a + 352, 0);
+    _ = st64(a + 416, 0) + st64(a + 432, 0);
     if (ld64(a + 456) == 0) {
         if (under_catch(resid_raw_fn("spawn_run"), a)) { return spawn_abort_heap(a); }
         return 0;
@@ -131,15 +131,15 @@ Int spawn_entry_in(Int a, Int j) {
     // own (+352), which the join adopts, and the job's region, with all
     // the job's garbage, is freed here (RB-33: adopting the job's whole
     // region kept its garbage in a loop's region until a compaction).
-    Bool inr = region_of(a) != 0;
-    _ = if (inr) { rec_init(a + 352, new_region_id()) + st64(j + 16, a + 352) } else { 0 };
+    Bool inr = ld64(a + 352) != 0;
+    _ = if (inr) { st64(j + 16, a + 352) } else { 0 };
     Int d = rt_scope_push();
     _ = st64(j, ld64(rec_at(d)));
     Bool caught = under_catch(resid_raw_fn("spawn_run"), a);
     // The move succeeded: nothing the result reaches is in the job's
     // regions (mv_failed reads and clears the word only this move set).
     Bool moved = ld64(j + 8) != 0 && !mv_failed();
-    _ = st64(j, 0) + st64(j + 8, 0) + st64(j + 16, 0);
+    _ = st64(j, 0) + st64(j + 8, 0) + st64(j + 16, 0) + st64(resid_raw_tls("rg_compact", 8), 0);
     // What an abort, a failed move or a payload that was not moved left in
     // +352 goes into the job's region (region_adopt_detached keeps the
     // current region's bump): freed with it, or kept with it below.
@@ -150,8 +150,10 @@ Int spawn_entry_in(Int a, Int j) {
     _ = spawn_join_from(d);
     Int res = ld64(a + 16);
     Int kind = if (res == 0) { 2 } else { if (ld32(res) == 1 && ld32(res + 4) == 1 && (moved || sp_scalar(ld64(res + 16)))) { 1 } else { 0 } };
-    // A moved payload's region (+352) stays for the join to adopt.
-    Bool keep = inr && moved && kind == 1;
+    // A moved payload's region (+352) stays for the join to adopt, and
+    // so does an unused one (a scalar result): its page goes back to the
+    // spawning thread.
+    Bool keep = inr && kind == 1;
     _ = if (inr && !keep) { region_adopt_detached(a + 352, rec_at(d)) } else { 0 };
     _ = st64(a + 432, kind) + (if (keep) { 0 } else { rec_init(a + 352, 0) });
     if (kind != 0) {
@@ -225,6 +227,13 @@ pub Int rt_spawn_out() {
     Int id = ld64(j);
     if (id == 0) { return mv_ctx(c, 1, 0, 0); }
     _ = st64(j + 8, 1) + fwd_reset() + st64(mv_fail_word(), 0);
+    // Into the job's result region, a large run moves by adoption, as a
+    // loop's compaction does (lg_adopt): the job's regions are freed when
+    // it ends, and nothing left in them is reachable then. Without it a
+    // large result was copied here and again by a compaction of the
+    // loop that kept it (RB-33's first fix). resid_ok_box, which the
+    // compiler calls right after the move, ends it.
+    _ = if (ld64(j + 16) != 0) { st64(resid_raw_tls("rg_compact", 8), 1) } else { 0 };
     return mv_ctx(c, id, 9223372036854775807, ld64(j + 16));
 }
 
@@ -405,6 +414,16 @@ pub Int rt_spawn_start(Int worker, Int captures) {
     _ = st64(a + 32, 0);
     _ = st64(a + 416, 0);
     _ = st64(a + 456, if (cur_arena() == 0 && bulk_depth() == 0) { 1 } else { 0 });
+    // A block in a region: the job's result region (+352) is made here,
+    // on this thread, before the job's own region exists (so its id is
+    // older: no move takes a value it already moved), with a page from
+    // this thread's cache. The join gives the page back to the block's
+    // region, and that region's pop or compaction back to this cache, so
+    // a loop of spawns takes no page from the kernel and gives none back
+    // (a page the worker took was given back to the kernel at every
+    // compaction: an madvise per spawn). The 8 bytes it takes are unused.
+    _ = rec_init(a + 352, 0);
+    _ = if (ag_scope_depth() > 0 && ld64(a + 456) != 0) { rec_init(a + 352, new_region_id()) + region_grow(a + 352, 8) * 0 } else { 0 };
     _ = str_fast_save(a + 40);
     // A pooled worker starts with no frames; it runs the region under a
     // copy of this thread's, so a spawn inside a sandbox stays inside it.
@@ -454,6 +473,8 @@ pub Int rt_spawn_release(Int a) {
 // Ok(payload) as a Result box (tag 1).
 @export("resid_ok_box", "ptr(ptr)")
 pub Int rt_ok_box(Int payload) {
+    // A spawn's return: the move resid_spawn_out began has ended.
+    _ = st64(resid_raw_tls("rg_compact", 8), 0);
     Int slots = resid_raw_tls("spawn_slot", 8);
     _ = st64(slots, payload);
     return c_box_new(1, 1, slots, resid_raw_addr("Result"));

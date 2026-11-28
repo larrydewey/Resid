@@ -557,6 +557,29 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/result_lists.resid -o "$W/result
 else
     fail=$((fail + 1)); echo "FAIL owned lists ending in a sum: $(tail -1 "$W/result_lists.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A spawn made in a loop's region takes its result region's page from the
+# spawning thread's cache, and the join gives it back (ctl.resid,
+# rt_spawn_start): with no budget, spawn_depth0's 350k spawns make a few
+# madvise calls. Before, a page the worker took went back to the kernel at
+# every compaction: about a million (and three times the run time).
+# Skipped without strace.
+if command -v strace > /dev/null 2>&1 && [ -x "$W/spawn_depth0" ]; then
+    nmad=$(strace -f -c -e trace=madvise "$W/spawn_depth0" 2>&1 > /dev/null | awk '$NF == "madvise" { print $4 }')
+    if [ -n "$nmad" ] && [ "$nmad" -lt 10000 ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL spawn result pages from the spawning thread's cache: ${nmad:-no count} madvise calls"
+    fi
+fi
+# Large results of spawns in a loop with a region (ctl.resid, rt_spawn_out:
+# a large run moves into the job's result region by adoption), read back.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_big.resid -o "$W/spawn_big") > "$W/spawn_big.log" 2>&1 \
+    && RESID_MEM_LIMIT=48 timeout 120 "$W/spawn_big" > "$W/spawn_big.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/spawn_big.out")" = "2075 6003000050 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL large spawn results in a loop: $(tail -1 "$W/spawn_big.out" "$W/spawn_big.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # Owned updates of a large list a call froze (map.resid, no_thaw_cost):
 # after about one copy's worth of path copies the list is thawed and then
 # written in place, in loops that have no region. Measured: under 1 MB;
