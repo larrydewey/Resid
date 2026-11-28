@@ -565,6 +565,23 @@ sys.exit(0 if ok else 1)' "$W/big_alloc" > "$W/big_alloc.out" 2>&1; then
 else
     fail=$((fail + 1)); echo "FAIL large allocations under RESID_MEM_LIMIT: $(tail -1 "$W/big_alloc.out" "$W/big_alloc.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A ListBuf growing past RESID_MEM_LIMIT is refused at the take of each
+# doubling, whatever is resident (RB-27): in a spawn as Err(RegionError),
+# with a job that fits run afterwards, and at the top level by the
+# budget's abort; the peak stays under the limit (129 MB). The runtime the
+# report was made against peaked at 266 MB here.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/listbuf_budget.resid -o "$W/listbuf_budget") > "$W/listbuf_budget.log" 2>&1 \
+    && python3 -I -c '
+import resource, subprocess, sys, os
+r = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=120, env=dict(os.environ, RESID_MEM_LIMIT="200"))
+peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+ok = r.returncode != 0 and r.stdout == "refused refused ok 1000000\n" and "memory budget exceeded (200 MB)" in r.stdout + r.stderr and peak < 200 * 1024
+print(f"rc {r.returncode} peak {peak} KB: {r.stdout.strip()} {r.stderr.strip()}")
+sys.exit(0 if ok else 1)' "$W/listbuf_budget" > "$W/listbuf_budget.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL ListBuf growth under RESID_MEM_LIMIT: $(tail -1 "$W/listbuf_budget.out" "$W/listbuf_budget.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # RESID_MEM_LIMIT under concurrent spawns (malloc.resid mem_take,
 # region.resid page_charge): 100 jobs that each fill a fresh region page
 # after a sleep; the ones past the budget get Err(RegionError) and the

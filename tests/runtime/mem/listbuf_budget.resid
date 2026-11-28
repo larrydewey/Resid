@@ -1,0 +1,43 @@
+// A ListBuf that grows past RESID_MEM_LIMIT is refused before the memory
+// is touched (runtime/rt/malloc.resid, mem_take): each doubling of its
+// buffer is charged whole when it is mapped (a big block, realloc's
+// growth, or a region run), and a charge past the limit is refused
+// whatever is resident. Inside a spawn the refusal is Err(RegionError),
+// the region's memory goes back, and a job that fits runs afterwards; at
+// the top level the budget's abort ends the program. run.sh sets
+// RESID_MEM_LIMIT=200 and checks the peak resident memory stays under it.
+// RB-27 was reported against an older runtime (328b5f1d), whose mem_take
+// refused only when the count and the resident memory had both passed the
+// limit: a doubling mapped while little was resident went through and
+// filled later with no further charge. This test peaked at 266 MB under
+// its 200 MB limit there, and a spawn filling 300 million Ints finished at
+// 4.6 GB under RESID_MEM_LIMIT=3000 (an inkwarren server was killed by the
+// machine at 4 GB). Charging at the take (3abfa8b4, ce87d416) fixed it;
+// this test keeps it fixed.
+List(Int) fill(Int i, Int n, ListBuf(Int) acc) {
+    if (i >= n) { return acc.finish(); }
+    return fill(i + 1, n, acc.push(i));
+}
+
+List(UInt(8)) fill_bytes(Int i, Int n, ListBuf(UInt(8)) acc) {
+    if (i >= n) { return acc.finish(); }
+    return fill_bytes(i + 1, n, acc.push((UInt(8)) (i % 256)));
+}
+
+Str job(Int mode, Int n) {
+    Result(Int, RegionError) r = spawn () {
+        return if (mode == 0) { fill(0, n, ListBuf()).len() } else { fill_bytes(0, n, ListBuf()).len() };
+    };
+    return match (r) { Ok(v) => f"ok {v}", Err(e) => "refused" };
+}
+
+// The sizes come from the argument count (1), so the compiler cannot work
+// the loops out ahead.
+@requires(args)
+Int main() {
+    Int k = args.count();
+    println(f"{job(0, 40000000 * k)} {job(1, 400000000 * k)} {job(0, 1000000 * k)}");
+    List(Int) top = fill(0, 40000000 * k, ListBuf());
+    println(f"not refused {top.len()}");
+    return 0;
+}
