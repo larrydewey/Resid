@@ -394797,7 +394797,7 @@ store i64 %t229834, ptr %t229835
 store i64 %t229812, ptr %t229837
 %t229839 = getelementptr i64, ptr %t229827, i64 6
 store i64 %t229820, ptr %t229839
-%t229840 = call ptr @resid_spawn_start(ptr @spw3191392, ptr %t229827)
+%t229840 = call ptr @resid_spawn_start(ptr @spw3191444, ptr %t229827)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 call void @"resid.rec.freeze.OT"(ptr %p2)
@@ -394819,7 +394819,7 @@ store i64 %t229856, ptr %t229857
 store i64 %t229812, ptr %t229859
 %t229861 = getelementptr i64, ptr %t229849, i64 6
 store i64 %t229820, ptr %t229861
-%t229862 = call ptr @resid_spawn_start(ptr @spw3191554, ptr %t229849)
+%t229862 = call ptr @resid_spawn_start(ptr @spw3191606, ptr %t229849)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 call void @"resid.rec.freeze.OT"(ptr %p2)
@@ -394841,7 +394841,7 @@ store i64 %t229879, ptr %t229880
 store i64 %t229812, ptr %t229882
 %t229884 = getelementptr i64, ptr %t229872, i64 6
 store i64 %t229820, ptr %t229884
-%t229885 = call ptr @resid_spawn_start(ptr @spw3191754, ptr %t229872)
+%t229885 = call ptr @resid_spawn_start(ptr @spw3191806, ptr %t229872)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 call void @"resid.rec.freeze.OT"(ptr %p2)
@@ -394863,7 +394863,7 @@ store i64 %t229902, ptr %t229903
 store i64 %t229812, ptr %t229905
 %t229907 = getelementptr i64, ptr %t229895, i64 6
 store i64 %t229820, ptr %t229907
-%t229908 = call ptr @resid_spawn_start(ptr @spw3191958, ptr %t229895)
+%t229908 = call ptr @resid_spawn_start(ptr @spw3192010, ptr %t229895)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 call void @"resid.rec.freeze.OT"(ptr %p2)
@@ -394885,7 +394885,7 @@ store i64 %t229925, ptr %t229926
 store i64 %t229812, ptr %t229928
 %t229930 = getelementptr i64, ptr %t229918, i64 6
 store i64 %t229820, ptr %t229930
-%t229931 = call ptr @resid_spawn_start(ptr @spw3192162, ptr %t229918)
+%t229931 = call ptr @resid_spawn_start(ptr @spw3192214, ptr %t229918)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 call void @"resid.rec.freeze.OT"(ptr %p2)
@@ -394907,7 +394907,7 @@ store i64 %t229948, ptr %t229949
 store i64 %t229812, ptr %t229951
 %t229953 = getelementptr i64, ptr %t229941, i64 6
 store i64 %t229820, ptr %t229953
-%t229954 = call ptr @resid_spawn_start(ptr @spw3192366, ptr %t229941)
+%t229954 = call ptr @resid_spawn_start(ptr @spw3192418, ptr %t229941)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 call void @"resid.rec.freeze.OT"(ptr %p2)
@@ -394929,7 +394929,7 @@ store i64 %t229971, ptr %t229972
 store i64 %t229812, ptr %t229974
 %t229976 = getelementptr i64, ptr %t229964, i64 6
 store i64 %t229820, ptr %t229976
-%t229977 = call ptr @resid_spawn_start(ptr @spw3192570, ptr %t229964)
+%t229977 = call ptr @resid_spawn_start(ptr @spw3192622, ptr %t229964)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 call void @"resid.rec.freeze.OT"(ptr %p2)
@@ -394951,7 +394951,7 @@ store i64 %t229992, ptr %t229993
 store i64 %t229812, ptr %t229995
 %t229997 = getelementptr i64, ptr %t229985, i64 6
 store i64 %t229820, ptr %t229997
-%t229998 = call ptr @resid_spawn_start(ptr @spw3192774, ptr %t229985)
+%t229998 = call ptr @resid_spawn_start(ptr @spw3192826, ptr %t229985)
 %t229999 = call ptr @resid_spawn_wait(ptr %t229840)
 %t230000 = getelementptr {i32, i32, ptr}, ptr %t229999, i32 0, i32 0
 %t230001w = load i32, ptr %t230000
@@ -400083,7 +400083,7 @@ store i64 %t233149, ptr %t233150
 %t233151 = ptrtoint ptr %t233113 to i64
 %t233152 = getelementptr i64, ptr %t233114, i64 19
 store i64 %t233151, ptr %t233152
-%t233153 = call ptr @resid_spawn_start(ptr @spw3242037, ptr %t233114)
+%t233153 = call ptr @resid_spawn_start(ptr @spw3242089, ptr %t233114)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t233159 = call ptr @resid_list_freeze(ptr %p2)
@@ -400154,7 +400154,7 @@ store i64 %t233205, ptr %t233206
 %t233207 = ptrtoint ptr %t233169 to i64
 %t233208 = getelementptr i64, ptr %t233170, i64 19
 store i64 %t233207, ptr %t233208
-%t233209 = call ptr @resid_spawn_start(ptr @spw3242170, ptr %t233170)
+%t233209 = call ptr @resid_spawn_start(ptr @spw3242222, ptr %t233170)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t233215 = call ptr @resid_list_freeze(ptr %p2)
@@ -400225,7 +400225,7 @@ store i64 %t233261, ptr %t233262
 %t233263 = ptrtoint ptr %t233225 to i64
 %t233264 = getelementptr i64, ptr %t233226, i64 19
 store i64 %t233263, ptr %t233264
-%t233265 = call ptr @resid_spawn_start(ptr @spw3242303, ptr %t233226)
+%t233265 = call ptr @resid_spawn_start(ptr @spw3242355, ptr %t233226)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t233271 = call ptr @resid_list_freeze(ptr %p2)
@@ -400296,7 +400296,7 @@ store i64 %t233317, ptr %t233318
 %t233319 = ptrtoint ptr %t233281 to i64
 %t233320 = getelementptr i64, ptr %t233282, i64 19
 store i64 %t233319, ptr %t233320
-%t233321 = call ptr @resid_spawn_start(ptr @spw3242436, ptr %t233282)
+%t233321 = call ptr @resid_spawn_start(ptr @spw3242488, ptr %t233282)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t233327 = call ptr @resid_list_freeze(ptr %p2)
@@ -400367,7 +400367,7 @@ store i64 %t233373, ptr %t233374
 %t233375 = ptrtoint ptr %t233337 to i64
 %t233376 = getelementptr i64, ptr %t233338, i64 19
 store i64 %t233375, ptr %t233376
-%t233377 = call ptr @resid_spawn_start(ptr @spw3242569, ptr %t233338)
+%t233377 = call ptr @resid_spawn_start(ptr @spw3242621, ptr %t233338)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t233383 = call ptr @resid_list_freeze(ptr %p2)
@@ -400438,7 +400438,7 @@ store i64 %t233429, ptr %t233430
 %t233431 = ptrtoint ptr %t233393 to i64
 %t233432 = getelementptr i64, ptr %t233394, i64 19
 store i64 %t233431, ptr %t233432
-%t233433 = call ptr @resid_spawn_start(ptr @spw3242702, ptr %t233394)
+%t233433 = call ptr @resid_spawn_start(ptr @spw3242754, ptr %t233394)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t233439 = call ptr @resid_list_freeze(ptr %p2)
@@ -400509,7 +400509,7 @@ store i64 %t233485, ptr %t233486
 %t233487 = ptrtoint ptr %t233449 to i64
 %t233488 = getelementptr i64, ptr %t233450, i64 19
 store i64 %t233487, ptr %t233488
-%t233489 = call ptr @resid_spawn_start(ptr @spw3242835, ptr %t233450)
+%t233489 = call ptr @resid_spawn_start(ptr @spw3242887, ptr %t233450)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t233495 = call ptr @resid_list_freeze(ptr %p2)
@@ -400580,7 +400580,7 @@ store i64 %t233541, ptr %t233542
 %t233543 = ptrtoint ptr %t233505 to i64
 %t233544 = getelementptr i64, ptr %t233506, i64 19
 store i64 %t233543, ptr %t233544
-%t233545 = call ptr @resid_spawn_start(ptr @spw3242968, ptr %t233506)
+%t233545 = call ptr @resid_spawn_start(ptr @spw3243020, ptr %t233506)
 %t233546 = call ptr @resid_spawn_wait(ptr %t233153)
 %t233547 = getelementptr {i32, i32, ptr}, ptr %t233546, i32 0, i32 0
 %t233548w = load i32, ptr %t233547
@@ -401486,7 +401486,7 @@ store i64 %t234106, ptr %t234107
 %t234108 = ptrtoint ptr %t234074 to i64
 %t234109 = getelementptr i64, ptr %t234075, i64 17
 store i64 %t234108, ptr %t234109
-%t234110 = call ptr @resid_spawn_start(ptr @spw3252756, ptr %t234075)
+%t234110 = call ptr @resid_spawn_start(ptr @spw3252808, ptr %t234075)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t234116 = call ptr @resid_list_freeze(ptr %p2)
@@ -401555,7 +401555,7 @@ store i64 %t234159, ptr %t234160
 %t234161 = ptrtoint ptr %t234127 to i64
 %t234162 = getelementptr i64, ptr %t234128, i64 17
 store i64 %t234161, ptr %t234162
-%t234163 = call ptr @resid_spawn_start(ptr @spw3252892, ptr %t234128)
+%t234163 = call ptr @resid_spawn_start(ptr @spw3252944, ptr %t234128)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t234169 = call ptr @resid_list_freeze(ptr %p2)
@@ -401624,7 +401624,7 @@ store i64 %t234212, ptr %t234213
 %t234214 = ptrtoint ptr %t234180 to i64
 %t234215 = getelementptr i64, ptr %t234181, i64 17
 store i64 %t234214, ptr %t234215
-%t234216 = call ptr @resid_spawn_start(ptr @spw3253028, ptr %t234181)
+%t234216 = call ptr @resid_spawn_start(ptr @spw3253080, ptr %t234181)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t234222 = call ptr @resid_list_freeze(ptr %p2)
@@ -401693,7 +401693,7 @@ store i64 %t234265, ptr %t234266
 %t234267 = ptrtoint ptr %t234233 to i64
 %t234268 = getelementptr i64, ptr %t234234, i64 17
 store i64 %t234267, ptr %t234268
-%t234269 = call ptr @resid_spawn_start(ptr @spw3253164, ptr %t234234)
+%t234269 = call ptr @resid_spawn_start(ptr @spw3253216, ptr %t234234)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t234275 = call ptr @resid_list_freeze(ptr %p2)
@@ -401762,7 +401762,7 @@ store i64 %t234318, ptr %t234319
 %t234320 = ptrtoint ptr %t234286 to i64
 %t234321 = getelementptr i64, ptr %t234287, i64 17
 store i64 %t234320, ptr %t234321
-%t234322 = call ptr @resid_spawn_start(ptr @spw3253300, ptr %t234287)
+%t234322 = call ptr @resid_spawn_start(ptr @spw3253352, ptr %t234287)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t234328 = call ptr @resid_list_freeze(ptr %p2)
@@ -401831,7 +401831,7 @@ store i64 %t234371, ptr %t234372
 %t234373 = ptrtoint ptr %t234339 to i64
 %t234374 = getelementptr i64, ptr %t234340, i64 17
 store i64 %t234373, ptr %t234374
-%t234375 = call ptr @resid_spawn_start(ptr @spw3253436, ptr %t234340)
+%t234375 = call ptr @resid_spawn_start(ptr @spw3253488, ptr %t234340)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t234381 = call ptr @resid_list_freeze(ptr %p2)
@@ -401900,7 +401900,7 @@ store i64 %t234424, ptr %t234425
 %t234426 = ptrtoint ptr %t234392 to i64
 %t234427 = getelementptr i64, ptr %t234393, i64 17
 store i64 %t234426, ptr %t234427
-%t234428 = call ptr @resid_spawn_start(ptr @spw3253572, ptr %t234393)
+%t234428 = call ptr @resid_spawn_start(ptr @spw3253624, ptr %t234393)
 call void @"resid.rec.freeze.Kg"(ptr %p0)
 call void @"resid.rec.freeze.Funcs"(ptr %p1)
 %t234434 = call ptr @resid_list_freeze(ptr %p2)
@@ -401969,7 +401969,7 @@ store i64 %t234477, ptr %t234478
 %t234479 = ptrtoint ptr %t234445 to i64
 %t234480 = getelementptr i64, ptr %t234446, i64 17
 store i64 %t234479, ptr %t234480
-%t234481 = call ptr @resid_spawn_start(ptr @spw3253708, ptr %t234446)
+%t234481 = call ptr @resid_spawn_start(ptr @spw3253760, ptr %t234446)
 %t234482 = call ptr @resid_spawn_wait(ptr %t234110)
 %t234483 = getelementptr {i32, i32, ptr}, ptr %t234482, i32 0, i32 0
 %t234484w = load i32, ptr %t234483
@@ -483614,8 +483614,8 @@ entry:
 @.s220334 = private unnamed_addr constant [78 x i8] c"x25519.resid=4ae393aa47d5ed7ff504188b888a4c1effa47922798f37042da2a35c12971897\00"
 @.s220335 = private unnamed_addr constant [79 x i8] c"x25519g.resid=37b2a1330996e77a452ab7df621b24a25ccff7227b3502719b9737d35e315fea\00"
 @.s220336 = private unnamed_addr constant [76 x i8] c"x509.resid=177eb4693b09157251d43cc7af6ce83eba8448cd41cec362b27726f1711e4fb7\00"
-@.s220337 = private unnamed_addr constant [71 x i8] c"rt.ll=95ad4a89e3b2c3b24db31ce7f68274cac34d58e94b00f5a2015abb1b160c3d68\00"
-@.s220338 = private unnamed_addr constant [79 x i8] c"rt-aarch64.ll=73db448a1176ebc6c4ad1bcdf93119fde761337aff1738c5c8e6361a55a442db\00"
+@.s220337 = private unnamed_addr constant [71 x i8] c"rt.ll=ba8ef2220378c40d9de4535ea90624043f0a9edb4ad3d04cefc8fa0ab8f84b77\00"
+@.s220338 = private unnamed_addr constant [79 x i8] c"rt-aarch64.ll=165ce425066d06d9a6a795e211578ed17f3c4e62e662e0ebc8fdcf52ac768d86\00"
 @.lty220339 = private unnamed_addr constant [10 x i8] c"List(Str)\00"
 @.lc220339 = private global ptr null
 @.lcd220339 = private unnamed_addr constant [84 x ptr] [ptr @.s220255, ptr @.s220256, ptr @.s220257, ptr @.s220258, ptr @.s220259, ptr @.s220260, ptr @.s220261, ptr @.s220262, ptr @.s220263, ptr @.s220264, ptr @.s220265, ptr @.s220266, ptr @.s220267, ptr @.s220268, ptr @.s220269, ptr @.s220270, ptr @.s220271, ptr @.s220272, ptr @.s220273, ptr @.s220274, ptr @.s220275, ptr @.s220276, ptr @.s220277, ptr @.s220278, ptr @.s220279, ptr @.s220280, ptr @.s220281, ptr @.s220282, ptr @.s220283, ptr @.s220284, ptr @.s220285, ptr @.s220286, ptr @.s220287, ptr @.s220288, ptr @.s220289, ptr @.s220290, ptr @.s220291, ptr @.s220292, ptr @.s220293, ptr @.s220294, ptr @.s220295, ptr @.s220296, ptr @.s220297, ptr @.s220298, ptr @.s220299, ptr @.s220300, ptr @.s220301, ptr @.s220302, ptr @.s220303, ptr @.s220304, ptr @.s220305, ptr @.s220306, ptr @.s220307, ptr @.s220308, ptr @.s220309, ptr @.s220310, ptr @.s220311, ptr @.s220312, ptr @.s220313, ptr @.s220314, ptr @.s220315, ptr @.s220316, ptr @.s220317, ptr @.s220318, ptr @.s220319, ptr @.s220320, ptr @.s220321, ptr @.s220322, ptr @.s220323, ptr @.s220324, ptr @.s220325, ptr @.s220326, ptr @.s220327, ptr @.s220328, ptr @.s220329, ptr @.s220330, ptr @.s220331, ptr @.s220332, ptr @.s220333, ptr @.s220334, ptr @.s220335, ptr @.s220336, ptr @.s220337, ptr @.s220338]
@@ -484072,7 +484072,7 @@ entry:
 @.s229745 = private unnamed_addr constant [1 x i8] c"\00"
 @.s229767 = private unnamed_addr constant [1 x i8] c"\00"
 @.lty229793 = private unnamed_addr constant [11 x i8] c"List(OPre)\00"
-define ptr @spw3191392(ptr %envp) "probe-stack"="inline-asm" {
+define ptr @spw3191444(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484094,7 +484094,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3191392, ptr %cap_slot0
+store ptr @resid.cap.spw3191444, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229821 = call i64 @__mcompiler_own_resid__imin_o(i64 %c5b, i64 %c4b)
 %t229822 = call ptr @resid_listbuf_new()
@@ -484104,8 +484104,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229825
 }
-@resid.cap.spw3191392 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3191554(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3191444 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3191606(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484127,7 +484127,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3191554, ptr %cap_slot0
+store ptr @resid.cap.spw3191606, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229841 = call i64 @__mcompiler_own_resid__imin_o(i64 %c5b, i64 %c4b)
 %t229842 = mul nsw i64 2, %c5b
@@ -484139,8 +484139,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229847
 }
-@resid.cap.spw3191554 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3191754(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3191606 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3191806(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484162,7 +484162,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3191754, ptr %cap_slot0
+store ptr @resid.cap.spw3191806, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229863 = mul nsw i64 2, %c5b
 %t229864 = call i64 @__mcompiler_own_resid__imin_o(i64 %t229863, i64 %c4b)
@@ -484175,8 +484175,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229870
 }
-@resid.cap.spw3191754 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3191958(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3191806 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3192010(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484198,7 +484198,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3191958, ptr %cap_slot0
+store ptr @resid.cap.spw3192010, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229886 = mul nsw i64 3, %c5b
 %t229887 = call i64 @__mcompiler_own_resid__imin_o(i64 %t229886, i64 %c4b)
@@ -484211,8 +484211,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229893
 }
-@resid.cap.spw3191958 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3192162(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3192010 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3192214(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484234,7 +484234,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3192162, ptr %cap_slot0
+store ptr @resid.cap.spw3192214, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229909 = mul nsw i64 4, %c5b
 %t229910 = call i64 @__mcompiler_own_resid__imin_o(i64 %t229909, i64 %c4b)
@@ -484247,8 +484247,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229916
 }
-@resid.cap.spw3192162 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3192366(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3192214 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3192418(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484270,7 +484270,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3192366, ptr %cap_slot0
+store ptr @resid.cap.spw3192418, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229932 = mul nsw i64 5, %c5b
 %t229933 = call i64 @__mcompiler_own_resid__imin_o(i64 %t229932, i64 %c4b)
@@ -484283,8 +484283,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229939
 }
-@resid.cap.spw3192366 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3192570(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3192418 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3192622(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484306,7 +484306,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3192570, ptr %cap_slot0
+store ptr @resid.cap.spw3192622, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229955 = mul nsw i64 6, %c5b
 %t229956 = call i64 @__mcompiler_own_resid__imin_o(i64 %t229955, i64 %c4b)
@@ -484319,8 +484319,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229962
 }
-@resid.cap.spw3192570 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3192774(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3192622 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3192826(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484342,7 +484342,7 @@ entry:
 %c5b = load i64, ptr %c5a
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3192774, ptr %cap_slot0
+store ptr @resid.cap.spw3192826, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t229978 = mul nsw i64 7, %c5b
 %t229979 = call i64 @__mcompiler_own_resid__imin_o(i64 %t229978, i64 %c4b)
@@ -484353,7 +484353,7 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t229983
 }
-@resid.cap.spw3192774 = unnamed_addr constant [2 x i8] c"_\00"
+@resid.cap.spw3192826 = unnamed_addr constant [2 x i8] c"_\00"
 @.ltyE230139 = private unnamed_addr constant [10 x i8] c"List(Str)\00"
 @.s230143 = private unnamed_addr constant [8 x i8] c"payload\00"
 @.s230166 = private unnamed_addr constant [1 x i8] c"\00"
@@ -484500,7 +484500,7 @@ ret ptr %t229983
 @.s232858 = private unnamed_addr constant [6 x i8] c"#none\00"
 @.lty232923 = private unnamed_addr constant [14 x i8] c"List(Unknown)\00"
 @.lty232997 = private unnamed_addr constant [14 x i8] c"List(Int(64))\00"
-define ptr @spw3242037(ptr %envp) "probe-stack"="inline-asm" {
+define ptr @spw3242089(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484560,7 +484560,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242037, ptr %cap_slot0
+store ptr @resid.cap.spw3242089, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233098 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c11c, i1 %c7c, ptr %c8c)
 %t233099 = call ptr @resid_list_freeze(ptr %t233098)
@@ -484570,8 +484570,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233102
 }
-@resid.cap.spw3242037 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3242170(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3242089 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3242222(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484631,7 +484631,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242170, ptr %cap_slot0
+store ptr @resid.cap.spw3242222, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233154 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c12c, i1 %c7c, ptr %c8c)
 %t233155 = call ptr @resid_list_freeze(ptr %t233154)
@@ -484641,8 +484641,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233158
 }
-@resid.cap.spw3242170 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3242303(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3242222 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3242355(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484702,7 +484702,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242303, ptr %cap_slot0
+store ptr @resid.cap.spw3242355, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233210 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c13c, i1 %c7c, ptr %c8c)
 %t233211 = call ptr @resid_list_freeze(ptr %t233210)
@@ -484712,8 +484712,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233214
 }
-@resid.cap.spw3242303 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3242436(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3242355 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3242488(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484773,7 +484773,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242436, ptr %cap_slot0
+store ptr @resid.cap.spw3242488, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233266 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c14c, i1 %c7c, ptr %c8c)
 %t233267 = call ptr @resid_list_freeze(ptr %t233266)
@@ -484783,8 +484783,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233270
 }
-@resid.cap.spw3242436 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3242569(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3242488 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3242621(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484844,7 +484844,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242569, ptr %cap_slot0
+store ptr @resid.cap.spw3242621, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233322 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c15c, i1 %c7c, ptr %c8c)
 %t233323 = call ptr @resid_list_freeze(ptr %t233322)
@@ -484854,8 +484854,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233326
 }
-@resid.cap.spw3242569 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3242702(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3242621 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3242754(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484915,7 +484915,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242702, ptr %cap_slot0
+store ptr @resid.cap.spw3242754, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233378 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c16c, i1 %c7c, ptr %c8c)
 %t233379 = call ptr @resid_list_freeze(ptr %t233378)
@@ -484925,8 +484925,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233382
 }
-@resid.cap.spw3242702 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3242835(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3242754 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3242887(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -484986,7 +484986,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242835, ptr %cap_slot0
+store ptr @resid.cap.spw3242887, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233434 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c17c, i1 %c7c, ptr %c8c)
 %t233435 = call ptr @resid_list_freeze(ptr %t233434)
@@ -484996,8 +484996,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233438
 }
-@resid.cap.spw3242835 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3242968(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3242887 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3243020(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485057,7 +485057,7 @@ entry:
 %c18c = inttoptr i64 %c18b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3242968, ptr %cap_slot0
+store ptr @resid.cap.spw3243020, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t233490 = call ptr @__mcompiler_own_resid__ow_list_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c18c, i1 %c7c, ptr %c8c)
 %t233491 = call ptr @resid_list_freeze(ptr %t233490)
@@ -485067,7 +485067,7 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t233494
 }
-@resid.cap.spw3242968 = unnamed_addr constant [2 x i8] c"_\00"
+@resid.cap.spw3243020 = unnamed_addr constant [2 x i8] c"_\00"
 @.lty233645 = private unnamed_addr constant [14 x i8] c"List(Int(64))\00"
 @.lty233674 = private unnamed_addr constant [10 x i8] c"List(Str)\00"
 @.s233717 = private unnamed_addr constant [1 x i8] c"\00"
@@ -485082,7 +485082,7 @@ ret ptr %t233494
 @.lty234028 = private unnamed_addr constant [14 x i8] c"List(Int(64))\00"
 @.lc234028 = private global ptr null
 @.lcd234028 = private unnamed_addr constant [8 x i64] [i64 0, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0]
-define ptr @spw3252756(ptr %envp) "probe-stack"="inline-asm" {
+define ptr @spw3252808(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485139,7 +485139,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3252756, ptr %cap_slot0
+store ptr @resid.cap.spw3252808, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234058 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c9c, i1 %c6c, ptr %c7c)
 %t234059 = call ptr @resid_list_freeze(ptr %t234058)
@@ -485149,8 +485149,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234062
 }
-@resid.cap.spw3252756 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3252892(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3252808 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3252944(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485207,7 +485207,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3252892, ptr %cap_slot0
+store ptr @resid.cap.spw3252944, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234111 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c10c, i1 %c6c, ptr %c7c)
 %t234112 = call ptr @resid_list_freeze(ptr %t234111)
@@ -485217,8 +485217,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234115
 }
-@resid.cap.spw3252892 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3253028(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3252944 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3253080(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485275,7 +485275,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3253028, ptr %cap_slot0
+store ptr @resid.cap.spw3253080, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234164 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c11c, i1 %c6c, ptr %c7c)
 %t234165 = call ptr @resid_list_freeze(ptr %t234164)
@@ -485285,8 +485285,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234168
 }
-@resid.cap.spw3253028 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3253164(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3253080 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3253216(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485343,7 +485343,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3253164, ptr %cap_slot0
+store ptr @resid.cap.spw3253216, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234217 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c12c, i1 %c6c, ptr %c7c)
 %t234218 = call ptr @resid_list_freeze(ptr %t234217)
@@ -485353,8 +485353,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234221
 }
-@resid.cap.spw3253164 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3253300(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3253216 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3253352(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485411,7 +485411,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3253300, ptr %cap_slot0
+store ptr @resid.cap.spw3253352, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234270 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c13c, i1 %c6c, ptr %c7c)
 %t234271 = call ptr @resid_list_freeze(ptr %t234270)
@@ -485421,8 +485421,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234274
 }
-@resid.cap.spw3253300 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3253436(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3253352 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3253488(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485479,7 +485479,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3253436, ptr %cap_slot0
+store ptr @resid.cap.spw3253488, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234323 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c14c, i1 %c6c, ptr %c7c)
 %t234324 = call ptr @resid_list_freeze(ptr %t234323)
@@ -485489,8 +485489,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234327
 }
-@resid.cap.spw3253436 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3253572(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3253488 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3253624(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485547,7 +485547,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3253572, ptr %cap_slot0
+store ptr @resid.cap.spw3253624, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234376 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c15c, i1 %c6c, ptr %c7c)
 %t234377 = call ptr @resid_list_freeze(ptr %t234376)
@@ -485557,8 +485557,8 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234380
 }
-@resid.cap.spw3253572 = unnamed_addr constant [2 x i8] c"_\00"
-define ptr @spw3253708(ptr %envp) "probe-stack"="inline-asm" {
+@resid.cap.spw3253624 = unnamed_addr constant [2 x i8] c"_\00"
+define ptr @spw3253760(ptr %envp) "probe-stack"="inline-asm" {
 entry:
 %env = ptrtoint ptr %envp to i64
 %envbase = inttoptr i64 %env to ptr
@@ -485615,7 +485615,7 @@ entry:
 %c16c = inttoptr i64 %c16b to ptr
 %cap_set = alloca [1 x ptr]
 %cap_slot0 = getelementptr inbounds [1 x ptr], ptr %cap_set, i32 0, i32 0
-store ptr @resid.cap.spw3253708, ptr %cap_slot0
+store ptr @resid.cap.spw3253760, ptr %cap_slot0
 call void @resid_cap_enter(ptr %cap_set, i64 1)
 %t234429 = call ptr @__mcompiler_own_resid__ow_par_chunk(ptr %c0c, ptr %c1c, ptr %c2c, ptr %c3c, ptr %c4c, ptr %c16c, i1 %c6c, ptr %c7c)
 %t234430 = call ptr @resid_list_freeze(ptr %t234429)
@@ -485625,7 +485625,7 @@ call void @resid_cap_enter(ptr %cap_set, i64 1)
 call void @resid_cap_leave()
 ret ptr %t234433
 }
-@resid.cap.spw3253708 = unnamed_addr constant [2 x i8] c"_\00"
+@resid.cap.spw3253760 = unnamed_addr constant [2 x i8] c"_\00"
 @.s234592 = private unnamed_addr constant [1 x i8] c"\00"
 @.lty234600 = private unnamed_addr constant [10 x i8] c"List(Str)\00"
 @.s234637 = private unnamed_addr constant [2 x i8] c" \00"
