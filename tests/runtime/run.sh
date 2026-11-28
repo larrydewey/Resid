@@ -692,8 +692,28 @@ fl_run() { # fl_run <bin> [qemu]: the checks against one build
     fi
     # Confined: the lock works there (flock is allowed), and create_new(path,
     # mode), whose fchmod is refused, leaves no file behind.
+    # create(path, mode) and open_rw never go through a symbolic link in a
+    # directory component either (openat2 RESOLVE_NO_SYMLINKS);
+    # create_new(path, mode) follows one there, as open does.
+    mkdir "$D/real"; echo keep > "$D/real/f"; chmod 600 "$D/real/f"; ln -s "$D/real" "$D/dl"
+    line="$($Q "$B" create "$D/dl/f")"; [ "$line" = "create false false" ] || { ok=0; echo "  create through a directory link: '$line'"; }
+    line="$($Q "$B" try "$D/dl/f")"; [ "$line" = "try -1" ] || { ok=0; echo "  open_rw through a directory link: '$line'"; }
+    line="$($Q "$B" new "$D/dl/n")"; [ "$line" = "new true true" ] && [ -f "$D/real/n" ] || { ok=0; echo "  create_new through a directory link: '$line'"; }
+    [ "$(stat -c %a "$D/real/f")" = 600 ] && [ "$(cat "$D/real/f")" = keep ] || { ok=0; echo "  file behind the directory link changed"; }
+    # The clean-up unlink of a file create_new(path, mode) made acts in the
+    # directory resolved once: a directory link swapped while it runs (the
+    # fchmod failed and the unlink delayed with strace) cannot make it remove
+    # a same-named file elsewhere.
+    if command -v strace > /dev/null && [ -z "$Q" ]; then
+        mkdir "$D/att" "$D/home"; echo precious > "$D/home/out.db"; ln -s "$D/att" "$D/sw"
+        strace -f -o /dev/null -e inject=fchmod:error=EPERM -e inject=unlinkat:delay_enter=2000000 "$B" new "$D/sw/out.db" > "$D/sw.out" 2>&1 &
+        local sp=$!; sleep 1; ln -sfn "$D/home" "$D/sw"; wait "$sp"
+        [ -f "$D/home/out.db" ] && [ "$(cat "$D/home/out.db")" = precious ] && [ ! -e "$D/att/out.db" ] \
+            || { ok=0; echo "  clean-up unlink after a swap: home $(ls "$D/home") att $(ls "$D/att") $(cat "$D/sw.out")"; }
+    fi
+    ln -s "$D" "$D/self"
     line="$($Q "$B" confine "$D")"
-    case "$line" in "confine 0 "*) echo "  (no Landlock: confinement skipped)" ;; "confine 1 lock 0 new false left false") ;; *) ok=0; echo "  confined: '$line'" ;; esac
+    case "$line" in "confine 0 "*) echo "  (no Landlock: confinement skipped)" ;; "confine 1 lock 0 new false left false via link false") ;; *) ok=0; echo "  confined: '$line'" ;; esac
     [ "$ok" = 1 ]
 }
 # A file another user planted is not taken over, even by root (setpriv and

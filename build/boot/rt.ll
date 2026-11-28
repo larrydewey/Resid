@@ -88279,193 +88279,543 @@ LSJ39566:
 %t39572 = phi i1 [ false, %LSL39566 ], [ %t39571, %LSR39566 ]
 ret i1 %t39572
 }
-define internal i64 @__mruntime_rt_fsio_resid__fio_unlink_made(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i64 @__mruntime_rt_fsio_resid__fio_directory() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t39573p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.fio_ua)
-%t39573 = ptrtoint ptr %t39573p to i64
-%t39574p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.fio_uc)
-%t39574 = ptrtoint ptr %t39574p to i64
-%t39575 = call i64 @sc(i64 5, i64 %p1, i64 %t39573, i64 0)
-%t39576 = icmp eq i64 %t39575, 0
-br label %LSL39577
-LSL39577:
-br i1 %t39576, label %LSR39577, label %LSJ39577
-LSR39577:
-%t39578 = sub nsw i64 0, 100
-%t39579 = call i64 @sc4(i64 262, i64 %t39578, i64 %p0, i64 %t39574, i64 256)
-%t39580 = icmp eq i64 %t39579, 0
-br label %LSJ39577
-LSJ39577:
-%t39581 = phi i1 [ false, %LSL39577 ], [ %t39580, %LSR39577 ]
-br label %LSL39582
-LSL39582:
-br i1 %t39581, label %LSR39582, label %LSJ39582
-LSR39582:
-%t39583 = call i64 @ld64(i64 %t39573)
-%t39584 = call i64 @ld64(i64 %t39574)
-%t39585 = icmp eq i64 %t39583, %t39584
-br label %LSJ39582
-LSJ39582:
-%t39586 = phi i1 [ false, %LSL39582 ], [ %t39585, %LSR39582 ]
-br label %LSL39587
-LSL39587:
-br i1 %t39586, label %LSR39587, label %LSJ39587
-LSR39587:
-%t39588 = add i64 %t39573, 8
-%t39589 = call i64 @ld64(i64 %t39588)
-%t39590 = add i64 %t39574, 8
-%t39591 = call i64 @ld64(i64 %t39590)
-%t39592 = icmp eq i64 %t39589, %t39591
-br label %LSJ39587
-LSJ39587:
-%t39593 = phi i1 [ false, %LSL39587 ], [ %t39592, %LSR39587 ]
-br i1 %t39593, label %L13591, label %L13592
+%t39573 = call i1 @on_a64()
+br i1 %t39573, label %L13591, label %L13592
 L13591:
-%t39594 = sub nsw i64 0, 100
-%t39595 = call i64 @sc(i64 263, i64 %t39594, i64 %p0, i64 0)
 br label %L13593
 L13592:
 br label %L13593
 L13593:
-%t39596 = phi i64 [ %t39595, %L13591 ], [ 0, %L13592 ]
-ret i64 %t39596
+%t39574 = phi i64 [ 16384, %L13591 ], [ 65536, %L13592 ]
+ret i64 %t39574
 }
-define internal i64 @__mruntime_rt_fsio_resid__open_moded(i64 %p0, i64 %p1, i1 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i64 @__mruntime_rt_fsio_resid__fio_dirflags() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t39597 = call i1 @__mruntime_rt_fsio_resid__fio_path_ok(i64 %p0)
-%t39598 = xor i1 %t39597, true
-br label %LSL39599
-LSL39599:
-br i1 %t39598, label %LSJ39599, label %LSR39599
-LSR39599:
-%t39600 = call i1 @__mruntime_rt_fsio_resid__mode_ok(i64 %p1)
-%t39601 = xor i1 %t39600, true
-br label %LSJ39599
-LSJ39599:
-%t39602 = phi i1 [ true, %LSL39599 ], [ %t39601, %LSR39599 ]
-br i1 %t39602, label %L13594, label %L13596
+%t39575 = call i64 @__mruntime_rt_fsio_resid__fio_directory()
+%t39576 = or i64 2097152, %t39575
+%t39577 = or i64 %t39576, 524288
+ret i64 %t39577
+}
+define internal i64 @__mruntime_rt_fsio_resid__fio_last_slash(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39578 = icmp slt i64 %p1, 0
+br i1 %t39578, label %L13594, label %L13596
 L13594:
-%t39603 = sub nsw i64 0, 1
-ret i64 %t39603
+%t39579 = sub nsw i64 0, 1
+ret i64 %t39579
 L13596:
-%t39604 = or i64 524288, 1
-%t39605 = or i64 %t39604, 256
-%t39606 = call i64 @__mruntime_rt_fsio_resid__fio_nofollow()
-%t39607 = or i64 %t39605, %t39606
-%t39608 = call i64 @__mruntime_rt_fsio_resid__fio_nonblock()
-%t39609 = or i64 %t39607, %t39608
-%t39610 = or i64 %t39609, 64
-%t39611 = or i64 %t39610, 128
-%t39612 = call i64 @sys_open(i64 %p0, i64 %t39611, i64 %p1)
-%t39613 = icmp sge i64 %t39612, 0
-br label %LSL39614
-LSL39614:
-br i1 %t39613, label %LSJ39614, label %LSR39614
-LSR39614:
-br label %LSJ39614
-LSJ39614:
-%t39615 = phi i1 [ true, %LSL39614 ], [ %p2, %LSR39614 ]
-br label %LSL39616
-LSL39616:
-br i1 %t39615, label %LSJ39616, label %LSR39616
-LSR39616:
-%t39617 = sub nsw i64 0, 17
-%t39618 = icmp ne i64 %t39612, %t39617
-br label %LSJ39616
-LSJ39616:
-%t39619 = phi i1 [ true, %LSL39616 ], [ %t39618, %LSR39616 ]
-br i1 %t39619, label %L13597, label %L13598
+%t39580 = add i64 %p0, %p1
+%t39581 = call i64 @ld8(i64 %t39580)
+%t39582 = icmp eq i64 %t39581, 47
+br i1 %t39582, label %L13597, label %L13598
 L13597:
 br label %L13599
 L13598:
-%t39620 = call i64 @sys_open(i64 %p0, i64 %t39609, i64 0)
+%t39583 = sub nsw i64 %p1, 1
+%t39584 = call i64 @__mruntime_rt_fsio_resid__fio_last_slash(i64 %p0, i64 %t39583)
 br label %L13599
 L13599:
-%t39621 = phi i64 [ %t39612, %L13597 ], [ %t39620, %L13598 ]
-%t39622 = icmp slt i64 %t39621, 0
-br i1 %t39622, label %L13600, label %L13602
+%t39585 = phi i64 [ %p1, %L13597 ], [ %t39584, %L13598 ]
+ret i64 %t39585
+}
+define internal i64 @__mruntime_rt_fsio_resid__fio_leaf(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39586 = call i64 @c_strlen(i64 %p0)
+%t39587 = sub i64 %t39586, 1
+%t39588 = call i64 @__mruntime_rt_fsio_resid__fio_last_slash(i64 %p0, i64 %t39587)
+%t39589 = add i64 %p0, %t39588
+%t39590 = add i64 %t39589, 1
+%t39591 = call i64 @ld8(i64 %t39590)
+%t39592 = icmp eq i64 %t39591, 46
+br label %LSL39593
+LSL39593:
+br i1 %t39592, label %LSR39593, label %LSJ39593
+LSR39593:
+%t39594 = add i64 %t39590, 1
+%t39595 = call i64 @ld8(i64 %t39594)
+%t39596 = icmp eq i64 %t39595, 0
+br label %LSJ39593
+LSJ39593:
+%t39597 = phi i1 [ false, %LSL39593 ], [ %t39596, %LSR39593 ]
+br label %LSL39598
+LSL39598:
+br i1 %t39597, label %LSJ39598, label %LSR39598
+LSR39598:
+%t39599 = icmp eq i64 %t39591, 46
+br label %LSL39600
+LSL39600:
+br i1 %t39599, label %LSR39600, label %LSJ39600
+LSR39600:
+%t39601 = add i64 %t39590, 1
+%t39602 = call i64 @ld8(i64 %t39601)
+%t39603 = icmp eq i64 %t39602, 46
+br label %LSJ39600
+LSJ39600:
+%t39604 = phi i1 [ false, %LSL39600 ], [ %t39603, %LSR39600 ]
+br label %LSL39605
+LSL39605:
+br i1 %t39604, label %LSR39605, label %LSJ39605
+LSR39605:
+%t39606 = add i64 %t39590, 2
+%t39607 = call i64 @ld8(i64 %t39606)
+%t39608 = icmp eq i64 %t39607, 0
+br label %LSJ39605
+LSJ39605:
+%t39609 = phi i1 [ false, %LSL39605 ], [ %t39608, %LSR39605 ]
+br label %LSJ39598
+LSJ39598:
+%t39610 = phi i1 [ true, %LSL39598 ], [ %t39609, %LSJ39605 ]
+%t39611 = icmp eq i64 %t39591, 0
+br label %LSL39612
+LSL39612:
+br i1 %t39611, label %LSJ39612, label %LSR39612
+LSR39612:
+br label %LSJ39612
+LSJ39612:
+%t39613 = phi i1 [ true, %LSL39612 ], [ %t39610, %LSR39612 ]
+br i1 %t39613, label %L13600, label %L13601
 L13600:
-%t39623 = sub nsw i64 0, 1
-ret i64 %t39623
+br label %L13602
+L13601:
+br label %L13602
 L13602:
-%t39624 = call i64 @__mruntime_rt_fsio_resid__fio_stat()
-%t39625 = call i1 @__mruntime_rt_fsio_resid__fio_own_reg(i64 %t39621, i64 %t39624)
-%t39626 = call i64 @st_mode_at()
-%t39627 = add i64 %t39624, %t39626
-%t39628 = call i64 @ld32(i64 %t39627)
-%t39629 = and i64 %t39628, 511
-br label %LSL39630
-LSL39630:
-br i1 %t39625, label %LSR39630, label %LSJ39630
-LSR39630:
-br i1 %t39613, label %L13603, label %L13604
+%t39614 = phi i64 [ 0, %L13600 ], [ %t39590, %L13601 ]
+ret i64 %t39614
+}
+define internal i64 @__mruntime_rt_fsio_resid__fio_parent(i64 %p0, i1 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39615 = call i64 @c_strlen(i64 %p0)
+%t39616 = sub i64 %t39615, 1
+%t39617 = call i64 @__mruntime_rt_fsio_resid__fio_last_slash(i64 %p0, i64 %t39616)
+%t39618 = add i64 %t39617, 2
+%t39619 = call i64 @xmalloc(i64 %t39618)
+%t39620 = icmp slt i64 %t39617, 0
+br i1 %t39620, label %L13603, label %L13604
 L13603:
-%t39631 = call i64 @sc(i64 91, i64 %t39621, i64 %p1, i64 0)
-%t39632 = icmp eq i64 %t39631, 0
+%t39621 = call i64 @st8(i64 %t39619, i64 46)
+%t39622 = add i64 %t39619, 1
+%t39623 = call i64 @st8(i64 %t39622, i64 0)
+%t39624 = add i64 %t39621, %t39623
 br label %L13605
 L13604:
-%t39633 = call i1 @__mruntime_rt_fsio_resid__moded_cut(i64 %t39621, i64 %p1, i64 %t39629)
+%t39625 = icmp eq i64 %t39617, 0
+br i1 %t39625, label %L13606, label %L13607
+L13606:
+%t39626 = call i64 @st8(i64 %t39619, i64 47)
+%t39627 = add i64 %t39619, 1
+%t39628 = call i64 @st8(i64 %t39627, i64 0)
+%t39629 = add i64 %t39626, %t39628
+br label %L13608
+L13607:
+%t39630p = inttoptr i64 %t39619 to ptr
+%t39630q = inttoptr i64 %p0 to ptr
+call void @llvm.memmove.p0.p0.i64(ptr %t39630p, ptr %t39630q, i64 %t39617, i1 false)
+%t39630 = add i64 0, 0
+%t39631 = mul nsw i64 %t39630, 0
+%t39632 = add i64 %t39619, %t39617
+%t39633 = call i64 @st8(i64 %t39632, i64 0)
+%t39634 = add nsw i64 %t39631, %t39633
+br label %L13608
+L13608:
+%t39635 = phi i64 [ %t39629, %L13606 ], [ %t39634, %L13607 ]
 br label %L13605
 L13605:
-%t39634 = phi i1 [ %t39632, %L13603 ], [ %t39633, %L13604 ]
-br label %LSJ39630
-LSJ39630:
-%t39635 = phi i1 [ false, %LSL39630 ], [ %t39634, %L13605 ]
-br label %LSL39636
-LSL39636:
-br i1 %t39635, label %LSR39636, label %LSJ39636
-LSR39636:
-%t39637 = call i1 @__mruntime_rt_fsio_resid__fio_blocking(i64 %t39621)
-br label %LSJ39636
-LSJ39636:
-%t39638 = phi i1 [ false, %LSL39636 ], [ %t39637, %LSR39636 ]
-br i1 %t39638, label %L13606, label %L13608
-L13606:
-ret i64 %t39621
-L13608:
-br i1 %t39613, label %L13609, label %L13610
+%t39636 = phi i64 [ %t39624, %L13603 ], [ %t39635, %L13608 ]
+br i1 %p1, label %L13609, label %L13610
 L13609:
-%t39639 = call i64 @__mruntime_rt_fsio_resid__fio_unlink_made(i64 %p0, i64 %t39621)
+%t39637 = call i64 @__mruntime_rt_fsio_resid__fio_open_nosym(i64 %t39619)
 br label %L13611
 L13610:
+%t39638 = sub nsw i64 0, 100
+%t39639 = call i64 @__mruntime_rt_fsio_resid__fio_dirflags()
+%t39640 = call i64 @sc4(i64 257, i64 %t39638, i64 %t39619, i64 %t39639, i64 0)
 br label %L13611
 L13611:
-%t39640 = phi i64 [ %t39639, %L13609 ], [ 0, %L13610 ]
-%t39641 = call i64 @sys_close(i64 %t39621)
-%t39642 = mul nsw i64 %t39641, 0
-%t39643 = sub nsw i64 %t39642, 1
-ret i64 %t39643
+%t39641 = phi i64 [ %t39637, %L13609 ], [ %t39640, %L13610 ]
+%t39642 = call i64 @c_free(i64 %t39619)
+%t39643 = mul nsw i64 %t39642, 0
+%t39644 = add nsw i64 %t39643, %t39641
+ret i64 %t39644
+}
+define internal i64 @__mruntime_rt_fsio_resid__fio_open_nosym(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39645p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.fio_how)
+%t39645 = ptrtoint ptr %t39645p to i64
+%t39646 = call i64 @__mruntime_rt_fsio_resid__fio_dirflags()
+%t39647 = call i64 @st64(i64 %t39645, i64 %t39646)
+%t39648 = add i64 %t39645, 8
+%t39649 = call i64 @st64(i64 %t39648, i64 0)
+%t39650 = add i64 %t39647, %t39649
+%t39651 = add i64 %t39645, 16
+%t39652 = call i64 @st64(i64 %t39651, i64 4)
+%t39653 = add i64 %t39650, %t39652
+%t39654 = sub nsw i64 0, 100
+%t39655 = call i64 @sc4(i64 437, i64 %t39654, i64 %p0, i64 %t39645, i64 24)
+%t39656 = sub nsw i64 0, 38
+%t39657 = icmp ne i64 %t39655, %t39656
+br label %LSL39658
+LSL39658:
+br i1 %t39657, label %LSR39658, label %LSJ39658
+LSR39658:
+%t39659 = sub nsw i64 0, 1
+%t39660 = icmp ne i64 %t39655, %t39659
+br label %LSJ39658
+LSJ39658:
+%t39661 = phi i1 [ false, %LSL39658 ], [ %t39660, %LSR39658 ]
+br i1 %t39661, label %L13612, label %L13614
+L13612:
+ret i64 %t39655
+L13614:
+%t39662 = call i64 @ld8(i64 %p0)
+%t39663 = icmp eq i64 %t39662, 47
+br i1 %t39663, label %L13615, label %L13616
+L13615:
+%t39664 = sub nsw i64 0, 100
+%t39666 = ptrtoint ptr @.s39665 to i64
+%t39667 = call i64 @__mruntime_rt_fsio_resid__fio_dirflags()
+%t39668 = call i64 @sc4(i64 257, i64 %t39664, i64 %t39666, i64 %t39667, i64 0)
+br label %L13617
+L13616:
+%t39669 = sub nsw i64 0, 100
+br label %L13617
+L13617:
+%t39670 = phi i64 [ %t39668, %L13615 ], [ %t39669, %L13616 ]
+%t39671 = call i64 @ld8(i64 %p0)
+%t39672 = icmp eq i64 %t39671, 47
+br label %LSL39673
+LSL39673:
+br i1 %t39672, label %LSR39673, label %LSJ39673
+LSR39673:
+%t39674 = icmp slt i64 %t39670, 0
+br label %LSJ39673
+LSJ39673:
+%t39675 = phi i1 [ false, %LSL39673 ], [ %t39674, %LSR39673 ]
+br i1 %t39675, label %L13618, label %L13619
+L13618:
+%t39676 = sub nsw i64 0, 1
+br label %L13620
+L13619:
+%t39677 = call i64 @__mruntime_rt_fsio_resid__fio_walk(i64 %t39670, i64 %p0, i64 0)
+br label %L13620
+L13620:
+%t39678 = phi i64 [ %t39676, %L13618 ], [ %t39677, %L13619 ]
+ret i64 %t39678
+}
+define internal i64 @__mruntime_rt_fsio_resid__fio_walk(i64 %p0.in, i64 %p1.in, i64 %p2.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %t39682, %tco.s0 ]
+%t39679 = add i64 %p1, %p2
+%t39680 = call i64 @ld8(i64 %t39679)
+%t39681 = icmp eq i64 %t39680, 47
+br i1 %t39681, label %L13621, label %L13623
+L13621:
+%t39682 = add i64 %p2, 1
+br label %tco.s0
+tco.s0:
+br label %tco.head
+L13623:
+%t39684 = icmp eq i64 %t39680, 0
+br i1 %t39684, label %L13624, label %L13626
+L13624:
+%t39685 = sub nsw i64 0, 100
+%t39686 = icmp eq i64 %p0, %t39685
+br i1 %t39686, label %L13627, label %L13628
+L13627:
+%t39687 = sub nsw i64 0, 100
+%t39689 = ptrtoint ptr @.s39688 to i64
+%t39690 = call i64 @__mruntime_rt_fsio_resid__fio_dirflags()
+%t39691 = call i64 @sc4(i64 257, i64 %t39687, i64 %t39689, i64 %t39690, i64 0)
+br label %L13629
+L13628:
+br label %L13629
+L13629:
+%t39692 = phi i64 [ %t39691, %L13627 ], [ %p0, %L13628 ]
+ret i64 %t39692
+L13626:
+%t39693 = call i64 @__mruntime_rt_fsio_resid__fio_comp_end(i64 %p1, i64 %p2)
+%t39694 = add i64 %p1, %t39693
+%t39695 = call i64 @ld8(i64 %t39694)
+%t39696 = icmp eq i64 %t39695, 0
+%t39697 = add i64 %p1, %t39693
+%t39698 = call i64 @st8(i64 %t39697, i64 0)
+%t39699 = add i64 %p1, %p2
+%t39700 = call i64 @__mruntime_rt_fsio_resid__fio_dirflags()
+%t39701 = call i64 @__mruntime_rt_fsio_resid__fio_nofollow()
+%t39702 = or i64 %t39700, %t39701
+%t39703 = call i64 @sc4(i64 257, i64 %p0, i64 %t39699, i64 %t39702, i64 0)
+br i1 %t39696, label %L13630, label %L13631
+L13630:
+br label %L13632
+L13631:
+%t39704 = add i64 %p1, %t39693
+%t39705 = call i64 @st8(i64 %t39704, i64 47)
+br label %L13632
+L13632:
+%t39706 = phi i64 [ 0, %L13630 ], [ %t39705, %L13631 ]
+%t39707 = icmp sge i64 %p0, 0
+br i1 %t39707, label %L13633, label %L13634
+L13633:
+%t39708 = call i64 @sys_close(i64 %p0)
+br label %L13635
+L13634:
+br label %L13635
+L13635:
+%t39709 = phi i64 [ %t39708, %L13633 ], [ 0, %L13634 ]
+%t39710 = icmp slt i64 %t39703, 0
+br i1 %t39710, label %L13636, label %L13638
+L13636:
+%t39711 = sub nsw i64 0, 1
+ret i64 %t39711
+L13638:
+br i1 %t39696, label %L13639, label %L13640
+L13639:
+br label %L13641
+L13640:
+%t39712 = add i64 %t39693, 1
+%t39713 = call i64 @__mruntime_rt_fsio_resid__fio_walk(i64 %t39703, i64 %p1, i64 %t39712)
+br label %L13641
+L13641:
+%t39714 = phi i64 [ %t39703, %L13639 ], [ %t39713, %L13640 ]
+ret i64 %t39714
+}
+define internal i64 @__mruntime_rt_fsio_resid__fio_comp_end(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39715 = add i64 %p0, %p1
+%t39716 = call i64 @ld8(i64 %t39715)
+%t39717 = icmp eq i64 %t39716, 0
+br label %LSL39718
+LSL39718:
+br i1 %t39717, label %LSJ39718, label %LSR39718
+LSR39718:
+%t39719 = icmp eq i64 %t39716, 47
+br label %LSJ39718
+LSJ39718:
+%t39720 = phi i1 [ true, %LSL39718 ], [ %t39719, %LSR39718 ]
+br i1 %t39720, label %L13642, label %L13643
+L13642:
+br label %L13644
+L13643:
+%t39721 = add i64 %p1, 1
+%t39722 = call i64 @__mruntime_rt_fsio_resid__fio_comp_end(i64 %p0, i64 %t39721)
+br label %L13644
+L13644:
+%t39723 = phi i64 [ %p1, %L13642 ], [ %t39722, %L13643 ]
+ret i64 %t39723
+}
+define internal i64 @__mruntime_rt_fsio_resid__fio_unlink_made(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39724p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.fio_ua)
+%t39724 = ptrtoint ptr %t39724p to i64
+%t39725p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.fio_uc)
+%t39725 = ptrtoint ptr %t39725p to i64
+%t39726 = call i64 @sc(i64 5, i64 %p2, i64 %t39724, i64 0)
+%t39727 = icmp eq i64 %t39726, 0
+br label %LSL39728
+LSL39728:
+br i1 %t39727, label %LSR39728, label %LSJ39728
+LSR39728:
+%t39729 = call i64 @sc4(i64 262, i64 %p0, i64 %p1, i64 %t39725, i64 256)
+%t39730 = icmp eq i64 %t39729, 0
+br label %LSJ39728
+LSJ39728:
+%t39731 = phi i1 [ false, %LSL39728 ], [ %t39730, %LSR39728 ]
+br label %LSL39732
+LSL39732:
+br i1 %t39731, label %LSR39732, label %LSJ39732
+LSR39732:
+%t39733 = call i64 @ld64(i64 %t39724)
+%t39734 = call i64 @ld64(i64 %t39725)
+%t39735 = icmp eq i64 %t39733, %t39734
+br label %LSJ39732
+LSJ39732:
+%t39736 = phi i1 [ false, %LSL39732 ], [ %t39735, %LSR39732 ]
+br label %LSL39737
+LSL39737:
+br i1 %t39736, label %LSR39737, label %LSJ39737
+LSR39737:
+%t39738 = add i64 %t39724, 8
+%t39739 = call i64 @ld64(i64 %t39738)
+%t39740 = add i64 %t39725, 8
+%t39741 = call i64 @ld64(i64 %t39740)
+%t39742 = icmp eq i64 %t39739, %t39741
+br label %LSJ39737
+LSJ39737:
+%t39743 = phi i1 [ false, %LSL39737 ], [ %t39742, %LSR39737 ]
+br i1 %t39743, label %L13645, label %L13646
+L13645:
+%t39744 = call i64 @sc(i64 263, i64 %p0, i64 %p1, i64 0)
+br label %L13647
+L13646:
+br label %L13647
+L13647:
+%t39745 = phi i64 [ %t39744, %L13645 ], [ 0, %L13646 ]
+ret i64 %t39745
+}
+define internal i64 @__mruntime_rt_fsio_resid__open_moded(i64 %p0, i64 %p1, i1 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39746 = call i1 @__mruntime_rt_fsio_resid__fio_path_ok(i64 %p0)
+%t39747 = xor i1 %t39746, true
+br label %LSL39748
+LSL39748:
+br i1 %t39747, label %LSJ39748, label %LSR39748
+LSR39748:
+%t39749 = call i1 @__mruntime_rt_fsio_resid__mode_ok(i64 %p1)
+%t39750 = xor i1 %t39749, true
+br label %LSJ39748
+LSJ39748:
+%t39751 = phi i1 [ true, %LSL39748 ], [ %t39750, %LSR39748 ]
+br i1 %t39751, label %L13648, label %L13650
+L13648:
+%t39752 = sub nsw i64 0, 1
+ret i64 %t39752
+L13650:
+%t39753 = call i64 @__mruntime_rt_fsio_resid__fio_leaf(i64 %p0)
+%t39754 = icmp eq i64 %t39753, 0
+br i1 %t39754, label %L13651, label %L13653
+L13651:
+%t39755 = sub nsw i64 0, 1
+ret i64 %t39755
+L13653:
+%t39756 = xor i1 %p2, true
+%t39757 = call i64 @__mruntime_rt_fsio_resid__fio_parent(i64 %p0, i1 %t39756)
+%t39758 = icmp slt i64 %t39757, 0
+br i1 %t39758, label %L13654, label %L13656
+L13654:
+%t39759 = sub nsw i64 0, 1
+ret i64 %t39759
+L13656:
+%t39760 = call i64 @__mruntime_rt_fsio_resid__moded_at(i64 %t39757, i64 %t39753, i64 %p1, i1 %p2)
+%t39761 = call i64 @sys_close(i64 %t39757)
+%t39762 = mul nsw i64 %t39761, 0
+%t39763 = add nsw i64 %t39762, %t39760
+ret i64 %t39763
+}
+define internal i64 @__mruntime_rt_fsio_resid__moded_at(i64 %p0, i64 %p1, i64 %p2, i1 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t39764 = or i64 524288, 1
+%t39765 = or i64 %t39764, 256
+%t39766 = call i64 @__mruntime_rt_fsio_resid__fio_nofollow()
+%t39767 = or i64 %t39765, %t39766
+%t39768 = call i64 @__mruntime_rt_fsio_resid__fio_nonblock()
+%t39769 = or i64 %t39767, %t39768
+%t39770 = or i64 %t39769, 64
+%t39771 = or i64 %t39770, 128
+%t39772 = call i64 @sc4(i64 257, i64 %p0, i64 %p1, i64 %t39771, i64 %p2)
+%t39773 = icmp sge i64 %t39772, 0
+br label %LSL39774
+LSL39774:
+br i1 %t39773, label %LSJ39774, label %LSR39774
+LSR39774:
+br label %LSJ39774
+LSJ39774:
+%t39775 = phi i1 [ true, %LSL39774 ], [ %p3, %LSR39774 ]
+br label %LSL39776
+LSL39776:
+br i1 %t39775, label %LSJ39776, label %LSR39776
+LSR39776:
+%t39777 = sub nsw i64 0, 17
+%t39778 = icmp ne i64 %t39772, %t39777
+br label %LSJ39776
+LSJ39776:
+%t39779 = phi i1 [ true, %LSL39776 ], [ %t39778, %LSR39776 ]
+br i1 %t39779, label %L13657, label %L13658
+L13657:
+br label %L13659
+L13658:
+%t39780 = call i64 @sc4(i64 257, i64 %p0, i64 %p1, i64 %t39769, i64 0)
+br label %L13659
+L13659:
+%t39781 = phi i64 [ %t39772, %L13657 ], [ %t39780, %L13658 ]
+%t39782 = icmp slt i64 %t39781, 0
+br i1 %t39782, label %L13660, label %L13662
+L13660:
+%t39783 = sub nsw i64 0, 1
+ret i64 %t39783
+L13662:
+%t39784 = call i64 @__mruntime_rt_fsio_resid__fio_stat()
+%t39785 = call i1 @__mruntime_rt_fsio_resid__fio_own_reg(i64 %t39781, i64 %t39784)
+%t39786 = call i64 @st_mode_at()
+%t39787 = add i64 %t39784, %t39786
+%t39788 = call i64 @ld32(i64 %t39787)
+%t39789 = and i64 %t39788, 511
+br label %LSL39790
+LSL39790:
+br i1 %t39785, label %LSR39790, label %LSJ39790
+LSR39790:
+br i1 %t39773, label %L13663, label %L13664
+L13663:
+%t39791 = call i64 @sc(i64 91, i64 %t39781, i64 %p2, i64 0)
+%t39792 = icmp eq i64 %t39791, 0
+br label %L13665
+L13664:
+%t39793 = call i1 @__mruntime_rt_fsio_resid__moded_cut(i64 %t39781, i64 %p2, i64 %t39789)
+br label %L13665
+L13665:
+%t39794 = phi i1 [ %t39792, %L13663 ], [ %t39793, %L13664 ]
+br label %LSJ39790
+LSJ39790:
+%t39795 = phi i1 [ false, %LSL39790 ], [ %t39794, %L13665 ]
+br label %LSL39796
+LSL39796:
+br i1 %t39795, label %LSR39796, label %LSJ39796
+LSR39796:
+%t39797 = call i1 @__mruntime_rt_fsio_resid__fio_blocking(i64 %t39781)
+br label %LSJ39796
+LSJ39796:
+%t39798 = phi i1 [ false, %LSL39796 ], [ %t39797, %LSR39796 ]
+br i1 %t39798, label %L13666, label %L13668
+L13666:
+ret i64 %t39781
+L13668:
+br i1 %t39773, label %L13669, label %L13670
+L13669:
+%t39799 = call i64 @__mruntime_rt_fsio_resid__fio_unlink_made(i64 %p0, i64 %p1, i64 %t39781)
+br label %L13671
+L13670:
+br label %L13671
+L13671:
+%t39800 = phi i64 [ %t39799, %L13669 ], [ 0, %L13670 ]
+%t39801 = call i64 @sys_close(i64 %t39781)
+%t39802 = mul nsw i64 %t39801, 0
+%t39803 = sub nsw i64 %t39802, 1
+ret i64 %t39803
 }
 define internal i1 @__mruntime_rt_fsio_resid__moded_cut(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t39644 = and i64 %p1, %p2
-%t39645 = call i64 @sc(i64 91, i64 %p0, i64 %t39644, i64 0)
-%t39646 = icmp eq i64 %t39645, 0
-br label %LSL39647
-LSL39647:
-br i1 %t39646, label %LSR39647, label %LSJ39647
-LSR39647:
-%t39648 = call i64 @sc(i64 77, i64 %p0, i64 0, i64 0)
-%t39649 = icmp eq i64 %t39648, 0
-br label %LSJ39647
-LSJ39647:
-%t39650 = phi i1 [ false, %LSL39647 ], [ %t39649, %LSR39647 ]
-br label %LSL39651
-LSL39651:
-br i1 %t39650, label %LSR39651, label %LSJ39651
-LSR39651:
-%t39652 = call i64 @sc(i64 91, i64 %p0, i64 %p1, i64 0)
-%t39653 = icmp eq i64 %t39652, 0
-br label %LSJ39651
-LSJ39651:
-%t39654 = phi i1 [ false, %LSL39651 ], [ %t39653, %LSR39651 ]
-ret i1 %t39654
+%t39804 = and i64 %p1, %p2
+%t39805 = call i64 @sc(i64 91, i64 %p0, i64 %t39804, i64 0)
+%t39806 = icmp eq i64 %t39805, 0
+br label %LSL39807
+LSL39807:
+br i1 %t39806, label %LSR39807, label %LSJ39807
+LSR39807:
+%t39808 = call i64 @sc(i64 77, i64 %p0, i64 0, i64 0)
+%t39809 = icmp eq i64 %t39808, 0
+br label %LSJ39807
+LSJ39807:
+%t39810 = phi i1 [ false, %LSL39807 ], [ %t39809, %LSR39807 ]
+br label %LSL39811
+LSL39811:
+br i1 %t39810, label %LSR39811, label %LSJ39811
+LSR39811:
+%t39812 = call i64 @sc(i64 91, i64 %p0, i64 %p1, i64 0)
+%t39813 = icmp eq i64 %t39812, 0
+br label %LSJ39811
+LSJ39811:
+%t39814 = phi i1 [ false, %LSL39811 ], [ %t39813, %LSR39811 ]
+ret i1 %t39814
 }
 define internal i64 @rt_fs_create_mode(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t39655 = call i64 @__mruntime_rt_fsio_resid__open_moded(i64 %p0, i64 %p1, i1 false)
-%t39656 = call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39655)
-ret i64 %t39656
+%t39815 = call i64 @__mruntime_rt_fsio_resid__open_moded(i64 %p0, i64 %p1, i1 false)
+%t39816 = call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39815)
+ret i64 %t39816
 }
 define ptr @resid_fs_create_mode(ptr %a0, i64 %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -88476,9 +88826,9 @@ ret ptr %rv
 }
 define internal i64 @rt_fs_create_new_mode(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t39657 = call i64 @__mruntime_rt_fsio_resid__open_moded(i64 %p0, i64 %p1, i1 true)
-%t39658 = call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39657)
-ret i64 %t39658
+%t39817 = call i64 @__mruntime_rt_fsio_resid__open_moded(i64 %p0, i64 %p1, i1 true)
+%t39818 = call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39817)
+ret i64 %t39818
 }
 define ptr @resid_fs_create_new_mode(ptr %a0, i64 %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -88489,63 +88839,91 @@ ret ptr %rv
 }
 define internal i64 @rt_fs_open_rw(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t39659 = call i1 @__mruntime_rt_fsio_resid__fio_path_ok(i64 %p0)
-br i1 %t39659, label %L13612, label %L13613
-L13612:
-%t39660 = or i64 524288, 2
-%t39661 = or i64 %t39660, 256
-%t39662 = call i64 @__mruntime_rt_fsio_resid__fio_nofollow()
-%t39663 = or i64 %t39661, %t39662
-%t39664 = call i64 @__mruntime_rt_fsio_resid__fio_nonblock()
-%t39665 = or i64 %t39663, %t39664
-%t39666 = call i64 @sys_open(i64 %p0, i64 %t39665, i64 0)
-br label %L13614
-L13613:
-%t39667 = sub nsw i64 0, 1
-br label %L13614
-L13614:
-%t39668 = phi i64 [ %t39666, %L13612 ], [ %t39667, %L13613 ]
-%t39669 = icmp slt i64 %t39668, 0
-br i1 %t39669, label %L13615, label %L13617
-L13615:
-%t39670 = sub nsw i64 0, 1
-%t39671 = tail call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39670)
-ret i64 %t39671
-L13617:
-%t39672 = call i64 @__mruntime_rt_fsio_resid__fio_stat()
-%t39673 = call i64 @sc(i64 5, i64 %t39668, i64 %t39672, i64 0)
-%t39674 = icmp eq i64 %t39673, 0
-br label %LSL39675
-LSL39675:
-br i1 %t39674, label %LSR39675, label %LSJ39675
-LSR39675:
-%t39676 = call i64 @st_mode_at()
-%t39677 = add i64 %t39672, %t39676
-%t39678 = call i64 @ld32(i64 %t39677)
-%t39679 = call i1 @__mruntime_rt_fsio_resid__fio_reg(i64 %t39678)
-br label %LSJ39675
-LSJ39675:
-%t39680 = phi i1 [ false, %LSL39675 ], [ %t39679, %LSR39675 ]
-br label %LSL39681
-LSL39681:
-br i1 %t39680, label %LSR39681, label %LSJ39681
-LSR39681:
-%t39682 = call i1 @__mruntime_rt_fsio_resid__fio_blocking(i64 %t39668)
-br label %LSJ39681
-LSJ39681:
-%t39683 = phi i1 [ false, %LSL39681 ], [ %t39682, %LSR39681 ]
-br i1 %t39683, label %L13618, label %L13619
-L13618:
-br label %L13620
-L13619:
-%t39684 = call i64 @sys_close(i64 %t39668)
-%t39685 = mul nsw i64 %t39684, 0
-%t39686 = sub nsw i64 %t39685, 1
-br label %L13620
-L13620:
-%t39687 = phi i64 [ %t39668, %L13618 ], [ %t39686, %L13619 ]
-%t39688 = tail call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39687)
-ret i64 %t39688
+%t39819 = call i1 @__mruntime_rt_fsio_resid__fio_path_ok(i64 %p0)
+br i1 %t39819, label %L13672, label %L13673
+L13672:
+%t39820 = call i64 @__mruntime_rt_fsio_resid__fio_leaf(i64 %p0)
+br label %L13674
+L13673:
+br label %L13674
+L13674:
+%t39821 = phi i64 [ %t39820, %L13672 ], [ 0, %L13673 ]
+%t39822 = icmp eq i64 %t39821, 0
+br i1 %t39822, label %L13675, label %L13676
+L13675:
+%t39823 = sub nsw i64 0, 1
+br label %L13677
+L13676:
+%t39824 = call i64 @__mruntime_rt_fsio_resid__fio_parent(i64 %p0, i1 true)
+br label %L13677
+L13677:
+%t39825 = phi i64 [ %t39823, %L13675 ], [ %t39824, %L13676 ]
+%t39826 = icmp slt i64 %t39825, 0
+br i1 %t39826, label %L13678, label %L13679
+L13678:
+%t39827 = sub nsw i64 0, 1
+br label %L13680
+L13679:
+%t39828 = or i64 524288, 2
+%t39829 = or i64 %t39828, 256
+%t39830 = call i64 @__mruntime_rt_fsio_resid__fio_nofollow()
+%t39831 = or i64 %t39829, %t39830
+%t39832 = call i64 @__mruntime_rt_fsio_resid__fio_nonblock()
+%t39833 = or i64 %t39831, %t39832
+%t39834 = call i64 @sc4(i64 257, i64 %t39825, i64 %t39821, i64 %t39833, i64 0)
+br label %L13680
+L13680:
+%t39835 = phi i64 [ %t39827, %L13678 ], [ %t39834, %L13679 ]
+%t39836 = icmp sge i64 %t39825, 0
+br i1 %t39836, label %L13681, label %L13682
+L13681:
+%t39837 = call i64 @sys_close(i64 %t39825)
+br label %L13683
+L13682:
+br label %L13683
+L13683:
+%t39838 = phi i64 [ %t39837, %L13681 ], [ 0, %L13682 ]
+%t39839 = icmp slt i64 %t39835, 0
+br i1 %t39839, label %L13684, label %L13686
+L13684:
+%t39840 = sub nsw i64 0, 1
+%t39841 = tail call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39840)
+ret i64 %t39841
+L13686:
+%t39842 = call i64 @__mruntime_rt_fsio_resid__fio_stat()
+%t39843 = call i64 @sc(i64 5, i64 %t39835, i64 %t39842, i64 0)
+%t39844 = icmp eq i64 %t39843, 0
+br label %LSL39845
+LSL39845:
+br i1 %t39844, label %LSR39845, label %LSJ39845
+LSR39845:
+%t39846 = call i64 @st_mode_at()
+%t39847 = add i64 %t39842, %t39846
+%t39848 = call i64 @ld32(i64 %t39847)
+%t39849 = call i1 @__mruntime_rt_fsio_resid__fio_reg(i64 %t39848)
+br label %LSJ39845
+LSJ39845:
+%t39850 = phi i1 [ false, %LSL39845 ], [ %t39849, %LSR39845 ]
+br label %LSL39851
+LSL39851:
+br i1 %t39850, label %LSR39851, label %LSJ39851
+LSR39851:
+%t39852 = call i1 @__mruntime_rt_fsio_resid__fio_blocking(i64 %t39835)
+br label %LSJ39851
+LSJ39851:
+%t39853 = phi i1 [ false, %LSL39851 ], [ %t39852, %LSR39851 ]
+br i1 %t39853, label %L13687, label %L13688
+L13687:
+br label %L13689
+L13688:
+%t39854 = call i64 @sys_close(i64 %t39835)
+%t39855 = mul nsw i64 %t39854, 0
+%t39856 = sub nsw i64 %t39855, 1
+br label %L13689
+L13689:
+%t39857 = phi i64 [ %t39835, %L13687 ], [ %t39856, %L13688 ]
+%t39858 = tail call i64 @__mruntime_rt_fsio_resid__fs_handle(i64 %t39857)
+ret i64 %t39858
 }
 define ptr @resid_fs_open_rw(ptr %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -89409,6 +89787,9 @@ entry:
 @.s39236 = private unnamed_addr constant [2 x i8] c" \00"
 @rtg.fio_stat = internal thread_local(localexec) global [144 x i8] zeroinitializer, align 16
 @rtg.fio_ts = internal thread_local(localexec) global [16 x i8] zeroinitializer, align 16
+@rtg.fio_how = internal thread_local(localexec) global [24 x i8] zeroinitializer, align 16
+@.s39665 = private unnamed_addr constant [2 x i8] c"/\00"
+@.s39688 = private unnamed_addr constant [2 x i8] c".\00"
 @rtg.fio_ua = internal thread_local(localexec) global [144 x i8] zeroinitializer, align 16
 @rtg.fio_uc = internal thread_local(localexec) global [144 x i8] zeroinitializer, align 16
 define ptr @memcpy(ptr, ptr, i64) naked noinline nounwind {

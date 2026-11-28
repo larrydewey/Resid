@@ -8,7 +8,10 @@
 //   flock chmod PATH M set_mode on an open PATH to M (decimal)
 //   flock confine DIR  confines the program to DIR, then locks DIR/db and
 //                      tries create_new(DIR/new, 0o600) (fchmod is refused
-//                      there, so the file it made must be gone again)
+//                      there, so the file it made must be gone again), and
+//                      open_rw(DIR/self/db) through a directory link (refused:
+//                      in confinement openat2 is refused too, so this walks
+//                      the path one component at a time)
 @requires(filesystem, args, process)
 Int main() {
     Str what = args.get(1);
@@ -24,7 +27,8 @@ Int main() {
         Int c = resid_sandbox_confine(rw, none);
         File db = filesystem.open_rw(path + "/db");
         File n = filesystem.create_new(path + "/new", 384);
-        println(f"confine {c} lock {filesystem.try_lock(db)} new {filesystem.is_open(n)} left {filesystem.exists(path + "/new")}");
+        File via = filesystem.open_rw(path + "/self/db");   // run.sh made DIR/self -> DIR
+        println(f"confine {c} lock {filesystem.try_lock(db)} new {filesystem.is_open(n)} left {filesystem.exists(path + "/new")} via link {filesystem.is_open(via)}");
         return 0;
     }
     File f = if (what == "ro" || what == "chmod") { filesystem.open(path) } else { filesystem.open_rw(path) };
