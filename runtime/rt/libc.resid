@@ -113,30 +113,226 @@ Int memcmp_bytes(Int a, Int b, Int n) {
     return memcmp_bytes(a + 1, b + 1, n - 1);
 }
 
+// ─── Substring search ──────────────────────────────────────────────────
+// c_memmem is linear in the worst case and takes constant extra memory.
+// It runs memchr on the needle's rarest byte and checks each candidate a
+// word at a time, counting the bytes those checks compare. Once they have
+// compared more than twice the text passed (plus a start-up allowance),
+// the rest of the text goes to the two-way algorithm (Crochemore and
+// Perrin, 1991; as glibc's str-two-way.h), which needs no table and
+// compares at most about 2n bytes. Before, a needle that kept almost
+// matching was compared in full at every candidate: `a`*10^6 against
+// `a`*10^5 + `b` took 7 s.
+
+// Frequency class of a byte in text (higher is commoner).
+Int byte_common(Int c) {
+    if ((c >= 97 && c <= 122) || c == 32 || c == 10) { return 3; }
+    if ((c >= 65 && c <= 90) || (c >= 48 && c <= 57)) { return 2; }
+    return 1;
+}
+
+// The first of the needle's rarest bytes (rc: the class of nd[r]).
+Int rarest(Int nd, Int k, Int m, Int r, Int rc) {
+    if (k >= m || rc == 1) { return r; }
+    Int c = byte_common(ld8(nd + k));
+    if (c < rc) { return rarest(nd, k + 1, m, k, c); }
+    return rarest(nd, k + 1, m, r, rc);
+}
+
+// Where memchr looks in a needle of nn > 0 bytes: its rarest byte.
+pub Int needle_rare(Int nd, Int nn) { return rarest(nd, 1, nn, 0, byte_common(ld8(nd))); }
+
+// The first i in [i, m) where a[i] != b[i], or m; a word at a time.
+Int mmx_diff(Int a, Int b, Int i, Int m) {
+    if (i + 8 <= m) {
+        Int d = ld64(a + i) ^ ld64(b + i);
+        if (d == 0) { return mmx_diff(a, b, i + 8, m); }
+        return i + ctz(d) / 8;
+    }
+    if (i < m && ld8(a + i) == ld8(b + i)) { return mmx_diff(a, b, i + 1, m); }
+    return i;
+}
+
 // First occurrence of nd[0..nn) in h[0..hn), or 0.
 @noinline
 pub Int c_memmem(Int h, Int hn, Int nd, Int nn) {
     if (nn == 0) { return h; }
+    return memmem_at(h, hn, nd, nn, needle_rare(nd, nn));
+}
+
+// c_memmem with the needle's byte r = needle_rare(nd, nn) found once, for
+// a caller that searches for the same needle again and again.
+pub Int memmem_at(Int h, Int hn, Int nd, Int nn, Int r) {
+    if (nn == 0) { return h; }
     if (hn < nn) { return 0; }
-    Int first = ld8(nd);
-    Int cand = c_memchr(h, first, hn - nn + 1);
-    if (cand == 0) { return 0; }
-    if (c_memcmp(cand + 1, nd + 1, nn - 1) == 0) { return cand; }
-    return c_memmem(cand + 1, hn - (cand + 1 - h), nd, nn);
+    if (nn == 1) { return c_memchr(h, ld8(nd), hn); }
+    return mmx_scan(h, h + hn, nd, nn, r, h + r, 0);
+}
+
+// Candidates from p on; `work` is the bytes compared so far.
+Int mmx_scan(Int h, Int end, Int nd, Int m, Int r, Int p, Int work) {
+    Int lim = end - (m - 1 - r);
+    if (p >= lim) { return 0; }
+    Int hit = c_memchr(p, ld8(nd + r), lim - p);
+    if (hit == 0) { return 0; }
+    Int cand = hit - r;
+    Int i = mmx_diff(cand, nd, 0, m);
+    if (i >= m) { return cand; }
+    Int w = work + i + 1;
+    if (w > (hit - h) * 2 + 1024) {
+        Int j = two_way(cand + 1, 0, 0, end - cand - 1, nd, 0, m);
+        return if (j < 0) { 0 } else { cand + 1 + j };
+    }
+    return mmx_scan(h, end, nd, m, r, hit + 1, w);
+}
+
+// Byte i of a search operand: memory at b + i (k == 0), or the low byte
+// of element i of list b (k == 1), as resid_bytes_find compares them.
+Int tw_at(Int b, Int k, Int i) { return if (k == 0) { ld8(b + i) } else { list_at_k(b, i) & 255 }; }
+
+// Two-way search for needle nb[0..m) (1 <= m) in the n bytes of hb from
+// offset ho: the offset of the first match from ho, or -1.
+pub Int two_way(Int hb, Int hk, Int ho, Int n, Int nb, Int nk, Int m) {
+    if (n < m) { return 0 - 1; }
+    // The critical factorization: the shorter of the maximal suffixes
+    // under the byte order and its reverse.
+    Int ms = tw_msuf(nb, nk, m, false, false, 0 - 1, 0, 1, 1);
+    Int mr = tw_msuf(nb, nk, m, true, false, 0 - 1, 0, 1, 1);
+    Bool fwd = mr < ms;
+    Int suf = if (m < 3) { m - 1 } else { if (fwd) { ms + 1 } else { mr + 1 } };
+    Int per = if (m < 3) { 1 } else { tw_msuf(nb, nk, m, !fwd, true, 0 - 1, 0, 1, 1) };
+    Int last = n - m;
+    if (tw_same(nb, nk, 0, per, suf)) { return tw_per(hb, hk, ho, last, nb, nk, m, suf, per, 0, 0); }
+    Int big = (if (suf > m - suf) { suf } else { m - suf }) + 1;
+    return tw_np(hb, hk, ho, last, nb, nk, m, suf, big, 0);
+}
+
+// The maximal suffix of the needle (rev: under the reverse byte order):
+// its start - 1, or with want_p its period. ms is the suffix's start - 1,
+// j + k the byte being compared, p the period so far.
+Int tw_msuf(Int nb, Int nk, Int m, Bool rev, Bool want_p, Int ms, Int j, Int k, Int p) {
+    if (j + k >= m) { return if (want_p) { p } else { ms }; }
+    Int a = tw_at(nb, nk, j + k);
+    Int b = tw_at(nb, nk, ms + k);
+    if (a == b) {
+        if (k != p) { return tw_msuf(nb, nk, m, rev, want_p, ms, j, k + 1, p); }
+        return tw_msuf(nb, nk, m, rev, want_p, ms, j + p, 1, p);
+    }
+    Bool smaller = if (rev) { b < a } else { a < b };
+    if (smaller) { return tw_msuf(nb, nk, m, rev, want_p, ms, j + k, 1, j + k - ms); }
+    return tw_msuf(nb, nk, m, rev, want_p, j, j + 1, 1, 1);
+}
+
+// Whether needle bytes [i, n) equal those `per` further on.
+Bool tw_same(Int nb, Int nk, Int i, Int per, Int n) {
+    if (i >= n) { return true; }
+    if (tw_at(nb, nk, i) != tw_at(nb, nk, i + per)) { return false; }
+    return tw_same(nb, nk, i + 1, per, n);
+}
+
+// The first i in [i, m) where the needle and the text at j differ, or m.
+Int tw_right(Int hb, Int hk, Int ho, Int j, Int nb, Int nk, Int i, Int m) {
+    if (hk == 0 && nk == 0) { return mmx_diff(hb + ho + j, nb, i, m); }
+    if (i < m && tw_at(hb, hk, ho + j + i) == tw_at(nb, nk, i)) { return tw_right(hb, hk, ho, j, nb, nk, i + 1, m); }
+    return i;
+}
+
+// The last i in [lo, i] where the needle and the text at j differ, or
+// lo - 1.
+Int tw_left(Int hb, Int hk, Int ho, Int j, Int nb, Int nk, Int i, Int lo) {
+    if (i >= lo && tw_at(hb, hk, ho + j + i) == tw_at(nb, nk, i)) { return tw_left(hb, hk, ho, j, nb, nk, i - 1, lo); }
+    return i;
+}
+
+// The first j' in (j, last] whose text byte at j' + suf is c, or -1: the
+// shifts of one a mismatch at suf would make, taken at once.
+Int tw_skip(Int hb, Int hk, Int ho, Int j, Int last, Int suf, Int c) {
+    if (hk == 0) {
+        if (j >= last) { return 0 - 1; }
+        Int q = c_memchr(hb + ho + j + 1 + suf, c, last - j);
+        return if (q == 0) { 0 - 1 } else { q - (hb + ho + suf) };
+    }
+    if (j >= last) { return 0 - 1; }
+    if (tw_at(hb, hk, ho + j + 1 + suf) == c) { return j + 1; }
+    return tw_skip(hb, hk, ho, j + 1, last, suf, c);
+}
+
+// A needle that is not periodic: every mismatch shifts by the most it can.
+Int tw_np(Int hb, Int hk, Int ho, Int last, Int nb, Int nk, Int m, Int suf, Int big, Int j) {
+    if (j > last) { return 0 - 1; }
+    Int i = tw_right(hb, hk, ho, j, nb, nk, suf, m);
+    if (i < m) {
+        if (i == suf) {
+            Int j2 = tw_skip(hb, hk, ho, j, last, suf, tw_at(nb, nk, suf));
+            return if (j2 < 0) { 0 - 1 } else { tw_np(hb, hk, ho, last, nb, nk, m, suf, big, j2) };
+        }
+        return tw_np(hb, hk, ho, last, nb, nk, m, suf, big, j + i - suf + 1);
+    }
+    if (tw_left(hb, hk, ho, j, nb, nk, suf - 1, 0) < 0) { return j; }
+    return tw_np(hb, hk, ho, last, nb, nk, m, suf, big, j + big);
+}
+
+// A periodic needle (period per): after a right half matched and the left
+// did not, the next m - per bytes are known to match and are not compared
+// again (mem).
+Int tw_per(Int hb, Int hk, Int ho, Int last, Int nb, Int nk, Int m, Int suf, Int per, Int mem, Int j) {
+    if (j > last) { return 0 - 1; }
+    Int i = tw_right(hb, hk, ho, j, nb, nk, if (suf > mem) { suf } else { mem }, m);
+    if (i < m) {
+        if (i == suf) {
+            Int j2 = tw_skip(hb, hk, ho, j, last, suf, tw_at(nb, nk, suf));
+            return if (j2 < 0) { 0 - 1 } else { tw_per(hb, hk, ho, last, nb, nk, m, suf, per, 0, j2) };
+        }
+        return tw_per(hb, hk, ho, last, nb, nk, m, suf, per, 0, j + i - suf + 1);
+    }
+    if (tw_left(hb, hk, ho, j, nb, nk, suf - 1, mem) < mem) { return j; }
+    return tw_per(hb, hk, ho, last, nb, nk, m, suf, per, m - per, j + per);
+}
+
+// min(strlen(s), max), an aligned word at a time: past the NUL it reads
+// no further than c_strlen, and it stops once max bytes are known.
+pub Int c_strnlen(Int s, Int max) {
+    Int a = s & (0 - 8);
+    Int sh = (s - a) * 8;
+    Int w = ld64(a) | (if (sh == 0) { 0 } else { (1 << sh) - 1 });
+    return strnlen_words(a, s, max, zero_bytes(w));
+}
+
+Int strnlen_words(Int a, Int s, Int max, Int z) {
+    if (z != 0) {
+        Int n = a + ctz(z) / 8 - s;
+        return if (n < max) { n } else { max };
+    }
+    if (a + 8 - s >= max) { return max; }
+    return strnlen_words(a + 8, s, max, zero_bytes(ld64(a + 8)));
 }
 
 @noinline
 pub Int c_strstr(Int h, Int nd) {
     Int nn = c_strlen(nd);
     if (nn == 0) { return h; }
-    return strstr_from(h, nd, nn);
+    return strstr_from(h, nd, nn, 4);
 }
 
-// The haystack's length is never taken: a split walking a long text would
-// be quadratic.
-Int strstr_from(Int h, Int nd, Int nn) {
+// The first five candidates, as strchr and strncmp find them: most searches
+// end here, and the text's length is never taken. After that the search
+// goes on in windows (strstr_win), so a needle that keeps almost matching
+// costs at most 5 nn more than a linear search.
+Int strstr_from(Int h, Int nd, Int nn, Int tries) {
     Int cand = c_strchr(h, ld8(nd));
     if (cand == 0) { return 0; }
     if (c_strncmp(cand, nd, nn) == 0) { return cand; }
-    return strstr_from(cand + 1, nd, nn);
+    if (tries <= 0) { return strstr_win(cand + 1, nd, nn, needle_rare(nd, nn), if (nn > 64) { nn * 2 } else { 128 }); }
+    return strstr_from(cand + 1, nd, nn, tries - 1);
+}
+
+// The rest of the text is measured a window at a time, so a match near the
+// start of a long text costs no more than the window it is in. Each window
+// overlaps the last by nn - 1 bytes and is twice as long (len >= 2 nn), so
+// the whole walk stays linear.
+Int strstr_win(Int p, Int nd, Int nn, Int r, Int len) {
+    Int k = c_strnlen(p, len);
+    Int q = memmem_at(p, k, nd, nn, r);
+    if (q != 0 || k < len) { return q; }
+    return strstr_win(p + k - nn + 1, nd, nn, r, len * 2);
 }

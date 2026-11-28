@@ -647,6 +647,31 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/cbor_bytes.resid -o "$W/cbor_byt
 else
     fail=$((fail + 1)); echo "FAIL CBOR encoding of a large byte string: $(tail -1 "$W/cbor_bytes.out" "$W/cbor_bytes.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Substring search is linear in the worst case (c_memmem, libc.resid):
+# each mode of perf/str_search.resid is a needle that keeps almost
+# matching, through str_index_of, str_contains, str_count, str_replace,
+# str_split, resid_bytes_find and lib/http.resid's http_find. Measured:
+# at most 40 ms each; the naive search took 6 s for the first (the RB-29
+# proof of concept) and from 9 s to over a minute for the others but
+# `pieces` (many short pieces, linear before too). The bounds (1 s for the
+# first, 2 s for each other) allow a loaded machine.
+ss_ok=1; ss_why=""
+if (cd "$ROOT" && "$COMPILER" tests/runtime/perf/str_search.resid -o "$W/str_search") > "$W/str_search.log" 2>&1; then
+    for ss in "poc -1 1000" "contains 0 2000" "count 0 2000" "replace 900001 2000" "split 1 2000" "pieces 1500001 2000" "bytes -1 2000" "http -1 2000"; do
+        read -r ssm ssw ssb <<< "$ss"
+        t0=$(date +%s%N)
+        got="$(timeout 60 "$W/str_search" "$ssm" 2>&1)"
+        ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+        if [ "$got" != "$ssw" ] || [ "$ms" -gt "$ssb" ]; then ss_ok=0; ss_why="$ss_why $ssm: '$got' in $ms ms;"; fi
+    done
+else
+    ss_ok=0; ss_why="$(grep -m1 -i error "$W/str_search.log")"
+fi
+if [ "$ss_ok" = 1 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL substring search is not linear:$ss_why"
+fi
 # Volatile raw loads and stores (lower.resid): two processes pass a counter
 # through a shared page, each polling with resid_raw_loadv64; a plain load
 # is hoisted out of the loop and the program never ends. Built from its own

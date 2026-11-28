@@ -738,40 +738,8 @@ Int clean_copy(Int dst, Int p, Int end) {
     return clean_copy(dst + (if (ok) { n } else { 3 }), p + n, end);
 }
 
-// Frequency class of a byte in text (higher is commoner).
-Int byte_common(Int c) {
-    if ((c >= 97 && c <= 122) || c == 32 || c == 10) { return 3; }
-    if ((c >= 65 && c <= 90) || (c >= 48 && c <= 57)) { return 2; }
-    return 1;
-}
-
-Int rarest(Int nd, Int k, Int m, Int r) {
-    if (k >= m) { return r; }
-    Bool rarer = byte_common(ld8(nd + k)) < byte_common(ld8(nd + r));
-    return rarest(nd, k + 1, m, if (rarer) { k } else { r });
-}
-
-// First occurrence of nd[0..m) in h[0..n), or 0: memchr on the needle's
-// rarest byte, then memmem when candidates keep failing.
-pub Int find_bytes(Int h, Int n, Int nd, Int m) {
-    if (m == 0) { return h; }
-    if (m > n) { return 0; }
-    Int r = rarest(nd, 1, m, 0);
-    return find_from(h, h + n, nd, m, r, h + r, 0);
-}
-
-Int find_from(Int h, Int end, Int nd, Int m, Int r, Int p, Int misses) {
-    Int lim = end - (m - 1 - r);
-    if (p >= lim) { return 0; }
-    Int hit = c_memchr(p, ld8(nd + r), lim - p);
-    if (hit == 0) { return 0; }
-    Int cand = hit - r;
-    if (c_memcmp(cand, nd, m) == 0) { return cand; }
-    Int p2 = hit + 1;
-    Int ms = misses + 1;
-    if (ms > 64 && p2 - h < ms * 16) { return c_memmem(cand + 1, end - cand - 1, nd, m); }
-    return find_from(h, end, nd, m, r, p2, ms);
-}
+// First occurrence of nd[0..m) in h[0..n), or 0 (c_memmem: linear).
+pub Int find_bytes(Int h, Int n, Int nd, Int m) { return c_memmem(h, n, nd, m); }
 
 @export("str_index_of", "i64(ptr,ptr,i64)")
 pub Int rt_str_index_of(Int s, Int needle, Int from0) {

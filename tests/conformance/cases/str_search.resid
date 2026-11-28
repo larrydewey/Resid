@@ -1,0 +1,226 @@
+// Substring search (c_memmem in runtime/rt/libc.resid: memchr on the
+// needle's rarest byte, then the two-way algorithm once candidates keep
+// failing) through str_index_of, str_contains, str_count, str_replace,
+// str_split and resid_bytes_find: fixed cases, then random ones checked
+// against a naive search. The seed comes from the arguments, so nothing
+// is reduced at compile time.
+@requires(args)
+Int count_args() { return args.count(); }
+
+Str int_text(Int v) { return f"{v}"; }
+
+// ─── Fixed cases ──────────────────────────────────────────────────────
+
+ListBuf(UInt(8)) push_all(List(Int) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b; }
+    return push_all(xs, i + 1, b.push((UInt(8)) xs[i]));
+}
+
+List(UInt(8)) bl(List(Int) xs) { return push_all(xs, 0, ListBuf()).finish(); }
+
+ListBuf(UInt(8)) push_rep(Int x, Int n, ListBuf(UInt(8)) b) {
+    if (n <= 0) { return b; }
+    return push_rep(x, n - 1, b.push((UInt(8)) x));
+}
+
+Int bf(List(UInt(8)) h, List(UInt(8)) x) { return resid_bytes_find(h, 0, h.len(), x); }
+
+Void fixed(Int k) {
+    Str a = "a";
+    // The empty needle, a needle longer than the text, both empty.
+    println(f"{str_index_of("abc", "", 0)} {str_index_of("abc", "", 3)} {str_index_of("abc", "abcd", 0)} {str_index_of("", "", 0)} {str_index_of("", a, 0)}");
+    // Matches at the start and at the end.
+    println(f"{str_index_of("abcabd", "abc", 0)} {str_index_of("abcabd", "abd", 0)} {str_index_of("xxxxxxxxxxxxxxxxxy", "xy", 0)}");
+    // Overlapping and periodic needles.
+    println(f"{str_index_of("aaab", "aab", 0)} {str_index_of("abababababc", "ababc", 0)} {str_index_of("abaabaabaab", "abaab", 1)} {str_index_of("aabaabaabaaa", "aabaaa", 0)}");
+    println(f"{str_count("aaaa", "aa")} {str_count("abababab", "abab")} {str_count("aaa", "")} {str_contains("abcab", "cab")} {str_contains("abcab", "cba")}");
+    println(str_replace("aaaaa", "aa", "b") + " " + str_replace("abab", "ab", "") + " " + str_replace("xyz", "", "q"));
+    List(Str) parts = str_split("a--b----c--", "--");
+    println(f"{parts.len()} [{parts[0]}] [{parts[1]}] [{parts[2]}] [{parts[3]}] [{parts[4]}]");
+    // High bytes in text: indices count code points.
+    println(f"{str_index_of("ééàéé", "éé", 1)} {str_index_of("aéaéaé", "éaé", 2)} {str_count("ÿÿÿÿ", "ÿÿ")}");
+    // NUL and high bytes in byte strings.
+    List(UInt(8)) h = bl([0, 0, 255, 0, 0, 255, 0, 255, 255, 0]);
+    println(f"{bf(h, bl([0, 255, 255]))} {bf(h, bl([255, 0, 0]))} {bf(h, bl([0, 0, 0]))} {bf(h, bl([255, 0]))} {resid_bytes_find(h, 3, 7, bl([0, 255]))} {resid_bytes_find(h, 3, 3, bl([0, 255]))}");
+    // The case that took seconds: a needle that keeps almost matching.
+    Str big = str_repeat(a, 1000000 + k);
+    Str nb = str_repeat(a, 100000) + "b";
+    Str nt = str_repeat(a, 100000);
+    println(f"{str_index_of(big, nb, 0)} {str_index_of(big + "b", nb, 0)} {str_index_of(big, nt, 900000)} {str_count(big, nt)} {str_contains(big, nb)}");
+    List(UInt(8)) hb = push_rep(0, 300000 + k, ListBuf()).push((UInt(8)) 1).finish();
+    List(UInt(8)) xb = push_rep(0, 50000, ListBuf()).push((UInt(8)) 1).finish();
+    List(UInt(8)) xc = push_rep(0, 50000, ListBuf()).push((UInt(8)) 2).finish();
+    println(f"{bf(hb, xb)} {bf(hb, xc)} {resid_bytes_find(hb, 1, 299000, xb)}");
+}
+
+// ─── Random cases against a naive search ──────────────────────────────
+
+Int nx(Int x) { return (x * 1103515245 + 12345) % 2147483648; }
+
+Int cp_of(Int i) {
+    if (i == 0) { return 97; }
+    if (i == 1) { return 98; }
+    if (i == 2) { return 233; }
+    return 99;
+}
+
+// A text of n code points: random over the first k of a, b, é, c, or the
+// period base[0..p) repeated with a change one time in 16.
+type Gen = { Str s; Int r; };
+
+Gen gen_text(Int r, Int i, Int n, Int k, Int p, Str sb) {
+    if (i >= n) { return Gen {.s = str_sb_finish(sb), .r = r}; }
+    Int r1 = nx(r);
+    Int pick = if (p > 0 && (r1 >> 8) % 16 != 0) { (i % p * 7 + p) % k } else { (r1 >> 12) % k };
+    return gen_text(r1, i + 1, n, k, p, str_sb_append_cp(sb, cp_of(pick)));
+}
+
+// Code points [a, b) of s with the one at `flip` (if inside) changed.
+Str sub_flip(Str s, Int i, Int b, Int flip, Int k, Str sb) {
+    if (i >= b) { return str_sb_finish(sb); }
+    Int c = str_char_at(s, i);
+    Int c2 = if (i == flip) { cp_of(((if (c == 97) { 0 } else { if (c == 98) { 1 } else { if (c == 233) { 2 } else { 3 } } }) + 1) % k) } else { c };
+    return sub_flip(s, i + 1, b, flip, k, str_sb_append_cp(sb, c2));
+}
+
+Bool eq_at(Str s, Int i, Str t, Int j, Int m) {
+    if (j >= m) { return true; }
+    if (str_char_at(s, i + j) != str_char_at(t, j)) { return false; }
+    return eq_at(s, i, t, j + 1, m);
+}
+
+Int naive(Str s, Int n, Str t, Int m, Int i) {
+    if (i + m > n) { return -1; }
+    if (eq_at(s, i, t, 0, m)) { return i; }
+    return naive(s, n, t, m, i + 1);
+}
+
+Int naive_count(Str s, Int n, Str t, Int m, Int i, Int acc) {
+    Int j = naive(s, n, t, m, i);
+    if (j < 0) { return acc; }
+    return naive_count(s, n, t, m, j + m, acc + 1);
+}
+
+// Every occurrence from `from` on, by both; the number of disagreements.
+Int all_hits(Str s, Int n, Str t, Int m, Int from, Int bad) {
+    Int got = str_index_of(s, t, from);
+    Int want = naive(s, n, t, m, from);
+    if (got != want) { println(f"MISMATCH str_index_of {s} {t} {from}: {got} != {want}"); }
+    Int bad1 = if (got != want) { bad + 1 } else { bad };
+    if (want < 0) { return bad1; }
+    return all_hits(s, n, t, m, want + 1, bad1);
+}
+
+type Tally = { Int r; Int cases; Int hits; Int bad; };
+
+Tally text_cases(Int left, Int maxn, Int maxm, Tally t) {
+    if (left <= 0) { return t; }
+    Int r1 = nx(t.r);
+    Int k = 1 + (r1 >> 5) % 4;
+    Int n = (r1 >> 9) % (maxn + 1);
+    Int r2 = nx(r1);
+    Int p = (r2 >> 7) % 6;
+    Gen g = gen_text(r2, 0, n, k, p, str_sb_new());
+    Int r3 = nx(g.r);
+    Int m = 1 + (r3 >> 6) % maxm;
+    Int r4 = nx(r3);
+    // Half the needles are taken from the text (one in three changed in
+    // one place), the rest are random.
+    Bool from_text = n > 0 && (r4 >> 4) % 2 == 0;
+    Int at = if (n > 0) { (r4 >> 8) % n } else { 0 };
+    Int r5 = nx(r4);
+    Int end = if (at + m > n) { n } else { at + m };
+    Int flip = if ((r5 >> 4) % 3 == 0) { at + (r5 >> 8) % m } else { -1 };
+    Gen rn = gen_text(r5, 0, m, k, 0, str_sb_new());
+    Str nd = if (from_text) { sub_flip(g.s, at, end, flip, k, str_sb_new()) } else { rn.s };
+    Int ml = str_len(nd);
+    Int bad = if (ml == 0) { 0 } else { all_hits(g.s, n, nd, ml, 0, 0) };
+    Int cw = if (ml == 0) { 0 } else { naive_count(g.s, n, nd, ml, 0, 0) };
+    Int cg = str_count(g.s, nd);
+    Bool cok = ml == 0 || (cg == cw && str_contains(g.s, nd) == (cw > 0) && str_split(g.s, nd).len() == cw + 1);
+    if (!cok) { println(f"MISMATCH str_count {g.s} {nd}: {cg} != {cw}"); }
+    Int bad2 = if (cok) { bad } else { bad + 1 };
+    return text_cases(left - 1, maxn, maxm, Tally {.r = rn.r, .cases = t.cases + 1, .hits = t.hits + cw, .bad = t.bad + bad2});
+}
+
+// Byte strings over 0, 255, 1, 128 (the first k), searched in a random
+// window [from, from + len).
+Int byte_of(Int i) {
+    if (i == 0) { return 0; }
+    if (i == 1) { return 255; }
+    if (i == 2) { return 1; }
+    return 128;
+}
+
+type GenB = { List(UInt(8)) b; Int r; };
+
+GenB gen_bytes(Int r, Int i, Int n, Int k, Int p, ListBuf(UInt(8)) acc) {
+    if (i >= n) { return GenB {.b = acc.finish(), .r = r}; }
+    Int r1 = nx(r);
+    Int pick = if (p > 0 && (r1 >> 8) % 16 != 0) { (i % p * 5 + p) % k } else { (r1 >> 12) % k };
+    return gen_bytes(r1, i + 1, n, k, p, acc.push((UInt(8)) byte_of(pick)));
+}
+
+ListBuf(UInt(8)) sub_bytes(List(UInt(8)) h, Int i, Int b, Int flip, ListBuf(UInt(8)) acc) {
+    if (i >= b) { return acc; }
+    UInt(8) c = if (i == flip) { h[i] ^ (UInt(8)) 1 } else { h[i] };
+    return sub_bytes(h, i + 1, b, flip, acc.push(c));
+}
+
+Bool beq_at(List(UInt(8)) h, Int i, List(UInt(8)) x, Int j) {
+    if (j >= x.len()) { return true; }
+    if (h[i + j] != x[j]) { return false; }
+    return beq_at(h, i, x, j + 1);
+}
+
+Int bnaive(List(UInt(8)) h, Int i, Int last, List(UInt(8)) x) {
+    if (i > last) { return -1; }
+    if (beq_at(h, i, x, 0)) { return i; }
+    return bnaive(h, i + 1, last, x);
+}
+
+Int all_bhits(List(UInt(8)) h, Int from, Int end, List(UInt(8)) x, Int bad) {
+    Int got = resid_bytes_find(h, from, end - from, x);
+    Int want = if (x.len() == 0) { from } else { bnaive(h, from, end - x.len(), x) };
+    if (got != want) { println(f"MISMATCH resid_bytes_find {h} {x} {from} {end}: {got} != {want}"); }
+    Int bad1 = if (got != want) { bad + 1 } else { bad };
+    if (want < 0 || from >= end) { return bad1; }
+    return all_bhits(h, want + 1, end, x, bad1);
+}
+
+Tally byte_cases(Int left, Int maxn, Int maxm, Tally t) {
+    if (left <= 0) { return t; }
+    Int r1 = nx(t.r);
+    Int k = 1 + (r1 >> 5) % 4;
+    Int n = (r1 >> 9) % (maxn + 1);
+    Int r2 = nx(r1);
+    Int p = (r2 >> 7) % 6;
+    GenB g = gen_bytes(r2, 0, n, k, p, ListBuf());
+    Int r3 = nx(g.r);
+    Int m = (r3 >> 6) % (maxm + 1);
+    Int r4 = nx(r3);
+    Int at = if (n > 0) { (r4 >> 8) % n } else { 0 };
+    Int r5 = nx(r4);
+    Int end = if (at + m > n) { n } else { at + m };
+    Int flip = if ((r5 >> 4) % 3 == 0 && m > 0) { at + (r5 >> 8) % m } else { -1 };
+    GenB rn = gen_bytes(r5, 0, m, k, 0, ListBuf());
+    List(UInt(8)) x = if ((r4 >> 4) % 2 == 0) { sub_bytes(g.b, at, end, flip, ListBuf()).finish() } else { rn.b };
+    Int r6 = nx(rn.r);
+    Int from = if (n > 0) { (r6 >> 8) % (n / 4 + 1) } else { 0 };
+    Int wend = n - (r6 >> 4) % (n / 4 + 1);
+    Int bad = all_bhits(g.b, from, if (wend < from) { from } else { wend }, x, 0);
+    return byte_cases(left - 1, maxn, maxm, Tally {.r = r6, .cases = t.cases + 1, .hits = t.hits, .bad = t.bad + bad});
+}
+
+@requires(args)
+Int main() {
+    Int k = count_args() - 1;
+    fixed(k);
+    Tally t0 = Tally {.r = 20261128 + k, .cases = 0, .hits = 0, .bad = 0};
+    Tally t1 = text_cases(3000, 40, 8, t0);
+    Tally t2 = text_cases(300, 3000, 60, t1);
+    Tally t3 = byte_cases(3000, 40, 8, t2);
+    Tally t4 = byte_cases(300, 3000, 60, t3);
+    println(f"random: {t4.cases} cases, {t4.bad} disagreements");
+    return 0;
+}

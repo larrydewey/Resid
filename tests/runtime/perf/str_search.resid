@@ -1,0 +1,46 @@
+// Worst cases of substring search (c_memmem in runtime/rt/libc.resid),
+// one per mode, which run.sh times: a needle that keeps almost matching
+// cost O(text x needle) in every verb built on the search, and
+// `a`*10^6 against `a`*10^5 + `b` took 6-7 s in str_index_of. Each mode is
+// linear now and takes milliseconds. The text's length comes from the
+// arguments, so nothing is reduced at compile time.
+import "http.resid";
+
+@requires(args)
+Int arg_count() { return args.count(); }
+
+@requires(args)
+Str mode() { return if (args.count() > 1) { args.get(1) } else { "poc" }; }
+
+ListBuf(UInt(8)) push_rep(Int x, Int n, ListBuf(UInt(8)) b) {
+    if (n <= 0) { return b; }
+    return push_rep(x, n - 1, b.push((UInt(8)) x));
+}
+
+Int run(Str m, Int k) {
+    Str a = "a";
+    Str text = str_repeat(a, 1000000 + k);
+    Str near = str_repeat(a, 100000) + "b";
+    if (m == "poc") { return str_index_of(text, near, 0); }
+    if (m == "contains") { return if (str_contains(text, near)) { 1 } else { 0 }; }
+    if (m == "count") { return str_count(text, str_repeat(a, 50000) + "b"); }
+    if (m == "replace") { return str_len(str_replace(text + "b", near, "c")); }
+    // A period of 17, and a separator 3,000 periods long that differs only
+    // at its end: every candidate is compared for up to 51,000 bytes.
+    if (m == "split") { return str_split(str_repeat("xxxxxxxxxxxxxxxxy", 120000 + k), str_repeat("xxxxxxxxxxxxxxxxy", 3000) + "z").len(); }
+    // Many short pieces: each search starts where the last match ended.
+    if (m == "pieces") { return str_split(str_repeat("ab,", 300000 + k), ",").len() + str_len(str_replace(str_repeat("ab,", 300000), ",", ";;")); }
+    if (m == "bytes") {
+        List(UInt(8)) h = push_rep(0, 1000000 + k, ListBuf()).finish();
+        List(UInt(8)) x = push_rep(0, 100000, ListBuf()).push((UInt(8)) 1).finish();
+        return resid_bytes_find(h, 0, h.len(), x);
+    }
+    if (m == "http") { return http_find(str_repeat(a, 400000 + k), str_repeat(a, 40000) + "b"); }
+    return -2;
+}
+
+@requires(args)
+Int main() {
+    println(f"{run(mode(), arg_count() - 2)}");
+    return 0;
+}

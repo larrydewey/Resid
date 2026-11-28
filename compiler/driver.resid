@@ -9337,17 +9337,8 @@ import "own.resid";
 // touches the written artifact, so resid-why's output is unaffected by
 // its absence.
 
-// Substring search (no such builtin exists — the runtime only exposes
-// str_contains/starts_with/ends_with, never a position).
-Int str_find_at(Str hay, Str needle, Int i, Int hlen, Int nlen) {
-    if (i + nlen > hlen) { return -1; }
-    if (str_slice(hay, i, i + nlen) == needle) { return i; }
-    return str_find_at(hay, needle, i + 1, hlen, nlen);
-}
-
-Int str_find(Str hay, Str needle) {
-    return str_find_at(hay, needle, 0, str_len(hay), str_len(needle));
-}
+// Position of needle in hay, or -1 (str_index_of: a linear search).
+Int str_find(Str hay, Str needle) { return str_index_of(hay, needle, 0); }
 
 @requires(filesystem)
 Int write_graph_notes(Str out, GNO ns) {
