@@ -1,0 +1,9 @@
+// A mode is exactly an Int: an Int(8) -1 would be some other mode once
+// widened or passed at its own width, so set_mode refuses it.
+@requires(filesystem)
+Int main() {
+    File f = filesystem.create_new("/tmp/resid_err_fs_set_mode_narrow", 384);
+    Int(8) m = i8(0 - 1);
+    if (filesystem.set_mode(f, m)) { return 1; }
+    return 0;
+}

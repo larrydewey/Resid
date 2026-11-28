@@ -1,5 +1,7 @@
 // Files in pieces (the filesystem provider's create, create_new,
-// write_handle, read_some, read_at, size and is_open), on the File boxes
+// write_handle, read_some, read_at, size and is_open) and locks and
+// permissions on them (try_lock, unlock, set_mode, the two-argument
+// create and create_new, open_rw), on the File boxes
 // of sys.resid. Kept in a file of its own, imported last, so the runtime
 // IR of every program that does not use them stays byte-identical.
 
@@ -152,4 +154,233 @@ Int read_upto(Int fd, Int p, Int got, Int want, Int at) {
     if (r == 0) { return got; }
     if (r < 0) { return 0 - got - 1; }
     return read_upto(fd, p, got + r, want, at);
+}
+
+// ─── Locks and permissions on an open File ────────────────────────────
+// An advisory lock is flock(2) on the File's open file description, not
+// fcntl's per-process record locks: two opens of one file conflict even in
+// one process, and the kernel drops it when the last descriptor of that open file closes --
+// close, the end of a `with`, or the process ending however it ends.
+
+// flock's operations.
+Int lock_ex() { return 2; }
+Int lock_nb() { return 4; }
+Int lock_un() { return 8; }
+
+// flock(fd, op), again when a signal interrupts it.
+Int fio_flock(Int fd, Int op) {
+    Int r = sc(73, fd, op, 0);
+    return if (r == 0 - 4) { fio_flock(fd, op) } else { r };
+}
+
+// An exclusive lock, without waiting: 0 taken (or already held through
+// this File), 1 held through another open file (EWOULDBLOCK), 2 the File
+// is open for reading only, -1 when the File is not open or the lock
+// cannot be taken.
+@export("resid_fs_try_lock", "i64(ptr)")
+pub Int rt_fs_try_lock(Int h) {
+    Int fd = fio_take(h, 0 - 2);
+    if (fd < 0) { return 0 - 1; }
+    // Only a File open for writing may lock: a reader cannot lock the
+    // file's writers out.
+    Int fl = sc(72, fd, 3, 0);   // F_GETFL
+    if (fl < 0 || (fl & 3) == 0) { return st64(h + 16, fd) * 0 + (if (fl < 0) { 0 - 1 } else { 2 }); }
+    Int r = fio_flock(fd, lock_ex() | lock_nb());
+    _ = st64(h + 16, fd);
+    if (r == 0) { return 0; }
+    return if (r == 0 - 11) { 1 } else { 0 - 1 };
+}
+
+// The File's lock let go (true also when it held none).
+@export("resid_fs_unlock", "i8(ptr)")
+pub Int rt_fs_unlock(Int h) {
+    Int fd = fio_take(h, 0 - 2);
+    if (fd < 0) { return 0; }
+    Int r = fio_flock(fd, lock_un());
+    return st64(h + 16, fd) * 0 + fio_b8(r == 0);
+}
+
+// Permission bits only: no set-user-ID, set-group-ID or sticky bit.
+Bool mode_ok(Int mode) { return mode >= 0 && mode <= 511; }
+
+// The open file's permission bits set to exactly mode (fchmod).
+@export("resid_fs_set_mode", "i8(ptr,i64)")
+pub Int rt_fs_set_mode(Int h, Int mode) {
+    if (!mode_ok(mode)) { return 0; }
+    Int fd = fio_take(h, 0 - 2);
+    if (fd < 0) { return 0; }
+    Int r = sc(91, fd, mode, 0);
+    return st64(h + 16, fd) * 0 + fio_b8(r == 0);
+}
+
+// Open flags whose values differ by architecture (x86-64 / AArch64);
+// the rest (O_WRONLY 1, O_RDWR 2, O_CREAT 64, O_EXCL 128, O_NOCTTY 256,
+// O_NONBLOCK 2048, O_CLOEXEC 524288) are the same on both.
+Int fio_nofollow() { return if (on_a64()) { 32768 } else { 131072 }; }
+Int fio_nonblock() { return 2048; }
+
+// st_nlink: 64 bits at 16 on x86-64, 32 bits at 20 on AArch64.
+Int fio_nlink(Int b) { return if (on_a64()) { ld32(b + 20) } else { ld64(b + 16) }; }
+
+// The file fd names (its stat left in b) is a regular file, owned by the
+// effective user, with no other name: not a FIFO or device, not a file
+// someone else planted (root and CAP_FOWNER would otherwise take it), not
+// a hard link to a file elsewhere.
+Bool fio_own_reg(Int fd, Int b) {
+    if (sc(5, fd, b, 0) != 0) { return false; }
+    Int euid = sc(107, 0, 0, 0);
+    return fio_reg(ld32(b + st_mode_at())) && ld32(b + st_uid_at()) == euid && fio_nlink(b) == 1;
+}
+
+// O_NONBLOCK off again (it was only there so opening a FIFO cannot wait).
+Bool fio_blocking(Int fd) {
+    Int fl = sc(72, fd, 3, 0);   // F_GETFL
+    return fl >= 0 && sc(72, fd, 4, fl - (fl & fio_nonblock())) == 0;   // F_SETFL
+}
+
+// ─── Resolving a path to (directory, name) ───────────────────────────
+// The moded creates and open_rw open their file relative to a descriptor
+// for its parent directory, resolved once: the open, the checks and a
+// clean-up unlink all name the same directory, so a directory component
+// swapped in between cannot point the unlink somewhere else.
+
+Int fio_directory() { return if (on_a64()) { 16384 } else { 65536 }; }
+Int fio_dirflags() { return 2097152 | fio_directory() | 524288; }   // O_PATH|O_DIRECTORY|O_CLOEXEC
+
+// The index of the last '/' in the first n bytes of p, else -1.
+Int fio_last_slash(Int p, Int i) {
+    if (i < 0) { return 0 - 1; }
+    return if (ld8(p + i) == 47) { i } else { fio_last_slash(p, i - 1) };
+}
+
+// The last component of path, or 0 when there is none to make or open
+// (empty, a trailing '/', "." or "..").
+Int fio_leaf(Int path) {
+    Int n = c_strlen(path);
+    Int nm = path + fio_last_slash(path, n - 1) + 1;
+    Int c0 = ld8(nm);
+    Bool dots = (c0 == 46 && ld8(nm + 1) == 0) || (c0 == 46 && ld8(nm + 1) == 46 && ld8(nm + 2) == 0);
+    return if (c0 == 0 || dots) { 0 } else { nm };
+}
+
+// A descriptor (O_PATH) for path's parent directory; -1 when it cannot be
+// opened. `nosym`: no symbolic link anywhere on the way (openat2 with
+// RESOLVE_NO_SYMLINKS; where the kernel or a seccomp filter has no openat2,
+// each component is opened in turn with O_NOFOLLOW). Otherwise links are
+// followed, as open does.
+Int fio_parent(Int path, Bool nosym) {
+    Int at = fio_last_slash(path, c_strlen(path) - 1);
+    Int d = xmalloc(at + 2);
+    _ = if (at < 0) { st8(d, 46) + st8(d + 1, 0) } else { if (at == 0) { st8(d, 47) + st8(d + 1, 0) } else { resid_raw_copy(d, path, at) * 0 + st8(d + at, 0) } };
+    Int fd = if (nosym) { fio_open_nosym(d) } else { sc4(257, 0 - 100, d, fio_dirflags(), 0) };
+    return c_free(d) * 0 + fd;
+}
+
+Int fio_open_nosym(Int d) {
+    Int how = resid_raw_tls("fio_how", 24);
+    _ = st64(how, fio_dirflags()) + st64(how + 8, 0) + st64(how + 16, 4);   // RESOLVE_NO_SYMLINKS
+    Int r = sc4(437, 0 - 100, d, how, 24);
+    if (r != 0 - 38 && r != 0 - 1) { return r; }   // ENOSYS, or EPERM from a seccomp filter
+    Int start = if (ld8(d) == 47) { sc4(257, 0 - 100, resid_raw_addr("/"), fio_dirflags(), 0) } else { 0 - 100 };
+    return if (ld8(d) == 47 && start < 0) { 0 - 1 } else { fio_walk(start, d, 0) };
+}
+
+// Opens d's components one at a time from cur (closed on the way), each
+// a directory reached without a link (O_NOFOLLOW).
+Int fio_walk(Int cur, Int d, Int i) {
+    Int c = ld8(d + i);
+    if (c == 47) { return fio_walk(cur, d, i + 1); }
+    if (c == 0) { return if (cur == 0 - 100) { sc4(257, 0 - 100, resid_raw_addr("."), fio_dirflags(), 0) } else { cur }; }
+    Int j = fio_comp_end(d, i);
+    Bool last = ld8(d + j) == 0;
+    _ = st8(d + j, 0);
+    Int nx = sc4(257, cur, d + i, fio_dirflags() | fio_nofollow(), 0);
+    _ = if (last) { 0 } else { st8(d + j, 47) };
+    _ = if (cur >= 0) { sys_close(cur) } else { 0 };
+    if (nx < 0) { return 0 - 1; }
+    return if (last) { nx } else { fio_walk(nx, d, j + 1) };
+}
+
+Int fio_comp_end(Int d, Int i) {
+    Int c = ld8(d + i);
+    return if (c == 0 || c == 47) { i } else { fio_comp_end(d, i + 1) };
+}
+
+// Unlinks name in dfd when it still names the file fd holds (same device
+// and inode, not followed): a file this call made with O_EXCL and then
+// could not finish is not left behind. Relative to the directory resolved
+// once, so only a file in that directory can ever be removed.
+Int fio_unlink_made(Int dfd, Int nm, Int fd) {
+    Int a = resid_raw_tls("fio_ua", 144);
+    Int c = resid_raw_tls("fio_uc", 144);
+    Bool same = sc(5, fd, a, 0) == 0 && sc4(262, dfd, nm, c, 256) == 0 && ld64(a) == ld64(c) && ld64(a + 8) == ld64(c + 8);   // newfstatat(AT_SYMLINK_NOFOLLOW)
+    return if (same) { sc(263, dfd, nm, 0) } else { 0 };   // unlinkat
+}
+
+// The fd for create(path, mode) (`excl` false) or create_new(path, mode),
+// opened in the parent directory resolved once (fio_parent): for create
+// with no symbolic link anywhere on the path, for create_new following
+// links in directory components as open does. The last component is never
+// followed (O_NOFOLLOW) and a FIFO never waited on (O_NONBLOCK, cleared
+// once the file is checked). A new file is made with O_EXCL and mode (the
+// umask can only narrow it), then set to mode. For create, an existing
+// file must be a regular file the effective user owns with one link; it
+// is set to mode & its old mode (never wider while it holds the old
+// contents), cut to zero bytes, then set to mode. Any failure closes the
+// fd (-1), leaves an existing file's contents alone when the first fchmod
+// failed, and unlinks a file this call made.
+Int open_moded(Int path, Int mode, Bool excl) {
+    if (!fio_path_ok(path) || !mode_ok(mode)) { return 0 - 1; }
+    Int nm = fio_leaf(path);
+    if (nm == 0) { return 0 - 1; }
+    Int dfd = fio_parent(path, !excl);
+    if (dfd < 0) { return 0 - 1; }
+    Int fd = moded_at(dfd, nm, mode, excl);
+    return sys_close(dfd) * 0 + fd;
+}
+
+Int moded_at(Int dfd, Int nm, Int mode, Bool excl) {
+    Int base = 524288 | 1 | 256 | fio_nofollow() | fio_nonblock();   // O_CLOEXEC|O_WRONLY|O_NOCTTY|O_NOFOLLOW|O_NONBLOCK
+    Int fd0 = sc4(257, dfd, nm, base | 64 | 128, mode);               // O_CREAT|O_EXCL
+    Bool made = fd0 >= 0;
+    Int fd = if (made || excl || fd0 != 0 - 17) { fd0 } else { sc4(257, dfd, nm, base, 0) };   // EEXIST: the file there
+    if (fd < 0) { return 0 - 1; }
+    Int b = fio_stat();
+    Bool own = fio_own_reg(fd, b);
+    Int old = ld32(b + st_mode_at()) & 511;
+    Bool ok = own && (if (made) { sc(91, fd, mode, 0) == 0 } else { moded_cut(fd, mode, old) }) && fio_blocking(fd);
+    if (ok) { return fd; }
+    _ = if (made) { fio_unlink_made(dfd, nm, fd) } else { 0 };
+    return sys_close(fd) * 0 - 1;
+}
+
+// An existing file: fchmod(mode & old), ftruncate to 0, fchmod(mode).
+Bool moded_cut(Int fd, Int mode, Int old) {
+    return sc(91, fd, mode & old, 0) == 0 && sc(77, fd, 0, 0) == 0 && sc(91, fd, mode, 0) == 0;
+}
+
+// create(path, mode): created, or an existing file of the user's cut, with
+// exactly that mode.
+@export("resid_fs_create_mode", "ptr(ptr,i64)")
+pub Int rt_fs_create_mode(Int path, Int mode) { return fs_handle(open_moded(path, mode, false)); }
+
+// create_new(path, mode): only when nothing is at the path, with exactly
+// that mode.
+@export("resid_fs_create_new_mode", "ptr(ptr,i64)")
+pub Int rt_fs_create_new_mode(Int path, Int mode) { return fs_handle(open_moded(path, mode, true)); }
+
+// open_rw(path): an existing regular file open for reading and writing,
+// neither created nor cut, never through a symbolic link anywhere on the
+// path (fio_parent with nosym, then O_NOFOLLOW) nor waiting on a FIFO. The
+// File a database keeps, locks and reads and writes through.
+@export("resid_fs_open_rw", "ptr(ptr)")
+pub Int rt_fs_open_rw(Int path) {
+    Int nm = if (fio_path_ok(path)) { fio_leaf(path) } else { 0 };
+    Int dfd = if (nm == 0) { 0 - 1 } else { fio_parent(path, true) };
+    Int fd = if (dfd < 0) { 0 - 1 } else { sc4(257, dfd, nm, 524288 | 2 | 256 | fio_nofollow() | fio_nonblock(), 0) };
+    _ = if (dfd >= 0) { sys_close(dfd) } else { 0 };
+    if (fd < 0) { return fs_handle(0 - 1); }
+    Int b = fio_stat();
+    Bool ok = sc(5, fd, b, 0) == 0 && fio_reg(ld32(b + st_mode_at())) && fio_blocking(fd);
+    return fs_handle(if (ok) { fd } else { sys_close(fd) * 0 - 1 });
 }

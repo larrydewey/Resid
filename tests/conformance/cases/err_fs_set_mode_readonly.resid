@@ -1,0 +1,7 @@
+// set_mode (fchmod) is a write: a read-only grant does not cover it.
+@requires(filesystem(readonly))
+Int main() {
+    File f = filesystem.open("/etc/hostname");
+    if (filesystem.set_mode(f, 384)) { return 1; }
+    return 0;
+}

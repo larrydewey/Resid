@@ -680,5 +680,111 @@ if (cd "$ROOT/tests/runtime/internals" && RESID_HOME="$RH" "$COMPILER" runtime/r
 else
     fail=$((fail + 1)); echo "FAIL volatile raw loads: $(grep -m1 -i error "$W/volatile_poll.log")"
 fi
+# Locks and modes on a File (runtime/rt/fsio.resid): a lock held by one
+# process refuses another (1), and goes with the holder when it is killed
+# with SIGKILL; create_new/create with a mode give exactly 0600 under any
+# umask (000, 022, 077, 277), an existing 0644 file included; set_mode
+# (fchmod) on an open file. The same program on AArch64 under qemu-user.
+fl_run() { # fl_run <bin> [qemu]: the checks against one build
+    local B="$1" Q="${2:-}" D="$W/fl$RANDOM" ok=1 holder line
+    mkdir -p "$D"; : > "$D/db"
+    mkfifo "$D/in" "$D/ready"
+    $Q "$B" hold "$D/db" < "$D/in" > "$D/ready" 2>&1 & holder=$!
+    exec 8> "$D/in"
+    read -r line < "$D/ready" || true
+    [ "$line" = "hold 0" ] || { ok=0; echo "  holder: '$line'"; }
+    line="$($Q "$B" try "$D/db")"; [ "$line" = "try 1" ] || { ok=0; echo "  second process while held: '$line'"; }
+    kill -9 "$holder"; wait "$holder" 2>/dev/null
+    exec 8>&-
+    line="$($Q "$B" try "$D/db")"; [ "$line" = "try 0" ] || { ok=0; echo "  after kill -9: '$line'"; }
+    for m in 000 022 077 277; do
+        rm -f "$D/n$m" "$D/c$m"; : > "$D/c$m"; chmod 644 "$D/c$m"
+        line="$(umask "$m"; $Q "$B" new "$D/n$m")"; [ "$line" = "new true true" ] || { ok=0; echo "  new under $m: '$line'"; }
+        line="$(umask "$m"; $Q "$B" create "$D/c$m")"; [ "$line" = "create true true" ] || { ok=0; echo "  create under $m: '$line'"; }
+        [ "$(stat -c %a "$D/n$m")" = 600 ] && [ "$(stat -c %a "$D/c$m")" = 600 ] && [ "$(cat "$D/c$m")" = hi ] \
+            || { ok=0; echo "  umask $m: $(stat -c %a "$D/n$m" "$D/c$m" | tr '\n' ' ')"; }
+    done
+    line="$($Q "$B" chmod "$D/n000" 416)"; [ "$line" = "chmod true" ] && [ "$(stat -c %a "$D/n000")" = 640 ] || { ok=0; echo "  set_mode 0640: '$line' $(stat -c %a "$D/n000")"; }
+    line="$($Q "$B" chmod "$D/n000" 2496)"; [ "$line" = "chmod false" ] && [ "$(stat -c %a "$D/n000")" = 640 ] || { ok=0; echo "  set_mode 04700 refused: '$line' $(stat -c %a "$D/n000")"; }
+    # A File open for reading only cannot take the lock (2).
+    line="$($Q "$B" ro "$D/db")"; [ "$line" = "ro 2" ] || { ok=0; echo "  read-only File locks: '$line'"; }
+    # create(path, mode) never goes through a symbolic link (the target
+    # keeps its mode and contents), a hard link, a FIFO (no hang, mode
+    # kept) or a device.
+    echo keep > "$D/target"; chmod 600 "$D/target"; ln -s "$D/target" "$D/link"; ln "$D/target" "$D/hard"
+    mkfifo -m 666 "$D/fifo"; mknod -m 666 "$D/null" c 1 3 2>/dev/null || : > "$D/null"
+    for p in link hard fifo null; do
+        line="$(timeout 10 $Q "$B" create "$D/$p")"; [ "$line" = "create false false" ] || { ok=0; echo "  create over $p: '$line'"; }
+    done
+    line="$(timeout 10 $Q "$B" new "$D/link")"; [ "$line" = "new false false" ] || { ok=0; echo "  create_new over a link: '$line'"; }
+    [ "$(stat -c %a "$D/target")" = 600 ] && [ "$(cat "$D/target")" = keep ] && [ "$(stat -c %a "$D/fifo")" = 666 ] \
+        || { ok=0; echo "  target or FIFO changed: $(stat -c %a "$D/target" "$D/fifo" | tr '\n' ' ') $(cat "$D/target")"; }
+    # The cut of an existing file: fchmod to mode & old, ftruncate, then
+    # fchmod to mode, so the old contents are never under a wider mode.
+    if command -v strace > /dev/null && [ -z "$Q" ]; then
+        echo old > "$D/st"; chmod 200 "$D/st"
+        strace -f -o "$D/st.trace" -e trace=fchmod,ftruncate "$B" create "$D/st" > /dev/null 2>&1
+        [ "$(grep -oE '^[0-9]+ +(fchmod|ftruncate)\([0-9]+, [0-7x]+' "$D/st.trace" | sed -E 's/^[0-9]+ +//; s/\([0-9]+, /(/' | tr '\n' ' ')" = "fchmod(0200 ftruncate(0 fchmod(0600 " ] \
+            || { ok=0; echo "  cut order: $(tr '\n' ' ' < "$D/st.trace")"; }
+    fi
+    # Confined: the lock works there (flock is allowed), and create_new(path,
+    # mode), whose fchmod is refused, leaves no file behind.
+    # create(path, mode) and open_rw never go through a symbolic link in a
+    # directory component either (openat2 RESOLVE_NO_SYMLINKS);
+    # create_new(path, mode) follows one there, as open does.
+    mkdir "$D/real"; echo keep > "$D/real/f"; chmod 600 "$D/real/f"; ln -s "$D/real" "$D/dl"
+    line="$($Q "$B" create "$D/dl/f")"; [ "$line" = "create false false" ] || { ok=0; echo "  create through a directory link: '$line'"; }
+    line="$($Q "$B" try "$D/dl/f")"; [ "$line" = "try -1" ] || { ok=0; echo "  open_rw through a directory link: '$line'"; }
+    line="$($Q "$B" new "$D/dl/n")"; [ "$line" = "new true true" ] && [ -f "$D/real/n" ] || { ok=0; echo "  create_new through a directory link: '$line'"; }
+    [ "$(stat -c %a "$D/real/f")" = 600 ] && [ "$(cat "$D/real/f")" = keep ] || { ok=0; echo "  file behind the directory link changed"; }
+    # The clean-up unlink of a file create_new(path, mode) made acts in the
+    # directory resolved once: a directory link swapped while it runs (the
+    # fchmod failed and the unlink delayed with strace) cannot make it remove
+    # a same-named file elsewhere.
+    if command -v strace > /dev/null && [ -z "$Q" ]; then
+        mkdir "$D/att" "$D/home"; echo precious > "$D/home/out.db"; ln -s "$D/att" "$D/sw"
+        strace -f -o /dev/null -e inject=fchmod:error=EPERM -e inject=unlinkat:delay_enter=2000000 "$B" new "$D/sw/out.db" > "$D/sw.out" 2>&1 &
+        local sp=$!; sleep 1; ln -sfn "$D/home" "$D/sw"; wait "$sp"
+        [ -f "$D/home/out.db" ] && [ "$(cat "$D/home/out.db")" = precious ] && [ ! -e "$D/att/out.db" ] \
+            || { ok=0; echo "  clean-up unlink after a swap: home $(ls "$D/home") att $(ls "$D/att") $(cat "$D/sw.out")"; }
+    fi
+    ln -s "$D" "$D/self"
+    line="$($Q "$B" confine "$D")"
+    case "$line" in "confine 0 "*) echo "  (no Landlock: confinement skipped)" ;; "confine 1 lock 0 new false left false via link false") ;; *) ok=0; echo "  confined: '$line'" ;; esac
+    [ "$ok" = 1 ]
+}
+# A file another user planted is not taken over, even by root (setpriv and
+# root needed; skipped otherwise).
+fl_foreign() { # fl_foreign <bin>
+    local B="$1" D line
+    D="$(mktemp -d /tmp/flforeign.XXXXXX)"; chmod 1777 "$D"
+    setpriv --reuid 65534 --regid 65534 --clear-groups sh -c "umask 0; : > $D/out.db" || return 1
+    line="$("$B" create "$D/out.db")"
+    [ "$line" = "create false false" ] && [ "$(stat -c '%U %a %s' "$D/out.db")" = "nobody 666 0" ] || { echo "  foreign file: '$line' $(stat -c '%U %a %s' "$D/out.db")"; rm -rf "$D"; return 1; }
+    rm -rf "$D"
+}
+if (cd "$ROOT" && "$COMPILER" tests/runtime/flock.resid -o "$W/flock") > "$W/flock.log" 2>&1 && fl_run "$W/flock" > "$W/flock.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL locks and modes across processes: $(grep -m1 -i error "$W/flock.log") $(tr '\n' ' ' < "$W/flock.out" 2>/dev/null)"
+fi
+if [ "$(id -u)" = 0 ] && command -v setpriv > /dev/null && [ -x "$W/flock" ]; then
+    if fl_foreign "$W/flock" > "$W/flforeign.out" 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL create(path, mode) over another user's file: $(tr '\n' ' ' < "$W/flforeign.out")"
+    fi
+else
+    echo "skip create(path, mode) over another user's file: needs root and setpriv"
+fi
+if command -v qemu-aarch64 > /dev/null; then
+    if (cd "$ROOT" && "$COMPILER" tests/runtime/flock.resid --target aarch64 -o "$W/flock-a64") > "$W/flock-a64.log" 2>&1 && fl_run "$W/flock-a64" qemu-aarch64 > "$W/flock-a64.out" 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL locks and modes on aarch64: $(grep -m1 -i error "$W/flock-a64.log") $(tr '\n' ' ' < "$W/flock-a64.out" 2>/dev/null)"
+    fi
+else
+    echo "skip locks and modes on aarch64: no qemu-aarch64"
+fi
 echo "runtime: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

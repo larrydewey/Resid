@@ -1,0 +1,5 @@
+read: ok 3
+lock: failed: capability not granted: filesystem (write)
+set_mode: failed: capability not granted: filesystem (write)
+open_rw: failed: capability not granted: filesystem (write)
+lock, granted: ok 0

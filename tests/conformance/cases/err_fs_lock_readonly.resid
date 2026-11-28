@@ -1,0 +1,8 @@
+// try_lock, unlock and set_mode are writes: a read-only grant reads
+// through a File but cannot lock another program out or change modes.
+@requires(filesystem(readonly))
+Int main() {
+    File f = filesystem.open("/etc/hostname");
+    Int r = filesystem.try_lock(f);
+    return r;
+}

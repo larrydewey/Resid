@@ -2643,12 +2643,15 @@ Str gk_provider_params(Str fam, Str m) {
     if (fam == "process" && m == "run_with_fds") { return "Str,List(Int)"; }
     if (fam == "clock") { if (m == "sleep_ns") { return "Int"; } return "?"; }
     if (fam != "filesystem") { return "?"; }
-    Bool path = m == "read_all" || m == "exists" || m == "is_dir" || m == "create_dir" || m == "open" || m == "list_dir" || m == "read_bytes" || m == "read_bytes_u8" || m == "sha256" || m == "create" || m == "create_new" || m == "remove" || m == "modified_ms";
+    Bool path = m == "read_all" || m == "exists" || m == "is_dir" || m == "create_dir" || m == "open" || m == "list_dir" || m == "read_bytes" || m == "read_bytes_u8" || m == "sha256" || m == "create" || m == "create_new" || m == "remove" || m == "modified_ms" || m == "open_rw";
     if (path) { return "Str"; }
     // size takes an open File or a path (gk_provider accepts the path).
     if (m == "read_handle" || m == "close" || m == "is_open" || m == "size") { return "File"; }
     if (m == "write_handle") { return "File,List(Int)"; }
     if (m == "read_some") { return "File,Int"; }
+    // Advisory locks and permissions on an open File.
+    if (m == "try_lock" || m == "unlock") { return "File"; }
+    if (m == "set_mode") { return "File,Int"; }
     if (m == "read_at") { return "File,Int,Int"; }
     if (m == "write_all" || m == "write_hex" || m == "append_hex" || m == "rename") { return "Str,Str"; }
     if (m == "write_bytes" || m == "write_secret" || m == "append_bytes") { return "Str,List(Int)"; }
@@ -2657,6 +2660,13 @@ Str gk_provider_params(Str fam, Str m) {
     if (m == "sync") { return "Str"; }
     if (m == "truncate") { return "Str,Int"; }
     return "?";
+}
+
+// Is any of the argument types an integer wider than 64 bits?
+Bool gk_prov_wide(List(Str) tys, Int i) {
+    if (i >= tys.len()) { return false; }
+    Str t = num_norm_cg(tys[i]);
+    return (int_fam(t) && ll_width_of(t) > 64) || gk_prov_wide(tys, i + 1);
 }
 
 GKT gk_provider(GK kp, Int id, Str fam, Str m) {
@@ -2678,8 +2688,15 @@ GKT gk_provider(GK kp, Int id, Str fam, Str m) {
         || (m == "write_at" && (a.tys == "Str,Int,List(UInt(8))" || a.tys == "Str,Int(64),List(UInt(8))")));
     // filesystem.size(path): the size of the file at a path, as size(File) is an open file's.
     Bool by_path = fam == "filesystem" && m == "size" && a.tys == "Str";
-    Bool fits = want == "?" || a.tys == want || packed || by_path || (a.count == wl.len() && params_accept(want, a.tys, a.count));
+    // create(path, mode) and create_new(path, mode): the file gets exactly that mode.
+    Bool moded = fam == "filesystem" && (m == "create" || m == "create_new") && (a.tys == "Str,Int" || a.tys == "Str,Int(64)");
+    Bool fits = want == "?" || a.tys == want || packed || by_path || moded || (a.count == wl.len() && params_accept(want, a.tys, a.count));
     if (!fits) { return gterr(k, fam + "." + m + " expects (" + want + "), got (" + a.tys + ")", id); }
+    // A mode is an Int, never a narrower or unsigned one whose -1 would
+    // be some other mode; and no provider integer is wider than 64 bits
+    // (lowering widens the narrower ones with their sign).
+    if (fam == "filesystem" && m == "set_mode" && a.tys != "File,Int" && a.tys != "File,Int(64)") { return gterr(k, "filesystem.set_mode expects (File,Int), got (" + a.tys + ")", id); }
+    if (gk_prov_wide(str_split(a.tys, ","), 0)) { return gterr(k, fam + "." + m + " takes integers of at most 64 bits, got (" + a.tys + ")", id); }
     if (fam == "environment" && m == "get") { return gt(k, "Str", id); }
     if (fam == "filesystem") {
         if (m == "read_all" || m == "read_handle") { return gt(k, "Str", id); }
@@ -2695,6 +2712,10 @@ GKT gk_provider(GK kp, Int id, Str fam, Str m) {
         if (m == "create" || m == "create_new") { return gt(k, "File", id); }
         if (m == "is_open" || m == "write_handle") { return gt(k, "Bool", id); }
         if (m == "read_some" || m == "read_at") { return gt(k, "List(UInt(8))", id); }
+        // try_lock: 0 locked, 1 held through another open file, -1 failed.
+        if (m == "try_lock") { return gt(k, "Int", id); }
+        if (m == "unlock" || m == "set_mode") { return gt(k, "Bool", id); }
+        if (m == "open_rw") { return gt(k, "File", id); }
         if (m == "remove" || m == "rename") { return gt(k, "Bool", id); }
         if (m == "size" || m == "modified_ms") { return gt(k, "Int", id); }
         if (m == "read_range") { return gt(k, "List(Int)", id); }

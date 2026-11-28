@@ -1,0 +1,8 @@
+// No provider integer is wider than 64 bits: it would be cut short.
+@requires(filesystem)
+Int main() {
+    File f = filesystem.open("@TMP@/in.txt");
+    Int(128) n = i128(2);
+    List(UInt(8)) p = filesystem.read_some(f, n);
+    return 0;
+}

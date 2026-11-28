@@ -1,0 +1,47 @@
+// Locks and modes across processes (run.sh drives it):
+//   flock hold PATH    locks PATH (open_rw), prints the result, then waits
+//                      for stdin to end (run.sh kills it with SIGKILL)
+//   flock try PATH     prints what try_lock says for a fresh open_rw
+//   flock ro PATH      the same for a File open for reading only (2)
+//   flock new PATH     create_new(PATH, 0o600), writes "hi"
+//   flock create PATH  create(PATH, 0o600), over an existing file too
+//   flock chmod PATH M set_mode on an open PATH to M (decimal)
+//   flock confine DIR  confines the program to DIR, then locks DIR/db and
+//                      tries create_new(DIR/new, 0o600) (fchmod is refused
+//                      there, so the file it made must be gone again), and
+//                      open_rw(DIR/self/db) through a directory link (refused:
+//                      in confinement openat2 is refused too, so this walks
+//                      the path one component at a time)
+@requires(filesystem, args, process)
+Int main() {
+    Str what = args.get(1);
+    Str path = args.get(2);
+    if (what == "new" || what == "create") {
+        File f = if (what == "new") { filesystem.create_new(path, 384) } else { filesystem.create(path, 384) };
+        println(f"{what} {filesystem.is_open(f)} {filesystem.write_handle(f, [104, 105])}");
+        return 0;
+    }
+    if (what == "confine") {
+        List(Str) rw = [path];
+        List(Str) none = [];
+        Int c = resid_sandbox_confine(rw, none);
+        File db = filesystem.open_rw(path + "/db");
+        File n = filesystem.create_new(path + "/new", 384);
+        File via = filesystem.open_rw(path + "/self/db");   // run.sh made DIR/self -> DIR
+        println(f"confine {c} lock {filesystem.try_lock(db)} new {filesystem.is_open(n)} left {filesystem.exists(path + "/new")} via link {filesystem.is_open(via)}");
+        return 0;
+    }
+    File f = if (what == "ro" || what == "chmod") { filesystem.open(path) } else { filesystem.open_rw(path) };
+    if (what == "chmod") {
+        println(f"chmod {filesystem.set_mode(f, str_parse_int(args.get(3)))}");
+        return 0;
+    }
+    println(f"{what} {filesystem.try_lock(f)}");
+    if (what == "hold") { return wait_eof(); }
+    return 0;
+}
+
+Int wait_eof() {
+    Int c = resid_read_byte();
+    return if (c < 0) { 0 } else { wait_eof() };
+}

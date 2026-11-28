@@ -1,0 +1,18 @@
+written true
+open: true true true true, kept 3 bytes
+reader locks: 2
+a locks: 0, again: 0
+b while a holds it: 1, writer: 1
+a unlocks: true, b locks: 0, a now: 1
+b closes: true, a locks: 0
+closed b: lock -1 unlock false
+never opened: -1 made false
+open_rw of a directory: open false
+a reads [1, 2, 3] writes true size 3
+lib: c Err(the file is locked through another open file), while a holds it
+lib: a again Ok(true)
+lib: missing Err(the file is not open)
+lib: reader Err(the file is open for reading only)
+lib: a unlocks true, d Ok(true), c Err(the file is locked through another open file)
+lib: after d's with, c Ok(true)
+a: in use elsewhere

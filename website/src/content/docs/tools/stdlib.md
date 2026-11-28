@@ -61,6 +61,7 @@ aGk=
 | `kgart.resid` | reading the knowledge-graph artifact |
 | `calendar.resid`, `duration.resid`, `instant.resid`, `zone.resid`, `datetime.resid` | dates and times with no capability: the proleptic Gregorian calendar, exact spans, instants with UTC leap seconds, IANA zones (TZif and POSIX TZ; reading a zone file needs `filesystem(readonly)`), formatting (`strftime`) and ISO 8601 / RFC 3339 |
 | `clock.resid` | reading the clock, the one `@requires(clock)` surface: `clock_now`, `clock_now_utc`, `clock_today_utc`, `clock_monotonic_ns`, `clock_measure`, `clock_sleep_ms` |
+| `filelock.resid` | an exclusive lock on a `File` open for writing (`open_rw`), let go on close or exit: `file_lock_exclusive` (a `Result` whose `LockHeld` means another open file holds it), `lock_is_held`, `file_unlock` |
 | `readline.resid` | interactive line editing with history and completion (`readline`, `readline_with`, `history_new`, `history_add`) |
 | `regex.resid` | regular expressions in linear time (RE2 syntax and semantics, no backtracking): `regex_compile`, `regex_find`, `regex_captures`, `regex_find_all`, `regex_count`, `regex_replace_all`, `regex_split`, named groups (see below) |
 | `testing.resid` | test cases registered as data (`test_case`, `property_case`, `run_tests`) |

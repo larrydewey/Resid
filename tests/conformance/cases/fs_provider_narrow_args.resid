@@ -1,0 +1,20 @@
+// Provider integer arguments narrower than 64 bits reach the runtime
+// widened with their sign: an Int(8) -1 offset is negative (nothing read),
+// a UInt(8) 200 is 200, not -56, and an Int(16) count is its value.
+@requires(filesystem)
+Int main() {
+    Str p = "@TMP@/n.bin";
+    with (File w = filesystem.create_new(p, 384)) {
+        println(f"write {filesystem.write_handle(w, upto(0, 300, []))}");
+    }
+    File f = filesystem.open(p);
+    Int(8) neg = i8(0 - 1);
+    UInt(8) big = u8(200);
+    Int(16) four = i16(4);
+    println(f"read_at(Int(8) -1, 4): {filesystem.read_at(f, neg, 4).len()}");
+    println(f"read_at(UInt(8) 200, Int(16) 4): {filesystem.read_at(f, big, four)}");
+    println(f"read_some(UInt(8) 200): {filesystem.read_some(f, big).len()}");
+    return 0;
+}
+
+List(Int) upto(Int i, Int n, List(Int) acc) { return if (i >= n) { acc } else { upto(i + 1, n, acc.concat([i % 256])) }; }
