@@ -1,0 +1,42 @@
+// Tail loops that return a Result and carry only scalars (RB-42), and a
+// non-tail fold returning one: each step calls a function that makes a
+// 4 MB list and keeps one number of it. The loops have a region (exits
+// move the Result out), and the fold's scalar payload is computed in a
+// scope (lw_con). run.sh sets RESID_MEM_LIMIT. Before: 200 steps kept
+// 800 MB (785 MB in BurrowDB's shape, reading a 4 MB file), while the same
+// loop returning Int kept 12 MB.
+Int one_i(Int i) { List(Int) z = []; List(Int) b = z.grow(500000, i); return b[i % 500000] % 7 + 1; }
+
+Result(Int, Str) one(Int i) { Int v = one_i(i); if (v < 0) { return Err("never"); } return Ok(v); }
+
+Result(Int, Str) many_ri(Int i, Int n, Int acc) {
+    if (i >= n) { return Ok(acc); }
+    return many_ri(i + 1, n, acc + one_i(i));
+}
+
+// Its last step's payload is a string made in the loop.
+Result(Str, Str) many_rs(Int i, Int n, Int acc) {
+    if (i >= n) { return Ok(f"total {acc}"); }
+    if (acc < 0) { return Err(f"bad {i}"); }
+    return many_rs(i + 1, n, acc + one_i(i));
+}
+
+Option(List(Int)) many_ol(Int i, Int n, Int acc) {
+    if (i >= n) { return Some([acc, i, acc % 13]); }
+    return many_ol(i + 1, n, acc + (one(i) else { 0 }));
+}
+
+Result(Int, Str) fold(Int i, Int n) {
+    if (i >= n) { return Ok(0); }
+    Int r = fold(i + 1, n)?;
+    return Ok(r + one_i(i));
+}
+
+Int main() {
+    Int a = many_ri(0, 200, 0) else { 0 - 1 };
+    Str b = many_rs(0, 200, 0) else { "err" };
+    List(Int) c = many_ol(0, 200, 0) else { [] };
+    Int d = fold(0, 200) else { 0 - 1 };
+    println(f"{a} {b} {c[0]} {c[1]} {c[2]} {d}");
+    return 0;
+}

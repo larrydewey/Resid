@@ -1,0 +1,65 @@
+// Tail loops that return a sum and carry only scalars have a region
+// (RB-42): every exit moves its payload out of the loop's region before
+// it is freed. Payloads of every shape, made in the last step or earlier
+// (in a callee), read after the caller has made garbage over where the
+// loop's region was; Err exits too; and a sum held in a record field.
+type Pair = { List(Int) xs; Str name; };
+type Shape = Dot(Int) | Line(List(Int)) | Named(Pair);
+
+List(Int) junk(Int i) { List(Int) z = []; return z.grow(3000, i); }
+
+Int churn(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) j = junk(i);
+    return churn(i + 1, n, acc + j[7] % 3);
+}
+
+Pair mk(Int i) { return Pair {.xs = [i, i * 2, junk(i)[5]], .name = f"p{i}"}; }
+
+Result(Pair, Str) find_pair(Int i, Int n) {
+    if (i >= n) { return Err(f"none below {n}"); }
+    Pair p = mk(i);
+    if (p.xs[1] == 46) { return Ok(p); }
+    return find_pair(i + 1, n);
+}
+
+Option(Shape) find_shape(Int i, Int n) {
+    if (i >= n) { return None; }
+    List(Int) j = junk(i);
+    if (i == 30) { return Some(Named(mk(i))); }
+    if (i == n - 1) { return Some(Line(j[0..4])); }
+    return find_shape(i + 1, n);
+}
+
+Result(List(Str), Str) words(Int i, Int n) {
+    if (i >= n) { return Ok([f"w{i}", "end", f"{junk(i)[1]}"]); }
+    Int k = junk(i).len();
+    return words(i + 1, n);
+}
+
+Result(Int, Str) fail_late(Int i, Int n) {
+    if (i >= n) { return Err(f"gave up at {i} after {junk(i)[2]}"); }
+    Int k = junk(i).len();
+    return fail_late(i + 1, n + k * 0);
+}
+
+Str describe(Shape s) {
+    return match (s) { Dot(x) => f"dot {x}", Line(xs) => f"line {xs.len()} {xs[0]}", Named(p) => f"named {p.name} {p.xs[2]}" };
+}
+
+Int main() {
+    Result(Pair, Str) a = find_pair(0, 400);
+    Option(Shape) b = find_shape(0, 300);
+    Result(List(Str), Str) c = words(0, 250);
+    Result(Int, Str) d = fail_late(0, 260);
+    Result(Pair, Str) e = find_pair(0, 10);
+    Int x = churn(0, 600, 0);
+    Pair pa = a else { Pair {.xs = [], .name = "?"} };
+    println(f"{pa.name} {pa.xs[0]} {pa.xs[1]} {pa.xs[2]} {x * 0}");
+    println(match (b) { Some(s) => describe(s), None => "none" });
+    List(Str) cw = c else { [] };
+    println(f"{cw[0]} {cw[1]} {cw[2]}");
+    println(match (d) { Ok(v) => f"{v}", Err(m) => m });
+    println(match (e) { Ok(p) => p.name, Err(m) => m });
+    return 0;
+}

@@ -398,12 +398,12 @@ fi
 # has no region is named with its reason; without the flag nothing is said.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/loop_report.resid -o "$W/loop_report" --loop-report) > "$W/loop_report.log" 2>&1 \
     && [ "$(grep -c '^note: loop: ' "$W/loop_report.log")" = 3 ] \
-    && grep -q '^note: loop: probe keeps .*: it returns Result(Int, Str) and carries no heap value that changes' "$W/loop_report.log" \
+    && grep -q '^note: loop: tree keeps .*: it also calls itself outside the tail' "$W/loop_report.log" \
     && grep -q '^note: loop: join keeps .*: it carries a StrBuf' "$W/loop_report.log" \
     && grep -q '^note: loop: again keeps each step.s garbage of its for loop over i until it returns: it returns a call of itself from the loop' "$W/loop_report.log" \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/loop_report.resid -o "$W/loop_report2") > "$W/loop_report2.log" 2>&1 \
     && ! grep -q '^note: loop: ' "$W/loop_report2.log" \
-    && [ "$("$W/loop_report")" = "true true 3 4" ]; then
+    && [ "$("$W/loop_report")" = "true true true 3 4" ]; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL loop report: $(grep '^note: loop: \|rror' "$W/loop_report.log" | head -3 | tr '\n' ' ')"
@@ -570,6 +570,17 @@ if command -v strace > /dev/null 2>&1 && [ -x "$W/spawn_depth0" ]; then
     else
         fail=$((fail + 1)); echo "FAIL spawn result pages from the spawning thread's cache: ${nmad:-no count} madvise calls"
     fi
+fi
+# Tail loops returning a sum with only scalars carried, and a non-tail
+# fold returning one (RB-42, lower.resid lr_region_ok and lw_con): 200
+# steps that each call a function making a 4 MB list. Measured: 12 MB;
+# before, 1.6 GB.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/result_loops.resid -o "$W/result_loops") > "$W/result_loops.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/result_loops" > "$W/result_loops.out" 2>&1 \
+    && [ "$(cat "$W/result_loops.out")" = "794 total 794 794 200 1 794" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loops returning a sum: $(tail -1 "$W/result_loops.out" "$W/result_loops.log" 2>/dev/null | tr '\n' ' ')"
 fi
 # Spawns under a used-up budget (ctl.resid, rt_spawn_start's catch;
 # region.resid, region_grow; ctl.resid, sp_snapshot): a refused start is

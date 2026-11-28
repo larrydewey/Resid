@@ -4379,8 +4379,17 @@ List(Str) lw_fx_rest(List(Str) ls, Int i, ListBuf(Str) acc) {
 GT lw_con(LW w, Int id, Str n, List(Str) env, GT c) {
     if (w.g.ns[id].nk != 1) { return lw_gerr(n + " arity", c); }
     Str pw = if (n == "Some") { lw_want_arg(w.want, "Option", 0) } else { if (n == "Ok") { lw_want_arg(w.want, "Result", 0) } else { lw_want_arg(w.want, "Result", 1) } };
-    GT p0 = lw_part(w, lw_kid(w, id, 0), pw, env, c);
-    if (p0.err != "") { return p0; }
+    GT pr = lw_part(w, lw_kid(w, id, 0), pw, env, c);
+    if (pr.err != "") { return pr; }
+    // A scalar payload computed by calls that may allocate runs in a scope
+    // of its own, as a scalar binding does (lw_bind): what the calls made
+    // is garbage once the scalar is known (RB-42: a non-tail fold
+    // returning Ok(r + f(x)) kept every level's garbage of f).
+    SW sw = lw_scope_wants(w, lw_kid(w, id, 0), SW {.found = false, .no = false});
+    Bool scoped = scal_ll(ll_ty(pr.ty)) && sw.found && !sw.no && !resid_rtmod();
+    Str screg = f"%t{pr.tmp + 1}";
+    Int cn = c.lines.len();
+    GT p0 = if (scoped) { GT {.pos = pr.pos, .val = pr.val, .ty = pr.ty, .cnt = pr.cnt, .err = "", .glines = pr.glines, .lines = pr.lines[0..cn].concat([screg + " = call i64 @resid_scope_push()"]).concat(pr.lines[cn..pr.lines.len()]).concat(["call void @resid_scope_pop(i64 " + screg + ")"]), .tmp = pr.tmp + 1, .lbl = pr.lbl, .tail = pr.tail} } else { pr };
     GT p = lw_con_freezes(w, lw_con_refs(w, lw_kid(w, id, 0)), 0, env, p0);
     if (p.err != "") { return p; }
     Str ty = if (n == "Some") { "Option(" + p.ty + ")" } else { if (n == "Ok") { "Result(" + p.ty + ", _)" } else { "Result(_, " + p.ty + ")" } };
@@ -6228,9 +6237,8 @@ Str lr_why_not(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev, List(Str) cmv,
     Str rty = lw_text(w, lw_kid(w, d, 0));
     Bool newc = lr_new_changing(w.fs, ls, h + 1, tyl);
     Bool newr = lr_new_kind(w.fs, rty, []);
-    Bool carr = newc || (newr && lr_ptr_changing(ls, h + 1));
-    if (newr && !carr) { return "it returns " + rty + " and carries no heap value that changes (taken for a short call)"; }
-    if (carr && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "(")) { return "it also calls itself outside the tail"; }
+    if ((newc || newr) && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "(")) { return "it also calls itself outside the tail"; }
+    if (newr && !newc && !lr_ptr_changing(ls, h + 1) && !lr_step_allocs(w, ls, h)) { return "it returns " + rty + ", carries no heap value that changes and allocates only on its way out"; }
     Int bad = lr_phi_bad(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(ls, 0)));
     if (bad >= 0 && bad < tyl.len()) { return f"parameter {bad + 1} changes and has no move: " + lr_why_ty(w.fs, tyl[bad], []); }
     if (bv_has(ls, h + 1, " = musttail call ")) { return "one of its exits is a tail call of another function"; }
@@ -6308,17 +6316,23 @@ Bool lr_region_ok(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev) {
     // as for a spawn in a function the loop calls (spawn_result_regions).
     // A lambda's environment moves with its mover (lw_clo_mover).
     Int h = lw_find_line(ls, "tco.head:", 1);
-    // A sum or closure (lr_new_kind) earns a region only where the loop
-    // carries one that changes: a loop that only returns one, or one that
-    // also calls itself outside the tail (a tree recursion, as deep as the
-    // stack), would pay the region on every short call for no garbage.
+    // A loop that carries or returns a sum or closure (lr_new_kind) and
+    // also calls itself outside the tail (a tree recursion, as deep as
+    // the stack) would pay a region at every level: none. A loop that only
+    // returns one, carrying scalars, has one like any other (RB-42: a loop
+    // returning Result(Int, Str) kept every step's garbage, callees' too,
+    // 785 MB where the same loop returning Int kept 12 MB); its exits move
+    // the sum out (lr_ret_evac), as a record's are. The region is lazy, so
+    // a short call pays its entry and the exit's test, nothing more.
     Bool newc = lr_new_changing(w.fs, ls, h + 1, tyl);
     Bool newr = lr_new_kind(w.fs, lw_text(w, lw_kid(w, d, 0)), []);
-    // A loop that returns one while it carries any heap value that changes
-    // is an accumulating loop, not a short call: its steps make garbage
-    // (a protocol round returning a Result kept every step's otherwise).
-    Bool carr = newc || (newr && lr_ptr_changing(ls, h + 1));
-    if ((newr && !carr) || (carr && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "("))) { return false; }
+    if ((newc || newr) && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "(")) { return false; }
+    // Such a loop that carries only what does not change by pointer earns
+    // its region only when a step that goes on allocates (lr_step_allocs):
+    // one that allocates only on its way out (a tree descent that builds
+    // its result at the end, CD's tree_insert) has no garbage to free and
+    // would pay the exit move on every call (CD 3.6% slower).
+    if (newr && !newc && !lr_ptr_changing(ls, h + 1) && !lr_step_allocs(w, ls, h)) { return false; }
     return lr_phis_ok(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(ls, 0))) && lr_exits_ok(ls, h + 1, rev != "") && lr_allocates(w, ls, h + 1);
 }
 
@@ -6340,6 +6354,90 @@ Bool lr_ptr_changing(List(Str) ls, Int i) {
     Str reg = str_slice(l, 0, str_find_char(l, 32, 0));
     Bool hit = str_contains(l, " = phi ptr ") && !lr_same_in(str_split(l, "[ "), 2, reg);
     return hit || lr_ptr_changing(ls, i + 1);
+}
+
+// Whether a block of the loop (from its head at line h) that can reach a
+// back edge (a tco.s block) calls something that may allocate: a step
+// that goes on makes garbage. The blocks are the label lines; a block's
+// successors are the labels its lines name.
+type LBk = { List(Str) names; List(Int) starts; List(Str) succ; };
+
+Bool lr_step_allocs(LW w, List(Str) ls, Int h) {
+    LBk b = lr_blocks(ls, h + 1, LBk {.names = ["tco.head"], .starts = [h + 1], .succ = [","]});
+    List(Bool) r = lr_reach(b, lr_reach_init(b, 0, []));
+    return lr_blocks_alloc(w, ls, b, r, 0);
+}
+
+Bool lr_is_label(Str l) { return str_ends_with(l, ":") && !str_contains(l, " ") && !str_starts_with(l, ";"); }
+
+LBk lr_blocks(List(Str) ls, Int i, LBk acc) {
+    if (i >= ls.len()) { return acc; }
+    Str l = ls[i];
+    if (lr_is_label(l)) { return lr_blocks(ls, i + 1, LBk {.names = acc.names.concat([str_slice(l, 0, str_len(l) - 1)]), .starts = acc.starts.concat([i + 1]), .succ = acc.succ.concat([","])}); }
+    Int k = acc.succ.len() - 1;
+    Str s2 = lr_labels_in(l, 0, acc.succ[k]);
+    return lr_blocks(ls, i + 1, if (s2 == acc.succ[k]) { acc } else { LBk {.names = acc.names, .starts = acc.starts, .succ = acc.succ.with(k, s2)} });
+}
+
+// The labels a line names ("label %X"), added to ",a,b,".
+Str lr_labels_in(Str l, Int from, Str acc) {
+    Int at = str_index_of(l, "label %", from);
+    if (at < 0) { return acc; }
+    Int st = at + 7;
+    Int e = lr_label_end(l, st);
+    Str nm = str_slice(l, st, e);
+    return lr_labels_in(l, e, if (str_contains(acc, "," + nm + ",")) { acc } else { acc + nm + "," });
+}
+
+Int lr_label_end(Str l, Int i) {
+    if (i >= str_len(l)) { return i; }
+    Int c = str_char_at(l, i);
+    if (c == 32 || c == 44 || c == 93) { return i; }
+    return lr_label_end(l, i + 1);
+}
+
+List(Bool) lr_reach_init(LBk b, Int i, List(Bool) acc) {
+    if (i >= b.names.len()) { return acc; }
+    return lr_reach_init(b, i + 1, acc.concat([str_starts_with(b.names[i], "tco.s")]));
+}
+
+// Blocks that reach a back edge: a fixed point.
+List(Bool) lr_reach(LBk b, List(Bool) r) {
+    List(Bool) r2 = lr_reach_step(b, r, 0, r);
+    if (lr_same_bools(r, r2, 0)) { return r2; }
+    return lr_reach(b, r2);
+}
+
+List(Bool) lr_reach_step(LBk b, List(Bool) r, Int i, List(Bool) acc) {
+    if (i >= b.names.len()) { return acc; }
+    Bool hit = !acc[i] && lr_succ_in(b, r, str_split(b.succ[i], ","), 0);
+    return lr_reach_step(b, r, i + 1, if (hit) { acc.with(i, true) } else { acc });
+}
+
+Bool lr_succ_in(LBk b, List(Bool) r, List(Str) ss, Int j) {
+    if (j >= ss.len()) { return false; }
+    Int k = if (ss[j] == "") { 0 - 1 } else { lr_block_at(b.names, ss[j], 0) };
+    if (k >= 0 && r[k]) { return true; }
+    return lr_succ_in(b, r, ss, j + 1);
+}
+
+Int lr_block_at(List(Str) ns, Str n, Int i) {
+    if (i >= ns.len()) { return 0 - 1; }
+    if (ns[i] == n) { return i; }
+    return lr_block_at(ns, n, i + 1);
+}
+
+Bool lr_same_bools(List(Bool) a, List(Bool) b, Int i) {
+    if (i >= a.len()) { return true; }
+    if (a[i] != b[i]) { return false; }
+    return lr_same_bools(a, b, i + 1);
+}
+
+Bool lr_blocks_alloc(LW w, List(Str) ls, LBk b, List(Bool) r, Int i) {
+    if (i >= b.names.len()) { return false; }
+    Int e = if (i + 1 < b.names.len()) { b.starts[i + 1] - 1 } else { ls.len() };
+    if (r[i] && lr_allocates(w, ls[b.starts[i]..e], 0)) { return true; }
+    return lr_blocks_alloc(w, ls, b, r, i + 1);
 }
 
 // A call of the function itself left in its body (not the tail call).
