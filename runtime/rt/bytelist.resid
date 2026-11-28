@@ -144,7 +144,7 @@ pub Int bl_widen(Int l, Int k) {
 pub Int bl_append_core(Int into, Int v, Int src, Int m, Bool wide, Int k) {
     Int f = lroot(v);
     Int n = lcount(v);
-    Bool tip = f != 0 && !ltransient(v) && n + m <= ld64(f + 8) && resid_raw_cas(f, n, n + m);
+    Bool tip = f != 0 && !ltransient(v) && ((n + m <= ld64(f + 8) && resid_raw_cas(f, n, n + m)) || tip_extend(f, n, m, 1));
     Int dst = if (tip) { f } else { bl_flat_new(if (f != 0) { (n + m) * 2 } else { n + m }) };
     _ = if (!tip && n > 0) { mcopy(dst + 24, f + 24, n) } else { 0 };
     _ = if (wide) { bl_put_words(dst + 24 + n, src, 0, m) } else { mcopy(dst + 24 + n, src, m) };
@@ -196,19 +196,16 @@ pub Int bl_fresh(Int l0, Int extra) {
     return bl_hdr(n, 0 - 2, f, bl_kind(l0));
 }
 
-// A larger buffer for transient t, in t's region.
+// A larger buffer for transient t, in t's region: f0 itself when it can
+// grow where it lies (buf_extend, list.resid), else a copy with twice the
+// room.
 pub Int bl_grow(Int t, Int f0, Int n, Int need) {
+    Bool heap = n >= 4096 && no_arena();
     _ = region_use(t);
+    if (n >= 4096 && buf_extend(f0, 1, need, max(need, n * 2))) { return region_done() * 0 + f0; }
+    Int q = heap_regrow(t, f0, 1, max(need, n * 2), heap);
+    if (q != 0) { return region_done() * 0 + q; }
     Int f = bl_flat_new(max(need, n * 2));
-    _ = region_done();
-    _ = if (n > 0 && f0 != 0) { mcopy(f + 24, f0 + 24, n) } else { 0 };
-    return st64(t + 16, f) * 0 + f;
-}
-
-// bl_grow with the new buffer's capacity given (grow_cap, map.resid).
-pub Int bl_grow_to(Int t, Int f0, Int n, Int cap) {
-    _ = region_use(t);
-    Int f = bl_flat_new(cap);
     _ = region_done();
     _ = if (n > 0 && f0 != 0) { mcopy(f + 24, f0 + 24, n) } else { 0 };
     return st64(t + 16, f) * 0 + f;
@@ -371,7 +368,7 @@ pub Int bl_grow_own(Int l0, Int owned, Int n, Int w) {
     // transient is a fresh one.
     Int t = if (owned == 1 && ltransient(l) && lroot(l) != 0) { l } else { bl_fresh(l0, n) };
     Int f0 = lroot(t);
-    Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { bl_grow_to(t, f0, c, grow_cap(c, c + n)) };
+    Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { bl_grow(t, f0, c, c + n) };
     _ = resid_raw_fill(f + 24 + c, w & 255, n);
     _ = st64(f, c + n) + st64(f + 16, c + n);
     return st64(t, c + n) * 0 + t;
@@ -379,7 +376,7 @@ pub Int bl_grow_own(Int l0, Int owned, Int n, Int w) {
 
 Int bl_grow_tip(Int l, Int c, Int n, Int w, Int k) {
     Int f = if (c > 0) { lroot(l) } else { 0 };
-    Bool tip = f != 0 && !ltransient(l) && c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n);
+    Bool tip = f != 0 && !ltransient(l) && ((c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n)) || tip_extend(f, c, n, 1));
     Int dst = if (tip) { f } else { bl_flat_new(grow_cap(if (f != 0 && !ltransient(l)) { c } else { 0 }, c + n)) };
     _ = if (!tip) { (if (c > 0) { mcopy(dst + 24, f + 24, c) } else { 0 }) + st64(dst, c + n) } else { 0 };
     _ = resid_raw_fill(dst + 24 + c, w & 255, n);

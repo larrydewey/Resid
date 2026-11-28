@@ -26,7 +26,21 @@ Int ast() { return resid_raw_tls("rt_alloc", 112); }
 Int ag(Int i) { return ld64(ast() + i * 8); }
 Int as_(Int i, Int v) { return st64(ast() + i * 8, v); }
 
-Int arena_chunk_size() { return 4194264; }   // 4 MB with the chunk and malloc headers
+Int arena_chunk_size() { return 4194264; }
+
+// No arena or bulk arena is active on this thread, not even one a
+// region_use or heap_use hides until its region_done: every live block
+// outside the region range is then heap memory (resid_alloc's), since an
+// arena's or bulk arena's blocks die with it and region memory lies in
+// the range (region_of). Arenas are the compiler's own (E0220).
+pub Bool no_arena() { return ag(0) == 0 && ag(1) == 0 && no_arena_saved(use_stack(), 0); }
+
+Bool no_arena_saved(Int u, Int i) {
+    if (i >= ld64(u)) { return true; }
+    Int e = u + 8 + i * 32;
+    if (ld64(e) != 0 || ld64(e + 8) != 0) { return false; }
+    return no_arena_saved(u, i + 1);
+}   // 4 MB with the chunk and malloc headers
 
 // ─── Arenas ────────────────────────────────────────────────────────────
 

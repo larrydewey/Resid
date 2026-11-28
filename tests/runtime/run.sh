@@ -574,6 +574,23 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_exact.resid -o "$W/grow_exa
 else
     fail=$((fail + 1)); echo "FAIL a copying grow takes its exact length: $(tail -1 "$W/grow_exact.out" "$W/grow_exact.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A list grown to its exact length, then appended to: the buffer grows
+# where it lies (list.resid buf_extend, heap_regrow), outside
+# every region and in a spawn's, words and bytes, owned and shared. Each
+# under RESID_MEM_LIMIT=140 (64 MB lists); before, each took 192 MB.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_append.resid -o "$W/grow_append") > "$W/grow_append.log" 2>&1; then
+    ga=""
+    for m in own shared ownb sharedb s-own s-shared s-ownb s-sharedb; do
+        ga="$ga$(RESID_MEM_LIMIT=140 timeout 120 "$W/grow_append" "$m" 2>&1 | tail -1)|"
+    done
+    if [ "$ga" = "own 8000010 0|shared 8000000 8000001 5|ownb 64000010 0|sharedb 64000000 64000001 5|own 8000010 0|shared 8000000 8000001 5|ownb 64000010 0|sharedb 64000000 64000001 5|" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL a grown list appended to: $ga"
+    fi
+else
+    fail=$((fail + 1)); echo "FAIL a grown list appended to: $(tail -1 "$W/grow_append.log")"
+fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by

@@ -373,10 +373,11 @@ pub Bool lg_is(Int p) {
 Int lg_new(Int r, Int n) {
     Int k = order_of(n + lg_hdr());
     // Charged by the pages the block covers, not the whole power-of-two
-    // run: nothing else is ever allocated in the run, and a block never
-    // grows in place, so the run's tail is never touched (charging all of
-    // it took up to twice the memory in use: a list buffer just over 16
-    // MB was charged 32). A single page is charged by its steps.
+    // run: nothing else is ever allocated in the run, so its tail is
+    // untouched until the block grows into it (lg_extend, which charges
+    // the pages it then covers; charging all of it took up to twice the
+    // memory in use: a list buffer just over 16 MB was charged 32). A
+    // single page is charged by its steps.
     Int np = (n + lg_hdr() + rg_page() - 1) / rg_page();
     Int pg = pages_take(k, ld64(r), np);
     // Linked before it is charged, as region_grow's pages are: a charge the
@@ -387,6 +388,25 @@ Int lg_new(Int r, Int n) {
     Int d = ag_scope_depth();
     _ = if (d > 0 && r == rec_at(d - 1)) { due_sync(d) } else { 0 };
     return pg + lg_hdr();
+}
+
+// The bytes large block p's run holds from p on.
+pub Int lg_room(Int p) { return (1 << ld64(p - lg_hdr() + 8)) * rg_page() - lg_hdr(); }
+
+// Large block p grown in place to nw bytes, within its run (lg_room):
+// the pages it now covers are charged (mem_take, which aborts past the
+// budget as any allocation does). The caller has claimed the growth
+// (buf_extend's compare-and-swap), so the charge word is written by one
+// thread at a time. A single page's run is charged by its steps.
+pub Bool lg_extend(Int p, Int nw) {
+    Int pg = p - lg_hdr();
+    Int k = ld64(pg + 8);
+    Int need = lg_hdr() + nw;
+    if (k == 0) { return page_charge(pg, need) * 0 == 0; }
+    Int np0 = lg_charged(pg, k);
+    Int np1 = (need + rg_page() - 1) / rg_page();
+    _ = if (np1 > np0) { mem_take((np1 - np0) * rg_page()) + st64(pg + 24, np1) } else { 0 };
+    return true;
 }
 
 Int lg_link(Int r, Int pg, Int k) {

@@ -2626,8 +2626,8 @@ Int fill_target(Int l, Int owned, Int from, Int n) {
     Int c = lcount(l);
     if (from < 0 || from > c) { return rt_index_abort(from, c, 0); }
     if (n < 0 || n > c - from) { return rt_index_abort(from + n, c, 0); }
-    // An empty fill that is not owned returns l only when it is not
-    // transient (frozen_or_self), as a copy below would be.
+    // An empty fill that is not owned never returns l transient: it is
+    // frozen in place (frozen_or_self), as a copy below would be frozen.
     if (n == 0) { return if (owned == 0) { frozen_or_self(l) } else { l }; }
     if (owned != 0 && ltransient(l)) { return l; }
     // A copy for an update that is not owned is an ordinary value, as
@@ -2642,8 +2642,9 @@ Int fill_target(Int l, Int owned, Int from, Int n) {
 // kind yet (`[]`), so it takes k. A flat list that is its buffer's tip
 // shares the buffer as an append does (append_core): the new slots are
 // claimed atomically past every header's count, so xs still sees only its
-// own elements, and a buffer without room is copied doubled (grow_cap). A run of grows is so amortized O(1) an element, as
-// concat is, and leaves no copy behind per call. Any other list (empty,
+// own elements; a tip without room grows where it lies when it can
+// (tip_extend), else is copied doubled (grow_cap). A run of grows is so
+// amortized O(1) an element, as concat is, and leaves no copy behind per call. Any other list (empty,
 // transient, a trie) is copied into a fresh buffer of exactly its new
 // length, that the next grow can share; a list of inline records into a
 // copy of its own (frozen: a grow is never owned). The result is never
@@ -2694,7 +2695,7 @@ Int list_grow_own(Int l, Int owned, Int n, Int w, Int k, Bool boxed) {
     Int t = if (owned == 1 && ltransient(l)) { l } else { with_fresh(l, n) };
     _ = if (c == 0 && k != 0) { st64(t + 24, k) } else { 0 };
     Int f0 = lroot(t);
-    Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { with_grow_to(t, f0, c, grow_cap(c, c + n)) };
+    Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { with_grow(t, f0, c, c + n) };
     _ = words_fill(f + 24 + c * 8, n, if (boxed) { bar_keep(f, w) } else { w });
     _ = st64(f, c + n) + st64(f + 16, c + n);
     return sync_elems(st64(t, c + n) * 0 + t);
@@ -2717,7 +2718,7 @@ Int list_grow(Int l, Int n, Int w, Int k) {
 
 Int grow_tip(Int l, Int c, Int n, Int w, Int k) {
     Int f = if (c > 0 && lflat(l)) { lroot(l) } else { 0 };
-    Bool tip = f != 0 && !ltransient(l) && c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n);
+    Bool tip = f != 0 && !ltransient(l) && ((c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n)) || tip_extend(f, c, n, 8));
     // A buffer extended past its room doubles; an empty, transient or
     // trie list is copied exactly (grow_cap).
     Int dst = if (tip) { f } else { flat_new(grow_cap(if (f != 0 && !ltransient(l)) { c } else { 0 }, c + n)) };
@@ -2739,24 +2740,15 @@ Int grow_tip(Int l, Int c, Int n, Int w, Int k) {
 // grown by 3: 166 MB peak against 101 MB).
 pub Int grow_cap(Int c, Int need) { return max(need, c * 2); }
 
-// with_grow with the new buffer's capacity given.
-Int with_grow_to(Int t, Int f0, Int n, Int cap) {
-    _ = region_use(t);
-    Int f = flat_new(cap);
-    _ = region_done();
-    _ = mcopy(f + 24, f0 + 24, n * 8);
-    return st64(t + 16, f) * 0 + f;
-}
-
-// l itself, or, when l is transient, a frozen copy of it: what an update
-// that is not owned and changes nothing returns (a grow or fill of 0
-// elements). Handed on transient, a callee's owned update would write in
-// place what every name bound to it sees (fill_target).
-pub Int frozen_or_self(Int l) {
-    if (!ltransient(l)) { return l; }
-    Int t = if (lbytes(l)) { bl_fresh(l, 0) } else { with_fresh(l, 0) };
-    return st32(t + 8, 0 - 1) * 0 + t;
-}
+// l, frozen if it was transient: what an update that is not owned and
+// changes nothing returns (a grow or fill of 0 elements). Handed on
+// transient, a callee's owned update would write in place what every name
+// bound to it sees (fill_target). Frozen in place, as the compiler freezes
+// a transient leaving its chain, rather than copied: any holder's next
+// owned update then copies it by its own element kind's rules (inline
+// records keep their count, header records are shared by the _fh paths),
+// so it is right for every kind, and nothing is copied here.
+pub Int frozen_or_self(Int l) { return rt_list_freeze(l); }
 
 // n words at p, all w: the first stored, then doubled by copies of at
 // most 8 KiB, each read from cache.
@@ -2964,9 +2956,26 @@ Int cat_raw_t(Int f, Int b, Int n, Int j, Int m) {
     return cat_raw_t(f, b, n, j + 1, m);
 }
 
-// A larger buffer for transient t, in t's region.
+// A larger buffer for transient t, in t's region: f0 itself when it can
+// grow where it lies (buf_extend), else a copy with twice the room.
 Int with_grow(Int t, Int f0, Int n, Int need) {
+    if (n >= 4096) { return with_grow_big(t, f0, n, need); }
     _ = region_use(t);
+    Int f = flat_new(max(need, n * 2));
+    _ = region_done();
+    _ = mcopy(f + 24, f0 + 24, n * 8);
+    return st64(t + 16, f) * 0 + f;
+}
+
+// with_grow of 4096 slots or more, which tries to keep its buffer first
+// (a small one is copied: cheaper than the checks, tip_extend).
+@noinline
+Int with_grow_big(Int t, Int f0, Int n, Int need) {
+    Bool heap = no_arena();
+    _ = region_use(t);
+    if (buf_extend(f0, 8, need, max(need, n * 2))) { return region_done() * 0 + f0; }
+    Int q = heap_regrow(t, f0, 8, max(need, n * 2), heap);
+    if (q != 0) { return region_done() * 0 + q; }
     Int f = flat_new(max(need, n * 2));
     _ = region_done();
     _ = mcopy(f + 24, f0 + 24, n * 8);

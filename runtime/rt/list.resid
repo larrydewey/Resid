@@ -273,6 +273,8 @@ Int append_core(Int into, Int v, Int elems, Int m) {
         // the buffer's region (flat_move in map.resid).
         Bool tip = f != 0 && !ltransient(v) && n + m <= ld64(f + 8) && resid_raw_cas(f, n, n + m);
         if (tip) { return flat_fill(into, v, f, f, n, elems, m); }
+        // A full tip grows where it lies when it can (tip_extend).
+        if (f != 0 && !ltransient(v) && tip_extend(f, n, m, 8)) { return flat_fill(into, v, f, f, n, elems, m); }
         if (f == 0 || ld64(f) == n || n <= 64 || rec_words(ltype(v)) > 0) {
             // Empty, full tip, or a small branch: copy, doubling so a run of
             // appends stays amortized O(1); a fresh build is exact-size.
@@ -567,6 +569,77 @@ Int lb_grow(Int l, Int f, Int n) {
     Int nf = flat_new(cap);
     _ = if (n > 0) { mcopy(nf + 24, f + 24, n * 8) } else { 0 };
     return st64(l + 16, nf) * 0 + nf;
+}
+
+// A list buffer f of `unit`-byte slots (8, or 1 for a byte list) given
+// room for at least `need` slots, up to `want`, where it lies: a large
+// region block within the page run it was given (lg_extend: the run is a
+// power of two of pages and only the pages a block covers are charged, so
+// the rest is free and nothing else is placed there), a big heap block
+// within its mapping (page-rounded, or 2 MB-rounded from 2 MB, and charged
+// whole, so a buffer made at an exact size still has the rounding's room:
+// an append right after `[].grow(n)`), or the newest block of the
+// innermost region (scope_extend, as a builder's). A heap block is
+// recognised by its malloc header only outside the region range with no
+// arena active (no_arena), where every live list buffer is c_malloc's. Whether it grew. The
+// capacity word is claimed by a compare-and-swap before anything is
+// charged, so of two threads extending one shared buffer only one does;
+// the bytes past the old capacity were never handed out, and a reader of
+// the new capacity finds them there. A byte list keeps a capacity that is
+// a multiple of 8 (bl_flat_new).
+pub Bool buf_extend(Int f, Int unit, Int need0, Int want0) {
+    if (f == 0) { return false; }
+    Int cap = ld64(f + 8);
+    Int r8 = if (unit == 1) { 7 } else { 0 };
+    Int need = (need0 + r8) & (0 - 1 - r8);
+    if (need <= cap || need > 1152921504606846972 / 8) { return false; }
+    Int want = max(need, (min(want0, 1152921504606846972 / 8) + r8) & (0 - 1 - r8));
+    if (lg_is(f)) {
+        // As many slots as the run holds, up to want.
+        Int fit = ((lg_room(f) - 24) / unit) & (0 - 1 - r8);
+        Int to = min(want, fit);
+        if (to < need || !resid_raw_cas(f + 8, cap, to)) { return false; }
+        return lg_extend(f, 24 + to * unit);
+    }
+    if (!rg_in_range(f) && ((f - 16) & 4095) == 0 && no_arena()) {
+        Int h = ld64(f - 16);
+        if (h < 4096 || (h & 4095) != 0) { return false; }
+        Int to = min(want, ((h - 40) / unit) & (0 - 1 - r8));
+        return to >= need && resid_raw_cas(f + 8, cap, to);
+    }
+    Int old = (24 + cap * unit + 15) & (0 - 16);
+    Int nw = (24 + want * unit + 15) & (0 - 16);
+    if (!scope_extend(f, old, nw - old)) { return false; }
+    return st64(f + 8, want) * 0 == 0;
+}
+
+// A transient's buffer f that is a big heap block (its own mapping, with
+// malloc's 16-byte header: f lies outside the region range and `heap` is
+// no_arena(), taken before the caller's region_use)
+// grown to `want` slots by c_realloc, which moves the mapping (mremap)
+// instead of copying it: the old pages are not kept, so a list grown past
+// its buffer outside every region costs its new size, not both. Only a
+// transient's: nothing else holds its buffer. The new buffer, or 0 (the
+// caller copies).
+pub Int heap_regrow(Int t, Int f, Int unit, Int want0, Bool heap) {
+    if (!heap || f == 0 || rg_in_range(f) || ((f - 16) & 4095) != 0) { return 0; }
+    Int h = ld64(f - 16);
+    if (h < 4096 || (h & 4095) != 0) { return 0; }
+    Int r8 = if (unit == 1) { 7 } else { 0 };
+    Int want = (want0 + r8) & (0 - 1 - r8);
+    Int q = xrealloc(f, 24 + want * unit);
+    _ = st64(q + 8, want);
+    return st64(t + 16, q) * 0 + q;
+}
+
+// A shared tip f of c elements (its buffer's count is c: no other header
+// claimed past it) grown where it lies by n slots, doubling, and the n
+// claimed as an append claims them; whether it did. Else the caller copies.
+// Only a list of 4096 slots or more: below that a copy costs less than
+// the checks (AWFY's CD and Storage, which append to small lists all the
+// time, ran 3% slower with every full tip tried).
+pub Bool tip_extend(Int f, Int c, Int n, Int unit) {
+    return c >= 4096 && ld64(f) == c && buf_extend(f, unit, c + n, max(c + n, c * 2)) && resid_raw_cas(f, c, c + n);
 }
 
 // A builder's buffer that is the newest block of its region grows in

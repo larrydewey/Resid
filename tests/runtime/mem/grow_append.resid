@@ -1,0 +1,38 @@
+// A list made by grow at its exact length, then appended to (the red
+// team's memx): the append grows the buffer where it lies instead of
+// copying it to twice the length while the first copy stays charged
+// (runtime/rt/list.resid buf_extend, tip_extend, heap_regrow; region.resid
+// lg_extend). Outside every region (the plain modes) a large heap buffer
+// takes the room its block was rounded to, and a transient's moves with
+// its mapping; in a spawn's region (the "s-" modes) a large block grows
+// into the rest of its page run. 8M words or 64M bytes each; run.sh runs
+// each mode under RESID_MEM_LIMIT=140. Before, each took 3 lists' worth of
+// budget, 192 MB, and was refused.
+List(Int) pushn(List(Int) xs, Int i, Int n) { if (i >= n) { return xs; } return pushn(xs.concat([i]), i + 1, n); }
+List(UInt(8)) pushb(List(UInt(8)) xs, Int i, Int n) { if (i >= n) { return xs; } return pushb(xs.concat([(UInt(8)) i]), i + 1, n); }
+
+Str work(Str w, Int n) {
+    List(Int) e = [];
+    List(UInt(8)) eb = [];
+    if (w == "own") { List(Int) g = pushn(e.grow(n, 1), 0, 10); return f"own {g.len()} {g[n]}"; }
+    if (w == "shared") { List(Int) g = e.grow(n, 1); List(Int) h = g.concat([5]); return f"shared {g.len()} {h.len()} {h[n]}"; }
+    if (w == "ownb") { List(UInt(8)) g = pushb(eb.grow(8 * n, (UInt(8)) 1), 0, 10); return f"ownb {g.len()} {g[8 * n]}"; }
+    List(UInt(8)) g = eb.grow(8 * n, (UInt(8)) 1);
+    List(UInt(8)) h = g.concat([(UInt(8)) 5]);
+    return f"sharedb {g.len()} {h.len()} {h[8 * n]}";
+}
+
+// The mode is the first argument; "s-" runs it in a spawn.
+@requires(args)
+Int main() {
+    Str a = args.get(1);
+    Int n = 8000000 * (args.count() - 1);
+    if (str_starts_with(a, "s-")) {
+        Str w = str_slice(a, 2, str_len(a));
+        Result(Str, RegionError) r = spawn () { return work(w, n); };
+        println(match (r) { Ok(s) => s, Err(_) => "region error" });
+    } else {
+        println(work(a, n));
+    }
+    return 0;
+}
