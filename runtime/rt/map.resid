@@ -103,6 +103,12 @@ Int fnv_from(Int h, Int p) {
     return fnv_from((h ^ c) * fnv_p(), p + 1);
 }
 
+// FNV-1a of n bytes at p.
+Int fnv_bytes(Int h, Int p, Int n) {
+    if (n <= 0) { return h; }
+    return fnv_bytes((h ^ ld8(p)) * fnv_p(), p + 1, n - 1);
+}
+
 Int fnv_dec(Int h, Int mag) {
     Int q = mag / 10;
     Int h1 = if (q > 0) { fnv_dec(h, q) } else { h };
@@ -156,14 +162,13 @@ Int value_hash(Int v) {
     Int raw = ld64(v + 16);
     if (box_tag(v) == 0 - 1) {
         Int st = stype(v);
-        if (st == 1 || st == 4 || st == 7) { return fnv_i64(ld64(raw)); }
+        if (st == 1) { return fnv_i64(ld64(raw)); }
+        // A wide integer by every limb: by its low word alone, keys equal
+        // mod 2^64 all collided (a crafted set filled one chain).
+        if (st == 4 || st == 5) { return fnv_bytes(fnv_off(), raw, 16); }
+        if (st == 7) { return fnv_bytes(fnv_off(), raw, wide_limbs(t) * 8); }
         if (st == 2) { return fnv_f64(resid_raw_bits_f64(ld64(raw))); }
         if (st == 3) { return fnv_str(if (ld8(raw) != 0) { resid_raw_addr("t") } else { resid_raw_addr("f") }); }
-        if (st == 5) {
-            Int buf = resid_raw_tls("map_ubuf", 32);
-            Int n = utoa_into(buf, ld64(raw));
-            return st8(buf + n, 0) * 0 + fnv_str(buf);
-        }
         return fnv_str(if (t != 0) { t } else { resid_raw_addr("?") });
     }
     if (type_is(t, resid_raw_addr("Str"))) { return fnv_str(if (raw != 0) { raw } else { resid_raw_addr("") }); }
@@ -1541,6 +1546,9 @@ Int sb_entry(Int sb, Int p) {
     if (st == 0) { return sb_quoted(sb, p); }
     if (st == 2) { return sb_float(sb, unbox_float(p)); }
     if (st == 3) { return sb_lit(sb, if (ld8(p + 24) != 0) { resid_raw_addr("true") } else { resid_raw_addr("false") }); }
+    // A wide integer by all its limbs (its low word alone printed a large
+    // value as 0).
+    if (st == 4 || st == 5 || st == 7) { return sb_lit(sb, rt_to_string(p)); }
     return sb_word(sb, unbox_word(p));
 }
 

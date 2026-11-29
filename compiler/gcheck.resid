@@ -5217,7 +5217,9 @@ Bool gm_unknown_types(Kg g, Int id, Map(Str, Int) known, Sigs fs, Str src, Str s
     if (sb != "") { gk_diag("E0253", sb, g, id, src, smap); }
     Str sw = if (g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "") { sec_wide_err(g.ns[id].text) } else { "" };
     if (sw != "") { gk_diag("E0258", sw, g, id, src, smap); }
-    Bool mk = g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "" && sw == "" && (str_contains(g.ns[id].text, "Map(") || str_contains(g.ns[id].text, "Set("));
+    Str wb = if (g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "" && sw == "") { wide_box_err(g.ns[id].text) } else { "" };
+    if (wb != "") { gk_diag("E0001", "type error: " + wb, g, id, src, smap); }
+    Bool mk = g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "" && sw == "" && wb == "" && (str_contains(g.ns[id].text, "Map(") || str_contains(g.ns[id].text, "Set("));
     Str ke = if (mk) { key_type_err(fs, g.ns[id].text, 0) } else { "" };
     if (ke != "") { gk_diag("E0302", ke, g, id, src, smap); }
     Bool rsv = (g.ns[id].kind == "fn" || g.ns[id].kind == "proto") && sec_reserved(g.ns[id].text);
@@ -5227,7 +5229,7 @@ Bool gm_unknown_types(Kg g, Int id, Map(Str, Int) known, Sigs fs, Str src, Str s
     Str near = if (u == "") { "" } else { gm_near(known.keys(), 0, u) };
     Str hint = if (near != "") { " (did you mean `" + near + "`?)" } else { "; a type parameter is a single uppercase letter (T, K, V)" };
     if (u != "") { gk_diag("E0001", "type error: unknown type `" + u + "`" + hint, g, id, src, smap); }
-    return gm_unknown_types(g, id + 1, known, fs, src, smap, acc || u != "" || sk != "" || sb != "" || sw != "" || ke != "" || rsv || bi != "");
+    return gm_unknown_types(g, id + 1, known, fs, src, smap, acc || u != "" || sk != "" || sb != "" || sw != "" || wb != "" || ke != "" || rsv || bi != "");
 }
 
 // A declaration of a built-in record (with_builtin_types) other than the
@@ -6402,6 +6404,37 @@ Bool sec_liftable(Str n) { return (str_starts_with(n, "wrapping_") && wrap_conv_
 // inline and boxes larger ones, a choice made on the value: a secret that
 // could be that large would branch on itself. 64-bit secrets live in
 // records and parameters; secret byte strings are UInt(8) lists.
+// An integer wider than 64 bits is boxed when a list, map or set holds it
+// or an Option or Result carries it, and the runtime boxes only 128, 256
+// and 512 bits (resid_box_iN): another width there failed at link time.
+pub Str wide_box_err(Str t) {
+    Str c = str_trim(t);
+    if (c == "" || !str_contains(c, "Int(")) { return ""; }
+    Str h = ty_head(c);
+    List(Str) as = ty_args(c);
+    Bool box = (h == "List" && !is_list_fixed(c)) || h == "ListBuf" || h == "Set" || h == "Map" || h == "Option" || h == "Result";
+    Str bad = if (box) { wide_unboxed(as, 0) } else { "" };
+    if (bad != "") { return bad + " cannot be held in " + c + ": a list, map, set, Option or Result holds integers wider than 64 bits only as 128, 256 or 512 bits; use one of those widths, or keep the value in a record field or a parameter"; }
+    return wide_box_list(as, 0);
+}
+
+Str wide_box_list(List(Str) as, Int i) {
+    if (i >= as.len()) { return ""; }
+    Str e = wide_box_err(as[i]);
+    return if (e != "") { e } else { wide_box_list(as, i + 1) };
+}
+
+// The first argument that is an integer of a width with no box, or "".
+Str wide_unboxed(List(Str) as, Int i) {
+    if (i >= as.len()) { return ""; }
+    Str a = str_trim(as[i]);
+    Int open = if (ty_is(a, "UInt(")) { 5 } else { if (ty_is(a, "Int(")) { 4 } else { 0 } };
+    Str ds = if (open > 0) { str_slice(a, open, str_len(a) - 1) } else { "" };
+    Int n = if (ds != "" && str_is_int(ds)) { str_parse_int(ds) } else { 0 };
+    if (n > 64 && n != 128 && n != 256 && n != 512) { return a; }
+    return wide_unboxed(as, i + 1);
+}
+
 pub Str sec_wide_err(Str t) {
     Str c = str_trim(t);
     if (c == "" || !str_contains(c, "Secret(")) { return ""; }
