@@ -140,7 +140,7 @@ Int pread_once(Int fd, Int p, Int n, Int off) {
 // before the failure. And a regular file on a disk file system that ends
 // before the size fstat gave when it was opened has failed too, unless it
 // really shrank (fstat again says so): a short read there is a device or
-// FUSE server cutting the file off, not its end (whole_short_ok).
+// FUSE server cutting the file off, not its end (fs_short_ok).
 
 // The whole of fd from its offset into a new buffer (NUL-terminated, its
 // length in whole_len()), or 0 when a read failed.
@@ -157,7 +157,7 @@ Int read_whole(Int fd) {
     Int n = read_whole_at(fd, xmalloc(cap + 1), 0, cap);
     Int p = ld64(resid_raw_tls("whole_buf", 8));
     if (n < 0) { return c_free(p) * 0; }
-    if (reg && n < rest && !whole_short_ok(fd, pos + n)) { return c_free(p) * 0; }
+    if (reg && n < rest && !fs_short_ok(fd, pos + n)) { return c_free(p) * 0; }
     _ = st64(resid_raw_tls("whole_len", 8), n);
     return st8(p + n, 0) * 0 + p;
 }
@@ -178,17 +178,62 @@ Int read_whole_at(Int fd, Int p0, Int n, Int cap0) {
     return read_whole_at(fd, p, n + r, cap);
 }
 
-// A regular file ended at `end`, before the size fstat gave at the start:
-// it really shrank (fstat says no more now), or it is on a file system
-// whose sizes are not its contents (/proc, sysfs, debugfs, tracefs,
-// securityfs, configfs, cgroup, efivarfs, pstore, bpf: fstatfs).
-Bool whole_short_ok(Int fd, Int end) {
+// A regular file ended at `end`, before the size fstat gave when the read
+// began. That is its end, not a failure, when it really shrank (fstat
+// says no more now), or when its file system is not one whose sizes are
+// known to be its contents (fs_sizes_true): /proc, sysfs, mqueue,
+// selinuxfs, binfmt_misc, hugetlbfs, nfsd, lxcfs and any file system
+// not listed keep their short end, as before. On the listed ones a short
+// end is a device or a server cutting the file off.
+pub Bool fs_short_ok(Int fd, Int end) {
     Int b = stat_buf();
     if (sc(5, fd, b, 0) == 0 && ld64(b + 48) <= end) { return true; }
+    return !fs_sizes_true(fd);
+}
+
+// Whether fd is on a file system whose regular files' sizes are their
+// contents (fstatfs): ext2/3/4, xfs, btrfs, f2fs, zfs, bcachefs, jfs,
+// reiserfs, nilfs, tmpfs, ramfs, overlay, nfs, cifs/smb/smb2, ceph, 9p,
+// gfs2, ocfs2, vfat/msdos, exfat, ntfs, ntfs3, hfs, hfs+, iso9660, udf,
+// erofs, squashfs. FUSE too, except a file under /proc or /sys: there it
+// is lxcfs-style emulation of /proc and sysfs, whose sizes are not their
+// contents; elsewhere a FUSE server (sshfs, the one that served a short
+// 4 MiB file) answers getattr with a real size, so ending short of it is
+// a failure, and a server that only returns EIO is caught anyway.
+Bool fs_sizes_true(Int fd) {
     Int f = resid_raw_tls("whole_fs", 128);
     if (sc(138, fd, f, 0) != 0) { return false; }   // fstatfs
     Int t = ld64(f) & 4294967295;
-    return t == 40864 || t == 1650812274 || t == 1684170528 || t == 1953653091 || t == 1935894131 || t == 1650812272 || t == 2613483 || t == 1667723888 || t == 3730735588 || t == 1634035564 || t == 3405662737;
+    if (t == 1702057286) { return !fd_pseudo_path(fd); }   // FUSE
+    return t == 61267 || t == 1481003842 || t == 2435016766 || t == 4076150800 || t == 801189825 || t == 16914836 || t == 2240043254 || t == 2035054128 || t == 26985 || t == 4283649346 || t == 4266872130 || t == 20859 || t == 19780 || t == 538032816 || t == 1397118030 || t == 1936094318 || t == 38496 || t == 3774210530 || t == 1936814952 || t == 827541066 || t == 1382369651 || t == 3393526350 || t == 12805120 || t == 16914839 || t == 352400198 || t == 13364 || t == 18225520 || t == 1952539503 || t == 18475 || t == 16964;
+}
+
+// Whether fd's file is under /proc/ or /sys/ (by /proc/self/fd/N). When
+// the link cannot be read the file counts as elsewhere.
+Bool fd_pseudo_path(Int fd) {
+    Int lp = resid_raw_tls("fd_link", 48);
+    _ = mcopy(lp, resid_raw_addr("/proc/self/fd/"), 14);
+    _ = st8(lp + 14 + fd_digits(lp + 14, fd, fd_ndigits(fd)), 0);
+    Int out = resid_raw_tls("fd_path", 4096);
+    Int n = sc4(267, 0 - 100, lp, out, 4095);   // readlinkat
+    if (n <= 0) { return false; }
+    _ = st8(out + n, 0);
+    return fs_prefix(out, resid_raw_addr("/proc/")) || fs_prefix(out, resid_raw_addr("/sys/"));
+}
+
+Int fd_ndigits(Int v) { return if (v < 10) { 1 } else { 1 + fd_ndigits(v / 10) }; }
+
+// v's decimal digits at p (k of them); k.
+Int fd_digits(Int p, Int v, Int k) {
+    _ = st8(p + k - 1, 48 + v % 10);
+    return if (v < 10) { k } else { fd_digits(p, v / 10, k - 1) * 0 + k };
+}
+
+Bool fs_prefix(Int s, Int p) {
+    Int c = ld8(p);
+    if (c == 0) { return true; }
+    if (ld8(s) != c) { return false; }
+    return fs_prefix(s + 1, p + 1);
 }
 
 Bool pwrite_all(Int fd, Int buf, Int off, Int n, Int want) {
@@ -1336,7 +1381,7 @@ pub Int rt_fs_sha256(Int path) {
     Int total0 = sha_file(fd, s, buf, 0, 0);
     // A whole-file read (read_whole): a read that fails, or a regular file
     // cut off before its size, gives [], never the hash of the part before.
-    Int total = if (total0 >= 0 && reg && total0 < sz && !whole_short_ok(fd, total0)) { 0 - 1 } else { total0 };
+    Int total = if (total0 >= 0 && reg && total0 < sz && !fs_short_ok(fd, total0)) { 0 - 1 } else { total0 };
     _ = sys_close(fd);
     if (total < 0) { return c_free(buf) + c_free(s) + empty_bytes(); }
     Int keep = total % 64;

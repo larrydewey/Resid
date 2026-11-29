@@ -188,6 +188,26 @@ if command -v python3 > /dev/null; then
         fail=$((fail + 1)); echo "FAIL inherited display socket: $(grep -m1 -i error "$W/dinh.log") $(diff "$W/dinh.out" display_inherit.out 2>/dev/null | head -4 | tr '\n' ' ')"
     fi
 fi
+# Files that end before the size they report (short_end.resid): an
+# mqueue file (80 bytes reported, 60 held), on a file system whose sizes
+# are not its contents. Skipped without mounting mqueue.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/short_end.resid -o "$W/short") > "$W/short.log" 2>&1; then
+    mkdir -p "$W/mq"
+    if mount -t mqueue none "$W/mq" 2> /dev/null; then
+        : > "$W/mq/short_end_q"
+        "$W/short" "$W/mq/short_end_q" > "$W/short_mq.out" 2>&1
+        rm -f "$W/mq/short_end_q"; umount "$W/mq"
+        if cmp -s "$W/short_mq.out" short_end_mq.out; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1)); echo "FAIL short ends on mqueue: $(tr '\n' ' ' < "$W/short_mq.out")"
+        fi
+    else
+        echo "skip short ends on mqueue: cannot mount mqueue"
+    fi
+else
+    fail=$((fail + 1)); echo "FAIL short ends: $(grep -m1 -i error "$W/short.log")"
+fi
 # `residc test`: the generated test entry point is a complete process.
 if (cd "$ROOT" && "$COMPILER" test examples/math_test.resid) > "$W/tm.log" 2>&1 && grep -q "Failures: 0 | Passed: 6" "$W/tm.log"; then
     pass=$((pass + 1))

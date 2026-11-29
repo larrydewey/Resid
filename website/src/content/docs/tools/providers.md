@@ -67,8 +67,10 @@ size it reports, so a `/proc` file or a FIFO gives its content. A read
 that fails fails the whole read: the result is what an unreadable file
 gives (`""` or no bytes), never the part read before the failure (nor its
 hash). A regular file that ends before the size it reported has failed
-too, unless it really shrank; `/proc`, sysfs and similar file systems,
-whose sizes are not their contents, are exempt. A device that never
+too, unless it really shrank, on file systems whose sizes are their
+contents: the disk and network file systems (ext4, xfs, btrfs, zfs,
+tmpfs, overlay, nfs, smb, ...) and FUSE outside `/proc` and `/sys`. On any
+other (`/proc`, sysfs, mqueue, selinuxfs, ...) the end is the end. A device that never
 ends (`/dev/zero`) is read until the memory budget stops the program.
 
 `filesystem(readonly)` grants the read verbs only. `close` is a write:

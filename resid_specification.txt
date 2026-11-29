@@ -2063,11 +2063,17 @@ whatever size it reports: a /proc file or a FIFO, which reports
 it has. A read that fails fails the whole read (a read a signal
 interrupts is made again): it gives what an unreadable file gives
 ("" or no bytes; sha256 no bytes), never the part read before the
-failure or its hash. A regular file on a disk file system that
-ends before the size it had when the read began has failed the
-same way, unless it really shrank (its size now says so): a short
-end there is a device or a FUSE server cutting it off. read_range
-gives nothing when a read fails. A device that never ends
+failure or its hash. A regular file that ends before the size it
+had when the read began has failed the same way, unless it really
+shrank (its size now says so), on a file system whose sizes are
+its contents: ext2/3/4, xfs, btrfs, f2fs, zfs, bcachefs, jfs,
+reiserfs, nilfs, tmpfs, ramfs, overlay, nfs, cifs/smb, ceph, 9p,
+gfs2, ocfs2, vfat, exfat, ntfs, hfs, iso9660, udf, erofs,
+squashfs, and FUSE outside /proc and /sys (lxcfs emulates those).
+There a short end is a device or a server cutting the file off.
+On any other (proc, sysfs, mqueue, selinuxfs, binfmt_misc,
+hugetlbfs, nfsd, ...) a file's size need not be its content, and
+the end is its end. read_range gives nothing when a read fails. A device that never ends
 (/dev/zero) is read until the memory budget stops the program.
 
 Files in pieces, through one File handle: create (write; created,
