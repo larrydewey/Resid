@@ -3,13 +3,16 @@
 
 Every expected value comes from an independent implementation, never from
 lib/ itself: Python's hashlib for SHA3-256, SHA3-512, SHAKE128 and SHAKE256,
-and OpenSSL's ML-KEM-768 through pyca/cryptography (keys derived from the
-same seeds d || z, OpenSSL's own encapsulations, its decapsulation of the
-ciphertexts lib/mlkem.resid makes, and its implicit rejection).
+and OpenSSL's ML-KEM-768 and ML-KEM-1024 through pyca/cryptography (keys
+derived from the same seeds d || z, OpenSSL's own encapsulations, its
+decapsulation of the ciphertexts lib/mlkem.resid makes, and its implicit
+rejection). For ML-KEM-1024 the ciphertexts made here are produced by
+compiling and running a small program at generation time (so this needs
+the compiler, build/boot/stage2.bin), then decapsulated by OpenSSL.
 
     python3 tests/crypto/gen_sha3_mlkem.py
 """
-import hashlib, os, random
+import hashlib, os, random, subprocess, tempfile
 
 from cryptography.hazmat.primitives.asymmetric import mlkem
 
@@ -99,7 +102,76 @@ test "ml-kem-768 refuses a key with a coefficient not below q" {
 List(Int) mk_zeros_for_test(Int n) { return mk_zeros_at(n, ListBuf()); }
 List(Int) mk_zeros_at(Int n, ListBuf(Int) acc) { if (n <= 0) { return acc.finish(); } return mk_zeros_at(n - 1, acc.push(0)); }
 ''')
+    out.extend(mlkem1024_cases())
     open(os.path.join(HERE, "mlkem_test.resid"), "w").write("\n".join(out))
+
+
+ROOT = os.path.dirname(os.path.dirname(HERE))
+
+def ours_1024(cases):
+    """Encapsulates with lib/mlkem.resid for each (d, z, m); returns (ct, k)."""
+    lines = ['import "lib/mlkem.resid";', 'import "lib/cose.resid";', 'import "lib/crypto.resid";', '',
+             'List(Int) widen_u8(List(UInt(8)) b, Int i, ListBuf(Int) acc) {',
+             '    if (i >= b.len()) { return acc.finish(); }',
+             '    return widen_u8(b, i + 1, acc.push((Int) b[i]));', '}', '',
+             '@requires(declassify)', 'Int one(Str d, Str z, Str m) {',
+             '    MlkemKeys keys = mlkem1024_keygen_internal(secret_bytes(rt cose_hex_decode(d)), secret_bytes(rt cose_hex_decode(z)));',
+             '    MlkemEncaps en = mlkem1024_encaps_internal(keys.ek, secret_bytes(rt cose_hex_decode(m)));',
+             '    println(hex_encode(en.ct) + " " + hex_encode(widen_u8(declassify(secret_join(en.k), "generator output"), 0, ListBuf())));', '    return 0;',
+             '}', '', '@requires(declassify)', 'Int main() {']
+    for d, z, m in cases:
+        lines.append(f'    _ = one("{d.hex()}", "{z.hex()}", "{m.hex()}");')
+    lines += ['    return 0;', '}', '']
+    with tempfile.TemporaryDirectory() as w:
+        src = os.path.join(ROOT, ".gen_mlkem1024.resid")
+        open(src, "w").write("\n".join(lines))
+        try:
+            env = dict(os.environ, RESID_HOME=os.path.join(ROOT, "build/boot"))
+            subprocess.run([os.path.join(ROOT, "build/boot/stage2.bin"), src, "--profile", "debug", "-o", os.path.join(w, "g")],
+                           cwd=ROOT, env=env, check=True)
+            res = subprocess.run([os.path.join(w, "g")], capture_output=True, text=True, check=True).stdout.split("\n")
+        finally:
+            os.remove(src)
+    return [tuple(bytes.fromhex(x) for x in r.split()) for r in res if r.strip()]
+
+def mlkem1024_cases():
+    cases = [(rb(32), rb(32), rb(32)) for _ in range(4)]
+    mine = ours_1024(cases)
+    out = []
+    for n, ((d, z, m), (ct_r, k_r)) in enumerate(zip(cases, mine)):
+        sk = mlkem.MLKEM1024PrivateKey.from_seed_bytes(d + z)
+        ek = sk.public_key().public_bytes_raw()
+        k_o, ct_o = sk.public_key().encapsulate()
+        bad = bytes([ct_o[0] ^ 1]) + ct_o[1:]
+        assert sk.decapsulate(bad) == hashlib.shake_256(z + bad).digest(32)
+        # OpenSSL decapsulates the ciphertext made here to the key made here.
+        assert len(ct_r) == 1568 and sk.decapsulate(ct_r) == k_r, f"case {n}: OpenSSL disagrees with lib/mlkem.resid"
+        out.append(f'''@requires(declassify)
+test "ml-kem-1024 case {n}: keys, OpenSSL's encapsulation, implicit rejection, ours decapsulated by OpenSSL" {{
+    MlkemKeys keys = mlkem1024_keygen_internal(secret_bytes(rt cose_hex_decode("{d.hex()}")), secret_bytes(rt cose_hex_decode("{z.hex()}")));
+    expect(keys.ek.len()).toEqual(1568);
+    expect(keys.dk.len()).toEqual(3168);
+    expect(hx(sha3_256g(keys.ek))).toEqual("{hashlib.sha3_256(ek).hexdigest()}");
+    List(Int) ct = cose_hex_decode("{ct_o.hex()}");
+    expect(hx(opened(mlkem1024_decaps(keys.dk, ct)))).toEqual("{k_o.hex()}");
+    List(Int) bad = [ct[0] ^ 1].concat(ct[1..ct.len()]);
+    expect(hx(opened(mlkem1024_decaps(keys.dk, bad)))).toEqual("{sk.decapsulate(bad).hex()}");
+    MlkemEncaps en = mlkem1024_encaps_internal(keys.ek, secret_bytes(rt cose_hex_decode("{m.hex()}")));
+    expect(hx(sha3_256g(en.ct))).toEqual("{hashlib.sha3_256(ct_r).hexdigest()}");
+    expect(hx(opened(en.k))).toEqual("{k_r.hex()}");
+    expect(hx(opened(mlkem1024_decaps(keys.dk, en.ct)))).toEqual("{k_r.hex()}");
+    expect(mlkem1024_decaps(keys.dk, ct[0..1088]).len()).toEqual(0);
+}}
+''')
+    out.append('''@requires(declassify)
+test "ml-kem-1024 refuses a key with a coefficient not below q, or of the wrong length" {
+    List(Int) ek = [255, 255].concat(cose_hex_decode("00")).concat(rt mk_zeros_for_test(1565));
+    List(Secret(UInt(8))) m = secret_bytes(rt cose_hex_decode("0000000000000000000000000000000000000000000000000000000000000000"));
+    expect(mlkem1024_encaps_internal(ek, m).ct.len()).toEqual(0);
+    expect(mlkem1024_encaps_internal(rt mk_zeros_for_test(1184), m).ct.len()).toEqual(0);
+}
+''')
+    return out
 
 
 sha3_file()
