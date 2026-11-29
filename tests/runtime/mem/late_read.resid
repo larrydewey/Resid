@@ -6,7 +6,9 @@
 // in walk was frozen, and each step's update copied the 100,000-element
 // list: past RESID_MEM_LIMIT=3000 in 4 s (inkwarren's JBIG2 decoder, one
 // late `a1[8]` in `text`, passed a 6 GB budget the same way: RB-35). Now
-// it takes 16 MB. run.sh sets RESID_MEM_LIMIT=32.
+// it takes 35 MB (map.resid's freeze cycles probe one cycle in four by
+// paths: 16 MB when each thaw after a freeze was whole). run.sh sets
+// RESID_MEM_LIMIT=48.
 //
 // The checks inside see that a1 never changed under the second update,
 // for a list and for a map. The loops are written `return if ... else

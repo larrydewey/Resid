@@ -2601,7 +2601,7 @@ Int list_set_slow(Int l, Int owned, Int i, Int w) {
     if (!ult(i, n)) { return rt_index_abort(i, n, 0); }
     if (owned != 0 && no_thaw_cost(l, path_cost(l))) { return frozen_from(with_shared(l, i, w), l, path_cost(l)); }
     if (owned == 0) { return with_shared(l, i, w); }
-    Int t = if (ltransient(l)) { l } else { with_fresh(l, 0) };
+    Int t = if (ltransient(l)) { l } else { thaw(l, 0) };
     return st64(lroot(t) + 24 + i * 8, w) * 0 + t;
 }
 
@@ -2637,7 +2637,7 @@ Int fill_target(Int l, Int owned, Int from, Int n) {
     // A copy for an update that is not owned is an ordinary value, as
     // with_shared's is: left transient, a callee's owned update of it would
     // write in place what every name bound to the fill sees.
-    Int t = with_fresh(l, 0);
+    Int t = if (owned != 0) { thaw(l, 0) } else { with_fresh(l, 0) };
     return (if (owned == 0) { st32(t + 8, 0 - 1) } else { 0 }) * 0 + t;
 }
 
@@ -2704,7 +2704,7 @@ Int list_with_slow(Int l, Int owned, Int i, Int v) {
     Int n = lcount(l);
     if (!ult(i, n)) { return rt_index_abort(i, n, 0); }
     if (owned != 0 && no_thaw_cost(l, path_cost(l))) { return frozen_from(with_shared(l, i, v), l, path_cost(l)); }
-    Int t = if (owned == 0 || ltransient(l)) { l } else { with_fresh(l, 0) };
+    Int t = if (owned == 0 || ltransient(l)) { l } else { thaw(l, 0) };
     if (owned == 0) { return with_shared(l, i, v); }
     Int f = lroot(t);
     return st64(f + 24 + i * 8, bar_keep(f, v)) * 0 + t;
@@ -2742,7 +2742,7 @@ Int list_with_fh_slow(Int l, Int owned, Int i, Int v, Int ek) {
     if (!ult(i, n)) { return rt_index_abort(i, n, 0); }
     if (owned != 0 && no_thaw_cost(l, path_cost(l))) { return frozen_from(with_shared(l, i, v), l, path_cost(l)); }
     if (owned == 0) { return with_shared(l, i, v); }
-    Int t = if (ltransient(l)) { l } else { with_fresh_f(l, 0) };
+    Int t = if (ltransient(l)) { l } else { thaw_from(with_fresh_f(l, 0), l) };
     Int f = lroot(t);
     return st64(f + 24 + i * 8, bar_keep_f(f, v, ek)) * 0 + t;
 }
@@ -2767,35 +2767,104 @@ pub Bool no_thaw(Int l) { return !ltransient(l) && lcount(l) > fresh_max() && (l
 
 pub Int mark_frozen(Int l) { return st32(l + 12, ld32(l + 12) | 2147483648) * 0 + l; }
 
-// An owned update of a list frozen before takes the persistent path only
-// while what those copies have cost this list stays below its size; the
-// update that reaches it thaws the list instead (one whole copy into a
-// transient, written in place from then on). A loop updating a large list
-// it owns, which a call boundary froze, so stops copying after about one
-// copy's worth of paths (before, every update copied a path, and the old
-// paths stayed in a loop without a region); a parser's node list, thawed
-// and refrozen by every call, still mostly copies a path, and the thaws
-// cost at most what the paths did. `cost` is the persistent copy's size
-// in words: a path, or the whole list when that copy is whole.
-//
-// The debt is the list's own: bits 0..30 of its header's word at 12 (bit
-// 31 is the frozen mark), carried to each persistent result by
-// frozen_from. Only a trie keeps one: a flat list's copy is whole, so it
-// thaws at once, and an inline-record list (whose element count those
-// bits hold) is always flat. A debt kept per thread let one list's thaw
-// reset another's, which then copied a path at every update for good. A
-// list a map stamped (resid_map_list_push) before it froze starts with
-// that stamp as its debt, which only thaws it sooner.
-pub Int thaw_debt(Int l) { return ld32(l + 12) & 2147483647; }
+// An owned update of a frozen list (marked by rt_list_freeze, more than
+// 256 items) either takes the persistent path, copying a path of a trie
+// (path_cost), or thaws the list: one whole copy into a transient, written
+// in place until it is frozen again. Thawing pays when the updates before
+// the next freeze would copy more than the list in paths; the runtime
+// sees the updates of a frozen list (each one comes here) and the freezes
+// of one (rt_list_freeze), but not a transient's updates in place, which
+// are single stores. So a list keeps, in its header's word at 12:
+//   bit 31  the frozen mark (a word with it never equals a map's
+//           ownership stamp, each below 2^31: resid_map_list_push appends
+//           in place only to a list holding its map's own);
+//   bit 30  thawed before;
+//   bit 29  frozen since its last persistent update (rt_list_freeze
+//           sets it on a marked list that is not transient);
+//   27..28  long: 3 after a thaw that one freeze cycle's paths paid for,
+//           one less after each at-once thaw since;
+//   0..26   the paths this freeze cycle has copied, in words (saturating;
+//           reset by bit 29).
+// The rule (no_thaw_cost):
+// - A trie thaws once this cycle's paths reach its size: a loop updating
+//   a list that a call froze once stops copying after a copy's worth.
+// - A flat list's persistent copy is a trie, one whole conversion, so a
+//   flat list frozen for the first time thaws at once, as do three after
+//   a thaw a long cycle paid for (its cycles are long, as tests/runtime/
+//   mem/late_read's, frozen every 1000 updates). Any other flat list that
+//   thawed before (its last cycles went unseen) is converted and kept
+//   persistent instead, a probe: each update then copies a path
+//   and each freeze starts a new cycle, so a list frozen every few updates
+//   (inkwarren's LZMA decoder: its 7990-word probability list, a decoder
+//   state record frozen three times a step) copies paths, not itself.
+//   Before (cb199986), every update after a freeze thawed such a list,
+//   a whole copy per freeze: 3.2 times the memory.
+// Long cycles so cost about one and a half copies a cycle on average
+// (three at-once thaws, then a probe: a conversion, a copy's worth of
+// paths and a thaw), against one; short ones a path an update, against a
+// copy a freeze. An inline-record
+// list keeps its element count in bits 0..30 and is always flat, and a
+// byte list's persistent copy is whole too: both always thaw, and are
+// never marked by a thaw. A list a map stamped before it froze starts
+// with that stamp's low bits as its state, which change only how soon it
+// thaws.
+Int cyc_max() { return 134217727; }
+Int bit_thawed() { return 1073741824; }
+Int bit_seen() { return 536870912; }
+Int long_of(Int w) { return (w >> 27) & 3; }
+Bool lst_plain(Int l) { return rec_words(ltype(l)) == 0 && !lbytes(l); }
 
-pub Bool no_thaw_cost(Int l, Int cost) { return no_thaw(l) && thaw_debt(l) + cost < min(lcount(l), 2147483647); }
+// This freeze cycle's path debt of frozen list l (0 when a freeze came
+// since its last persistent update).
+pub Int thaw_debt(Int l) {
+    Int w = ld32(l + 12);
+    return if ((w & bit_seen()) != 0) { 0 } else { w & cyc_max() };
+}
+
+pub Bool no_thaw_cost(Int l, Int cost) {
+    if (!no_thaw(l) || !lst_plain(l)) { return false; }
+    Int w = ld32(l + 12);
+    if (lflat(l)) { return (w & bit_thawed()) != 0 && long_of(w) == 0; }
+    return thaw_debt(l) + cost < min(lcount(l), cyc_max());
+}
 
 // The frozen persistent result r of an owned update of l that copied
-// `cost` words: marked, with l's debt and that cost.
+// `cost` words: marked, with l's thawed bit, and this cycle's debt plus
+// that cost (a flat list's conversion starts the cycle at 0).
 pub Int frozen_from(Int r, Int l, Int cost) {
-    if (rec_words(ltype(r)) != 0) { return mark_frozen(r); }
-    return st32(r + 12, 2147483648 | min(thaw_debt(l) + cost, 2147483647)) * 0 + r;
+    if (!lst_plain(r)) { return mark_frozen(r); }
+    Int c = if (lflat(l)) { 0 } else { min(thaw_debt(l) + cost, cyc_max()) };
+    return st32(r + 12, 2147483648 | (ld32(l + 12) & bit_thawed()) | c) * 0 + r;
 }
+
+// Transient t, an owned update's whole copy of frozen l: marked thawed,
+// long 3 when a trie's cycle paid for it, else one less than l's, with bit
+// 31 set and no debt.
+pub Int thaw_from(Int t, Int l) {
+    if ((ld32(l + 12) & 2147483648) == 0 || !lst_plain(t)) { return t; }
+    Int lg = if (lflat(l)) { max(long_of(ld32(l + 12)) - 1, 0) } else { 3 };
+    return st32(t + 12, 2147483648 | bit_thawed() | (lg << 27)) * 0 + t;
+}
+
+// rt_list_freeze of a list that is not transient: a marked plain list
+// notes the freeze (bit 29) so its next persistent update starts a new
+// cycle. A small one too (no_thaw ignores it): the bit, once set, keeps
+// its later freezes to one load and test. The header may be shared between threads, so the bit is set by
+// a compare-and-swap of the 64-bit word at 8 (the shift, unchanged, and
+// word 12), never by a plain store; a lost race loses only the note.
+@cold
+@slowpath
+Int freeze_seen(Int l) {
+    Int w8 = ld64(l + 8);
+    Int w = (w8 >> 32) & 4294967295;
+    if ((w & (2147483648 | bit_seen())) != 2147483648 || !lst_plain(l)) { return 0; }
+    _ = resid_raw_cas(l + 8, w8, w8 | (bit_seen() << 32));
+    return 0;
+}
+
+// An owned update's thaw of non-transient l: a fresh transient copy with
+// room for `extra` more elements, marked thawed when l was frozen.
+Int thaw(Int l, Int extra) { return thaw_from(with_fresh(l, extra), l); }
 
 // What with_shared copies: a flat list becomes a trie (all of it), a
 // trie copies a leaf and a node a level above it.
@@ -2806,11 +2875,12 @@ pub Int path_cost(Int l) { return if (lflat(l)) { lcount(l) } else { 40 + lshift
 // frozen list charges it to the list's debt as an update does, so a run of
 // appends to a frozen trie thaws once the paths cost a copy, then appends
 // in place. Before, an append cost no debt: a frozen trie copied a path at
-// every owned push, for good (670 bytes a push). A flat list costs
-// nothing here: it is its buffer's tip (shared, nothing copied) or is
-// copied once, into a buffer whose tip the next append shares or into a
-// trie that is charged from then on. Thawing it instead would leave it
-// flat, so every later owned update of it after a freeze copies it whole
+// every owned push, for good (670 bytes a push). A flat list is never
+// thawed by an append (the concat and push paths test lflat first): it is
+// its buffer's tip (shared, nothing copied) or is copied once, into a
+// buffer whose tip the next append shares or into a trie that is charged
+// from then on. Thawing it instead would leave it flat, so every later
+// owned update of it after a freeze copies it whole
 // (tests/runtime/mem/list_with's touch, 4,000 times).
 pub Int append_cost(Int l, Int m) {
     if (lflat(l) || lroot(l) == 0) { return 0; }
@@ -2823,7 +2893,7 @@ Int list_with_f_slow(Int l, Int owned, Int i, Int v, Int ek) {
     if (!ult(i, n)) { return rt_index_abort(i, n, 0); }
     if (owned != 0 && no_thaw_cost(l, path_cost(l))) { return frozen_from(with_shared(l, i, v), l, path_cost(l)); }
     if (owned == 0) { return with_shared(l, i, v); }
-    Int t = if (ltransient(l)) { l } else { with_fresh(l, 0) };
+    Int t = if (ltransient(l)) { l } else { thaw(l, 0) };
     Int f = lroot(t);
     return st64(f + 24 + i * 8, bar_keep_f(f, v, ek)) * 0 + t;
 }
@@ -2850,12 +2920,11 @@ pub Int rt_list_concat_own(Int a, Int owned, Int b0) {
     if (lbytes(a) || lbytes(b0)) { return bl_concat_own(a, owned, b0); }
     Int b = cat_like(a, b0);
     Int m = lcount(b);
-    Int ac = if (owned != 0 && no_thaw(a)) { append_cost(a, m) } else { 0 };
-    if (owned != 0 && no_thaw_cost(a, ac)) { return frozen_from(rt_list_concat(a, b), a, ac); }
+    if (owned != 0 && no_thaw(a) && (lflat(a) || no_thaw_cost(a, append_cost(a, m)))) { return frozen_from(rt_list_concat(a, b), a, append_cost(a, m)); }
     if (owned == 0) { return rt_list_concat(a, b); }
     if (m == 0) { return a; }
     Int n = lcount(a);
-    Int t = if (ltransient(a)) { a } else { with_fresh(a, max(m, n)) };
+    Int t = if (ltransient(a)) { a } else { thaw(a, max(m, n)) };
     _ = if (n == 0) { st64(t + 24, lty2(a, b)) } else { 0 };
     Int f0 = lroot(t);
     Int f = if (n + m <= ld64(f0 + 8)) { f0 } else { with_grow(t, f0, n, n + m) };
@@ -2884,10 +2953,9 @@ pub Int rt_list_push_own(Int a, Int w, Int k) {
 @noinline
 Int list_push_own_slow(Int a, Int w, Int k) {
     if (k == 4 || k == 5 || lbytes(a)) { return rt_bl_push_own(a, w); }
-    Int ac = if (no_thaw(a)) { append_cost(a, 1) } else { 0 };
-    if (no_thaw_cost(a, ac)) { return frozen_from(rt_list_push_k(a, w, k), a, ac); }
+    if (no_thaw(a) && (lflat(a) || no_thaw_cost(a, append_cost(a, 1)))) { return frozen_from(rt_list_push_k(a, w, k), a, append_cost(a, 1)); }
     Int n = lcount(a);
-    Int t = if (ltransient(a)) { a } else { with_fresh(a, max(4, n)) };
+    Int t = if (ltransient(a)) { a } else { thaw(a, max(4, n)) };
     _ = if (n == 0 && !raw_kind(ltype(a))) { st64(t + 24, k) } else { 0 };
     Int f0 = lroot(t);
     Int f = if (n + 1 <= ld64(f0 + 8)) { f0 } else { with_grow(t, f0, n, n + 1) };
@@ -2924,7 +2992,7 @@ pub Int rt_list_concat_own_f(Int a, Int owned, Int b, Int ek) {
     if (owned == 0) { return rt_list_concat(a, b); }
     if (m == 0) { return a; }
     Int n = lcount(a);
-    Int t = if (ltransient(a)) { a } else { with_fresh(a, max(m, n)) };
+    Int t = if (ltransient(a)) { a } else { thaw(a, max(m, n)) };
     Int f0 = lroot(t);
     Int f = if (n + m <= ld64(f0 + 8)) { f0 } else { with_grow(t, f0, n, n + m) };
     _ = cat_fill_f(f, b, n, 0, m, ek);
@@ -2941,7 +3009,7 @@ pub Int rt_list_concat_own_fh(Int a, Int owned, Int b, Int ek) {
     if (owned == 0) { return rt_list_concat(a, rt_list_share_f(b)); }
     if (m == 0) { return a; }
     Int n = lcount(a);
-    Int t = if (ltransient(a)) { a } else { with_fresh_f(a, max(m, n)) };
+    Int t = if (ltransient(a)) { a } else { thaw_from(with_fresh_f(a, max(m, n)), a) };
     Int f0 = lroot(t);
     Int f = if (n + m <= ld64(f0 + 8)) { f0 } else { with_grow(t, f0, n, n + m) };
     _ = cat_fill_f(f, rt_list_share_f(b), n, 0, m, ek);
@@ -2965,6 +3033,6 @@ Int cat_fill(Int f, Int b, Int n, Int j, Int m) {
 @export("resid_list_freeze", "ptr(ptr)")
 @inline
 pub Int rt_list_freeze(Int l) {
-    _ = if (l != 0 && ltransient(l)) { st32(l + 8, 0 - 1) + st32(l + 12, ld32(l + 12) | 2147483648) } else { 0 };
+    _ = if (l != 0 && ltransient(l)) { st32(l + 8, 0 - 1) + st32(l + 12, ld32(l + 12) | 2147483648) } else { if (l != 0 && (ld32(l + 12) & 2684354560) == 2147483648) { freeze_seen(l) } else { 0 } };
     return l;
 }
