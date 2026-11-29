@@ -27,7 +27,9 @@ import "fmath.resid";
 // is no smaller in a list (it is widened into the slot), so computing in
 // Float(64) costs nothing in memory and keeps one vector register a block.
 // Weights stored as f16, bf16 or q8_0 (lib/gguf.resid) are decoded to
-// this form when a model loads.
+// this form when a model loads, or kept as packed q8_0 rows (`QMat`, about
+// 1.06 bytes a weight against a Tensor's 9), which `t_linear_q8` decodes
+// one cache-sized panel at a time inside the product.
 //
 // Views. `Mat` is a 2-D view over a tensor's blocks: a block offset, a row
 // stride in blocks, rows and columns. Attention takes each head's columns
