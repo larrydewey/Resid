@@ -34,6 +34,16 @@ them with:
   the key files, the compiler binary), timing and other side channels,
   and denial of service (a malformed input may abort the process).
 
+## Published advisories
+
+Each advisory is in `docs/advisories/`. Update to the patched version.
+
+| Advisory | Summary | Affected | Patched | Severity |
+|---|---|---|---|---|
+| [RESID-2026-001](docs/advisories/RESID-2026-001.md) | Use after free when a loop region settles a list holding a sum value or closure (FWD-1). | 0.7.0 to 0.14.0 | 0.15.0 | High (7.7) |
+| [RESID-2026-002](docs/advisories/RESID-2026-002.md) | The fused map-of-lists push used the wrong binding when a pattern rebound a name, so a record could be read as a list header (FUSE-1). | 0.1.0 to 0.14.0 | 0.15.0 | High (8.6) |
+| [RESID-2026-003](docs/advisories/RESID-2026-003.md) | The type checker recognised built-in types by a prefix of their name, so one type could pass for another (NAMES-1). | 0.1.0 to 0.14.0 | 0.15.0 | High (8.6) |
+
 ## Capabilities (spec §19–21)
 
 | Guarantee | Enforcement | Tests |
