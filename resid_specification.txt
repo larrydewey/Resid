@@ -1294,9 +1294,9 @@ only where `main` (or a `test` block) declares it:
 
 @requires entries take the same modes as sandboxes; a
 read-only grant does not cover a write (filesystem write
-verbs, process.run, clock.sleep_ns, terminal raw mode,
-binding a listener to an address other than loopback, a
-device descriptor whose `write` is true). Every use of
+verbs, close among them, process.run, clock.sleep_ns,
+terminal raw mode, binding a listener to an address other
+than loopback, a device descriptor whose `write` is true). Every use of
 `process` is a write: process(readonly) covers none of its
 verbs or builtins (the debugger, the pty, confinement).
 The run-time guard of a sandbox or spawn frame classes
@@ -2025,7 +2025,10 @@ read_range (up to n bytes at an offset; fewer at the end, none when
 it cannot be read), write_at (write; bytes at an offset, the file
 created when missing), sync (write; fsync of a file or a directory),
 truncate (write; a file cut or zero-extended to a length), open,
-read_handle, close.
+read_handle, close (write: it ends the open file for every copy
+of the File, so code under a read-only grant cannot close one,
+not even a File it opened itself; the end of a `with` still
+closes the File it opened, under any grant).
 
 Files in pieces, through one File handle: create (write; created,
 or an existing file truncated) and create_new (write; refuses

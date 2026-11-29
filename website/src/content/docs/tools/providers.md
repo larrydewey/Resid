@@ -32,7 +32,8 @@ answer to "what time is it" is knowledge the program does not have. See
 | `exists(path)`, `is_dir(path)` | `Bool` | read |
 | `list_dir(path)` | `List(Str)` | read |
 | `sha256(path)` | `List(Int)`, 32 bytes, without loading the file | read |
-| `open(path)` → `File`, `read_handle(File)` → `Str`, `close(File)` | | read |
+| `open(path)` → `File`, `read_handle(File)` → `Str` | | read |
+| `close(File)` | `Bool`: the open file ended for every copy of the `File`. A write, so code under a read-only grant cannot close a `File`, even one it opened; the end of a `with` still closes the `File` it opened | write |
 | `read_some(File, n)` | `List(UInt(8))`: the next `n` bytes from the handle's offset, fewer only at the end of the file, empty there | read |
 | `read_at(File, offset, n)` | `List(UInt(8))`: `n` bytes at `offset` (fewer at the end, empty past it); the handle's offset does not move | read |
 | `size(File)` | `Int`: the file's size, `-1` when the handle is closed or not a regular file | read |
@@ -59,7 +60,10 @@ answer to "what time is it" is knowledge the program does not have. See
 | `sync(path)` | `Bool` | write (fsync: a file's data, or a directory's entries, reach the disk) |
 | `truncate(path, len)` | `Bool` | write (cut, or extended with zeros, to `len` bytes) |
 
-`filesystem(readonly)` grants the read verbs only.
+`filesystem(readonly)` grants the read verbs only. `close` is a write:
+it ends the open file for every copy of the `File`, so read-only code
+lets go of a `File` it opened by opening it in a `with` (or reads with
+`read_range(path, offset, n)`, which holds no handle).
 
 A file is read or written **in pieces** through one `File`, so a large one
 never has to be held in memory whole:

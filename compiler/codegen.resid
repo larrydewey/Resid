@@ -4963,10 +4963,12 @@ Str gk_builtin_need(Str sym) {
 // cover them, E0219) and the run-time guard (provider_family_of_line: a
 // call to the verb's runtime entry, p_sym, needs `family!`). A verb added
 // here is a write in both places; one left out is a read in both.
+// `close` is a write: it ends a File that copies elsewhere still hold, so
+// read-only code may not close one, its own included.
 List(Str) write_verbs() {
     return ["filesystem.write_all", "filesystem.write_bytes", "filesystem.write_secret", "filesystem.append_bytes",
         "filesystem.write_hex", "filesystem.append_hex", "filesystem.create_dir",
-        "filesystem.create", "filesystem.create_new", "filesystem.write_handle",
+        "filesystem.create", "filesystem.create_new", "filesystem.write_handle", "filesystem.close",
         "filesystem.remove", "filesystem.rename", "filesystem.write_at", "filesystem.sync", "filesystem.truncate",
         "filesystem.try_lock", "filesystem.unlock", "filesystem.set_mode", "filesystem.open_rw",
         "process.run", "process.run_with_fds", "clock.sleep_ns"];

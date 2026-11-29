@@ -1,0 +1,29 @@
+// close is checked at run time too (spec §21.3): a closure made in main
+// and called in `sandbox (filesystem(readonly))` may read through a File
+// but not close it, whether main opened the File or the closure did. Under
+// the full grant close works. Each call is made inside a spawn, so a
+// refusal fails that region only.
+sandbox (filesystem(readonly)) {
+    Int run_ro(Int closure(Int) f, Int x) { return f(x); }
+}
+
+@requires(filesystem)
+Int main() {
+    File g = filesystem.open("@TMP@/in.txt");
+    Int closure(Int) rd = lambda(v) { filesystem.size(g) + v };
+    Int closure(Int) cl = lambda(v) { if (filesystem.close(g)) { 1 } else { 0 } };
+    Int closure(Int) own = lambda(v) { if (filesystem.close(filesystem.open("@TMP@/in.txt"))) { 1 } else { 0 } };
+    Int r = rt 0;
+    println(report("read", spawn (filesystem) { return run_ro(rd, r); }));
+    println(report("close", spawn (filesystem) { return run_ro(cl, r); }));
+    println(report("close own", spawn (filesystem) { return run_ro(own, r); }));
+    println(f"still open: {filesystem.is_open(g)}");
+    println(report("close, granted", spawn (filesystem) { return cl(r); }));
+    println(report("close own, granted", spawn (filesystem) { return own(r); }));
+    println(f"open after: {filesystem.is_open(g)}");
+    return 0;
+}
+
+Str report(Str what, Result(Int, RegionError) r) {
+    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
+}
