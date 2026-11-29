@@ -1,0 +1,6 @@
+// Generic and plain functions reading a file, for the labels_inst_mod_*
+// and labels_inst_gen_* cases (their instances' functions).
+@requires(filesystem(readonly))
+pub Int gflip() { return filesystem.read_bytes_u8("in.txt").len(); }
+@requires(filesystem(readonly))
+pub Str gshow(T x) { return if (gflip() > 0) { "long" } else { "s" }; }

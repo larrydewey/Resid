@@ -1,0 +1,19 @@
+// A Show instance whose function is generic with @needs (as the spec's
+// Eq(Task) = eq_from_ord), reading a file: outside data (E0291).
+type Mine = { Int n; };
+Int mhash(Mine m) { return m.n; }
+Hash(Mine) = mhash;
+@requires(filesystem(readonly))
+Int lflip() { return filesystem.read_bytes_u8("@TMP@/in.txt").len(); }
+@requires(filesystem(readonly))
+@needs(Hash(T))
+Str lshow(T x) { return if (lflip() + hash(x) > 1) { "long" } else { "s" }; }
+Show(Mine) = lshow;
+@requires(filesystem(readonly), declassify)
+Int main() {
+    Bool c = str_len(f"{Mine {.n = 1}}") > 1;
+    Secret(Int) s = secret(rt 5);
+    Int v = if (c) { declassify(s, "shown when the file decides") } else { 0 };
+    println(f"{v}");
+    return 0;
+}
