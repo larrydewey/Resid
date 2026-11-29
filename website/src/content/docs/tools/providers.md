@@ -86,12 +86,14 @@ dropped without either keeps its descriptor until the program exits, so
 open one with `with` or close it on every path. An open that fails still
 gives a `File`, one that `is_open` says is not open; every verb on it
 fails (`false`, `-1` or an empty list). A write that fails returns
-`false` and leaves the handle open; a *read* that fails closes it, after
-returning the bytes read before the failure, so an empty piece from a
-handle that `is_open` still is the end of the file, and one from a closed
-handle is an error. `n <= 0` or a negative offset reads nothing and
-leaves the handle as it was. Writes through a handle opened by `open`,
-and reads through one opened by `create`, fail (the read closes it).
+`false` and leaves the handle open; so does a *read* that fails, after
+returning the bytes read before the failure. A read never closes a
+`File`: its copies may be in use elsewhere, and code that may read may
+not close (`close` is a write). So an empty piece is the end of the file
+or a failure; where that matters, compare the bytes read with
+`size(f)`. `n <= 0` or a negative offset reads nothing and leaves the
+handle as it was. Writes through a handle opened by `open`, and reads
+through one opened by `create`, fail (the handle stays open).
 `create` follows a symbolic link at the path as `write_bytes` does;
 `create_new` (`O_EXCL`) never does. Both make the file with mode 0666 less
 the umask; secrets go through `write_secret` (owner-only), never
@@ -187,10 +189,10 @@ Result(File, Str) open_database(Str path) {
 `LockNotOpen`, `LockReadOnly`, `LockFailed`) tells "someone else has it"
 from a failure.
 
-A read through a `File` that fails closes it (an empty piece from an open
-`File` is the end of the file; see above), and closing lets go of its
-lock. A read through a `File` open for writing only (`create`,
-`create_new`) is such a failure, so read through an `open_rw` `File`.
+Closing a `File` lets go of its lock; a read that fails does not (it
+leaves the `File` open; see above). A read through a `File` open for
+writing only (`create`, `create_new`) fails, so read through an
+`open_rw` `File`.
 
 The lock is advisory: it keeps out only programs that also take it. Taking
 and letting go of a lock are writes, so `filesystem(readonly)` does not

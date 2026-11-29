@@ -2046,10 +2046,15 @@ a List(UInt(8)), fewer only at the end of the file and empty
 there; read_at(f, offset, n) the n bytes at offset (empty past
 the end) without moving the offset; size(f) the file's size (-1
 when closed or not a regular file); is_open(f) whether f holds an
-open file. A failed open gives a File that is not open; a failed
-read closes the File, so an empty piece from an open File is the
-end of the file. Copies of a File name the same open file; close
-or the end of a `with` closes it.
+open file. A failed open gives a File that is not open. A failed
+read gives the bytes read before the failure (none, when it
+failed at once: a File open for writing only, a directory) and
+leaves the File open: a read never ends a File, whose copies
+other code may still use, as a read-only grant may read but not
+close. So an empty piece is the end of the file or a failure;
+where that matters, compare the bytes read with size(f).
+Copies of a File name the same open file; close or the end of
+a `with` closes it.
 Closing a File frees its descriptor at once, but the small box
 the File's copies share (about 48 bytes) stays allocated until the
 process ends, so a copy kept after close still reads as closed
@@ -2088,8 +2093,8 @@ have), 1 when another open file holds it, 2 when f is open for
 reading only, -1 when f is not open or the lock cannot be taken.
 The lock belongs to the open file (flock(2)), not to the process
 or the path: two Files opened on one file conflict in one process
-as in two, and it is let go when the File is closed (a failed
-read closes it) or the process ends, however it ends. unlock(f)
+as in two, and it is let go when the File is closed or the
+process ends, however it ends. unlock(f)
 (write) lets go of it, keeping f open (true also when f held
 none). lib/filelock.resid gives the lock as Result(Bool,
 LockError), where LockHeld means another open file holds it.

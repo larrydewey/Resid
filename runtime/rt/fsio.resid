@@ -122,15 +122,17 @@ pub Int rt_fs_read_at(Int h, Int at, Int n) { return if (at < 0) { fio_empty() }
 // sequentially when at < 0, else at offset `at` (pread). The buffer is
 // the list's own, sized by what is left of a regular file (64 KiB a call
 // for anything else, or a file that reports no size, as /proc does). A
-// read that fails closes the handle, after the bytes read before it: an
-// empty piece from a handle still open is the end of the file.
+// read that fails gives the bytes read before it and leaves the handle
+// open: it never closes it, because copies of the File elsewhere (code
+// with the full grant among them) still use it, and a read is allowed
+// where a close is not (close is a write).
 Int read_piece(Int h, Int at, Int n) {
     if (n <= 0) { return fio_empty(); }
     Int fd = fio_take(h, 0 - 2);
     if (fd < 0) { return fio_empty(); }
     // A handle open for writing only cannot read: a failed read, at once.
     Int fl = sc(72, fd, 3, 0);   // fcntl(F_GETFL)
-    if (fl < 0 || (fl & 3) == 1) { return sys_close(fd) * 0 + st64(h + 16, 0 - 1) * 0 + fio_empty(); }
+    if (fl < 0 || (fl & 3) == 1) { return st64(h + 16, fd) * 0 + fio_empty(); }
     Int b = fio_stat();
     Bool reg = sc(5, fd, b, 0) == 0 && fio_reg(ld32(b + st_mode_at()));
     Int sz = if (reg) { ld64(b + 48) } else { 0 };
@@ -140,7 +142,7 @@ Int read_piece(Int h, Int at, Int n) {
     Int f = bl_flat_new(want);
     Int r = read_upto(fd, f + 24, 0, want, at);
     Int got = if (r < 0) { 0 - r - 1 } else { r };
-    _ = if (r < 0) { sys_close(fd) * 0 + st64(h + 16, 0 - 1) } else { st64(h + 16, fd) };
+    _ = st64(h + 16, fd);
     if (got <= 0) { return fio_empty(); }
     _ = st64(f, got) + st64(f + 16, got);
     return bl_hdr(got, 0 - 1, f, 4);
