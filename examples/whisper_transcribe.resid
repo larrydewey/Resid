@@ -1,0 +1,54 @@
+// Transcribes a WAV file (16 kHz, mono, 16-bit PCM, at most 30 s) with a
+// Whisper model in GGUF form (tools/ml/whisper_to_gguf.py converts
+// whisper.cpp's ggml-*.bin files), greedy decoding, on the CPU.
+//
+//     residc examples/whisper_transcribe.resid -o transcribe -O3 -march=native
+//     ./transcribe whisper-tiny.en.gguf jfk.wav [THREADS] [q8]
+//
+// With "q8", weight matrices are quantized to packed q8_0 as the model
+// loads (about a ninth of the memory).
+//
+// Prints the text, then on stderr a "timing:" line: load, front end,
+// encoder and decoder times and the real-time factor (processing time
+// over audio length; under 1 is faster than real time).
+import "../lib/whisper.resid";
+import "../lib/gguf.resid";
+import "../lib/tensor.resid";
+
+@requires(filesystem(readonly), args, clock(readonly))
+Int run(Whisper m, Int t0, Int t1) {
+    Result(List(Float), Str) ar = whisper_wav(filesystem.read_bytes_u8(args.get(2)));
+    if (Err(e) = ar) { eprintln(e); return 1; }
+    List(Float) audio = ar else { [] };
+    Int th = if (args.count() > 3) { str_parse_int(args.get(3)) } else { 8 };
+    Ctx cx = t_ctx(th);
+    Int t2 = clock.monotonic_ns();
+    Tensor mel = whisper_log_mel(cx, audio, m.mel_filters, 480000);
+    Int t3 = clock.monotonic_ns();
+    Tensor xa = whisper_encode(cx, m, mel);
+    Int t4 = clock.monotonic_ns();
+    WTokens tk = whisper_tokens(m);
+    List(Int) prompt = whisper_prompt(m);
+    List(WCache) cs = whisper_caches(cx, m, xa);
+    WStep s = whisper_decode(cx, m, prompt, 0, cs);
+    List(Int) toks = greedy_go(cx, m, tk, s, prompt.len(), 224, ListBuf());
+    Int t5 = clock.monotonic_ns();
+    println(whisper_text(m, toks));
+    Int ms_audio = audio.len() / 16;
+    Int ms_run = (t5 - t2) / 1000000;
+    Float rtf = (Float)(t5 - t2) / 1000000.0 / (Float)(if (ms_audio < 1) { 1 } else { ms_audio });
+    eprintln(f"timing: load {(t1 - t0) / 1000000} ms, mel {(t3 - t2) / 1000000} ms, encoder {(t4 - t3) / 1000000} ms, decoder {(t5 - t4) / 1000000} ms ({toks.len()} tokens), audio {ms_audio} ms, threads {th}, real-time factor {rtf:precision 3}");
+    return 0;
+}
+
+Int fail(Str e) { eprintln(e); return 1; }
+
+@requires(filesystem(readonly), args, clock(readonly))
+Int main() {
+    if (args.count() < 3) { return fail("usage: whisper_transcribe MODEL.gguf AUDIO.wav [THREADS]"); }
+    Int t0 = clock.monotonic_ns();
+    return match gguf_parse(filesystem.read_bytes_u8(args.get(1))) {
+        Ok(g) => match whisper_load_with(g, args.get(4) == "q8") { Ok(m) => run(m, t0, clock.monotonic_ns()), Err(e) => fail(e) },
+        Err(e) => fail(e)
+    };
+}

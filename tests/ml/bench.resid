@@ -1,0 +1,81 @@
+// Times lib/tensor.resid's operations at Whisper sizes (tiny: d = 384,
+// 1500 encoder positions, 6 heads of 64) and prints one line per op:
+// milliseconds (best of `reps`), and GFLOP/s for the products.
+//
+//     bench [THREADS] [REPS] [NAME-FILTER]
+import "../../lib/tensor.resid";
+
+List(Float) gen(Int n, Int s, Int i, ListBuf(Float) b) {
+    if (i >= n) { return b.finish(); }
+    return gen(n, s, i + 1, b.push((Float)((i * 7 + s) % 13) * 0.125 - 0.75));
+}
+
+Tensor rnd(List(Int) shape, Int seed) { return t_from_floats(shape, gen(shape_numel(shape), seed, 0, ListBuf())); }
+
+// A Tensor-valued thunk, so each op can be timed the same way.
+@requires(clock(readonly))
+Int best(Tensor closure() f, Int reps, Int acc) {
+    if (reps <= 0) { return acc; }
+    Int t0 = clock.monotonic_ns();
+    Tensor r = f();
+    Int t1 = clock.monotonic_ns();
+    Int dt = t1 - t0 + t_numel(r) * 0;
+    return best(f, reps - 1, if (acc < 0 || dt < acc) { dt } else { acc });
+}
+
+@requires(clock(readonly), args)
+Int line(Str name, Tensor closure() f, Int reps, Float flops) {
+    // A third argument selects the ops whose name contains it.
+    if (args.count() > 3 && !str_contains(name, args.get(3))) { return 0; }
+    Int ns = best(f, reps, -1);
+    Float ms = (Float)ns / 1000000.0;
+    Str gf = if (flops > 0.0) { f" {flops / (Float)ns:precision 1} GFLOP/s" } else { "" };
+    println(f"{name:width 34, left} {ms:precision 2} ms{gf}");
+    return 0;
+}
+
+@requires(clock(readonly), args)
+Int main() {
+    Int th = if (args.count() > 1) { str_parse_int(args.get(1)) } else { 1 };
+    Int reps = if (args.count() > 2) { str_parse_int(args.get(2)) } else { 3 };
+    Ctx cx = t_ctx(th);
+    Tensor x = rnd([1500, 384], 1);
+    Tensor xf = rnd([1500, 1536], 2);
+    Tensor w = rnd([384, 384], 3);
+    Tensor w1 = rnd([1536, 384], 4);
+    Tensor w2 = rnd([384, 1536], 5);
+    Tensor b = rnd([384], 6);
+    Tensor b1 = rnd([1536], 7);
+    Tensor emb = rnd([51864, 384], 8);
+    Tensor x1 = rnd([1, 384], 9);
+    Tensor q = rnd([1500, 64], 10);
+    Tensor kk = rnd([1500, 64], 11);
+    Tensor s = rnd([1500, 1500], 12);
+    Tensor mel = rnd([3000, 80], 13);
+    Tensor cw1 = rnd([384, 80, 3], 14);
+    Tensor cw2 = rnd([384, 384, 3], 15);
+    Tensor c1 = rnd([3000, 384], 16);
+    Tensor q1 = rnd([1, 384], 17);
+    Tensor kc = rnd([24, 384], 18);
+    println(f"threads {th}, best of {reps}");
+    _ = line("linear 1500x384 . 384x384", lambda() { t_linear(cx, x, w, b) }, reps, 2.0 * 1500.0 * 384.0 * 384.0);
+    _ = line("linear 1500x384 . 1536x384", lambda() { t_linear(cx, x, w1, b1) }, reps, 2.0 * 1500.0 * 384.0 * 1536.0);
+    _ = line("linear 1500x1536 . 384x1536", lambda() { t_linear(cx, xf, w2, b) }, reps, 2.0 * 1500.0 * 384.0 * 1536.0);
+    _ = line("linear 1x384 . 51864x384 (logits)", lambda() { t_linear(cx, x1, emb, t_none()) }, reps, 2.0 * 384.0 * 51864.0);
+    _ = line("q k^T 1500x64 . 1500x64", lambda() { t_matmul_t(cx, t_mat(q), t_mat(kk)) }, reps, 2.0 * 1500.0 * 1500.0 * 64.0);
+    _ = line("p v 1500x1500 . 1500x64", lambda() { t_matmul_pv(s, t_mat(kk)) }, reps, 2.0 * 1500.0 * 1500.0 * 64.0);
+    _ = line("softmax 1500x1500 (scaled)", lambda() { t_softmax_scaled(s, 0.125, false, 0) }, reps, 0.0);
+    _ = line("attention head 1500x1500x64", lambda() { t_attention(cx, t_mat(q), t_mat(kk), t_mat(kk), false) }, reps, 4.0 * 1500.0 * 1500.0 * 64.0);
+    _ = line("mha 6 heads, 1500 positions", lambda() { t_mha(cx, x, x, x, 6, false) }, reps, 4.0 * 1500.0 * 1500.0 * 384.0);
+    _ = line("layernorm 1500x384", lambda() { t_layernorm(x, b, b, 0.00001) }, reps, 0.0);
+    _ = line("gelu 1500x1536", lambda() { t_gelu(xf) }, reps, 0.0);
+    _ = line("add 1500x384", lambda() { t_add(x, x) }, reps, 0.0);
+    _ = line("add row 1500x384 + 384", lambda() { t_add(x, b) }, reps, 0.0);
+    _ = line("conv1d 3000x80 -> 3000x384 k3", lambda() { t_conv1d_tc(cx, mel, cw1, b, 1, 1) }, reps, 2.0 * 3000.0 * 240.0 * 384.0);
+    _ = line("conv1d 3000x384 -> 1500x384 k3 s2", lambda() { t_conv1d_tc(cx, c1, cw2, b, 2, 1) }, reps, 2.0 * 1500.0 * 1152.0 * 384.0);
+    _ = line("transpose 1500x384", lambda() { t_transpose(x) }, reps, 0.0);
+    _ = line("embedding 4 rows of 51864x384", lambda() { t_embedding(emb, [1, 50257, 3, 7]) }, reps, 0.0);
+    _ = line("decoder self-attn 1 x 24 cache", lambda() { t_mha(cx, q1, kc, kc, 6, true) }, reps, 0.0);
+    _ = line("decoder cross-attn 1 x 1500", lambda() { t_mha(cx, q1, x, x, 6, false) }, reps, 0.0);
+    return 0;
+}

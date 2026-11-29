@@ -1,0 +1,451 @@
+import "tensor.resid";
+
+// --- lib/gguf.resid - a total reader for GGUF model files --------------
+// GGUF (ggml's model container, versions 2 and 3): a header, typed
+// metadata (key/value pairs), tensor descriptions, then the tensor data
+// at aligned offsets. `gguf_parse(bytes)` reads a whole file's bytes and
+// returns the metadata and tensor table, or an error naming the first
+// problem and its byte offset; it never aborts and never reads outside the
+// bytes, whatever they hold. Tensor data is decoded on request
+// (`gguf_tensor`) into a lib/tensor.resid Tensor: f32, f16, bf16, f64 and
+// q8_0 are decoded; other ggml types parse (their sizes are known) but are
+// refused at decode time.
+//
+// What a file must satisfy (the rules of ggml's own gguf.cpp, which every
+// writer follows, plus the checks a reader that trusts nothing needs):
+//
+//   - magic "GGUF", version 2 or 3; tensor and key counts that fit in the
+//     bytes that are left (each key needs at least 13 bytes, each tensor
+//     description 32), so a huge count is refused before anything is
+//     allocated for it;
+//   - every length (strings, arrays) within the bytes that are left, every
+//     string valid UTF-8 without NUL, every value type known, arrays of
+//     arrays at most 8 deep, no key twice;
+//   - `general.alignment`, when present, a u32 that is a power of two;
+//   - tensor names of at most 63 bytes, unique; 1 to 4 dimensions, each
+//     at least 0, their product below 2^62; a known ggml type whose block
+//     size divides the first dimension; and offsets that lay the tensors
+//     out in order, each at the previous one's end rounded up to the
+//     alignment (gguf.cpp's rule: no overlap, no gap beyond padding);
+//   - the data section (aligned after the descriptions) holds them all.
+//
+// Unsigned 64-bit values above 2^63 - 1 are refused (Int is signed).
+// Dimensions are listed as the file stores them, innermost (ne0) first;
+// `gguf_shape` gives the numpy order (outermost first) Tensor uses.
+
+/// A metadata value.
+/// The first Int of a typed variant is GGUF's value type code (0 u8,
+/// 1 i8, 2 u16, 3 i16, 4 u32, 5 i32, 6 f32, 7 bool, 8 string, 10 u64,
+/// 11 i64, 12 f64); arrays keep their element type and come typed where
+/// the elements are scalars or strings, nested otherwise.
+type GgufValue = GInt(Int, Int) | GFloat(Int, Float) | GBool(Bool) | GStr(Str) | GInts(Int, List(Int)) | GFloats(Int, List(Float)) | GBools(List(Bool)) | GStrs(List(Str)) | GArrays(List(GgufValue));
+
+/// One tensor's description.
+/// `dims` innermost first (ggml's ne0, ne1, ...), `ggml_type` ggml's type
+/// code, `offset` from the start of the data section, `nbytes` its size.
+type GgufTensor = { Str name; List(Int) dims; Int ggml_type; Int offset; Int nbytes; };
+
+/// A parsed GGUF file.
+/// `keys` in file order, `meta` the values by key, `tensors` in file
+/// order, `data_start` the absolute offset of the data section, `bytes`
+/// the whole file.
+type Gguf = { Int version; List(Str) keys; Map(Str, GgufValue) meta; List(GgufTensor) tensors; Int alignment; Int data_start; List(UInt(8)) bytes; };
+
+/// A value read at a position, and the position after it (the reader's
+/// cursor).
+type GgAt(T) = { T v; Int at; };
+
+/// Parses a GGUF file's bytes (see the module comment for every check).
+pub Result(Gguf, Str) gguf_parse(List(UInt(8)) b) {
+    if (b.len() < 24) { return Err("gguf: file too short for a header"); }
+    if (!(b[0] == u8(71) && b[1] == u8(71) && b[2] == u8(85) && b[3] == u8(70))) { return Err("gguf: bad magic (not a GGUF file)"); }
+    Int version = gg_u32(b, 4);
+    if (version != 2 && version != 3) { return Err(f"gguf: unsupported version {version}"); }
+    Int nt = gg_u64(b, 8);
+    Int nkv = gg_u64(b, 16);
+    if (nt < 0 || nkv < 0) { return Err("gguf: a count does not fit in 63 bits"); }
+    Int left = b.len() - 24;
+    if (nkv > left / 13) { return Err(f"gguf: {nkv} keys cannot fit in {left} bytes"); }
+    if (nt > left / 32) { return Err(f"gguf: {nt} tensors cannot fit in {left} bytes"); }
+    Map(Str, GgufValue) m0 = {};
+    GgAt(GgKv) kv = gg_kvs(b, 24, 0, nkv, ListBuf(), m0)?;
+    Int align = gg_alignment(kv.v.meta)?;
+    Set(Str) none = {};
+    GgAt(List(GgufTensor)) ts = gg_infos(b, kv.at, 0, nt, ListBuf(), none, align, 0)?;
+    Int ds = gg_pad(ts.at, align);
+    Int need = gg_data_size(ts.v, align);
+    if (ds > b.len() || need > b.len() - ds) { return Err(f"gguf: the data section needs {need} bytes from {ds}, the file has {b.len()}"); }
+    return Ok(Gguf {.version = version, .keys = kv.v.keys, .meta = kv.v.meta, .tensors = ts.v, .alignment = align, .data_start = ds, .bytes = b});
+}
+
+/// The keys read so far, in order, and their values.
+type GgKv = { List(Str) keys; Map(Str, GgufValue) meta; };
+
+Result(GgAt(GgKv), Str) gg_kvs(List(UInt(8)) b, Int at, Int i, Int n, ListBuf(Str) keys, Map(Str, GgufValue) m) {
+    if (i >= n) { return Ok(GgAt {.v = GgKv {.keys = keys.finish(), .meta = m}, .at = at}); }
+    // The builder must be consumed on every path: finish it before an error.
+    Result(GgAt(Str), Str) kr = gg_str(b, at);
+    if (Err(e) = kr) { List(Str) _drop = keys.finish(); return Err(f"gguf: key {i}: " + e); }
+    GgAt(Str) k = kr else { GgAt {.v = "", .at = 0} };
+    if (m.contains(k.v)) { List(Str) _drop = keys.finish(); return Err(f"gguf: duplicate key {k.v}"); }
+    if (k.at > b.len() - 4) { List(Str) _drop = keys.finish(); return Err(f"gguf: key {k.v}: no value type at {k.at}"); }
+    Int ty = gg_u32(b, k.at);
+    Result(GgAt(GgufValue), Str) vr = gg_value(b, k.at + 4, ty, 0);
+    if (Err(e) = vr) { List(Str) _drop = keys.finish(); return Err(f"gguf: key {k.v}: " + e); }
+    GgAt(GgufValue) v = vr else { GgAt {.v = GBool(false), .at = 0} };
+    return gg_kvs(b, v.at, i + 1, n, keys.push(k.v), m.insert(k.v, v.v));
+}
+
+Result(Int, Str) gg_alignment(Map(Str, GgufValue) m) {
+    if (Some(v) = m.get("general.alignment")) {
+        return match v {
+            GInt(t, a) => if (t != 4) { Err("gguf: general.alignment is not a u32") } else { if (a > 0 && (a & (a - 1)) == 0) { Ok(a) } else { Err(f"gguf: general.alignment {a} is not a power of two") } },
+            _ => Err("gguf: general.alignment is not a u32")
+        };
+    }
+    return Ok(32);
+}
+
+// Little-endian unsigned integers; the caller has checked the bounds.
+Int gg_u8(List(UInt(8)) b, Int at) { return (Int)b[at]; }
+Int gg_u16(List(UInt(8)) b, Int at) { return (Int)b[at] + 256 * (Int)b[at + 1]; }
+Int gg_u32(List(UInt(8)) b, Int at) { return gg_u16(b, at) + 65536 * gg_u16(b, at + 2); }
+
+// A u64, or -1 when it does not fit in 63 bits.
+Int gg_u64(List(UInt(8)) b, Int at) {
+    Int hi = gg_u32(b, at + 4);
+    if (hi >= 2147483648) { return -1; }
+    return gg_u32(b, at) + 4294967296 * hi;
+}
+
+// Two's complement of an unsigned value of `bits` bits.
+Int gg_signed(Int u, Int bits) {
+    Int half = if (bits == 8) { 128 } else { if (bits == 16) { 32768 } else { 2147483648 } };
+    return if (u >= half) { u - 2 * half } else { u };
+}
+
+Int gg_pad(Int x, Int a) { return (x + a - 1) / a * a; }
+
+// A string: u64 length, then that many bytes of UTF-8 (no NUL).
+Result(GgAt(Str), Str) gg_str(List(UInt(8)) b, Int at) {
+    if (at > b.len() - 8) { return Err(f"string length runs past the end at {at}"); }
+    Int n = gg_u64(b, at);
+    if (n < 0 || n > b.len() - at - 8) { return Err(f"string at {at} runs past the end"); }
+    if (!gg_utf8_ok(b, at + 8, at + 8 + n)) { return Err(f"string at {at} is not UTF-8 without NUL"); }
+    return Ok(GgAt {.v = resid_str_from_bytes(b, at + 8, n), .at = at + 8 + n});
+}
+
+/// Whether bytes [i, e) are well-formed UTF-8 (RFC 3629: no overlong
+/// forms, no surrogates, nothing above U+10FFFF) with no NUL.
+pub Bool gg_utf8_ok(List(UInt(8)) b, Int i, Int e) {
+    if (i >= e) { return true; }
+    Int c = (Int)b[i];
+    if (c == 0) { return false; }
+    if (c < 128) { return gg_utf8_ok(b, i + 1, e); }
+    Int k = if (c >= 194 && c <= 223) { 1 } else { if (c >= 224 && c <= 239) { 2 } else { if (c >= 240 && c <= 244) { 3 } else { 0 } } };
+    // The lead and its k continuation bytes must all be before e.
+    if (k == 0 || i + k >= e) { return false; }
+    Int c1 = (Int)b[i + 1];
+    // The second byte's range depends on the lead (overlongs, surrogates, > U+10FFFF).
+    Int lo = if (c == 224) { 160 } else { if (c == 240) { 144 } else { 128 } };
+    Int hi = if (c == 237) { 159 } else { if (c == 244) { 143 } else { 191 } };
+    if (c1 < lo || c1 > hi) { return false; }
+    if (!gg_cont(b, i + 2, k - 1)) { return false; }
+    return gg_utf8_ok(b, i + k + 1, e);
+}
+
+Bool gg_cont(List(UInt(8)) b, Int i, Int n) {
+    if (n <= 0) { return true; }
+    Int c = (Int)b[i];
+    return c >= 128 && c <= 191 && gg_cont(b, i + 1, n - 1);
+}
+
+// Bytes of a scalar of value type t (0 for a string or array, -1 unknown).
+Int gg_scalar_size(Int t) {
+    if (t == 0 || t == 1 || t == 7) { return 1; }
+    if (t == 2 || t == 3) { return 2; }
+    if (t == 4 || t == 5 || t == 6) { return 4; }
+    if (t == 10 || t == 11 || t == 12) { return 8; }
+    if (t == 8 || t == 9) { return 0; }
+    return -1;
+}
+
+// One value of type t at `at` (depth: arrays of arrays so far).
+Result(GgAt(GgufValue), Str) gg_value(List(UInt(8)) b, Int at, Int t, Int depth) {
+    Int sz = gg_scalar_size(t);
+    if (sz < 0) { return Err(f"unknown value type {t} at {at - 4}"); }
+    if (t == 8) {
+        GgAt(Str) s = gg_str(b, at)?;
+        return Ok(GgAt {.v = GStr(s.v), .at = s.at});
+    }
+    if (t == 9) { return gg_array(b, at, depth); }
+    if (at > b.len() - sz) { return Err(f"value at {at} runs past the end"); }
+    return gg_scalar(b, at, t);
+}
+
+Result(GgAt(GgufValue), Str) gg_scalar(List(UInt(8)) b, Int at, Int t) {
+    if (t == 7) {
+        Int v = gg_u8(b, at);
+        if (v > 1) { return Err(f"bool at {at} is {v}"); }
+        return Ok(GgAt {.v = GBool(v == 1), .at = at + 1});
+    }
+    if (t == 6) { return Ok(GgAt {.v = GFloat(6, f32_from_bits(gg_u32(b, at))), .at = at + 4}); }
+    if (t == 12) { return Ok(GgAt {.v = GFloat(12, gg_f64(b, at)), .at = at + 8}); }
+    Int sz = gg_scalar_size(t);
+    Int v = gg_int(b, at, t)?;
+    return Ok(GgAt {.v = GInt(t, v), .at = at + sz});
+}
+
+// An integer of type t at `at` (bounds checked by the caller).
+Result(Int, Str) gg_int(List(UInt(8)) b, Int at, Int t) {
+    if (t == 0) { return Ok(gg_u8(b, at)); }
+    if (t == 1) { return Ok(gg_signed(gg_u8(b, at), 8)); }
+    if (t == 2) { return Ok(gg_u16(b, at)); }
+    if (t == 3) { return Ok(gg_signed(gg_u16(b, at), 16)); }
+    if (t == 4) { return Ok(gg_u32(b, at)); }
+    if (t == 5) { return Ok(gg_signed(gg_u32(b, at), 32)); }
+    Int lo = gg_u32(b, at);
+    Int hi = gg_u32(b, at + 4);
+    // i64: the high word's top bit is the sign.
+    if (t == 11) { return Ok(if (hi >= 2147483648) { lo + 4294967296 * (hi - 4294967296) } else { lo + 4294967296 * hi }); }
+    if (hi >= 2147483648) { return Err(f"u64 at {at} does not fit in 63 bits"); }
+    return Ok(lo + 4294967296 * hi);
+}
+
+// binary64 from its eight little-endian bytes.
+Float gg_f64(List(UInt(8)) b, Int at) {
+    Int lo = gg_u32(b, at);
+    Int hi = gg_u32(b, at + 4);
+    Int sign = hi / 2147483648;
+    Int e = hi / 1048576 % 2048;
+    Int mhi = hi % 1048576;
+    // The fraction's 52 bits, exact in a Float.
+    Float frac = (Float)mhi * 4294967296.0 + (Float)lo;
+    Float mag = if (e == 2047) { if (frac == 0.0) { fm_inf() } else { fm_nan() } } else { if (e == 0) { fm_ldexp(frac, -1074) } else { fm_ldexp(frac + 4503599627370496.0, e - 1075) } };
+    return if (sign == 1) { 0.0 - mag } else { mag };
+}
+
+// An array: element type (u32), count (u64), the elements.
+Result(GgAt(GgufValue), Str) gg_array(List(UInt(8)) b, Int at, Int depth) {
+    if (depth >= 8) { return Err(f"arrays nested more than 8 deep at {at}"); }
+    if (at > b.len() - 12) { return Err(f"array header runs past the end at {at}"); }
+    Int et = gg_u32(b, at);
+    Int n = gg_u64(b, at + 4);
+    Int sz = gg_scalar_size(et);
+    if (sz < 0) { return Err(f"unknown array element type {et} at {at}"); }
+    Int left = b.len() - at - 12;
+    // Each element takes at least its size (a string 8, an array 12).
+    Int least = if (et == 8) { 8 } else { if (et == 9) { 12 } else { sz } };
+    if (n < 0 || n > left / least) { return Err(f"array at {at} of {n} elements runs past the end"); }
+    Int p = at + 12;
+    if (et == 8) {
+        GgAt(List(Str)) ss = gg_strs(b, p, 0, n, ListBuf())?;
+        return Ok(GgAt {.v = GStrs(ss.v), .at = ss.at});
+    }
+    if (et == 9) {
+        GgAt(List(GgufValue)) vs = gg_arrays(b, p, 0, n, depth, ListBuf())?;
+        return Ok(GgAt {.v = GArrays(vs.v), .at = vs.at});
+    }
+    if (et == 7) {
+        List(Int) raw = gg_ints(b, p, 0, n, 0, ListBuf());
+        if (raw.contains(2) || gg_any_above(raw, 0, 1)) { return Err(f"bool array at {at} holds a value other than 0 or 1"); }
+        return Ok(GgAt {.v = GBools(gg_bools(raw, 0, ListBuf())), .at = p + n});
+    }
+    if (et == 6 || et == 12) { return Ok(GgAt {.v = GFloats(et, gg_floats(b, p, 0, n, et, ListBuf())), .at = p + n * sz}); }
+    if (et == 10 && gg_u64_big(b, p, 0, n)) { return Err(f"u64 array at {at} holds a value that does not fit in 63 bits"); }
+    return Ok(GgAt {.v = GInts(et, gg_ints(b, p, 0, n, et, ListBuf())), .at = p + n * sz});
+}
+
+Bool gg_any_above(List(Int) xs, Int i, Int lim) {
+    if (i >= xs.len()) { return false; }
+    return xs[i] > lim || gg_any_above(xs, i + 1, lim);
+}
+
+List(Bool) gg_bools(List(Int) xs, Int i, ListBuf(Bool) out) {
+    if (i >= xs.len()) { return out.finish(); }
+    return gg_bools(xs, i + 1, out.push(xs[i] == 1));
+}
+
+Bool gg_u64_big(List(UInt(8)) b, Int p, Int i, Int n) {
+    if (i >= n) { return false; }
+    return gg_u32(b, p + i * 8 + 4) >= 2147483648 || gg_u64_big(b, p, i + 1, n);
+}
+
+// n integers of type t from p (u64 values checked by the caller).
+List(Int) gg_ints(List(UInt(8)) b, Int p, Int i, Int n, Int t, ListBuf(Int) out) {
+    if (i >= n) { return out.finish(); }
+    Int sz = gg_scalar_size(t);
+    Int v = gg_int(b, p + i * sz, t) else { 0 };
+    return gg_ints(b, p, i + 1, n, t, out.push(v));
+}
+
+List(Float) gg_floats(List(UInt(8)) b, Int p, Int i, Int n, Int t, ListBuf(Float) out) {
+    if (i >= n) { return out.finish(); }
+    Float v = if (t == 6) { f32_from_bits(gg_u32(b, p + i * 4)) } else { gg_f64(b, p + i * 8) };
+    return gg_floats(b, p, i + 1, n, t, out.push(v));
+}
+
+Result(GgAt(List(Str)), Str) gg_strs(List(UInt(8)) b, Int p, Int i, Int n, ListBuf(Str) out) {
+    if (i >= n) { return Ok(GgAt {.v = out.finish(), .at = p}); }
+    Result(GgAt(Str), Str) r = gg_str(b, p);
+    if (Err(e) = r) { List(Str) _drop = out.finish(); return Err(f"element {i}: " + e); }
+    GgAt(Str) s = r else { GgAt {.v = "", .at = 0} };
+    return gg_strs(b, s.at, i + 1, n, out.push(s.v));
+}
+
+Result(GgAt(List(GgufValue)), Str) gg_arrays(List(UInt(8)) b, Int p, Int i, Int n, Int depth, ListBuf(GgufValue) out) {
+    if (i >= n) { return Ok(GgAt {.v = out.finish(), .at = p}); }
+    Result(GgAt(GgufValue), Str) r = gg_array(b, p, depth + 1);
+    if (Err(e) = r) { List(GgufValue) _drop = out.finish(); return Err(f"element {i}: " + e); }
+    GgAt(GgufValue) v = r else { GgAt {.v = GBool(false), .at = 0} };
+    return gg_arrays(b, v.at, i + 1, n, depth, out.push(v.v));
+}
+
+/// ggml's block size and bytes a block for a type code; (0, 0) for a code
+/// ggml does not define.
+pub List(Int) ggml_type_size(Int t) {
+    List(List(Int)) tab = [[0, 1, 4], [1, 1, 2], [2, 32, 18], [3, 32, 20], [6, 32, 22], [7, 32, 24], [8, 32, 34], [9, 32, 36], [10, 256, 84], [11, 256, 110], [12, 256, 144], [13, 256, 176], [14, 256, 210], [15, 256, 292], [16, 256, 66], [17, 256, 74], [18, 256, 98], [19, 256, 50], [20, 32, 18], [21, 256, 110], [22, 256, 82], [23, 256, 136], [24, 1, 1], [25, 1, 2], [26, 1, 4], [27, 1, 8], [28, 1, 8], [29, 256, 56], [30, 1, 2], [34, 256, 54], [35, 256, 66], [39, 32, 17]];
+    return gg_type_find(tab, t, 0);
+}
+
+List(Int) gg_type_find(List(List(Int)) tab, Int t, Int i) {
+    if (i >= tab.len()) { return [0, 0]; }
+    if (tab[i][0] == t) { return [tab[i][1], tab[i][2]]; }
+    return gg_type_find(tab, t, i + 1);
+}
+
+/// The name ggml gives a type code ("f32", "q8_0", ...), or "type N".
+pub Str ggml_type_name(Int t) {
+    List(Str) names = ["f32", "f16", "q4_0", "q4_1", "", "", "q5_0", "q5_1", "q8_0", "q8_1", "q2_k", "q3_k", "q4_k", "q5_k", "q6_k", "q8_k", "iq2_xxs", "iq2_xs", "iq3_xxs", "iq1_s", "iq4_nl", "iq3_s", "iq2_s", "iq4_xs", "i8", "i16", "i32", "i64", "f64", "iq1_m", "bf16"];
+    if (t >= 0 && t < names.len() && names[t] != "") { return names[t]; }
+    return f"type {t}";
+}
+
+// Tensor descriptions i .. n from `at`; `expect` is where the next
+// tensor's data must start (gguf.cpp's layout rule).
+Result(GgAt(List(GgufTensor)), Str) gg_infos(List(UInt(8)) b, Int at, Int i, Int n, ListBuf(GgufTensor) out, Set(Str) names, Int align, Int expect) {
+    if (i >= n) { return Ok(GgAt {.v = out.finish(), .at = at}); }
+    Result(GgAt(GgufTensor), Str) r = gg_info(b, at, align, expect);
+    if (Err(e) = r) { List(GgufTensor) _drop = out.finish(); return Err(f"gguf: tensor {i}: " + e); }
+    GgAt(GgufTensor) t = r else { GgAt {.v = GgufTensor {.name = "", .dims = [], .ggml_type = 0, .offset = 0, .nbytes = 0}, .at = 0} };
+    if (names.contains(t.v.name)) { List(GgufTensor) _drop = out.finish(); return Err(f"gguf: duplicate tensor name {t.v.name}"); }
+    return gg_infos(b, t.at, i + 1, n, out.push(t.v), names.insert(t.v.name), align, gg_pad(t.v.offset + t.v.nbytes, align));
+}
+
+Result(GgAt(GgufTensor), Str) gg_info(List(UInt(8)) b, Int at, Int align, Int expect) {
+    GgAt(Str) nm = gg_str(b, at)?;
+    if (str_len(nm.v) > 63 || gg_u64(b, at) > 63) { return Err(f"name {nm.v} longer than 63 bytes"); }
+    if (nm.at > b.len() - 4) { return Err(f"{nm.v}: no dimension count at {nm.at}"); }
+    Int nd = gg_u32(b, nm.at);
+    if (nd < 1 || nd > 4) { return Err(f"{nm.v}: {nd} dimensions (1 to 4 allowed)"); }
+    Int p = nm.at + 4;
+    if (p > b.len() - nd * 8 - 12) { return Err(f"{nm.v}: description runs past the end"); }
+    List(Int) dims = gg_dims(b, p, 0, nd, ListBuf());
+    if (dims.contains(-1)) { return Err(f"{nm.v}: a dimension does not fit in 63 bits"); }
+    Int numel = gg_numel(dims, 0, 1);
+    if (numel < 0) { return Err(f"{nm.v}: more than 2^62 elements"); }
+    Int ty = gg_u32(b, p + nd * 8);
+    List(Int) ts = ggml_type_size(ty);
+    if (ts[0] == 0) { return Err(f"{nm.v}: unknown ggml type {ty}"); }
+    if (dims[0] % ts[0] != 0) { return Err(f"{nm.v}: first dimension {dims[0]} is not a multiple of the {ggml_type_name(ty)} block size {ts[0]}"); }
+    Int off = gg_u64(b, p + nd * 8 + 4);
+    if (off < 0) { return Err(f"{nm.v}: offset does not fit in 63 bits"); }
+    if (off != expect) { return Err(f"{nm.v}: data at offset {off}, expected {expect} (tensors must follow each other, aligned to {align})"); }
+    // The data must fit in the file: checked here, before any sum of sizes
+    // could overflow.
+    Int nblk = numel / ts[0];
+    if (nblk > b.len() / ts[1]) { return Err(f"{nm.v}: {numel} elements of {ggml_type_name(ty)} do not fit in the file"); }
+    Int nb = nblk * ts[1];
+    if (off > b.len() - nb) { return Err(f"{nm.v}: data at offset {off} runs past the end of the file"); }
+    return Ok(GgAt {.v = GgufTensor {.name = nm.v, .dims = dims, .ggml_type = ty, .offset = off, .nbytes = nb}, .at = p + nd * 8 + 12});
+}
+
+List(Int) gg_dims(List(UInt(8)) b, Int p, Int i, Int n, ListBuf(Int) out) {
+    if (i >= n) { return out.finish(); }
+    return gg_dims(b, p, i + 1, n, out.push(gg_u64(b, p + i * 8)));
+}
+
+// The product of the dimensions, or -1 past 2^62.
+Int gg_numel(List(Int) d, Int i, Int acc) {
+    if (i >= d.len()) { return acc; }
+    if (d[i] != 0 && acc > 4611686018427387904 / d[i]) { return -1; }
+    return gg_numel(d, i + 1, acc * d[i]);
+}
+
+Int gg_data_size(List(GgufTensor) ts, Int align) {
+    if (ts.len() == 0) { return 0; }
+    GgufTensor last = ts[ts.len() - 1];
+    return last.offset + last.nbytes;
+}
+
+/// The description of the tensor called `name`.
+pub Option(GgufTensor) gguf_find(Gguf g, Str name) { return gg_find(g.tensors, name, 0); }
+
+Option(GgufTensor) gg_find(List(GgufTensor) ts, Str name, Int i) {
+    if (i >= ts.len()) { return None; }
+    if (ts[i].name == name) { return Some(ts[i]); }
+    return gg_find(ts, name, i + 1);
+}
+
+/// A tensor's shape in numpy's order (outermost first): its dims reversed.
+pub List(Int) gguf_shape(GgufTensor t) { return t.dims.reverse(); }
+
+/// The metadata value under `key`.
+pub Option(GgufValue) gguf_get(Gguf g, Str key) { return g.meta.get(key); }
+
+/// An integer metadata value (any integer type).
+pub Option(Int) gguf_int(Gguf g, Str key) {
+    if (Some(v) = g.meta.get(key)) { return match v { GInt(t, x) => Some(x), _ => None }; }
+    return None;
+}
+
+/// A float metadata value (f32 or f64).
+pub Option(Float) gguf_float(Gguf g, Str key) {
+    if (Some(v) = g.meta.get(key)) { return match v { GFloat(t, x) => Some(x), _ => None }; }
+    return None;
+}
+
+/// A string metadata value.
+pub Option(Str) gguf_str(Gguf g, Str key) {
+    if (Some(v) = g.meta.get(key)) { return match v { GStr(s) => Some(s), _ => None }; }
+    return None;
+}
+
+/// An array of strings.
+pub Option(List(Str)) gguf_strs(Gguf g, Str key) {
+    if (Some(v) = g.meta.get(key)) { return match v { GStrs(s) => Some(s), _ => None }; }
+    return None;
+}
+
+/// An array of integers (any integer element type).
+pub Option(List(Int)) gguf_ints(Gguf g, Str key) {
+    if (Some(v) = g.meta.get(key)) { return match v { GInts(t, s) => Some(s), _ => None }; }
+    return None;
+}
+
+/// The tensor called `name`, decoded to Float (shape in numpy's order).
+/// f32, f16, bf16, f64 and q8_0 data decode; other types are an error.
+pub Result(Tensor, Str) gguf_tensor(Gguf g, Str name) {
+    GgufTensor t = gguf_find(g, name) else { GgufTensor {.name = "", .dims = [], .ggml_type = -1, .offset = 0, .nbytes = 0} };
+    if (t.ggml_type < 0) { return Err(f"gguf: no tensor {name}"); }
+    return gguf_decode(g, t);
+}
+
+/// A described tensor's data decoded to Float (see gguf_tensor).
+pub Result(Tensor, Str) gguf_decode(Gguf g, GgufTensor t) {
+    Int at = g.data_start + t.offset;
+    List(Int) shape = gguf_shape(t);
+    Int n = gg_numel(t.dims, 0, 1);
+    if (t.ggml_type == 8) { return Ok(t_from_q8(g.bytes, at, shape)); }
+    if (t.ggml_type == 0) { return Ok(t_from_f32(g.bytes, at, shape)); }
+    if (t.ggml_type == 1) { return Ok(t_from_f16(g.bytes, at, shape)); }
+    if (t.ggml_type == 30) { return Ok(t_from_floats(shape, gg_dec(g.bytes, at, 0, n, 30, ListBuf()))); }
+    if (t.ggml_type == 28) { return Ok(t_from_floats(shape, gg_dec(g.bytes, at, 0, n, 28, ListBuf()))); }
+    return Err(f"gguf: {t.name}: decoding {ggml_type_name(t.ggml_type)} is not supported");
+}
+
+List(Float) gg_dec(List(UInt(8)) b, Int at, Int i, Int n, Int ty, ListBuf(Float) out) {
+    if (i >= n) { return out.finish(); }
+    Float v = if (ty == 0) { f32_from_bits(gg_u32(b, at + 4 * i)) } else { if (ty == 30) { f32_from_bits(65536 * gg_u16(b, at + 2 * i)) } else { gg_f64(b, at + 8 * i) } };
+    return gg_dec(b, at, i + 1, n, ty, out.push(v));
+}

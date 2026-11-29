@@ -1,0 +1,219 @@
+// Checks lib/tensor.resid and lib/fmath.resid against the numpy and
+// Python math values in a vectors file written by gen_ops.py. Prints a
+// FAIL line per disagreement and a SUMMARY line.
+//
+//     opsprobe tests/ml/vectors/ops.txt
+import "../../lib/tensor.resid";
+import "../../lib/fmath.resid";
+
+// A case being read: its name, op, integer parameters and tensors.
+type Case = { Str name; Str op; List(Int) ps; List(Tensor) ins; };
+
+type Tally = { Int pass; Int fail; };
+
+List(Int) parse_shape(Str s) {
+    List(Int) none = [];
+    if (s == "") { return none; }
+    return ints(str_split(s, ","), 0, ListBuf());
+}
+
+List(Int) ints(List(Str) ws, Int i, ListBuf(Int) b) {
+    if (i >= ws.len()) { return b.finish(); }
+    return ints(ws, i + 1, b.push(str_parse_int(ws[i])));
+}
+
+List(Float) floats(List(Str) ws, Int i, ListBuf(Float) b) {
+    if (i >= ws.len()) { return b.finish(); }
+    return floats(ws, i + 1, b.push(str_parse_float(ws[i])));
+}
+
+// "t SHAPE v v v": the tensor (a scalar shape "" has one value).
+Tensor tensor_of(List(Str) w) {
+    List(Int) shape = parse_shape(w[1]);
+    return t_from_floats(shape, floats(w, 2, ListBuf()));
+}
+
+Bool close(Float got, Float want) {
+    if (fm_is_nan(want)) { return fm_is_nan(got); }
+    if (fm_is_inf(want)) { return got == want; }
+    Float d = fm_abs(got - want);
+    return d <= 0.000000000001 + 0.00000000001 * fm_abs(want);
+}
+
+Int first_bad(List(Float) g, List(Float) w, Int i) {
+    if (i >= w.len()) { return -1; }
+    if (!close(g[i], w[i])) { return i; }
+    return first_bad(g, w, i + 1);
+}
+
+Bool same_shape(List(Int) a, List(Int) b, Int i) {
+    if (a.len() != b.len()) { return false; }
+    if (i >= a.len()) { return true; }
+    return a[i] == b[i] && same_shape(a, b, i + 1);
+}
+
+Ctx cx_of(List(Int) ps) { return t_ctx(if (ps.len() > 0) { ps[0] } else { 1 }); }
+
+Tensor run(Case c) {
+    Str op = c.op;
+    List(Tensor) x = c.ins;
+    List(Int) p = c.ps;
+    if (op == "linear") { return t_linear(cx_of(p), x[0], x[1], x[2]); }
+    if (op == "linear_q8") { return t_linear_q8(cx_of(p), x[0], t_quantize_q8(x[1]), x[2]); }
+    if (op == "linear_nobias") { return t_linear(cx_of(p), x[0], x[1], t_none()); }
+    if (op == "matmul") { return t_matmul(cx_of(p), x[0], x[1]); }
+    if (op == "matmul_pv") { return t_matmul_pv(x[0], t_mat(x[1])); }
+    if (op == "add") { return t_add(x[0], x[1]); }
+    if (op == "sub") { return t_sub(x[0], x[1]); }
+    if (op == "mul") { return t_mul(x[0], x[1]); }
+    if (op == "gelu") { return t_gelu(x[0]); }
+    if (op == "gelu_tanh") { return t_gelu_tanh(x[0]); }
+    if (op == "tanh") { return t_tanh(x[0]); }
+    if (op == "exp") { return t_exp(x[0]); }
+    if (op == "relu") { return t_relu(x[0]); }
+    if (op == "silu") { return t_silu(x[0]); }
+    if (op == "scale") { return t_scale(x[0], (Float)p[0] / (Float)p[1]); }
+    if (op == "softmax") { return t_softmax(x[0]); }
+    if (op == "softmax_causal") { return t_softmax_causal(x[0], p[0]); }
+    if (op == "layernorm") { return t_layernorm(x[0], x[1], x[2], 0.00001); }
+    if (op == "transpose") { return t_transpose(x[0]); }
+    if (op == "permute") { return t_permute(x[0], p); }
+    if (op == "embedding") { return t_embedding(x[0], p); }
+    if (op == "reshape") { return t_reshape(x[0], p); }
+    if (op == "conv1d") { return t_conv1d(t_ctx(2), x[0], x[1], x[2], p[0], p[1]); }
+    if (op == "conv1d_tc") { return t_conv1d_tc(t_ctx(2), x[0], x[1], x[2], p[0], p[1]); }
+    if (op == "attention") { return t_attention(t_ctx(1), t_mat(x[0]), t_mat(x[1]), t_mat(x[2]), p[0] == 1); }
+    if (op == "mha") { return t_mha(t_ctx(2), x[0], x[1], x[2], p[0], p[1] == 1); }
+    if (op == "q8") { return q8_roundtrip(x[0]); }
+    assert(false, "unknown op " + op);
+    return t_none();
+}
+
+// Quantize every 32 values to q8_0, through the 34-byte encoding and back.
+Tensor q8_roundtrip(Tensor t) {
+    List(Float) xs = t_floats(t);
+    List(UInt(8)) bytes = q8_encode(xs, 0, ListBuf());
+    return t_from_q8(bytes, 0, t.shape);
+}
+
+List(UInt(8)) q8_encode(List(Float) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    return q8_encode(xs, i + 32, push_ints(q8_bytes(q8_quantize(xs, i)), 0, b));
+}
+
+ListBuf(UInt(8)) push_ints(List(Int) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b; }
+    return push_ints(xs, i + 1, b.push(u8(xs[i])));
+}
+
+Tally check(Case c, Tensor want, Tally t) {
+    Tensor got = run(c);
+    if (!same_shape(got.shape, want.shape, 0)) {
+        println(f"FAIL {c.name}: shape {got.shape}, want {want.shape}");
+        return Tally {.pass = t.pass, .fail = t.fail + 1};
+    }
+    List(Float) g = t_floats(got);
+    List(Float) w = t_floats(want);
+    Int bad = first_bad(g, w, 0);
+    if (bad >= 0) {
+        println(f"FAIL {c.name}: element {bad} is {g[bad]}, want {w[bad]}");
+        return Tally {.pass = t.pass, .fail = t.fail + 1};
+    }
+    // The padding invariant: lanes past the last column are zero.
+    if (!pad_zero(got, 0)) {
+        println(f"FAIL {c.name}: nonzero padding");
+        return Tally {.pass = t.pass, .fail = t.fail + 1};
+    }
+    return Tally {.pass = t.pass + 1, .fail = t.fail};
+}
+
+Bool pad_zero(Tensor t, Int r) {
+    if (r >= t.rows || t.cols % 8 == 0) { return true; }
+    Lane8 l = t.data[r * t.rb + t.rb - 1];
+    return lanes_zero(l, t.cols % 8) && pad_zero(t, r + 1);
+}
+
+Bool lanes_zero(Lane8 l, Int from) {
+    if (from >= 8) { return true; }
+    return lane8_get(l, from) == 0.0 && lanes_zero(l, from + 1);
+}
+
+Float fn1(Str f, Float x, Float y) {
+    if (f == "exp") { return fm_exp(x); }
+    if (f == "expm1") { return fm_expm1(x); }
+    if (f == "log") { return fm_log(x); }
+    if (f == "log1p") { return fm_log1p(x); }
+    if (f == "log2") { return fm_log2(x); }
+    if (f == "log10") { return fm_log10(x); }
+    if (f == "sin") { return fm_sin(x); }
+    if (f == "cos") { return fm_cos(x); }
+    if (f == "tanh") { return fm_tanh(x); }
+    if (f == "erf") { return fm_erf(x); }
+    if (f == "erfc") { return fm_erfc(x); }
+    if (f == "floor") { return fm_floor(x); }
+    if (f == "ceil") { return fm_ceil(x); }
+    if (f == "round") { return fm_round(x); }
+    if (f == "rint") { return fm_rint(x); }
+    if (f == "trunc") { return fm_trunc(x); }
+    if (f == "pow") { return fm_pow(x, y); }
+    if (f == "ldexp") { return fm_ldexp(x, (Int)y); }
+    if (f == "fmod") { return fm_fmod(x, y); }
+    if (f == "f16_from_bits") { return f16_from_bits((Int)x); }
+    if (f == "f32_from_bits") { return f32_from_bits((Int)x); }
+    assert(false, "unknown function " + f);
+    return 0.0;
+}
+
+// Ulps allowed per function (pow: |y log x| amplifies log's rounding).
+Float ulps(Str f) {
+    if (f == "erf" || f == "erfc") { return 16.0; }
+    if (f == "pow") { return 64.0; }
+    if (f == "floor" || f == "ceil" || f == "round" || f == "rint" || f == "trunc" || f == "ldexp" || f == "fmod" || f == "f16_from_bits" || f == "f32_from_bits") { return 0.0; }
+    return 2.0;
+}
+
+Bool ulp_close(Float got, Float want, Float n) {
+    if (fm_is_nan(want)) { return fm_is_nan(got); }
+    if (got == want) { return true; }
+    if (fm_is_inf(want) || fm_is_inf(got)) { return false; }
+    Float a = fm_abs(want);
+    Int e = if (a == 0.0) { -1074 } else { fm_ilogb(a) - 52 };
+    Float u = fm_pow2i(if (e < -1074) { -1074 } else { e });
+    return fm_abs(got - want) <= n * u;
+}
+
+Tally scalar(List(Str) w, Tally t) {
+    if (w[0] == "f") {
+        Float got = fn1(w[1], str_parse_float(w[2]), str_parse_float(w[3]));
+        Float want = str_parse_float(w[4]);
+        if (ulp_close(got, want, ulps(w[1]))) { return Tally {.pass = t.pass + 1, .fail = t.fail}; }
+        println(f"FAIL {w[1]}({w[2]}, {w[3]}) = {got}, want {want}");
+        return Tally {.pass = t.pass, .fail = t.fail + 1};
+    }
+    Float x = str_parse_float(w[2]);
+    Int want = str_parse_int(w[3]);
+    Int got = if (w[1] == "f16_bits") { f16_bits(x) } else { f32_bits(x) };
+    if (got == want) { return Tally {.pass = t.pass + 1, .fail = t.fail}; }
+    println(f"FAIL {w[1]}({w[2]}) = {got}, want {want}");
+    return Tally {.pass = t.pass, .fail = t.fail + 1};
+}
+
+Tally go(List(Str) ls, Int i, Case c, Tally t) {
+    if (i >= ls.len()) { return t; }
+    List(Str) w = str_split(ls[i], " ");
+    Str k = w[0];
+    if (k == "case") { return go(ls, i + 1, Case {.name = w[1], .op = w[2], .ps = [], .ins = []}, t); }
+    if (k == "p") { return go(ls, i + 1, Case {.name = c.name, .op = c.op, .ps = c.ps.concat([str_parse_int(w[2])]), .ins = c.ins}, t); }
+    if (k == "t") { return go(ls, i + 1, Case {.name = c.name, .op = c.op, .ps = c.ps, .ins = c.ins.concat([tensor_of(w)])}, t); }
+    if (k == "want") { return go(ls, i + 2, c, check(c, tensor_of(w), t)); }
+    if (k == "f" || k == "bits") { return go(ls, i + 1, c, scalar(w, t)); }
+    return go(ls, i + 1, c, t);
+}
+
+@requires(filesystem(readonly), args)
+Int main() {
+    List(Str) ls = str_split(filesystem.read_all(args.get(1)), "\n");
+    Tally t = go(ls, 0, Case {.name = "", .op = "", .ps = [], .ins = []}, Tally {.pass = 0, .fail = 0});
+    println(f"SUMMARY pass={t.pass} fail={t.fail}");
+    return if (t.fail == 0) { 0 } else { 1 };
+}

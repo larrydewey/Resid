@@ -1,0 +1,1785 @@
+import "fmath.resid";
+
+// --- lib/tensor.resid - dense Float tensors for CPU inference ----------
+// Shapes, row-major storage, and the operations a transformer needs:
+// matrix products (blocked, eight lanes a step, spread over threads),
+// elementwise arithmetic, softmax, layer normalization, GELU, 1-D
+// convolution, transposes and permutations, embedding lookup, and
+// scaled dot-product attention with a causal mask and a key/value cache.
+// Pure functions, no capability: parallel work runs in `spawn` regions,
+// which need none.
+//
+// Representation. A tensor holds `Float` (binary64) values in a
+// `List(Lane8)`: each `Lane8` is a record of eight Float fields, which the
+// compiler stores inline in the list (a header word and eight words, no
+// boxing), so reading one is one bounds check and LLVM loads all eight
+// lanes into one vector register. The last dimension is a *row*; every
+// row starts on a fresh Lane8 and is padded with zeros to a multiple of
+// eight (`rb` blocks a row). The zero padding is an invariant every
+// operation keeps, so a matrix product can run over whole blocks: padded
+// lanes contribute 0 * 0.
+//
+// Why not `List(Float)` or `List(Float(32))`: both store one 8-byte word
+// an element, but a read is a bounds check, a flat/trie test and a scalar
+// load, and the compiler has no way to load N consecutive elements into a
+// `Vec`; a kernel built on them ran at 1.6-6 GFLOP/s here against 22 for
+// the same kernel over Lane8 rows (an AVX-512 machine, one core). Float(32)
+// is no smaller in a list (it is widened into the slot), so computing in
+// Float(64) costs nothing in memory and keeps one vector register a block.
+// Weights stored as f16, bf16 or q8_0 (lib/gguf.resid) are decoded to
+// this form when a model loads, or kept as packed q8_0 rows (`QMat`, about
+// 1.06 bytes a weight against a Tensor's 9), which `t_linear_q8` decodes
+// one cache-sized panel at a time inside the product.
+//
+// Views. `Mat` is a 2-D view over a tensor's blocks: a block offset, a row
+// stride in blocks, rows and columns. Attention takes each head's columns
+// of the Q/K/V projections as views, without copying them out. A view's
+// columns start on a block boundary and either cover whole blocks or run
+// to the end of the row, so its padding is the tensor's zero padding.
+//
+// Products. `t_linear(x, w, bias)` is x w^T + bias (the layout of every
+// weight in GGUF and PyTorch: rows are output features), computed two
+// rows of x by eight rows of w at a time, sixteen vector accumulators,
+// over panels of w sized to stay in a core's L2 cache; each output is the
+// ordered sum of its eight lane sums, so a result does not depend on the
+// thread count. The rows are split into `Ctx.threads` chunks that run in
+// parallel spawn regions. `t_matmul_pv` is the product after attention's
+// softmax (p v, v read in place, never transposed).
+//
+// Dtypes. Compute is binary64. Storage types for weights: f32 and f16
+// (bit decoders and encoders, round to nearest even), and q8_0 blocks
+// (32 int8 values with an f16 scale, ggml's layout), with quantization and
+// dequantization.
+
+// ─── storage ────────────────────────────────────────────────────────
+
+/// Eight consecutive elements of a tensor row, the unit of storage.
+/// A list of these is stored inline (nine words a block, no boxing).
+type Lane8 = { Float a; Float b; Float c; Float d; Float e; Float f; Float g; Float h; };
+
+/// A dense tensor of Float values.
+/// `shape` lists the dimensions outermost first (numpy's order); `cols` is
+/// the last one, `rows` the product of the others (1 for a vector), `rb`
+/// the blocks per row, ceil(cols / 8). `data` holds rows * rb blocks; each
+/// row's lanes past `cols` are zero.
+type Tensor = { List(Int) shape; Int rows; Int cols; Int rb; List(Lane8) data; };
+
+/// A 2-D view of tensor storage.
+/// Row i, block j is `data[off + i * rs + j]`; `cols` columns starting at
+/// a block boundary, whose padding lanes (past `cols` in the last block)
+/// are zero.
+type Mat = { List(Lane8) data; Int off; Int rs; Int rows; Int cols; };
+
+/// A weight matrix whose rows are q8_0 blocks, kept packed.
+/// Row r's `cols / 32` blocks of 34 bytes (ggml's layout) start at
+/// `at + r * (cols / 32) * 34` in `bytes`; `cols` is a multiple of 32.
+/// About 1.06 bytes a weight instead of a Tensor's 9.
+type QMat = { List(UInt(8)) bytes; Int at; Int rows; Int cols; };
+
+/// The right operand of a product: a matrix view, or packed q8_0 rows
+/// (decoded a cache-sized panel at a time inside the product).
+type WSrc = WDense(Mat) | WQ8(QMat);
+
+/// Settings for the tensor operations.
+/// `threads` is how many spawn regions a large product is split into (1
+/// runs it on the caller's thread).
+type Ctx = { Int threads; };
+
+/// A context running `n` threads (at least one).
+pub Ctx t_ctx(Int n) { return Ctx {.threads = if (n < 1) { 1 } else { n }}; }
+
+/// The Lane8 whose lanes are all zero.
+pub Lane8 lane8_zero() { return Lane8 {.a = 0.0, .b = 0.0, .c = 0.0, .d = 0.0, .e = 0.0, .f = 0.0, .g = 0.0, .h = 0.0}; }
+
+/// A Lane8 as a vector of its eight lanes.
+pub Vec(Float, 8) lane8_vec(Lane8 l) { return [l.a, l.b, l.c, l.d, l.e, l.f, l.g, l.h]; }
+
+/// The Lane8 holding a vector's eight lanes.
+pub Lane8 vec_lane8(Vec(Float, 8) v) { return Lane8 {.a = v[0], .b = v[1], .c = v[2], .d = v[3], .e = v[4], .f = v[5], .g = v[6], .h = v[7]}; }
+
+/// Lane `i` (0-7) of a Lane8.
+pub Float lane8_get(Lane8 l, Int i) {
+    return if (i == 0) { l.a } else { if (i == 1) { l.b } else { if (i == 2) { l.c } else { if (i == 3) { l.d } else { if (i == 4) { l.e } else { if (i == 5) { l.f } else { if (i == 6) { l.g } else { l.h } } } } } } };
+}
+
+/// A Lane8 holding `xs[i .. i + 8)`, zero past the end of `xs`.
+pub Lane8 lane8_from(List(Float) xs, Int i) {
+    Int n = xs.len();
+    return Lane8 {.a = fl_at(xs, i, n), .b = fl_at(xs, i + 1, n), .c = fl_at(xs, i + 2, n), .d = fl_at(xs, i + 3, n), .e = fl_at(xs, i + 4, n), .f = fl_at(xs, i + 5, n), .g = fl_at(xs, i + 6, n), .h = fl_at(xs, i + 7, n)};
+}
+
+Float fl_at(List(Float) xs, Int i, Int n) { return if (i < n) { xs[i] } else { 0.0 }; }
+
+// A Lane8 with lanes from `keep` on set to zero (keep in 0..8).
+Lane8 lane8_keep(Lane8 l, Int keep) {
+    if (keep >= 8) { return l; }
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Bool, 8) m = ix < i32(keep);
+    return vec_lane8(select(m, lane8_vec(l), z));
+}
+
+// ─── shapes and construction ────────────────────────────────────────
+
+/// The number of elements of a shape (1 for the empty shape, a scalar).
+pub Int shape_numel(List(Int) shape) { return sh_prod(shape, 0, shape.len(), 1); }
+
+Int sh_prod(List(Int) s, Int i, Int e, Int acc) {
+    if (i >= e) { return acc; }
+    return sh_prod(s, i + 1, e, acc * s[i]);
+}
+
+Int sh_cols(List(Int) shape) { return if (shape.len() == 0) { 1 } else { shape[shape.len() - 1] }; }
+Int sh_rows(List(Int) shape) { return if (shape.len() == 0) { 1 } else { sh_prod(shape, 0, shape.len() - 1, 1) }; }
+
+/// Blocks needed for `n` lanes: ceil(n / 8).
+pub Int t_blocks(Int n) { return (n + 7) / 8; }
+
+/// Whether every dimension of `shape` is at least zero.
+pub Bool shape_ok(List(Int) shape) { return sh_ok(shape, 0); }
+
+Bool sh_ok(List(Int) s, Int i) {
+    if (i >= s.len()) { return true; }
+    return s[i] >= 0 && sh_ok(s, i + 1);
+}
+
+/// The tensor of the given shape with every element zero.
+pub Tensor t_zeros(List(Int) shape) {
+    Int rows = sh_rows(shape);
+    Int cols = sh_cols(shape);
+    Int rb = t_blocks(cols);
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = rb, .data = lane_fill(ListBuf(), rows * rb, lane8_zero())};
+}
+
+List(Lane8) lane_fill(ListBuf(Lane8) b, Int n, Lane8 v) {
+    if (n <= 0) { return b.finish(); }
+    return lane_fill(b.push(v), n - 1, v);
+}
+
+/// The tensor of the given shape holding `xs` in row-major order.
+/// `xs` must have exactly shape_numel(shape) elements.
+pub Tensor t_from_floats(List(Int) shape, List(Float) xs) {
+    Int rows = sh_rows(shape);
+    Int cols = sh_cols(shape);
+    assert(xs.len() == rows * cols, "t_from_floats: the element count does not match the shape");
+    Int rb = t_blocks(cols);
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = rb, .data = ff_rows(xs, cols, rb, 0, rows, ListBuf())};
+}
+
+List(Lane8) ff_rows(List(Float) xs, Int cols, Int rb, Int r, Int rows, ListBuf(Lane8) b) {
+    if (r >= rows) { return b.finish(); }
+    return ff_rows(xs, cols, rb, r + 1, rows, ff_row(xs, r * cols, cols, 0, rb, b));
+}
+
+ListBuf(Lane8) ff_row(List(Float) xs, Int base, Int cols, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b; }
+    Lane8 l = lane8_from(xs, base + j * 8);
+    return ff_row(xs, base, cols, j + 1, rb, b.push(lane8_keep(l, cols - j * 8)));
+}
+
+/// A 1-D tensor of the values `xs`.
+pub Tensor t_vector(List(Float) xs) { return t_from_floats([xs.len()], xs); }
+
+/// The elements of `t` in row-major order (no padding).
+pub List(Float) t_floats(Tensor t) { return tf_rows(t, 0, ListBuf()); }
+
+List(Float) tf_rows(Tensor t, Int r, ListBuf(Float) b) {
+    if (r >= t.rows) { return b.finish(); }
+    return tf_rows(t, r + 1, tf_row(t.data, r * t.rb, t.cols, 0, b));
+}
+
+ListBuf(Float) tf_row(List(Lane8) d, Int base, Int cols, Int c, ListBuf(Float) b) {
+    if (c >= cols) { return b; }
+    return tf_row(d, base, cols, c + 1, b.push(lane8_get(d[base + c / 8], c % 8)));
+}
+
+/// The element of `t` at row `r` and column `c` (rows count every leading
+/// dimension, row-major).
+pub Float t_at(Tensor t, Int r, Int c) {
+    assert(r >= 0 && r < t.rows && c >= 0 && c < t.cols, "t_at: index out of range");
+    return lane8_get(t.data[r * t.rb + c / 8], c % 8);
+}
+
+/// The number of elements of `t`.
+pub Int t_numel(Tensor t) { return t.rows * t.cols; }
+
+/// `t` with a new shape of the same element count (its data reused when
+/// the last dimension is unchanged, else repacked).
+pub Tensor t_reshape(Tensor t, List(Int) shape) {
+    assert(shape_numel(shape) == t.rows * t.cols, "t_reshape: the element count does not match");
+    if (sh_cols(shape) == t.cols) { return Tensor {.shape = shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = t.data}; }
+    return t_from_floats(shape, t_floats(t));
+}
+
+/// Rows [r0, r1) of `t` (a tensor of r1 - r0 rows; a leading dimension
+/// other than the first collapses: the result is 2-D, or 1-D for one row
+/// of a vector-shaped tensor).
+pub Tensor t_rows(Tensor t, Int r0, Int r1) {
+    assert(r0 >= 0 && r0 <= r1 && r1 <= t.rows, "t_rows: rows out of range");
+    List(Lane8) d = t.data[r0 * t.rb .. r1 * t.rb];
+    return Tensor {.shape = [r1 - r0, t.cols], .rows = r1 - r0, .cols = t.cols, .rb = t.rb, .data = d};
+}
+
+/// The rows of `a` followed by the rows of `b` (both 2-D with the same
+/// number of columns).
+pub Tensor t_concat_rows(Tensor a, Tensor b) {
+    assert(a.cols == b.cols, "t_concat_rows: column counts differ");
+    return Tensor {.shape = [a.rows + b.rows, a.cols], .rows = a.rows + b.rows, .cols = a.cols, .rb = a.rb, .data = a.data.concat(b.data)};
+}
+
+/// The whole of `t` as a matrix view (rows by cols).
+pub Mat t_mat(Tensor t) { return Mat {.data = t.data, .off = 0, .rs = t.rb, .rows = t.rows, .cols = t.cols}; }
+
+/// Columns [c0, c0 + n) of `t` as a matrix view. `c0` is a multiple of 8,
+/// and so is `n` unless the view runs to the last column.
+pub Mat t_mat_cols(Tensor t, Int c0, Int n) {
+    assert(c0 % 8 == 0 && c0 >= 0 && n >= 0 && c0 + n <= t.cols && (n % 8 == 0 || c0 + n == t.cols), "t_mat_cols: the columns are not block aligned");
+    return Mat {.data = t.data, .off = c0 / 8, .rs = t.rb, .rows = t.rows, .cols = n};
+}
+
+/// A contiguous tensor [rows, cols] copied from a view.
+pub Tensor t_from_mat(Mat m) {
+    Int rb = t_blocks(m.cols);
+    return Tensor {.shape = [m.rows, m.cols], .rows = m.rows, .cols = m.cols, .rb = rb, .data = fm_rows(m, rb, 0, ListBuf())};
+}
+
+List(Lane8) fm_rows(Mat m, Int rb, Int r, ListBuf(Lane8) b) {
+    if (r >= m.rows) { return b.finish(); }
+    return fm_rows(m, rb, r + 1, copy_blocks(m.data, m.off + r * m.rs, 0, rb, b));
+}
+
+ListBuf(Lane8) copy_blocks(List(Lane8) d, Int base, Int j, Int n, ListBuf(Lane8) b) {
+    if (j >= n) { return b; }
+    return copy_blocks(d, base, j + 1, n, b.push(d[base + j]));
+}
+
+// ─── matrix products ────────────────────────────────────────────────
+
+/// x w^T + bias: x is [..., K], w is [N, K] (rows are output features, as
+/// GGUF and PyTorch store them), bias [N] or the empty tensor t_none().
+/// The result has x's leading dimensions and N columns.
+pub Tensor t_linear(Ctx cx, Tensor x, Tensor w, Tensor bias) {
+    assert(x.cols == w.cols, "t_linear: inner dimensions differ");
+    assert(bias.rows * bias.cols == 0 || (bias.rows == 1 && bias.cols == w.rows), "t_linear: the bias does not match");
+    List(Int) shp = if (x.shape.len() == 0) { [w.rows] } else { x.shape[0 .. x.shape.len() - 1].concat([w.rows]) };
+    Mat r = mm(cx, t_mat(x), WDense(t_mat(w)), bias.data);
+    return Tensor {.shape = shp, .rows = x.rows, .cols = w.rows, .rb = t_blocks(w.rows), .data = r.data};
+}
+
+/// x w^T + bias with w a packed q8_0 matrix [N, K]: as t_linear, each
+/// panel of w decoded just before it is used (so the weights stay at q8_0
+/// size; the decoded panel, at most about 256 KB, is all that is
+/// expanded).
+pub Tensor t_linear_q8(Ctx cx, Tensor x, QMat w, Tensor bias) {
+    assert(x.cols == w.cols, "t_linear_q8: inner dimensions differ");
+    assert(bias.rows * bias.cols == 0 || (bias.rows == 1 && bias.cols == w.rows), "t_linear_q8: the bias does not match");
+    List(Int) shp = if (x.shape.len() == 0) { [w.rows] } else { x.shape[0 .. x.shape.len() - 1].concat([w.rows]) };
+    Mat r = mm(cx, t_mat(x), WQ8(w), bias.data);
+    return Tensor {.shape = shp, .rows = x.rows, .cols = w.rows, .rb = t_blocks(w.rows), .data = r.data};
+}
+
+/// A q8_0 matrix [rows, cols] over packed bytes from `at` (bounds checked).
+pub QMat qmat(List(UInt(8)) bytes, Int at, Int rows, Int cols) {
+    assert(cols % 32 == 0 && rows >= 0 && at >= 0 && at <= bytes.len() - rows * (cols / 32) * 34, "qmat: the blocks do not fit in the bytes");
+    return QMat {.bytes = bytes, .at = at, .rows = rows, .cols = cols};
+}
+
+/// A packed q8_0 matrix quantized from a 2-D tensor (cols a multiple of 32).
+pub QMat t_quantize_q8(Tensor t) {
+    assert(t.cols % 32 == 0, "t_quantize_q8: the row length must be a multiple of 32");
+    List(Float) xs = t_floats(t);
+    return QMat {.bytes = q8_pack(xs, 0, ListBuf()), .at = 0, .rows = t.rows, .cols = t.cols};
+}
+
+List(UInt(8)) q8_pack(List(Float) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    return q8_pack(xs, i + 32, q8_push(q8_bytes(q8_quantize(xs, i)), 0, b));
+}
+
+ListBuf(UInt(8)) q8_push(List(Int) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b; }
+    return q8_push(xs, i + 1, b.push(u8(xs[i])));
+}
+
+/// A packed q8_0 matrix decoded to a tensor.
+pub Tensor t_from_qmat(QMat q) { return t_from_q8(q.bytes, q.at, [q.rows, q.cols]); }
+
+// The weight's rows and columns.
+Int ws_rows(WSrc w) { return match w { WDense(m) => m.rows, WQ8(q) => q.rows }; }
+Int ws_cols(WSrc w) { return match w { WDense(m) => m.cols, WQ8(q) => q.cols }; }
+
+// Rows [8 g0, 8 g1) of the weight (clipped to its rows) as a view: a view
+// of the same storage, or the q8_0 rows decoded.
+Mat ws_panel(WSrc w, Int g0, Int g1) {
+    Int n = ws_rows(w);
+    Int r0 = g0 * 8;
+    Int r1 = if (g1 * 8 > n) { n } else { g1 * 8 };
+    return match w {
+        WDense(m) => Mat {.data = m.data, .off = m.off + r0 * m.rs, .rs = m.rs, .rows = r1 - r0, .cols = m.cols},
+        WQ8(q) => t_mat(t_from_q8(q.bytes, q.at + r0 * (q.cols / 32) * 34, [r1 - r0, q.cols]))
+    };
+}
+
+/// The empty tensor (shape [0]): "no bias" for t_linear.
+pub Tensor t_none() { return t_zeros([0]); }
+
+/// a b^T for matrix views a [M, K] and b [N, K]: a tensor [M, N].
+pub Tensor t_matmul_t(Ctx cx, Mat a, Mat b) {
+    List(Lane8) nb = [];
+    Mat r = mm(cx, a, WDense(b), nb);
+    return Tensor {.shape = [a.rows, b.rows], .rows = a.rows, .cols = b.rows, .rb = t_blocks(b.rows), .data = r.data};
+}
+
+/// The matrix product a b of 2-D tensors a [M, K] and b [K, N].
+pub Tensor t_matmul(Ctx cx, Tensor a, Tensor b) {
+    return t_matmul_t(cx, t_mat(a), t_mat(t_transpose(b)));
+}
+
+// The product a b^T (+ bias per column when bias is not empty) as a
+// contiguous matrix [a.rows, b.rows].
+Mat mm(Ctx cx, Mat a, WSrc b, List(Lane8) bias) {
+    assert(a.cols == ws_cols(b), "matmul: inner dimensions differ");
+    Int n = ws_rows(b);
+    Int rbo = t_blocks(n);
+    Int m = a.rows;
+    // Rows per thread: whole row pairs, and at least 16 rows a region (a
+    // region's start costs about as much as 16 rows of a small product).
+    Int want = if (cx.threads <= 1) { 1 } else { cx.threads };
+    Int per0 = (m + want - 1) / want;
+    Int per1 = if (per0 < 16) { 16 } else { per0 };
+    Int per = per1 + per1 % 2;
+    Int chunks = if (m == 0) { 0 } else { (m + per - 1) / per };
+    // Few rows (a decoder step) but many columns: split the columns
+    // instead, each region taking whole groups of eight weight rows.
+    Bool by_cols = chunks <= 1 && want > 1 && m > 0 && m < 16 && rbo >= 4 * want;
+    List(Lane8) d = if (by_cols) { mm_cols(a, b, bias, want, rbo) } else { if (chunks <= 1) { mm_rows(a, b, bias, 0, m, ListBuf()) } else { join_parts(mm_par(a, b, bias, 0, chunks, per), 0, ListBuf()) } };
+    return Mat {.data = d, .off = 0, .rs = rbo, .rows = m, .cols = n};
+}
+
+// The product split by output groups: `parts` regions, each the rows
+// against a slice of the weight rows (a view or packed rows), then each
+// output row put together from the slices.
+List(Lane8) mm_cols(Mat a, WSrc b, List(Lane8) bias, Int parts, Int ng) {
+    Int gp = (ng + parts - 1) / parts;
+    List(List(Lane8)) tiles = mm_par_cols(a, b, bias, 0, (ng + gp - 1) / gp, gp, ng);
+    return mm_assemble(tiles, gp, ng, 0, a.rows, ListBuf());
+}
+
+List(List(Lane8)) mm_par_cols(Mat a, WSrc b, List(Lane8) bias, Int c, Int nc, Int gp, Int ng) {
+    List(List(Lane8)) none = [];
+    if (c >= nc) { return none; }
+    Int g0 = c * gp;
+    Int g1 = if (g0 + gp > ng) { ng } else { g0 + gp };
+    Result(List(Lane8), RegionError) mine = spawn () { return mm_slice(a, b, bias, g0, g1); };
+    List(List(Lane8)) rest = mm_par_cols(a, b, bias, c + 1, nc, gp, ng);
+    List(Lane8) got = match mine { Ok(v) => v, Err(e) => region_failed(e) };
+    return [got].concat(rest);
+}
+
+// Every row against weight groups [g0, g1): row-major, g1 - g0 blocks a row.
+List(Lane8) mm_slice(Mat a, WSrc b, List(Lane8) bias, Int g0, Int g1) {
+    Mat bp = ws_panel(b, g0, g1);
+    List(Lane8) bb = if (bias.len() >= g1) { bias[g0 .. g1] } else { bias };
+    return mm_tile(a, bp, bb, 0, a.rows, 0, g1 - g0, ListBuf());
+}
+
+// Chunks c .. nc of the product's rows, each in its own region; chunk c's
+// region runs while the rest are started.
+List(List(Lane8)) mm_par(Mat a, WSrc b, List(Lane8) bias, Int c, Int nc, Int per) {
+    List(List(Lane8)) none = [];
+    if (c >= nc) { return none; }
+    Int r0 = c * per;
+    Int r1 = if (r0 + per > a.rows) { a.rows } else { r0 + per };
+    Result(List(Lane8), RegionError) mine = spawn () { return mm_rows(a, b, bias, r0, r1, ListBuf()); };
+    List(List(Lane8)) rest = mm_par(a, b, bias, c + 1, nc, per);
+    List(Lane8) got = match mine { Ok(v) => v, Err(e) => region_failed(e) };
+    return [got].concat(rest);
+}
+
+// A worker's failure is a bug (an index out of range, an overflow): pass it on.
+List(Lane8) region_failed(RegionError e) {
+    assert(false, "tensor: a worker region failed: " + e.message);
+    List(Lane8) none = [];
+    return none;
+}
+
+List(Lane8) join_parts(List(List(Lane8)) ps, Int i, ListBuf(Lane8) b) {
+    if (i >= ps.len()) { return b.finish(); }
+    return join_parts(ps, i + 1, copy_blocks(ps[i], 0, 0, ps[i].len(), b));
+}
+
+// Rows [r0, r1) of a b^T. The columns go in panels of whole groups (eight
+// rows of b each) sized so a panel of b stays in a core's L2 cache (about
+// 256 KB) while every row of a passes over it; each panel's tile is
+// row-major, and the rows are put together from the tiles at the end.
+List(Lane8) mm_rows(Mat a, WSrc b, List(Lane8) bias, Int r0, Int r1, ListBuf(Lane8) out) {
+    Int ng = t_blocks(ws_rows(b));
+    Int kb = t_blocks(a.cols);
+    Int gc0 = 262144 / (8 * 72 * (if (kb < 1) { 1 } else { kb }));
+    Int gc = if (gc0 < 1) { 1 } else { gc0 };
+    Int npan = (ng + gc - 1) / gc;
+    List(List(Lane8)) tiles = mm_panels(a, b, bias, r0, r1, gc, ng, 0, npan, ListBuf());
+    return mm_assemble(tiles, gc, ng, 0, r1 - r0, out);
+}
+
+List(List(Lane8)) mm_panels(Mat a, WSrc b, List(Lane8) bias, Int r0, Int r1, Int gc, Int ng, Int p, Int np, ListBuf(List(Lane8)) acc) {
+    if (p >= np) { return acc.finish(); }
+    Int g0 = p * gc;
+    Int g1 = if (g0 + gc > ng) { ng } else { g0 + gc };
+    // The panel's rows as a view from its first row, and its bias blocks.
+    Mat bp = ws_panel(b, g0, g1);
+    List(Lane8) bb = if (bias.len() >= g1) { bias[g0 .. g1] } else { bias };
+    return mm_panels(a, b, bias, r0, r1, gc, ng, p + 1, np, acc.push(mm_tile(a, bp, bb, r0, r1, 0, g1 - g0, ListBuf())));
+}
+
+// Rows [r, r1) by groups [g0, g1): two rows at a time, row-major.
+List(Lane8) mm_tile(Mat a, Mat b, List(Lane8) bias, Int r, Int r1, Int g0, Int g1, ListBuf(Lane8) out) {
+    if (r >= r1) { return out.finish(); }
+    Bool two = r + 1 < r1;
+    // The pair's blocks interleaved (row r's group g, row r+1's group g, ...).
+    List(Lane8) pairs = mm_groups(a, b, bias, a.off + r * a.rs, a.off + (if (two) { r + 1 } else { r }) * a.rs, g0, g1, ListBuf());
+    Int n = g1 - g0;
+    ListBuf(Lane8) o1 = deal(pairs, 0, n, out);
+    ListBuf(Lane8) o2 = if (two) { deal(pairs, 1, n, o1) } else { o1 };
+    return mm_tile(a, b, bias, r + (if (two) { 2 } else { 1 }), r1, g0, g1, o2);
+}
+
+// Row i of the result: its groups from each panel's tile in turn.
+List(Lane8) mm_assemble(List(List(Lane8)) tiles, Int gc, Int ng, Int i, Int rows, ListBuf(Lane8) out) {
+    if (i >= rows) { return out.finish(); }
+    return mm_assemble(tiles, gc, ng, i + 1, rows, mm_asm_row(tiles, gc, ng, i, 0, out));
+}
+
+ListBuf(Lane8) mm_asm_row(List(List(Lane8)) tiles, Int gc, Int ng, Int i, Int p, ListBuf(Lane8) out) {
+    if (p >= tiles.len()) { return out; }
+    Int w = if ((p + 1) * gc > ng) { ng - p * gc } else { gc };
+    return mm_asm_row(tiles, gc, ng, i, p + 1, copy_blocks(tiles[p], i * w, 0, w, out));
+}
+
+// Every other block of ps from `start`: one row of the pair.
+ListBuf(Lane8) deal(List(Lane8) ps, Int start, Int ng, ListBuf(Lane8) b) { return deal_go(ps, start, 0, ng, b); }
+
+ListBuf(Lane8) deal_go(List(Lane8) ps, Int start, Int g, Int ng, ListBuf(Lane8) b) {
+    if (g >= ng) { return b; }
+    return deal_go(ps, start, g + 1, ng, b.push(ps[2 * g + start]));
+}
+
+// Output groups g .. ng (eight columns each) for the rows at block
+// offsets a0 and a1.
+List(Lane8) mm_groups(Mat a, Mat b, List(Lane8) bias, Int a0, Int a1, Int g, Int ng, ListBuf(Lane8) out) {
+    if (g >= ng) { return out.finish(); }
+    Int j = g * 8;
+    Int last = b.rows - 1;
+    Int b0 = b.off + mm_clamp(j, last) * b.rs;
+    Int b1 = b.off + mm_clamp(j + 1, last) * b.rs;
+    Int b2 = b.off + mm_clamp(j + 2, last) * b.rs;
+    Int b3 = b.off + mm_clamp(j + 3, last) * b.rs;
+    Int b4 = b.off + mm_clamp(j + 4, last) * b.rs;
+    Int b5 = b.off + mm_clamp(j + 5, last) * b.rs;
+    Int b6 = b.off + mm_clamp(j + 6, last) * b.rs;
+    Int b7 = b.off + mm_clamp(j + 7, last) * b.rs;
+    Vec(Float, 8) z = splat(0.0);
+    // A whole group's rows are b.rs apart: the strided kernel keeps one
+    // offset for them; the last, partial group repeats its last row.
+    Vec(Float, 16) s = if (j + 7 <= last) { tk_k28s(a.data, a0, a1, b.data, b0, b.rs, 0, t_blocks(a.cols), z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z) } else { tk_k28(a.data, a0, a1, b.data, b0, b1, b2, b3, b4, b5, b6, b7, 0, t_blocks(a.cols), z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z) };
+    Vec(Float, 8) bv = if (bias.len() > g) { lane8_vec(bias[g]) } else { z };
+    Vec(Float, 8) lo = [s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]];
+    Vec(Float, 8) hi = [s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]];
+    Int keep = b.rows - j;
+    Lane8 l0 = lane8_keep(vec_lane8(lo + bv), keep);
+    Lane8 l1 = lane8_keep(vec_lane8(hi + bv), keep);
+    return mm_groups(a, b, bias, a0, a1, g + 1, ng, out.push(l0).push(l1));
+}
+
+Int mm_clamp(Int j, Int last) { return if (j > last) { last } else { j }; }
+
+// tk_k28 for rows of b at p, p + rs, ..., p + 7 rs (a whole group):
+// fewer live offsets, so the loop keeps them in registers.
+Vec(Float, 16) tk_k28s(List(Lane8) ad, Int a0, Int a1, List(Lane8) bd, Int b0, Int rs, Int k, Int n, Vec(Float, 8) c00, Vec(Float, 8) c01, Vec(Float, 8) c02, Vec(Float, 8) c03, Vec(Float, 8) c04, Vec(Float, 8) c05, Vec(Float, 8) c06, Vec(Float, 8) c07, Vec(Float, 8) c10, Vec(Float, 8) c11, Vec(Float, 8) c12, Vec(Float, 8) c13, Vec(Float, 8) c14, Vec(Float, 8) c15, Vec(Float, 8) c16, Vec(Float, 8) c17) {
+    if (k >= n) {
+        return [c00.sum(), c01.sum(), c02.sum(), c03.sum(), c04.sum(), c05.sum(), c06.sum(), c07.sum(), c10.sum(), c11.sum(), c12.sum(), c13.sum(), c14.sum(), c15.sum(), c16.sum(), c17.sum()];
+    }
+    Lane8 ra0 = ad[a0 + k];
+    Vec(Float, 8) x0 = [ra0.a, ra0.b, ra0.c, ra0.d, ra0.e, ra0.f, ra0.g, ra0.h];
+    Lane8 ra1 = ad[a1 + k];
+    Vec(Float, 8) x1 = [ra1.a, ra1.b, ra1.c, ra1.d, ra1.e, ra1.f, ra1.g, ra1.h];
+    Int p = b0 + k;
+    Lane8 rb0 = bd[p];
+    Vec(Float, 8) y0 = [rb0.a, rb0.b, rb0.c, rb0.d, rb0.e, rb0.f, rb0.g, rb0.h];
+    Lane8 rb1 = bd[p + 1 * rs];
+    Vec(Float, 8) y1 = [rb1.a, rb1.b, rb1.c, rb1.d, rb1.e, rb1.f, rb1.g, rb1.h];
+    Lane8 rb2 = bd[p + 2 * rs];
+    Vec(Float, 8) y2 = [rb2.a, rb2.b, rb2.c, rb2.d, rb2.e, rb2.f, rb2.g, rb2.h];
+    Lane8 rb3 = bd[p + 3 * rs];
+    Vec(Float, 8) y3 = [rb3.a, rb3.b, rb3.c, rb3.d, rb3.e, rb3.f, rb3.g, rb3.h];
+    Lane8 rb4 = bd[p + 4 * rs];
+    Vec(Float, 8) y4 = [rb4.a, rb4.b, rb4.c, rb4.d, rb4.e, rb4.f, rb4.g, rb4.h];
+    Lane8 rb5 = bd[p + 5 * rs];
+    Vec(Float, 8) y5 = [rb5.a, rb5.b, rb5.c, rb5.d, rb5.e, rb5.f, rb5.g, rb5.h];
+    Lane8 rb6 = bd[p + 6 * rs];
+    Vec(Float, 8) y6 = [rb6.a, rb6.b, rb6.c, rb6.d, rb6.e, rb6.f, rb6.g, rb6.h];
+    Lane8 rb7 = bd[p + 7 * rs];
+    Vec(Float, 8) y7 = [rb7.a, rb7.b, rb7.c, rb7.d, rb7.e, rb7.f, rb7.g, rb7.h];
+    return tk_k28s(ad, a0, a1, bd, b0, rs, k + 1, n, c00 + x0 * y0, c01 + x0 * y1, c02 + x0 * y2, c03 + x0 * y3, c04 + x0 * y4, c05 + x0 * y5, c06 + x0 * y6, c07 + x0 * y7, c10 + x1 * y0, c11 + x1 * y1, c12 + x1 * y2, c13 + x1 * y3, c14 + x1 * y4, c15 + x1 * y5, c16 + x1 * y6, c17 + x1 * y7);
+}
+
+// The kernel: rows a0, a1 of ad against rows b0..b7 of bd over blocks
+// [k, n), sixteen eight-lane accumulators; the result's lane 8i + j is
+// the dot product of row ai with row bj.
+Vec(Float, 16) tk_k28(List(Lane8) ad, Int a0, Int a1, List(Lane8) bd, Int b0, Int b1, Int b2, Int b3, Int b4, Int b5, Int b6, Int b7, Int k, Int n, Vec(Float, 8) c00, Vec(Float, 8) c01, Vec(Float, 8) c02, Vec(Float, 8) c03, Vec(Float, 8) c04, Vec(Float, 8) c05, Vec(Float, 8) c06, Vec(Float, 8) c07, Vec(Float, 8) c10, Vec(Float, 8) c11, Vec(Float, 8) c12, Vec(Float, 8) c13, Vec(Float, 8) c14, Vec(Float, 8) c15, Vec(Float, 8) c16, Vec(Float, 8) c17) {
+    if (k >= n) {
+        return [c00.sum(), c01.sum(), c02.sum(), c03.sum(), c04.sum(), c05.sum(), c06.sum(), c07.sum(), c10.sum(), c11.sum(), c12.sum(), c13.sum(), c14.sum(), c15.sum(), c16.sum(), c17.sum()];
+    }
+    Lane8 ra0 = ad[a0 + k];
+    Vec(Float, 8) x0 = [ra0.a, ra0.b, ra0.c, ra0.d, ra0.e, ra0.f, ra0.g, ra0.h];
+    Lane8 ra1 = ad[a1 + k];
+    Vec(Float, 8) x1 = [ra1.a, ra1.b, ra1.c, ra1.d, ra1.e, ra1.f, ra1.g, ra1.h];
+    Lane8 rb0 = bd[b0 + k];
+    Vec(Float, 8) y0 = [rb0.a, rb0.b, rb0.c, rb0.d, rb0.e, rb0.f, rb0.g, rb0.h];
+    Lane8 rb1 = bd[b1 + k];
+    Vec(Float, 8) y1 = [rb1.a, rb1.b, rb1.c, rb1.d, rb1.e, rb1.f, rb1.g, rb1.h];
+    Lane8 rb2 = bd[b2 + k];
+    Vec(Float, 8) y2 = [rb2.a, rb2.b, rb2.c, rb2.d, rb2.e, rb2.f, rb2.g, rb2.h];
+    Lane8 rb3 = bd[b3 + k];
+    Vec(Float, 8) y3 = [rb3.a, rb3.b, rb3.c, rb3.d, rb3.e, rb3.f, rb3.g, rb3.h];
+    Lane8 rb4 = bd[b4 + k];
+    Vec(Float, 8) y4 = [rb4.a, rb4.b, rb4.c, rb4.d, rb4.e, rb4.f, rb4.g, rb4.h];
+    Lane8 rb5 = bd[b5 + k];
+    Vec(Float, 8) y5 = [rb5.a, rb5.b, rb5.c, rb5.d, rb5.e, rb5.f, rb5.g, rb5.h];
+    Lane8 rb6 = bd[b6 + k];
+    Vec(Float, 8) y6 = [rb6.a, rb6.b, rb6.c, rb6.d, rb6.e, rb6.f, rb6.g, rb6.h];
+    Lane8 rb7 = bd[b7 + k];
+    Vec(Float, 8) y7 = [rb7.a, rb7.b, rb7.c, rb7.d, rb7.e, rb7.f, rb7.g, rb7.h];
+    return tk_k28(ad, a0, a1, bd, b0, b1, b2, b3, b4, b5, b6, b7, k + 1, n, c00 + x0 * y0, c01 + x0 * y1, c02 + x0 * y2, c03 + x0 * y3, c04 + x0 * y4, c05 + x0 * y5, c06 + x0 * y6, c07 + x0 * y7, c10 + x1 * y0, c11 + x1 * y1, c12 + x1 * y2, c13 + x1 * y3, c14 + x1 * y4, c15 + x1 * y5, c16 + x1 * y6, c17 + x1 * y7);
+}
+
+// ─── transposes ─────────────────────────────────────────────────────
+
+/// The transpose of a 2-D tensor [R, C]: [C, R].
+pub Tensor t_transpose(Tensor t) {
+    Int rbo = t_blocks(t.rows);
+    return Tensor {.shape = [t.cols, t.rows], .rows = t.cols, .cols = t.rows, .rb = rbo, .data = tr_rows(t, 0, rbo, ListBuf())};
+}
+
+// Output row c (input column c), eight input rows a block.
+List(Lane8) tr_rows(Tensor t, Int c, Int rbo, ListBuf(Lane8) b) {
+    if (c >= t.cols) { return b.finish(); }
+    return tr_rows(t, c + 1, rbo, tr_row(t, c / 8, c % 8, 0, rbo, b));
+}
+
+ListBuf(Lane8) tr_row(Tensor t, Int cb, Int cl, Int g, Int rbo, ListBuf(Lane8) b) {
+    if (g >= rbo) { return b; }
+    Int r = g * 8;
+    Lane8 l = Lane8 {.a = tr_el(t, r, cb, cl), .b = tr_el(t, r + 1, cb, cl), .c = tr_el(t, r + 2, cb, cl), .d = tr_el(t, r + 3, cb, cl), .e = tr_el(t, r + 4, cb, cl), .f = tr_el(t, r + 5, cb, cl), .g = tr_el(t, r + 6, cb, cl), .h = tr_el(t, r + 7, cb, cl)};
+    return tr_row(t, cb, cl, g + 1, rbo, b.push(l));
+}
+
+Float tr_el(Tensor t, Int r, Int cb, Int cl) { return if (r < t.rows) { lane8_get(t.data[r * t.rb + cb], cl) } else { 0.0 }; }
+
+/// The dimensions of `t` reordered: result dimension i is input dimension
+/// perm[i] (numpy's transpose(t, perm)).
+pub Tensor t_permute(Tensor t, List(Int) perm) {
+    Int nd = t.shape.len();
+    assert(perm.len() == nd && pm_is_perm(perm, 0, nd), "t_permute: not a permutation of the dimensions");
+    List(Int) shp = pm_shape(t.shape, perm, 0, ListBuf());
+    List(Int) st = pm_strides(t.shape, nd - 1, 1, ListBuf()).reverse();
+    // Input stride (in elements) of each output dimension.
+    List(Int) ist = pm_shape(st, perm, 0, ListBuf());
+    List(Float) src = t_floats(t);
+    List(Float) out = pm_walk(src, shp, ist, 0, shape_numel(shp), ListBuf());
+    return t_from_floats(shp, out);
+}
+
+Bool pm_is_perm(List(Int) p, Int i, Int n) {
+    if (i >= n) { return true; }
+    return p[i] >= 0 && p[i] < n && !p[0 .. i].contains(p[i]) && pm_is_perm(p, i + 1, n);
+}
+
+List(Int) pm_shape(List(Int) s, List(Int) p, Int i, ListBuf(Int) b) {
+    if (i >= p.len()) { return b.finish(); }
+    return pm_shape(s, p, i + 1, b.push(s[p[i]]));
+}
+
+// Row-major strides, innermost first (reversed by the caller).
+List(Int) pm_strides(List(Int) s, Int i, Int acc, ListBuf(Int) b) {
+    if (i < 0) { return b.finish(); }
+    return pm_strides(s, i - 1, acc * s[i], b.push(acc));
+}
+
+// Output element o: decompose o over the output shape, sum digit * stride.
+List(Float) pm_walk(List(Float) src, List(Int) shp, List(Int) ist, Int o, Int n, ListBuf(Float) b) {
+    if (o >= n) { return b.finish(); }
+    return pm_walk(src, shp, ist, o + 1, n, b.push(src[pm_src(shp, ist, shp.len() - 1, o, 0)]));
+}
+
+Int pm_src(List(Int) shp, List(Int) ist, Int d, Int rest, Int acc) {
+    if (d < 0) { return acc; }
+    Int dim = shp[d];
+    return pm_src(shp, ist, d - 1, rest / dim, acc + (rest % dim) * ist[d]);
+}
+
+// ─── elementwise ────────────────────────────────────────────────────
+
+/// a + b: equal shapes, or b a vector [cols] added to every row of a.
+pub Tensor t_add(Tensor a, Tensor b) { return t_binop(a, b, 0); }
+
+/// a - b (shapes as for t_add).
+pub Tensor t_sub(Tensor a, Tensor b) { return t_binop(a, b, 1); }
+
+/// a * b elementwise (shapes as for t_add).
+pub Tensor t_mul(Tensor a, Tensor b) { return t_binop(a, b, 2); }
+
+Tensor t_binop(Tensor a, Tensor b, Int op) {
+    Bool same = a.rows == b.rows && a.cols == b.cols;
+    Bool row = b.rows == 1 && b.cols == a.cols;
+    assert(same || row, "tensor: the shapes do not broadcast");
+    Int step = if (same) { 1 } else { 0 };
+    return Tensor {.shape = a.shape, .rows = a.rows, .cols = a.cols, .rb = a.rb, .data = bin_go(a.data, b.data, b.rb, step, op, 0, a.data.len(), ListBuf())};
+}
+
+// Block i of a with block (i if step, else i mod rb) of b.
+List(Lane8) bin_go(List(Lane8) ad, List(Lane8) bd, Int rb, Int step, Int op, Int i, Int n, ListBuf(Lane8) out) {
+    if (i >= n) { return out.finish(); }
+    Vec(Float, 8) x = lane8_vec(ad[i]);
+    Vec(Float, 8) y = lane8_vec(bd[if (step == 1) { i } else { i % rb }]);
+    Vec(Float, 8) r = if (op == 0) { x + y } else { if (op == 1) { x - y } else { x * y } };
+    return bin_go(ad, bd, rb, step, op, i + 1, n, out.push(vec_lane8(r)));
+}
+
+/// Every element of `t` times `s`.
+pub Tensor t_scale(Tensor t, Float s) { return t_unop(t, 0, s); }
+
+/// GELU (the exact, erf form) of every element.
+pub Tensor t_gelu(Tensor t) { return t_unop(t, 1, 0.0); }
+
+/// tanh-approximated GELU of every element.
+pub Tensor t_gelu_tanh(Tensor t) { return t_unop(t, 2, 0.0); }
+
+/// tanh of every element.
+pub Tensor t_tanh(Tensor t) { return t_unop(t, 3, 0.0); }
+
+/// e^x of every element (padding stays zero).
+pub Tensor t_exp(Tensor t) { return t_unop(t, 4, 0.0); }
+
+/// max(x, 0) of every element.
+pub Tensor t_relu(Tensor t) { return t_unop(t, 5, 0.0); }
+
+/// SiLU, x * sigmoid(x), of every element.
+pub Tensor t_silu(Tensor t) { return t_unop(t, 6, 0.0); }
+
+Tensor t_unop(Tensor t, Int op, Float s) {
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = un_go(t.data, op, s, t.rb, t.cols - (t.rb - 1) * 8, 0, t.data.len(), ListBuf())};
+}
+
+List(Lane8) un_go(List(Lane8) d, Int op, Float s, Int rb, Int tail, Int i, Int n, ListBuf(Lane8) out) {
+    if (i >= n) { return out.finish(); }
+    Vec(Float, 8) x = lane8_vec(d[i]);
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Float, 8) r = if (op == 0) { x * s } else { if (op == 1) { fm_gelu_v8(x) } else { if (op == 2) { gelu_tanh_v8(x) } else { if (op == 3) { fm_tanh_v8(x) } else { if (op == 4) { fm_exp_v8(x) } else { if (op == 5) { max(x, z) } else { silu_v8(x) } } } } } };
+    // The last block of a row keeps its padding zero (e^0 is not 0).
+    Lane8 l = if (i % rb == rb - 1) { lane8_keep(vec_lane8(r), tail) } else { vec_lane8(r) };
+    return un_go(d, op, s, rb, tail, i + 1, n, out.push(l));
+}
+
+Vec(Float, 8) gelu_tanh_v8(Vec(Float, 8) x) {
+    Vec(Float, 8) u = 0.7978845608028654 * (x + 0.044715 * x * x * x);
+    return 0.5 * x * (1.0 + fm_tanh_v8(u));
+}
+
+Vec(Float, 8) silu_v8(Vec(Float, 8) x) {
+    Vec(Float, 8) nx = 0.0 - x;
+    return x / (1.0 + fm_exp_v8(nx));
+}
+
+// ─── reductions over rows ───────────────────────────────────────────
+
+/// Softmax over the last dimension of every row.
+pub Tensor t_softmax(Tensor t) { return sm_tensor(t, 1.0, false, 0); }
+
+/// Softmax over each row with a causal mask: row r of each matrix (the
+/// last two dimensions) sees columns 0 .. r + offset, the others get
+/// probability 0. `offset` is how many earlier positions a key/value cache
+/// already holds.
+pub Tensor t_softmax_causal(Tensor t, Int offset) { return sm_tensor(t, 1.0, true, offset); }
+
+/// softmax(scale * x) over each row, optionally causal (as
+/// t_softmax_causal): the scaling and the softmax in one pass over the
+/// data, as attention needs them.
+pub Tensor t_softmax_scaled(Tensor t, Float scale, Bool causal, Int offset) { return sm_tensor(t, scale, causal, offset); }
+
+Tensor sm_tensor(Tensor t, Float scale, Bool causal, Int offset) {
+    Int per = if (t.shape.len() >= 2) { t.shape[t.shape.len() - 2] } else { 1 };
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = sm_rows(t, scale, causal, offset, per, 0, ListBuf())};
+}
+
+// Each row: the maximum of the visible lanes (scaled), then e^(x - max)
+// for each block once, kept with their running sum, then the blocks
+// divided by the sum; masked and padding lanes are 0.
+List(Lane8) sm_rows(Tensor t, Float scale, Bool causal, Int offset, Int per, Int r, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    Int v0 = if (causal) { (r % per) + offset + 1 } else { t.cols };
+    Int v = if (v0 > t.cols) { t.cols } else { if (v0 < 0) { 0 } else { v0 } };
+    Int base = r * t.rb;
+    Vec(Float, 8) ninf = splat(0.0 - fm_inf());
+    Float mx = sm_lane_max(sm_max(t.data, base, v, scale, 0, ninf));
+    Vec(Float, 8) z = splat(0.0);
+    List(Lane8) es = sm_exps(t.data, base, v, scale, mx, 0, t.rb, ListBuf());
+    Float s = sm_sum(es, 0, z).sum();
+    return sm_rows(t, scale, causal, offset, per, r + 1, sm_div(es, 1.0 / s, 0, b));
+}
+
+// Lane maxima of the first v lanes (scaled) of the row at base.
+Vec(Float, 8) sm_max(List(Lane8) d, Int base, Int v, Float scale, Int j, Vec(Float, 8) acc) {
+    if (j * 8 >= v) { return acc; }
+    Vec(Float, 8) x = lane8_vec(d[base + j]) * scale;
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) ninf = splat(0.0 - fm_inf());
+    Vec(Float, 8) xm = select(ix < i32(v - j * 8), x, ninf);
+    return sm_max(d, base, v, scale, j + 1, max(acc, xm));
+}
+
+Float sm_lane_max(Vec(Float, 8) x) {
+    Float a = if (x[0] > x[1]) { x[0] } else { x[1] };
+    Float b = if (x[2] > x[3]) { x[2] } else { x[3] };
+    Float c = if (x[4] > x[5]) { x[4] } else { x[5] };
+    Float d = if (x[6] > x[7]) { x[6] } else { x[7] };
+    Float e = if (a > b) { a } else { b };
+    Float f = if (c > d) { c } else { d };
+    return if (e > f) { e } else { f };
+}
+
+// e^(scale x - mx) for every block of the row, 0 past v (blocks wholly
+// past it skip the exponential).
+List(Lane8) sm_exps(List(Lane8) d, Int base, Int v, Float scale, Float mx, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b.finish(); }
+    Lane8 l = if (j * 8 >= v) { lane8_zero() } else { vec_lane8(sm_exp_block(d[base + j], v - j * 8, scale, mx)) };
+    return sm_exps(d, base, v, scale, mx, j + 1, rb, b.push(l));
+}
+
+Vec(Float, 8) sm_exp_block(Lane8 l, Int keep, Float scale, Float mx) {
+    Vec(Float, 8) x = lane8_vec(l) * scale - mx;
+    Vec(Float, 8) e = fm_exp_v8(x);
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) z = splat(0.0);
+    return select(ix < i32(keep), e, z);
+}
+
+Vec(Float, 8) sm_sum(List(Lane8) es, Int j, Vec(Float, 8) acc) {
+    if (j >= es.len()) { return acc; }
+    return sm_sum(es, j + 1, acc + lane8_vec(es[j]));
+}
+
+ListBuf(Lane8) sm_div(List(Lane8) es, Float inv, Int j, ListBuf(Lane8) b) {
+    if (j >= es.len()) { return b; }
+    return sm_div(es, inv, j + 1, b.push(vec_lane8(lane8_vec(es[j]) * inv)));
+}
+
+/// Layer normalization of every row: (x - mean) / sqrt(var + eps) * gamma
+/// + beta, with the biased variance (PyTorch's LayerNorm); gamma and beta
+/// are vectors [cols].
+pub Tensor t_layernorm(Tensor t, Tensor gamma, Tensor beta, Float eps) {
+    assert(gamma.cols == t.cols && beta.cols == t.cols && gamma.rows == 1 && beta.rows == 1, "t_layernorm: gamma and beta must be vectors of the row's length");
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = ln_rows(t, gamma.data, beta.data, eps, 0, ListBuf())};
+}
+
+List(Lane8) ln_rows(Tensor t, List(Lane8) g, List(Lane8) be, Float eps, Int r, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    Int base = r * t.rb;
+    Vec(Float, 8) z = splat(0.0);
+    Float n = (Float)t.cols;
+    Float mean = ln_sum(t.data, base, 0, t.rb, z).sum() / n;
+    Float var = ln_sq(t.data, base, t.cols, mean, 0, t.rb, z).sum() / n;
+    Float inv = 1.0 / sqrt(var + eps);
+    return ln_rows(t, g, be, eps, r + 1, ln_write(t.data, g, be, base, mean, inv, 0, t.rb, b));
+}
+
+Vec(Float, 8) ln_sum(List(Lane8) d, Int base, Int j, Int rb, Vec(Float, 8) acc) {
+    if (j >= rb) { return acc; }
+    return ln_sum(d, base, j + 1, rb, acc + lane8_vec(d[base + j]));
+}
+
+// Squared deviations from the mean over the row's real lanes only.
+Vec(Float, 8) ln_sq(List(Lane8) d, Int base, Int cols, Float mean, Int j, Int rb, Vec(Float, 8) acc) {
+    if (j >= rb) { return acc; }
+    Vec(Float, 8) x = lane8_vec(d[base + j]) - mean;
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Float, 8) xm = select(ix < i32(cols - j * 8), x, z);
+    return ln_sq(d, base, cols, mean, j + 1, rb, acc + xm * xm);
+}
+
+// gamma and beta are zero in their padding, so the output's padding is
+// (0 - mean) * inv * 0 + 0 = 0.
+ListBuf(Lane8) ln_write(List(Lane8) d, List(Lane8) g, List(Lane8) be, Int base, Float mean, Float inv, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b; }
+    Vec(Float, 8) x = (lane8_vec(d[base + j]) - mean) * inv;
+    Vec(Float, 8) y = x * lane8_vec(g[j]) + lane8_vec(be[j]);
+    return ln_write(d, g, be, base, mean, inv, j + 1, rb, b.push(vec_lane8(y)));
+}
+
+/// The index of the largest element of a row (the first on a tie).
+pub Int t_argmax_row(Tensor t, Int r) { return am_go(t, r, 0, 0, t_at(t, r, 0)); }
+
+Int am_go(Tensor t, Int r, Int c, Int best, Float bv) {
+    if (c >= t.cols) { return best; }
+    Float x = t_at(t, r, c);
+    return if (x > bv) { am_go(t, r, c + 1, c, x) } else { am_go(t, r, c + 1, best, bv) };
+}
+
+// ─── gathers and convolution ────────────────────────────────────────
+
+/// Rows `ids` of `table` [V, D]: a tensor [ids.len(), D] (an embedding
+/// lookup). Every id must be in 0 .. V.
+pub Tensor t_embedding(Tensor table, List(Int) ids) {
+    return Tensor {.shape = [ids.len(), table.cols], .rows = ids.len(), .cols = table.cols, .rb = table.rb, .data = emb_go(table, ids, 0, ListBuf())};
+}
+
+List(Lane8) emb_go(Tensor t, List(Int) ids, Int i, ListBuf(Lane8) b) {
+    if (i >= ids.len()) { return b.finish(); }
+    Int id = ids[i];
+    assert(id >= 0 && id < t.rows, "t_embedding: id out of range");
+    return emb_go(t, ids, i + 1, copy_blocks(t.data, id * t.rb, 0, t.rb, b));
+}
+
+/// 1-D convolution, PyTorch's layout: x [Cin, L], w [Cout, Cin, K], bias
+/// [Cout] or t_none(), zero padding `pad` on both sides: [Cout, Lout] with
+/// Lout = (L + 2 pad - K) / stride + 1.
+pub Tensor t_conv1d(Ctx cx, Tensor x, Tensor w, Tensor bias, Int stride, Int pad) {
+    return t_transpose(t_conv1d_tc(cx, t_transpose(x), w, bias, stride, pad));
+}
+
+/// 1-D convolution on time-major input: x [L, Cin] (one row a time step),
+/// w [Cout, Cin, K]: the output [Lout, Cout], time-major too. The product
+/// runs as im2col (each output step's Cin * K inputs as one row) times the
+/// weights viewed as [Cout, Cin * K].
+pub Tensor t_conv1d_tc(Ctx cx, Tensor x, Tensor w, Tensor bias, Int stride, Int pad) {
+    assert(w.shape.len() == 3 && w.shape[1] == x.cols, "t_conv1d: the weights are not [Cout, Cin, K]");
+    Int cin = x.cols;
+    Int k = w.shape[2];
+    Int l = x.rows;
+    Int lout = (l + 2 * pad - k) / stride + 1;
+    // Column ci * K + kk of row o is x[o * stride + kk - pad, ci].
+    List(Float) cols = im2col(x, cin, k, stride, pad, 0, lout, ListBuf());
+    Tensor xc = t_from_floats([lout, cin * k], cols);
+    Tensor wm = t_reshape(w, [w.shape[0], cin * k]);
+    return t_linear(cx, xc, wm, bias);
+}
+
+List(Float) im2col(Tensor x, Int cin, Int k, Int stride, Int pad, Int o, Int lout, ListBuf(Float) b) {
+    if (o >= lout) { return b.finish(); }
+    return im2col(x, cin, k, stride, pad, o + 1, lout, im2col_row(x, k, o * stride - pad, 0, cin * k, b));
+}
+
+ListBuf(Float) im2col_row(Tensor x, Int k, Int t0, Int q, Int n, ListBuf(Float) b) {
+    if (q >= n) { return b; }
+    Int ci = q / k;
+    Int tt = t0 + q % k;
+    Float v = if (tt >= 0 && tt < x.rows) { lane8_get(x.data[tt * x.rb + ci / 8], ci % 8) } else { 0.0 };
+    return im2col_row(x, k, t0, q + 1, n, b.push(v));
+}
+
+// ─── attention ──────────────────────────────────────────────────────
+
+/// Scaled dot-product attention for one head: softmax(q k^T / sqrt(d)) v
+/// for views q [T, d], k [S, d], v [S, d]. With `causal`, query t sees
+/// keys 0 .. t + offset (offset = S - T for a cache holding the earlier
+/// positions). The result is [T, d].
+pub Tensor t_attention(Ctx cx, Mat q, Mat k, Mat v, Bool causal) {
+    Int d = q.cols;
+    // Many queries (an encoder): q k^T as q times the keys transposed, by
+    // the p v kernel, which streams the S-long rows of k^T instead of
+    // running the tiled product's short d-long dot products. One query (a
+    // decoder step): the tiled product, with no transpose to pay for.
+    Tensor s = if (q.rows >= 32) { t_matmul_pv(t_from_mat(q), t_mat(t_transpose(t_from_mat(k)))) } else { t_matmul_t(cx, q, k) };
+    // softmax(s) v with the division moved past the product: the row's
+    // exponentials e (one pass), then (e v) / sum(e), as flash attention
+    // does: a pass over the T x S scores saved.
+    SmExp e = sm_unnormalized(s, 1.0 / sqrt((Float)d), causal, k.rows - q.rows);
+    return t_scale_rows(t_matmul_pv(e.e, v), e.inv);
+}
+
+/// Every row r of `t` times `f[r]`.
+pub Tensor t_scale_rows(Tensor t, List(Float) f) {
+    assert(f.len() == t.rows, "t_scale_rows: one factor a row");
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = sr_go(t, f, 0, 0, ListBuf())};
+}
+
+List(Lane8) sr_go(Tensor t, List(Float) f, Int r, Int j, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    if (j >= t.rb) { return sr_go(t, f, r + 1, 0, b); }
+    return sr_go(t, f, r, j + 1, b.push(vec_lane8(lane8_vec(t.data[r * t.rb + j]) * f[r])));
+}
+
+/// A softmax's numerators e^(scale x - max) (masked and padding lanes 0)
+/// and each row's 1 / sum.
+type SmExp = { Tensor e; List(Float) inv; };
+
+SmExp sm_unnormalized(Tensor t, Float scale, Bool causal, Int offset) {
+    Int per = if (t.shape.len() >= 2) { t.shape[t.shape.len() - 2] } else { 1 };
+    List(Lane8) e = sm_un_rows(t, scale, causal, offset, per, 0, ListBuf());
+    Vec(Float, 8) z = splat(0.0);
+    return SmExp {.e = Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = e}, .inv = sm_invs(e, t.rb, 0, t.rows, ListBuf())};
+}
+
+// Each row's exponentials, straight into one builder.
+List(Lane8) sm_un_rows(Tensor t, Float scale, Bool causal, Int offset, Int per, Int r, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    Int v0 = if (causal) { (r % per) + offset + 1 } else { t.cols };
+    Int v = if (v0 > t.cols) { t.cols } else { if (v0 < 0) { 0 } else { v0 } };
+    Int base = r * t.rb;
+    Vec(Float, 8) ninf = splat(0.0 - fm_inf());
+    Float mx = sm_lane_max(sm_max(t.data, base, v, scale, 0, ninf));
+    return sm_un_rows(t, scale, causal, offset, per, r + 1, sm_exps_into(t.data, base, v, scale, mx, 0, t.rb, b));
+}
+
+ListBuf(Lane8) sm_exps_into(List(Lane8) d, Int base, Int v, Float scale, Float mx, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b; }
+    Lane8 l = if (j * 8 >= v) { lane8_zero() } else { vec_lane8(sm_exp_block(d[base + j], v - j * 8, scale, mx)) };
+    return sm_exps_into(d, base, v, scale, mx, j + 1, rb, b.push(l));
+}
+
+// 1 / (the sum of row r's lanes) for every row.
+List(Float) sm_invs(List(Lane8) e, Int rb, Int r, Int rows, ListBuf(Float) b) {
+    if (r >= rows) { return b.finish(); }
+    Vec(Float, 8) z = splat(0.0);
+    Float s = sm_row_sum(e, r * rb, 0, rb, z).sum();
+    return sm_invs(e, rb, r + 1, rows, b.push(1.0 / s));
+}
+
+Vec(Float, 8) sm_row_sum(List(Lane8) e, Int base, Int j, Int rb, Vec(Float, 8) acc) {
+    if (j >= rb) { return acc; }
+    return sm_row_sum(e, base, j + 1, rb, acc + lane8_vec(e[base + j]));
+}
+
+
+/// p v for a tensor p [T, S] and a view v [S, d]: [T, d]. Each output row
+/// accumulates the rows of v scaled by p's entries (eight rows of v a
+/// step, eight output blocks at a time), so v is read in place, never
+/// transposed: the product attention needs after its softmax.
+pub Tensor t_matmul_pv(Tensor p, Mat v) {
+    assert(p.cols == v.rows, "t_matmul_pv: inner dimensions differ");
+    Int db = t_blocks(v.cols);
+    return Tensor {.shape = [p.rows, v.cols], .rows = p.rows, .cols = v.cols, .rb = db, .data = pv_rows(p, v, db, 0, ListBuf())};
+}
+
+List(Lane8) pv_rows(Tensor p, Mat v, Int db, Int t, ListBuf(Lane8) b) {
+    if (t >= p.rows) { return b.finish(); }
+    return pv_rows(p, v, db, t + 1, pv_groups(p, v, db, t, 0, b));
+}
+
+// Output blocks [8g, 8g + 8) of row t. A group runs at j0 = 8g, or for
+// the last, partial one at db - 8 (overlapping the previous group; only
+// its new blocks are kept), so the kernel always reads eight consecutive
+// blocks; narrower views (db < 8) take the clamping kernel.
+ListBuf(Lane8) pv_groups(Tensor p, Mat v, Int db, Int t, Int g, ListBuf(Lane8) b) {
+    if (g * 8 >= db) { return b; }
+    Int j = g * 8;
+    Vec(Float, 8) z = splat(0.0);
+    Int full = v.rows / 8;
+    Int nsb = p.rb;
+    Int j0 = if (j + 8 <= db) { j } else { db - 8 };
+    Bool wide = db >= 8;
+    Vec(Float, 64) r0 = if (wide) { pv_go(p.data, t * p.rb, v.data, v.off + j0, v.rs, 0, if (full < nsb) { full } else { nsb }, z, z, z, z, z, z, z, z) } else { z64() };
+    // Rows past the last full eight of v: the clamping kernel, from there.
+    Int lb = db - 1;
+    Int c0 = if (wide) { j0 } else { j };
+    Vec(Float, 64) r = if (full < nsb || !wide) { pv_go_clamp(p.data, t * p.rb, v.data, v.off, v.rs, v.rows - 1, mm_clamp(c0, lb), mm_clamp(c0 + 1, lb), mm_clamp(c0 + 2, lb), mm_clamp(c0 + 3, lb), mm_clamp(c0 + 4, lb), mm_clamp(c0 + 5, lb), mm_clamp(c0 + 6, lb), mm_clamp(c0 + 7, lb), if (wide) { full } else { 0 }, nsb, v64(r0, 0), v64(r0, 1), v64(r0, 2), v64(r0, 3), v64(r0, 4), v64(r0, 5), v64(r0, 6), v64(r0, 7)) } else { r0 };
+    Int skip = if (wide) { j - j0 } else { 0 };
+    return pv_groups(p, v, db, t, g + 1, pv_push(r, skip, skip + (if (db - j < 8) { db - j } else { 8 }), b));
+}
+
+Vec(Float, 64) z64() { return splat(0.0); }
+
+// Lanes [8i, 8i + 8) of r.
+Vec(Float, 8) v64(Vec(Float, 64) r, Int i) {
+    Int o = i * 8;
+    return [r[o], r[o + 1], r[o + 2], r[o + 3], r[o + 4], r[o + 5], r[o + 6], r[o + 7]];
+}
+
+// Blocks [i, n) (n at most 8) of the eight blocks in r.
+ListBuf(Lane8) pv_push(Vec(Float, 64) r, Int i, Int n, ListBuf(Lane8) b) {
+    if (i >= n || i >= 8) { return b; }
+    Int o = i * 8;
+    Lane8 l = Lane8 {.a = r[o], .b = r[o + 1], .c = r[o + 2], .d = r[o + 3], .e = r[o + 4], .f = r[o + 5], .g = r[o + 6], .h = r[o + 7]};
+    return pv_push(r, i + 1, n, b.push(l));
+}
+
+// The kernel for eight whole rows of v a step and eight consecutive
+// blocks from vbase (v.off + j0): the rows of step sb start at vbase + 8
+// sb rs + u rs, so one offset and the stride address every block.
+Vec(Float, 64) pv_go(List(Lane8) pd, Int pbase, List(Lane8) vd, Int vbase, Int rs, Int sb, Int nsb, Vec(Float, 8) c0, Vec(Float, 8) c1, Vec(Float, 8) c2, Vec(Float, 8) c3, Vec(Float, 8) c4, Vec(Float, 8) c5, Vec(Float, 8) c6, Vec(Float, 8) c7) {
+    if (sb >= nsb) {
+        return [c0[0], c0[1], c0[2], c0[3], c0[4], c0[5], c0[6], c0[7], c1[0], c1[1], c1[2], c1[3], c1[4], c1[5], c1[6], c1[7], c2[0], c2[1], c2[2], c2[3], c2[4], c2[5], c2[6], c2[7], c3[0], c3[1], c3[2], c3[3], c3[4], c3[5], c3[6], c3[7], c4[0], c4[1], c4[2], c4[3], c4[4], c4[5], c4[6], c4[7], c5[0], c5[1], c5[2], c5[3], c5[4], c5[5], c5[6], c5[7], c6[0], c6[1], c6[2], c6[3], c6[4], c6[5], c6[6], c6[7], c7[0], c7[1], c7[2], c7[3], c7[4], c7[5], c7[6], c7[7]];
+    }
+    Lane8 pl = pd[pbase + sb];
+    Int q0 = vbase + sb * 8 * rs;
+    Int q1 = q0 + rs;
+    Int q2 = q1 + rs;
+    Int q3 = q2 + rs;
+    Int q4 = q3 + rs;
+    Int q5 = q4 + rs;
+    Int q6 = q5 + rs;
+    Int q7 = q6 + rs;
+    Lane8 w00 = vd[q0];
+    Vec(Float, 8) x00 = [w00.a, w00.b, w00.c, w00.d, w00.e, w00.f, w00.g, w00.h];
+    Vec(Float, 8) e00 = c0 + x00 * pl.a;
+    Lane8 w01 = vd[q0 + 1];
+    Vec(Float, 8) x01 = [w01.a, w01.b, w01.c, w01.d, w01.e, w01.f, w01.g, w01.h];
+    Vec(Float, 8) e01 = c1 + x01 * pl.a;
+    Lane8 w02 = vd[q0 + 2];
+    Vec(Float, 8) x02 = [w02.a, w02.b, w02.c, w02.d, w02.e, w02.f, w02.g, w02.h];
+    Vec(Float, 8) e02 = c2 + x02 * pl.a;
+    Lane8 w03 = vd[q0 + 3];
+    Vec(Float, 8) x03 = [w03.a, w03.b, w03.c, w03.d, w03.e, w03.f, w03.g, w03.h];
+    Vec(Float, 8) e03 = c3 + x03 * pl.a;
+    Lane8 w04 = vd[q0 + 4];
+    Vec(Float, 8) x04 = [w04.a, w04.b, w04.c, w04.d, w04.e, w04.f, w04.g, w04.h];
+    Vec(Float, 8) e04 = c4 + x04 * pl.a;
+    Lane8 w05 = vd[q0 + 5];
+    Vec(Float, 8) x05 = [w05.a, w05.b, w05.c, w05.d, w05.e, w05.f, w05.g, w05.h];
+    Vec(Float, 8) e05 = c5 + x05 * pl.a;
+    Lane8 w06 = vd[q0 + 6];
+    Vec(Float, 8) x06 = [w06.a, w06.b, w06.c, w06.d, w06.e, w06.f, w06.g, w06.h];
+    Vec(Float, 8) e06 = c6 + x06 * pl.a;
+    Lane8 w07 = vd[q0 + 7];
+    Vec(Float, 8) x07 = [w07.a, w07.b, w07.c, w07.d, w07.e, w07.f, w07.g, w07.h];
+    Vec(Float, 8) e07 = c7 + x07 * pl.a;
+    Lane8 w10 = vd[q1];
+    Vec(Float, 8) x10 = [w10.a, w10.b, w10.c, w10.d, w10.e, w10.f, w10.g, w10.h];
+    Vec(Float, 8) e10 = e00 + x10 * pl.b;
+    Lane8 w11 = vd[q1 + 1];
+    Vec(Float, 8) x11 = [w11.a, w11.b, w11.c, w11.d, w11.e, w11.f, w11.g, w11.h];
+    Vec(Float, 8) e11 = e01 + x11 * pl.b;
+    Lane8 w12 = vd[q1 + 2];
+    Vec(Float, 8) x12 = [w12.a, w12.b, w12.c, w12.d, w12.e, w12.f, w12.g, w12.h];
+    Vec(Float, 8) e12 = e02 + x12 * pl.b;
+    Lane8 w13 = vd[q1 + 3];
+    Vec(Float, 8) x13 = [w13.a, w13.b, w13.c, w13.d, w13.e, w13.f, w13.g, w13.h];
+    Vec(Float, 8) e13 = e03 + x13 * pl.b;
+    Lane8 w14 = vd[q1 + 4];
+    Vec(Float, 8) x14 = [w14.a, w14.b, w14.c, w14.d, w14.e, w14.f, w14.g, w14.h];
+    Vec(Float, 8) e14 = e04 + x14 * pl.b;
+    Lane8 w15 = vd[q1 + 5];
+    Vec(Float, 8) x15 = [w15.a, w15.b, w15.c, w15.d, w15.e, w15.f, w15.g, w15.h];
+    Vec(Float, 8) e15 = e05 + x15 * pl.b;
+    Lane8 w16 = vd[q1 + 6];
+    Vec(Float, 8) x16 = [w16.a, w16.b, w16.c, w16.d, w16.e, w16.f, w16.g, w16.h];
+    Vec(Float, 8) e16 = e06 + x16 * pl.b;
+    Lane8 w17 = vd[q1 + 7];
+    Vec(Float, 8) x17 = [w17.a, w17.b, w17.c, w17.d, w17.e, w17.f, w17.g, w17.h];
+    Vec(Float, 8) e17 = e07 + x17 * pl.b;
+    Lane8 w20 = vd[q2];
+    Vec(Float, 8) x20 = [w20.a, w20.b, w20.c, w20.d, w20.e, w20.f, w20.g, w20.h];
+    Vec(Float, 8) e20 = e10 + x20 * pl.c;
+    Lane8 w21 = vd[q2 + 1];
+    Vec(Float, 8) x21 = [w21.a, w21.b, w21.c, w21.d, w21.e, w21.f, w21.g, w21.h];
+    Vec(Float, 8) e21 = e11 + x21 * pl.c;
+    Lane8 w22 = vd[q2 + 2];
+    Vec(Float, 8) x22 = [w22.a, w22.b, w22.c, w22.d, w22.e, w22.f, w22.g, w22.h];
+    Vec(Float, 8) e22 = e12 + x22 * pl.c;
+    Lane8 w23 = vd[q2 + 3];
+    Vec(Float, 8) x23 = [w23.a, w23.b, w23.c, w23.d, w23.e, w23.f, w23.g, w23.h];
+    Vec(Float, 8) e23 = e13 + x23 * pl.c;
+    Lane8 w24 = vd[q2 + 4];
+    Vec(Float, 8) x24 = [w24.a, w24.b, w24.c, w24.d, w24.e, w24.f, w24.g, w24.h];
+    Vec(Float, 8) e24 = e14 + x24 * pl.c;
+    Lane8 w25 = vd[q2 + 5];
+    Vec(Float, 8) x25 = [w25.a, w25.b, w25.c, w25.d, w25.e, w25.f, w25.g, w25.h];
+    Vec(Float, 8) e25 = e15 + x25 * pl.c;
+    Lane8 w26 = vd[q2 + 6];
+    Vec(Float, 8) x26 = [w26.a, w26.b, w26.c, w26.d, w26.e, w26.f, w26.g, w26.h];
+    Vec(Float, 8) e26 = e16 + x26 * pl.c;
+    Lane8 w27 = vd[q2 + 7];
+    Vec(Float, 8) x27 = [w27.a, w27.b, w27.c, w27.d, w27.e, w27.f, w27.g, w27.h];
+    Vec(Float, 8) e27 = e17 + x27 * pl.c;
+    Lane8 w30 = vd[q3];
+    Vec(Float, 8) x30 = [w30.a, w30.b, w30.c, w30.d, w30.e, w30.f, w30.g, w30.h];
+    Vec(Float, 8) e30 = e20 + x30 * pl.d;
+    Lane8 w31 = vd[q3 + 1];
+    Vec(Float, 8) x31 = [w31.a, w31.b, w31.c, w31.d, w31.e, w31.f, w31.g, w31.h];
+    Vec(Float, 8) e31 = e21 + x31 * pl.d;
+    Lane8 w32 = vd[q3 + 2];
+    Vec(Float, 8) x32 = [w32.a, w32.b, w32.c, w32.d, w32.e, w32.f, w32.g, w32.h];
+    Vec(Float, 8) e32 = e22 + x32 * pl.d;
+    Lane8 w33 = vd[q3 + 3];
+    Vec(Float, 8) x33 = [w33.a, w33.b, w33.c, w33.d, w33.e, w33.f, w33.g, w33.h];
+    Vec(Float, 8) e33 = e23 + x33 * pl.d;
+    Lane8 w34 = vd[q3 + 4];
+    Vec(Float, 8) x34 = [w34.a, w34.b, w34.c, w34.d, w34.e, w34.f, w34.g, w34.h];
+    Vec(Float, 8) e34 = e24 + x34 * pl.d;
+    Lane8 w35 = vd[q3 + 5];
+    Vec(Float, 8) x35 = [w35.a, w35.b, w35.c, w35.d, w35.e, w35.f, w35.g, w35.h];
+    Vec(Float, 8) e35 = e25 + x35 * pl.d;
+    Lane8 w36 = vd[q3 + 6];
+    Vec(Float, 8) x36 = [w36.a, w36.b, w36.c, w36.d, w36.e, w36.f, w36.g, w36.h];
+    Vec(Float, 8) e36 = e26 + x36 * pl.d;
+    Lane8 w37 = vd[q3 + 7];
+    Vec(Float, 8) x37 = [w37.a, w37.b, w37.c, w37.d, w37.e, w37.f, w37.g, w37.h];
+    Vec(Float, 8) e37 = e27 + x37 * pl.d;
+    Lane8 w40 = vd[q4];
+    Vec(Float, 8) x40 = [w40.a, w40.b, w40.c, w40.d, w40.e, w40.f, w40.g, w40.h];
+    Vec(Float, 8) e40 = e30 + x40 * pl.e;
+    Lane8 w41 = vd[q4 + 1];
+    Vec(Float, 8) x41 = [w41.a, w41.b, w41.c, w41.d, w41.e, w41.f, w41.g, w41.h];
+    Vec(Float, 8) e41 = e31 + x41 * pl.e;
+    Lane8 w42 = vd[q4 + 2];
+    Vec(Float, 8) x42 = [w42.a, w42.b, w42.c, w42.d, w42.e, w42.f, w42.g, w42.h];
+    Vec(Float, 8) e42 = e32 + x42 * pl.e;
+    Lane8 w43 = vd[q4 + 3];
+    Vec(Float, 8) x43 = [w43.a, w43.b, w43.c, w43.d, w43.e, w43.f, w43.g, w43.h];
+    Vec(Float, 8) e43 = e33 + x43 * pl.e;
+    Lane8 w44 = vd[q4 + 4];
+    Vec(Float, 8) x44 = [w44.a, w44.b, w44.c, w44.d, w44.e, w44.f, w44.g, w44.h];
+    Vec(Float, 8) e44 = e34 + x44 * pl.e;
+    Lane8 w45 = vd[q4 + 5];
+    Vec(Float, 8) x45 = [w45.a, w45.b, w45.c, w45.d, w45.e, w45.f, w45.g, w45.h];
+    Vec(Float, 8) e45 = e35 + x45 * pl.e;
+    Lane8 w46 = vd[q4 + 6];
+    Vec(Float, 8) x46 = [w46.a, w46.b, w46.c, w46.d, w46.e, w46.f, w46.g, w46.h];
+    Vec(Float, 8) e46 = e36 + x46 * pl.e;
+    Lane8 w47 = vd[q4 + 7];
+    Vec(Float, 8) x47 = [w47.a, w47.b, w47.c, w47.d, w47.e, w47.f, w47.g, w47.h];
+    Vec(Float, 8) e47 = e37 + x47 * pl.e;
+    Lane8 w50 = vd[q5];
+    Vec(Float, 8) x50 = [w50.a, w50.b, w50.c, w50.d, w50.e, w50.f, w50.g, w50.h];
+    Vec(Float, 8) e50 = e40 + x50 * pl.f;
+    Lane8 w51 = vd[q5 + 1];
+    Vec(Float, 8) x51 = [w51.a, w51.b, w51.c, w51.d, w51.e, w51.f, w51.g, w51.h];
+    Vec(Float, 8) e51 = e41 + x51 * pl.f;
+    Lane8 w52 = vd[q5 + 2];
+    Vec(Float, 8) x52 = [w52.a, w52.b, w52.c, w52.d, w52.e, w52.f, w52.g, w52.h];
+    Vec(Float, 8) e52 = e42 + x52 * pl.f;
+    Lane8 w53 = vd[q5 + 3];
+    Vec(Float, 8) x53 = [w53.a, w53.b, w53.c, w53.d, w53.e, w53.f, w53.g, w53.h];
+    Vec(Float, 8) e53 = e43 + x53 * pl.f;
+    Lane8 w54 = vd[q5 + 4];
+    Vec(Float, 8) x54 = [w54.a, w54.b, w54.c, w54.d, w54.e, w54.f, w54.g, w54.h];
+    Vec(Float, 8) e54 = e44 + x54 * pl.f;
+    Lane8 w55 = vd[q5 + 5];
+    Vec(Float, 8) x55 = [w55.a, w55.b, w55.c, w55.d, w55.e, w55.f, w55.g, w55.h];
+    Vec(Float, 8) e55 = e45 + x55 * pl.f;
+    Lane8 w56 = vd[q5 + 6];
+    Vec(Float, 8) x56 = [w56.a, w56.b, w56.c, w56.d, w56.e, w56.f, w56.g, w56.h];
+    Vec(Float, 8) e56 = e46 + x56 * pl.f;
+    Lane8 w57 = vd[q5 + 7];
+    Vec(Float, 8) x57 = [w57.a, w57.b, w57.c, w57.d, w57.e, w57.f, w57.g, w57.h];
+    Vec(Float, 8) e57 = e47 + x57 * pl.f;
+    Lane8 w60 = vd[q6];
+    Vec(Float, 8) x60 = [w60.a, w60.b, w60.c, w60.d, w60.e, w60.f, w60.g, w60.h];
+    Vec(Float, 8) e60 = e50 + x60 * pl.g;
+    Lane8 w61 = vd[q6 + 1];
+    Vec(Float, 8) x61 = [w61.a, w61.b, w61.c, w61.d, w61.e, w61.f, w61.g, w61.h];
+    Vec(Float, 8) e61 = e51 + x61 * pl.g;
+    Lane8 w62 = vd[q6 + 2];
+    Vec(Float, 8) x62 = [w62.a, w62.b, w62.c, w62.d, w62.e, w62.f, w62.g, w62.h];
+    Vec(Float, 8) e62 = e52 + x62 * pl.g;
+    Lane8 w63 = vd[q6 + 3];
+    Vec(Float, 8) x63 = [w63.a, w63.b, w63.c, w63.d, w63.e, w63.f, w63.g, w63.h];
+    Vec(Float, 8) e63 = e53 + x63 * pl.g;
+    Lane8 w64 = vd[q6 + 4];
+    Vec(Float, 8) x64 = [w64.a, w64.b, w64.c, w64.d, w64.e, w64.f, w64.g, w64.h];
+    Vec(Float, 8) e64 = e54 + x64 * pl.g;
+    Lane8 w65 = vd[q6 + 5];
+    Vec(Float, 8) x65 = [w65.a, w65.b, w65.c, w65.d, w65.e, w65.f, w65.g, w65.h];
+    Vec(Float, 8) e65 = e55 + x65 * pl.g;
+    Lane8 w66 = vd[q6 + 6];
+    Vec(Float, 8) x66 = [w66.a, w66.b, w66.c, w66.d, w66.e, w66.f, w66.g, w66.h];
+    Vec(Float, 8) e66 = e56 + x66 * pl.g;
+    Lane8 w67 = vd[q6 + 7];
+    Vec(Float, 8) x67 = [w67.a, w67.b, w67.c, w67.d, w67.e, w67.f, w67.g, w67.h];
+    Vec(Float, 8) e67 = e57 + x67 * pl.g;
+    Lane8 w70 = vd[q7];
+    Vec(Float, 8) x70 = [w70.a, w70.b, w70.c, w70.d, w70.e, w70.f, w70.g, w70.h];
+    Vec(Float, 8) e70 = e60 + x70 * pl.h;
+    Lane8 w71 = vd[q7 + 1];
+    Vec(Float, 8) x71 = [w71.a, w71.b, w71.c, w71.d, w71.e, w71.f, w71.g, w71.h];
+    Vec(Float, 8) e71 = e61 + x71 * pl.h;
+    Lane8 w72 = vd[q7 + 2];
+    Vec(Float, 8) x72 = [w72.a, w72.b, w72.c, w72.d, w72.e, w72.f, w72.g, w72.h];
+    Vec(Float, 8) e72 = e62 + x72 * pl.h;
+    Lane8 w73 = vd[q7 + 3];
+    Vec(Float, 8) x73 = [w73.a, w73.b, w73.c, w73.d, w73.e, w73.f, w73.g, w73.h];
+    Vec(Float, 8) e73 = e63 + x73 * pl.h;
+    Lane8 w74 = vd[q7 + 4];
+    Vec(Float, 8) x74 = [w74.a, w74.b, w74.c, w74.d, w74.e, w74.f, w74.g, w74.h];
+    Vec(Float, 8) e74 = e64 + x74 * pl.h;
+    Lane8 w75 = vd[q7 + 5];
+    Vec(Float, 8) x75 = [w75.a, w75.b, w75.c, w75.d, w75.e, w75.f, w75.g, w75.h];
+    Vec(Float, 8) e75 = e65 + x75 * pl.h;
+    Lane8 w76 = vd[q7 + 6];
+    Vec(Float, 8) x76 = [w76.a, w76.b, w76.c, w76.d, w76.e, w76.f, w76.g, w76.h];
+    Vec(Float, 8) e76 = e66 + x76 * pl.h;
+    Lane8 w77 = vd[q7 + 7];
+    Vec(Float, 8) x77 = [w77.a, w77.b, w77.c, w77.d, w77.e, w77.f, w77.g, w77.h];
+    Vec(Float, 8) e77 = e67 + x77 * pl.h;
+    return pv_go(pd, pbase, vd, vbase, rs, sb + 1, nsb, e70, e71, e72, e73, e74, e75, e76, e77);
+}
+
+// The clamping kernel: over p's blocks [sb, nsb) of the row at pbase,
+// the eight rows of v those lanes weight, each times its p entry, into
+// eight accumulators (output blocks j0..j7 of the row). Rows past the
+// last of v are only ever weighted by p's zero padding, so they read the
+// last row.
+Vec(Float, 64) pv_go_clamp(List(Lane8) pd, Int pbase, List(Lane8) vd, Int voff, Int vrs, Int last, Int j0, Int j1, Int j2, Int j3, Int j4, Int j5, Int j6, Int j7, Int sb, Int nsb, Vec(Float, 8) c0, Vec(Float, 8) c1, Vec(Float, 8) c2, Vec(Float, 8) c3, Vec(Float, 8) c4, Vec(Float, 8) c5, Vec(Float, 8) c6, Vec(Float, 8) c7) {
+    if (sb >= nsb) {
+        return [c0[0], c0[1], c0[2], c0[3], c0[4], c0[5], c0[6], c0[7], c1[0], c1[1], c1[2], c1[3], c1[4], c1[5], c1[6], c1[7], c2[0], c2[1], c2[2], c2[3], c2[4], c2[5], c2[6], c2[7], c3[0], c3[1], c3[2], c3[3], c3[4], c3[5], c3[6], c3[7], c4[0], c4[1], c4[2], c4[3], c4[4], c4[5], c4[6], c4[7], c5[0], c5[1], c5[2], c5[3], c5[4], c5[5], c5[6], c5[7], c6[0], c6[1], c6[2], c6[3], c6[4], c6[5], c6[6], c6[7], c7[0], c7[1], c7[2], c7[3], c7[4], c7[5], c7[6], c7[7]];
+    }
+    Lane8 pl = pd[pbase + sb];
+    Int s0 = sb * 8;
+    Int r0 = voff + (if (s0 + 0 > last) { last } else { s0 + 0 }) * vrs;
+    Int r1 = voff + (if (s0 + 1 > last) { last } else { s0 + 1 }) * vrs;
+    Int r2 = voff + (if (s0 + 2 > last) { last } else { s0 + 2 }) * vrs;
+    Int r3 = voff + (if (s0 + 3 > last) { last } else { s0 + 3 }) * vrs;
+    Int r4 = voff + (if (s0 + 4 > last) { last } else { s0 + 4 }) * vrs;
+    Int r5 = voff + (if (s0 + 5 > last) { last } else { s0 + 5 }) * vrs;
+    Int r6 = voff + (if (s0 + 6 > last) { last } else { s0 + 6 }) * vrs;
+    Int r7 = voff + (if (s0 + 7 > last) { last } else { s0 + 7 }) * vrs;
+    Lane8 w00 = vd[r0 + j0];
+    Vec(Float, 8) x00 = [w00.a, w00.b, w00.c, w00.d, w00.e, w00.f, w00.g, w00.h];
+    Vec(Float, 8) e00 = c0 + x00 * pl.a;
+    Lane8 w01 = vd[r0 + j1];
+    Vec(Float, 8) x01 = [w01.a, w01.b, w01.c, w01.d, w01.e, w01.f, w01.g, w01.h];
+    Vec(Float, 8) e01 = c1 + x01 * pl.a;
+    Lane8 w02 = vd[r0 + j2];
+    Vec(Float, 8) x02 = [w02.a, w02.b, w02.c, w02.d, w02.e, w02.f, w02.g, w02.h];
+    Vec(Float, 8) e02 = c2 + x02 * pl.a;
+    Lane8 w03 = vd[r0 + j3];
+    Vec(Float, 8) x03 = [w03.a, w03.b, w03.c, w03.d, w03.e, w03.f, w03.g, w03.h];
+    Vec(Float, 8) e03 = c3 + x03 * pl.a;
+    Lane8 w04 = vd[r0 + j4];
+    Vec(Float, 8) x04 = [w04.a, w04.b, w04.c, w04.d, w04.e, w04.f, w04.g, w04.h];
+    Vec(Float, 8) e04 = c4 + x04 * pl.a;
+    Lane8 w05 = vd[r0 + j5];
+    Vec(Float, 8) x05 = [w05.a, w05.b, w05.c, w05.d, w05.e, w05.f, w05.g, w05.h];
+    Vec(Float, 8) e05 = c5 + x05 * pl.a;
+    Lane8 w06 = vd[r0 + j6];
+    Vec(Float, 8) x06 = [w06.a, w06.b, w06.c, w06.d, w06.e, w06.f, w06.g, w06.h];
+    Vec(Float, 8) e06 = c6 + x06 * pl.a;
+    Lane8 w07 = vd[r0 + j7];
+    Vec(Float, 8) x07 = [w07.a, w07.b, w07.c, w07.d, w07.e, w07.f, w07.g, w07.h];
+    Vec(Float, 8) e07 = c7 + x07 * pl.a;
+    Lane8 w10 = vd[r1 + j0];
+    Vec(Float, 8) x10 = [w10.a, w10.b, w10.c, w10.d, w10.e, w10.f, w10.g, w10.h];
+    Vec(Float, 8) e10 = e00 + x10 * pl.b;
+    Lane8 w11 = vd[r1 + j1];
+    Vec(Float, 8) x11 = [w11.a, w11.b, w11.c, w11.d, w11.e, w11.f, w11.g, w11.h];
+    Vec(Float, 8) e11 = e01 + x11 * pl.b;
+    Lane8 w12 = vd[r1 + j2];
+    Vec(Float, 8) x12 = [w12.a, w12.b, w12.c, w12.d, w12.e, w12.f, w12.g, w12.h];
+    Vec(Float, 8) e12 = e02 + x12 * pl.b;
+    Lane8 w13 = vd[r1 + j3];
+    Vec(Float, 8) x13 = [w13.a, w13.b, w13.c, w13.d, w13.e, w13.f, w13.g, w13.h];
+    Vec(Float, 8) e13 = e03 + x13 * pl.b;
+    Lane8 w14 = vd[r1 + j4];
+    Vec(Float, 8) x14 = [w14.a, w14.b, w14.c, w14.d, w14.e, w14.f, w14.g, w14.h];
+    Vec(Float, 8) e14 = e04 + x14 * pl.b;
+    Lane8 w15 = vd[r1 + j5];
+    Vec(Float, 8) x15 = [w15.a, w15.b, w15.c, w15.d, w15.e, w15.f, w15.g, w15.h];
+    Vec(Float, 8) e15 = e05 + x15 * pl.b;
+    Lane8 w16 = vd[r1 + j6];
+    Vec(Float, 8) x16 = [w16.a, w16.b, w16.c, w16.d, w16.e, w16.f, w16.g, w16.h];
+    Vec(Float, 8) e16 = e06 + x16 * pl.b;
+    Lane8 w17 = vd[r1 + j7];
+    Vec(Float, 8) x17 = [w17.a, w17.b, w17.c, w17.d, w17.e, w17.f, w17.g, w17.h];
+    Vec(Float, 8) e17 = e07 + x17 * pl.b;
+    Lane8 w20 = vd[r2 + j0];
+    Vec(Float, 8) x20 = [w20.a, w20.b, w20.c, w20.d, w20.e, w20.f, w20.g, w20.h];
+    Vec(Float, 8) e20 = e10 + x20 * pl.c;
+    Lane8 w21 = vd[r2 + j1];
+    Vec(Float, 8) x21 = [w21.a, w21.b, w21.c, w21.d, w21.e, w21.f, w21.g, w21.h];
+    Vec(Float, 8) e21 = e11 + x21 * pl.c;
+    Lane8 w22 = vd[r2 + j2];
+    Vec(Float, 8) x22 = [w22.a, w22.b, w22.c, w22.d, w22.e, w22.f, w22.g, w22.h];
+    Vec(Float, 8) e22 = e12 + x22 * pl.c;
+    Lane8 w23 = vd[r2 + j3];
+    Vec(Float, 8) x23 = [w23.a, w23.b, w23.c, w23.d, w23.e, w23.f, w23.g, w23.h];
+    Vec(Float, 8) e23 = e13 + x23 * pl.c;
+    Lane8 w24 = vd[r2 + j4];
+    Vec(Float, 8) x24 = [w24.a, w24.b, w24.c, w24.d, w24.e, w24.f, w24.g, w24.h];
+    Vec(Float, 8) e24 = e14 + x24 * pl.c;
+    Lane8 w25 = vd[r2 + j5];
+    Vec(Float, 8) x25 = [w25.a, w25.b, w25.c, w25.d, w25.e, w25.f, w25.g, w25.h];
+    Vec(Float, 8) e25 = e15 + x25 * pl.c;
+    Lane8 w26 = vd[r2 + j6];
+    Vec(Float, 8) x26 = [w26.a, w26.b, w26.c, w26.d, w26.e, w26.f, w26.g, w26.h];
+    Vec(Float, 8) e26 = e16 + x26 * pl.c;
+    Lane8 w27 = vd[r2 + j7];
+    Vec(Float, 8) x27 = [w27.a, w27.b, w27.c, w27.d, w27.e, w27.f, w27.g, w27.h];
+    Vec(Float, 8) e27 = e17 + x27 * pl.c;
+    Lane8 w30 = vd[r3 + j0];
+    Vec(Float, 8) x30 = [w30.a, w30.b, w30.c, w30.d, w30.e, w30.f, w30.g, w30.h];
+    Vec(Float, 8) e30 = e20 + x30 * pl.d;
+    Lane8 w31 = vd[r3 + j1];
+    Vec(Float, 8) x31 = [w31.a, w31.b, w31.c, w31.d, w31.e, w31.f, w31.g, w31.h];
+    Vec(Float, 8) e31 = e21 + x31 * pl.d;
+    Lane8 w32 = vd[r3 + j2];
+    Vec(Float, 8) x32 = [w32.a, w32.b, w32.c, w32.d, w32.e, w32.f, w32.g, w32.h];
+    Vec(Float, 8) e32 = e22 + x32 * pl.d;
+    Lane8 w33 = vd[r3 + j3];
+    Vec(Float, 8) x33 = [w33.a, w33.b, w33.c, w33.d, w33.e, w33.f, w33.g, w33.h];
+    Vec(Float, 8) e33 = e23 + x33 * pl.d;
+    Lane8 w34 = vd[r3 + j4];
+    Vec(Float, 8) x34 = [w34.a, w34.b, w34.c, w34.d, w34.e, w34.f, w34.g, w34.h];
+    Vec(Float, 8) e34 = e24 + x34 * pl.d;
+    Lane8 w35 = vd[r3 + j5];
+    Vec(Float, 8) x35 = [w35.a, w35.b, w35.c, w35.d, w35.e, w35.f, w35.g, w35.h];
+    Vec(Float, 8) e35 = e25 + x35 * pl.d;
+    Lane8 w36 = vd[r3 + j6];
+    Vec(Float, 8) x36 = [w36.a, w36.b, w36.c, w36.d, w36.e, w36.f, w36.g, w36.h];
+    Vec(Float, 8) e36 = e26 + x36 * pl.d;
+    Lane8 w37 = vd[r3 + j7];
+    Vec(Float, 8) x37 = [w37.a, w37.b, w37.c, w37.d, w37.e, w37.f, w37.g, w37.h];
+    Vec(Float, 8) e37 = e27 + x37 * pl.d;
+    Lane8 w40 = vd[r4 + j0];
+    Vec(Float, 8) x40 = [w40.a, w40.b, w40.c, w40.d, w40.e, w40.f, w40.g, w40.h];
+    Vec(Float, 8) e40 = e30 + x40 * pl.e;
+    Lane8 w41 = vd[r4 + j1];
+    Vec(Float, 8) x41 = [w41.a, w41.b, w41.c, w41.d, w41.e, w41.f, w41.g, w41.h];
+    Vec(Float, 8) e41 = e31 + x41 * pl.e;
+    Lane8 w42 = vd[r4 + j2];
+    Vec(Float, 8) x42 = [w42.a, w42.b, w42.c, w42.d, w42.e, w42.f, w42.g, w42.h];
+    Vec(Float, 8) e42 = e32 + x42 * pl.e;
+    Lane8 w43 = vd[r4 + j3];
+    Vec(Float, 8) x43 = [w43.a, w43.b, w43.c, w43.d, w43.e, w43.f, w43.g, w43.h];
+    Vec(Float, 8) e43 = e33 + x43 * pl.e;
+    Lane8 w44 = vd[r4 + j4];
+    Vec(Float, 8) x44 = [w44.a, w44.b, w44.c, w44.d, w44.e, w44.f, w44.g, w44.h];
+    Vec(Float, 8) e44 = e34 + x44 * pl.e;
+    Lane8 w45 = vd[r4 + j5];
+    Vec(Float, 8) x45 = [w45.a, w45.b, w45.c, w45.d, w45.e, w45.f, w45.g, w45.h];
+    Vec(Float, 8) e45 = e35 + x45 * pl.e;
+    Lane8 w46 = vd[r4 + j6];
+    Vec(Float, 8) x46 = [w46.a, w46.b, w46.c, w46.d, w46.e, w46.f, w46.g, w46.h];
+    Vec(Float, 8) e46 = e36 + x46 * pl.e;
+    Lane8 w47 = vd[r4 + j7];
+    Vec(Float, 8) x47 = [w47.a, w47.b, w47.c, w47.d, w47.e, w47.f, w47.g, w47.h];
+    Vec(Float, 8) e47 = e37 + x47 * pl.e;
+    Lane8 w50 = vd[r5 + j0];
+    Vec(Float, 8) x50 = [w50.a, w50.b, w50.c, w50.d, w50.e, w50.f, w50.g, w50.h];
+    Vec(Float, 8) e50 = e40 + x50 * pl.f;
+    Lane8 w51 = vd[r5 + j1];
+    Vec(Float, 8) x51 = [w51.a, w51.b, w51.c, w51.d, w51.e, w51.f, w51.g, w51.h];
+    Vec(Float, 8) e51 = e41 + x51 * pl.f;
+    Lane8 w52 = vd[r5 + j2];
+    Vec(Float, 8) x52 = [w52.a, w52.b, w52.c, w52.d, w52.e, w52.f, w52.g, w52.h];
+    Vec(Float, 8) e52 = e42 + x52 * pl.f;
+    Lane8 w53 = vd[r5 + j3];
+    Vec(Float, 8) x53 = [w53.a, w53.b, w53.c, w53.d, w53.e, w53.f, w53.g, w53.h];
+    Vec(Float, 8) e53 = e43 + x53 * pl.f;
+    Lane8 w54 = vd[r5 + j4];
+    Vec(Float, 8) x54 = [w54.a, w54.b, w54.c, w54.d, w54.e, w54.f, w54.g, w54.h];
+    Vec(Float, 8) e54 = e44 + x54 * pl.f;
+    Lane8 w55 = vd[r5 + j5];
+    Vec(Float, 8) x55 = [w55.a, w55.b, w55.c, w55.d, w55.e, w55.f, w55.g, w55.h];
+    Vec(Float, 8) e55 = e45 + x55 * pl.f;
+    Lane8 w56 = vd[r5 + j6];
+    Vec(Float, 8) x56 = [w56.a, w56.b, w56.c, w56.d, w56.e, w56.f, w56.g, w56.h];
+    Vec(Float, 8) e56 = e46 + x56 * pl.f;
+    Lane8 w57 = vd[r5 + j7];
+    Vec(Float, 8) x57 = [w57.a, w57.b, w57.c, w57.d, w57.e, w57.f, w57.g, w57.h];
+    Vec(Float, 8) e57 = e47 + x57 * pl.f;
+    Lane8 w60 = vd[r6 + j0];
+    Vec(Float, 8) x60 = [w60.a, w60.b, w60.c, w60.d, w60.e, w60.f, w60.g, w60.h];
+    Vec(Float, 8) e60 = e50 + x60 * pl.g;
+    Lane8 w61 = vd[r6 + j1];
+    Vec(Float, 8) x61 = [w61.a, w61.b, w61.c, w61.d, w61.e, w61.f, w61.g, w61.h];
+    Vec(Float, 8) e61 = e51 + x61 * pl.g;
+    Lane8 w62 = vd[r6 + j2];
+    Vec(Float, 8) x62 = [w62.a, w62.b, w62.c, w62.d, w62.e, w62.f, w62.g, w62.h];
+    Vec(Float, 8) e62 = e52 + x62 * pl.g;
+    Lane8 w63 = vd[r6 + j3];
+    Vec(Float, 8) x63 = [w63.a, w63.b, w63.c, w63.d, w63.e, w63.f, w63.g, w63.h];
+    Vec(Float, 8) e63 = e53 + x63 * pl.g;
+    Lane8 w64 = vd[r6 + j4];
+    Vec(Float, 8) x64 = [w64.a, w64.b, w64.c, w64.d, w64.e, w64.f, w64.g, w64.h];
+    Vec(Float, 8) e64 = e54 + x64 * pl.g;
+    Lane8 w65 = vd[r6 + j5];
+    Vec(Float, 8) x65 = [w65.a, w65.b, w65.c, w65.d, w65.e, w65.f, w65.g, w65.h];
+    Vec(Float, 8) e65 = e55 + x65 * pl.g;
+    Lane8 w66 = vd[r6 + j6];
+    Vec(Float, 8) x66 = [w66.a, w66.b, w66.c, w66.d, w66.e, w66.f, w66.g, w66.h];
+    Vec(Float, 8) e66 = e56 + x66 * pl.g;
+    Lane8 w67 = vd[r6 + j7];
+    Vec(Float, 8) x67 = [w67.a, w67.b, w67.c, w67.d, w67.e, w67.f, w67.g, w67.h];
+    Vec(Float, 8) e67 = e57 + x67 * pl.g;
+    Lane8 w70 = vd[r7 + j0];
+    Vec(Float, 8) x70 = [w70.a, w70.b, w70.c, w70.d, w70.e, w70.f, w70.g, w70.h];
+    Vec(Float, 8) e70 = e60 + x70 * pl.h;
+    Lane8 w71 = vd[r7 + j1];
+    Vec(Float, 8) x71 = [w71.a, w71.b, w71.c, w71.d, w71.e, w71.f, w71.g, w71.h];
+    Vec(Float, 8) e71 = e61 + x71 * pl.h;
+    Lane8 w72 = vd[r7 + j2];
+    Vec(Float, 8) x72 = [w72.a, w72.b, w72.c, w72.d, w72.e, w72.f, w72.g, w72.h];
+    Vec(Float, 8) e72 = e62 + x72 * pl.h;
+    Lane8 w73 = vd[r7 + j3];
+    Vec(Float, 8) x73 = [w73.a, w73.b, w73.c, w73.d, w73.e, w73.f, w73.g, w73.h];
+    Vec(Float, 8) e73 = e63 + x73 * pl.h;
+    Lane8 w74 = vd[r7 + j4];
+    Vec(Float, 8) x74 = [w74.a, w74.b, w74.c, w74.d, w74.e, w74.f, w74.g, w74.h];
+    Vec(Float, 8) e74 = e64 + x74 * pl.h;
+    Lane8 w75 = vd[r7 + j5];
+    Vec(Float, 8) x75 = [w75.a, w75.b, w75.c, w75.d, w75.e, w75.f, w75.g, w75.h];
+    Vec(Float, 8) e75 = e65 + x75 * pl.h;
+    Lane8 w76 = vd[r7 + j6];
+    Vec(Float, 8) x76 = [w76.a, w76.b, w76.c, w76.d, w76.e, w76.f, w76.g, w76.h];
+    Vec(Float, 8) e76 = e66 + x76 * pl.h;
+    Lane8 w77 = vd[r7 + j7];
+    Vec(Float, 8) x77 = [w77.a, w77.b, w77.c, w77.d, w77.e, w77.f, w77.g, w77.h];
+    Vec(Float, 8) e77 = e67 + x77 * pl.h;
+    return pv_go_clamp(pd, pbase, vd, voff, vrs, last, j0, j1, j2, j3, j4, j5, j6, j7, sb + 1, nsb, e70, e71, e72, e73, e74, e75, e76, e77);
+}
+
+
+/// Multi-head attention over projected q [T, D], k [S, D], v [S, D]:
+/// `heads` heads of D / heads columns each (a multiple of 8), results
+/// side by side in head order, [T, D].
+pub Tensor t_mha(Ctx cx, Tensor q, Tensor k, Tensor v, Int heads, Bool causal) {
+    Int dh = q.cols / heads;
+    assert(dh * heads == q.cols && dh % 8 == 0 && k.cols == q.cols && v.cols == q.cols && k.rows == v.rows, "t_mha: the head size must divide D and be a multiple of 8");
+    List(Tensor) outs = mha_heads(cx, q, k, v, dh, causal, 0, heads, ListBuf());
+    return t_concat_cols(outs);
+}
+
+/// 2-D tensors with the same rows side by side: [R, C1 + C2 + ...]. Every
+/// one but the last must have a multiple of 8 columns.
+pub Tensor t_concat_cols(List(Tensor) ts) {
+    Int rows = if (ts.len() == 0) { 0 } else { ts[0].rows };
+    Int cols = cc_cols(ts, 0, 0, rows);
+    return Tensor {.shape = [rows, cols], .rows = rows, .cols = cols, .rb = t_blocks(cols), .data = mha_join(ts, 0, rows, ListBuf())};
+}
+
+Int cc_cols(List(Tensor) ts, Int i, Int acc, Int rows) {
+    if (i >= ts.len()) { return acc; }
+    assert(ts[i].rows == rows && (ts[i].cols % 8 == 0 || i == ts.len() - 1), "t_concat_cols: rows differ, or a tensor before the last has a partial block");
+    return cc_cols(ts, i + 1, acc + ts[i].cols, rows);
+}
+
+List(Tensor) mha_heads(Ctx cx, Tensor q, Tensor k, Tensor v, Int dh, Bool causal, Int h, Int heads, ListBuf(Tensor) b) {
+    if (h >= heads) { return b.finish(); }
+    Tensor o = t_attention(cx, t_mat_cols(q, h * dh, dh), t_mat_cols(k, h * dh, dh), t_mat_cols(v, h * dh, dh), causal);
+    return mha_heads(cx, q, k, v, dh, causal, h + 1, heads, b.push(o));
+}
+
+// Row r of the result: row r of every part, in order.
+List(Lane8) mha_join(List(Tensor) outs, Int r, Int rows, ListBuf(Lane8) b) {
+    if (r >= rows) { return b.finish(); }
+    return mha_join(outs, r + 1, rows, mha_row(outs, r, 0, b));
+}
+
+ListBuf(Lane8) mha_row(List(Tensor) outs, Int r, Int h, ListBuf(Lane8) b) {
+    if (h >= outs.len()) { return b; }
+    return mha_row(outs, r, h + 1, copy_blocks(outs[h].data, r * outs[h].rb, 0, outs[h].rb, b));
+}
+
+/// The keys and values of earlier positions, one tensor [S, D] each.
+type KvCache = { Tensor k; Tensor v; };
+
+/// An empty cache for rows of `d` columns.
+pub KvCache kv_empty(Int d) { return KvCache {.k = t_zeros([0, d]), .v = t_zeros([0, d])}; }
+
+/// The cache with the rows of k and v appended (new positions last).
+pub KvCache kv_append(KvCache c, Tensor k, Tensor v) {
+    return KvCache {.k = t_concat_rows(c.k, k), .v = t_concat_rows(c.v, v)};
+}
+
+/// Positions held by a cache.
+pub Int kv_len(KvCache c) { return c.k.rows; }
+
+// ─── storage dtypes: f32, f16, q8_0 ─────────────────────────────────
+
+/// The Float value of IEEE binary32 bits (an integer in 0 .. 2^32).
+pub Float f32_from_bits(Int u) {
+    Int sign = u / 2147483648 % 2;
+    Int e = u / 8388608 % 256;
+    Int m = u % 8388608;
+    Float mag = if (e == 255) { if (m == 0) { fm_inf() } else { fm_nan() } } else { if (e == 0) { (Float)m * fm_pow2i(-149) } else { (Float)(m + 8388608) * fm_pow2i(e - 150) } };
+    return if (sign == 1) { 0.0 - mag } else { mag };
+}
+
+/// The Float value of IEEE binary16 bits (an integer in 0 .. 65536).
+pub Float f16_from_bits(Int u) {
+    Int sign = u / 32768 % 2;
+    Int e = u / 1024 % 32;
+    Int m = u % 1024;
+    Float mag = if (e == 31) { if (m == 0) { fm_inf() } else { fm_nan() } } else { if (e == 0) { (Float)m * fm_pow2i(-24) } else { (Float)(m + 1024) * fm_pow2i(e - 25) } };
+    return if (sign == 1) { 0.0 - mag } else { mag };
+}
+
+/// The binary32 bits of `x` rounded to binary32 (nearest, ties to even).
+pub Int f32_bits(Float x) { return fbits(x, 8, 23); }
+
+/// The binary16 bits of `x` rounded to binary16 (nearest, ties to even).
+pub Int f16_bits(Float x) { return fbits(x, 5, 10); }
+
+// IEEE bits of x in a format with `eb` exponent and `mb` fraction bits.
+Int fbits(Float x, Int eb, Int mb) {
+    Int bias = fm_powi_int(2, eb - 1) - 1;
+    Int emax = fm_powi_int(2, eb) - 1;
+    Int signbit = fm_powi_int(2, eb + mb);
+    Int one = fm_powi_int(2, mb);
+    if (fm_is_nan(x)) { return emax * one + one / 2; }
+    Bool neg = x < 0.0 || (x == 0.0 && 1.0 / x < 0.0);
+    Float a = fm_abs(x);
+    Int s = if (neg) { signbit } else { 0 };
+    if (a == fm_inf()) { return s + emax * one; }
+    if (a == 0.0) { return s; }
+    Int e0 = fm_ilogb(a);
+    // Below the format's normal range the exponent is that of the subnormals.
+    Int e = if (e0 < 1 - bias) { 1 - bias } else { e0 };
+    // a / 2^(e - mb), rounded to an integer (nearest, ties to even): the
+    // significand including the leading bit.
+    Float q = fm_rint(fm_ldexp(a, mb - e));
+    Int qi = if (q >= 9007199254740992.0) { 9007199254740992 } else { (Int)q };
+    // Rounding may carry into the next binade.
+    Bool carry = qi >= 2 * one;
+    Int q2 = if (carry) { qi / 2 } else { qi };
+    Int e2 = if (carry) { e + 1 } else { e };
+    if (e2 > bias) { return s + emax * one; }
+    // Subnormal: no leading bit, exponent field 0 (a carry to `one` makes it normal).
+    if (q2 < one) { return s + q2; }
+    return s + (e2 + bias) * one + (q2 - one);
+}
+
+Int fm_powi_int(Int b, Int n) { return if (n == 0) { 1 } else { b * fm_powi_int(b, n - 1) }; }
+
+/// `x` rounded to the nearest binary16 value (as a Float).
+pub Float f16_round(Float x) { return f16_from_bits(f16_bits(x)); }
+
+/// `x` rounded to the nearest binary32 value (as a Float).
+pub Float f32_round(Float x) { return f32_from_bits(f32_bits(x)); }
+
+/// A table of every binary16 value: entry u is f16_from_bits(u).
+/// Decoding a large f16 tensor reads it instead of recomputing.
+pub List(Float) f16_table() { return f16_tab(0, ListBuf()); }
+
+List(Float) f16_tab(Int u, ListBuf(Float) b) {
+    if (u >= 65536) { return b.finish(); }
+    return f16_tab(u + 1, b.push(f16_from_bits(u)));
+}
+
+/// One q8_0 block: 32 values as int8 `qs` (-127..127) times the scale `d`
+/// (an f16 value, held exactly).
+type Q8Block = { Float d; List(Int) qs; };
+
+/// q8_0 quantization of 32 values (zero past the end of xs[i ..]),
+/// ggml's rule computed in binary64: d = max |x| / 127, q = round(x / d)
+/// (halves away from zero), and d stored rounded to f16.
+pub Q8Block q8_quantize(List(Float) xs, Int i) {
+    Float amax = q8_amax(xs, i, 0, 0.0);
+    Float d = amax / 127.0;
+    Float id = if (d == 0.0) { 0.0 } else { 1.0 / d };
+    return Q8Block {.d = f16_round(d), .qs = q8_q(xs, i, id, 0, ListBuf())};
+}
+
+Float q8_amax(List(Float) xs, Int i, Int j, Float acc) {
+    if (j >= 32) { return acc; }
+    Float a = fm_abs(fl_at(xs, i + j, xs.len()));
+    return q8_amax(xs, i, j + 1, if (a > acc) { a } else { acc });
+}
+
+List(Int) q8_q(List(Float) xs, Int i, Float id, Int j, ListBuf(Int) b) {
+    if (j >= 32) { return b.finish(); }
+    // roundf: halves away from zero, as ggml's quantize_row_q8_0_ref.
+    Float q = fm_round(fl_at(xs, i + j, xs.len()) * id);
+    Int qi = (Int)q;
+    Int c = if (qi > 127) { 127 } else { if (qi < -128) { -128 } else { qi } };
+    return q8_q(xs, i, id, j + 1, b.push(c));
+}
+
+/// The 32 values a q8_0 block stands for.
+pub List(Float) q8_dequantize(Q8Block b) { return q8_dq(b, 0, ListBuf()); }
+
+List(Float) q8_dq(Q8Block q, Int j, ListBuf(Float) b) {
+    if (j >= 32) { return b.finish(); }
+    return q8_dq(q, j + 1, b.push(q.d * (Float)q.qs[j]));
+}
+
+/// A q8_0 block's 34 bytes in ggml's layout: the f16 scale (little-endian)
+/// then the 32 int8 values (two's complement).
+pub List(Int) q8_bytes(Q8Block b) {
+    Int h = f16_bits(b.d);
+    return [h % 256, h / 256].concat(q8_byte_list(b.qs, 0, ListBuf()));
+}
+
+List(Int) q8_byte_list(List(Int) qs, Int j, ListBuf(Int) b) {
+    if (j >= qs.len()) { return b.finish(); }
+    return q8_byte_list(qs, j + 1, b.push(if (qs[j] < 0) { qs[j] + 256 } else { qs[j] }));
+}
+
+/// The q8_0 block in bytes[i .. i + 34) (ggml's layout).
+pub Q8Block q8_block_at(List(UInt(8)) bytes, Int i) {
+    Int h = (Int)bytes[i] + 256 * (Int)bytes[i + 1];
+    return Q8Block {.d = f16_from_bits(h), .qs = q8_signed(bytes, i + 2, 0, ListBuf())};
+}
+
+List(Int) q8_signed(List(UInt(8)) bytes, Int i, Int j, ListBuf(Int) b) {
+    if (j >= 32) { return b.finish(); }
+    Int v = (Int)bytes[i + j];
+    return q8_signed(bytes, i, j + 1, b.push(if (v >= 128) { v - 256 } else { v }));
+}
+
+/// A tensor decoded from little-endian binary16 values at `bytes[at ..]`
+/// (rows * cols of them, row-major), straight into blocks.
+pub Tensor t_from_f16(List(UInt(8)) bytes, Int at, List(Int) shape) {
+    Int cols = sh_cols(shape);
+    Int rows = sh_rows(shape);
+    assert(at >= 0 && at + 2 * rows * cols <= bytes.len(), "t_from_f16: the data runs past the bytes");
+    Int rb = t_blocks(cols);
+    List(Float) p = h16_pows(0, ListBuf());
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = rb, .data = h16_rows(bytes, at, p, cols, rb, 0, rows, ListBuf())};
+}
+
+// 2^(e - 25) for the 31 finite exponent fields (e = 0 holds 2^-24, the
+// subnormals' scale).
+List(Float) h16_pows(Int e, ListBuf(Float) b) {
+    if (e >= 31) { return b.finish(); }
+    return h16_pows(e + 1, b.push(fm_pow2i(if (e == 0) { -24 } else { e - 25 })));
+}
+
+List(Lane8) h16_rows(List(UInt(8)) b, Int at, List(Float) p, Int cols, Int rb, Int r, Int rows, ListBuf(Lane8) out) {
+    if (r >= rows) { return out.finish(); }
+    return h16_rows(b, at, p, cols, rb, r + 1, rows, h16_row(b, at + 2 * r * cols, p, cols, 0, rb, out));
+}
+
+ListBuf(Lane8) h16_row(List(UInt(8)) b, Int at, List(Float) p, Int cols, Int j, Int rb, ListBuf(Lane8) out) {
+    if (j >= rb) { return out; }
+    Int c = j * 8;
+    Int q = at + 2 * c;
+    Lane8 l = if (c + 8 <= cols) {
+        h16_block(b, q, p)
+    } else {
+        Lane8 {.a = h16_or0(b, q, p, c, cols), .b = h16_or0(b, q + 2, p, c + 1, cols), .c = h16_or0(b, q + 4, p, c + 2, cols), .d = h16_or0(b, q + 6, p, c + 3, cols), .e = h16_or0(b, q + 8, p, c + 4, cols), .f = h16_or0(b, q + 10, p, c + 5, cols), .g = h16_or0(b, q + 12, p, c + 6, cols), .h = h16_or0(b, q + 14, p, c + 7, cols)}
+    };
+    return h16_row(b, at, p, cols, j + 1, rb, out.push(l));
+}
+
+Float h16_or0(List(UInt(8)) b, Int q, List(Float) p, Int c, Int cols) { return if (c < cols) { h16(b, q, p) } else { 0.0 }; }
+
+// Eight binary16 values from q, written out so the decoding of a block is
+// one function (a call per element was half the load time).
+Lane8 h16_block(List(UInt(8)) b, Int q, List(Float) p) {
+    Int lo0 = (Int)b[q + 0];
+    Int hi0 = (Int)b[q + 1];
+    Int e0 = (hi0 / 4) % 32;
+    Int m0 = (hi0 % 4) * 256 + lo0;
+    Float g0 = if (e0 == 31) { if (m0 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e0 == 0) { m0 } else { m0 + 1024 }) * p[e0] };
+    Float v0 = if (hi0 >= 128) { 0.0 - g0 } else { g0 };
+    Int lo1 = (Int)b[q + 2];
+    Int hi1 = (Int)b[q + 3];
+    Int e1 = (hi1 / 4) % 32;
+    Int m1 = (hi1 % 4) * 256 + lo1;
+    Float g1 = if (e1 == 31) { if (m1 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e1 == 0) { m1 } else { m1 + 1024 }) * p[e1] };
+    Float v1 = if (hi1 >= 128) { 0.0 - g1 } else { g1 };
+    Int lo2 = (Int)b[q + 4];
+    Int hi2 = (Int)b[q + 5];
+    Int e2 = (hi2 / 4) % 32;
+    Int m2 = (hi2 % 4) * 256 + lo2;
+    Float g2 = if (e2 == 31) { if (m2 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e2 == 0) { m2 } else { m2 + 1024 }) * p[e2] };
+    Float v2 = if (hi2 >= 128) { 0.0 - g2 } else { g2 };
+    Int lo3 = (Int)b[q + 6];
+    Int hi3 = (Int)b[q + 7];
+    Int e3 = (hi3 / 4) % 32;
+    Int m3 = (hi3 % 4) * 256 + lo3;
+    Float g3 = if (e3 == 31) { if (m3 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e3 == 0) { m3 } else { m3 + 1024 }) * p[e3] };
+    Float v3 = if (hi3 >= 128) { 0.0 - g3 } else { g3 };
+    Int lo4 = (Int)b[q + 8];
+    Int hi4 = (Int)b[q + 9];
+    Int e4 = (hi4 / 4) % 32;
+    Int m4 = (hi4 % 4) * 256 + lo4;
+    Float g4 = if (e4 == 31) { if (m4 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e4 == 0) { m4 } else { m4 + 1024 }) * p[e4] };
+    Float v4 = if (hi4 >= 128) { 0.0 - g4 } else { g4 };
+    Int lo5 = (Int)b[q + 10];
+    Int hi5 = (Int)b[q + 11];
+    Int e5 = (hi5 / 4) % 32;
+    Int m5 = (hi5 % 4) * 256 + lo5;
+    Float g5 = if (e5 == 31) { if (m5 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e5 == 0) { m5 } else { m5 + 1024 }) * p[e5] };
+    Float v5 = if (hi5 >= 128) { 0.0 - g5 } else { g5 };
+    Int lo6 = (Int)b[q + 12];
+    Int hi6 = (Int)b[q + 13];
+    Int e6 = (hi6 / 4) % 32;
+    Int m6 = (hi6 % 4) * 256 + lo6;
+    Float g6 = if (e6 == 31) { if (m6 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e6 == 0) { m6 } else { m6 + 1024 }) * p[e6] };
+    Float v6 = if (hi6 >= 128) { 0.0 - g6 } else { g6 };
+    Int lo7 = (Int)b[q + 14];
+    Int hi7 = (Int)b[q + 15];
+    Int e7 = (hi7 / 4) % 32;
+    Int m7 = (hi7 % 4) * 256 + lo7;
+    Float g7 = if (e7 == 31) { if (m7 == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e7 == 0) { m7 } else { m7 + 1024 }) * p[e7] };
+    Float v7 = if (hi7 >= 128) { 0.0 - g7 } else { g7 };
+    return Lane8 {.a = v0, .b = v1, .c = v2, .d = v3, .e = v4, .f = v5, .g = v6, .h = v7};
+}
+
+// One binary16 value from its two bytes.
+Float h16(List(UInt(8)) b, Int q, List(Float) p) {
+    Int lo = (Int)b[q];
+    Int hi = (Int)b[q + 1];
+    Int e = (hi / 4) % 32;
+    Int m = (hi % 4) * 256 + lo;
+    Float mag = if (e == 31) { if (m == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e == 0) { m } else { m + 1024 }) * p[e] };
+    return if (hi >= 128) { 0.0 - mag } else { mag };
+}
+
+/// A tensor decoded from little-endian binary32 values at `bytes[at ..]`
+/// (rows * cols of them, row-major), straight into blocks.
+pub Tensor t_from_f32(List(UInt(8)) bytes, Int at, List(Int) shape) {
+    Int cols = sh_cols(shape);
+    Int rows = sh_rows(shape);
+    assert(at >= 0 && at + 4 * rows * cols <= bytes.len(), "t_from_f32: the data runs past the bytes");
+    Int rb = t_blocks(cols);
+    List(Float) p = h32_pows(0, ListBuf());
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = rb, .data = h32_rows(bytes, at, p, cols, rb, 0, rows, ListBuf())};
+}
+
+// 2^(e - 150) for the 255 finite exponent fields (e = 0: 2^-149).
+List(Float) h32_pows(Int e, ListBuf(Float) b) {
+    if (e >= 255) { return b.finish(); }
+    return h32_pows(e + 1, b.push(fm_pow2i(if (e == 0) { -149 } else { e - 150 })));
+}
+
+List(Lane8) h32_rows(List(UInt(8)) b, Int at, List(Float) p, Int cols, Int rb, Int r, Int rows, ListBuf(Lane8) out) {
+    if (r >= rows) { return out.finish(); }
+    return h32_rows(b, at, p, cols, rb, r + 1, rows, h32_row(b, at + 4 * r * cols, p, cols, 0, rb, out));
+}
+
+ListBuf(Lane8) h32_row(List(UInt(8)) b, Int at, List(Float) p, Int cols, Int j, Int rb, ListBuf(Lane8) out) {
+    if (j >= rb) { return out; }
+    Int c = j * 8;
+    Int q = at + 4 * c;
+    Lane8 l = Lane8 {.a = h32_or0(b, q, p, c, cols), .b = h32_or0(b, q + 4, p, c + 1, cols), .c = h32_or0(b, q + 8, p, c + 2, cols), .d = h32_or0(b, q + 12, p, c + 3, cols), .e = h32_or0(b, q + 16, p, c + 4, cols), .f = h32_or0(b, q + 20, p, c + 5, cols), .g = h32_or0(b, q + 24, p, c + 6, cols), .h = h32_or0(b, q + 28, p, c + 7, cols)};
+    return h32_row(b, at, p, cols, j + 1, rb, out.push(l));
+}
+
+Float h32_or0(List(UInt(8)) b, Int q, List(Float) p, Int c, Int cols) {
+    if (c >= cols) { return 0.0; }
+    Int b3 = (Int)b[q + 3];
+    Int b2 = (Int)b[q + 2];
+    Int e = (b3 % 128) * 2 + b2 / 128;
+    Int m = ((b2 % 128) * 256 + (Int)b[q + 1]) * 256 + (Int)b[q];
+    Float mag = if (e == 255) { if (m == 0) { fm_inf() } else { fm_nan() } } else { (Float)(if (e == 0) { m } else { m + 8388608 }) * p[e] };
+    return if (b3 >= 128) { 0.0 - mag } else { mag };
+}
+
+/// A tensor [rows, cols] decoded from q8_0 blocks: `bytes` from `at` holds
+/// rows * cols / 32 blocks, row-major (cols a multiple of 32).
+pub Tensor t_from_q8(List(UInt(8)) bytes, Int at, List(Int) shape) {
+    Int cols = sh_cols(shape);
+    Int rows = sh_rows(shape);
+    assert(cols % 32 == 0, "t_from_q8: the row length must be a multiple of 32");
+    assert(at >= 0 && at + rows * (cols / 32) * 34 <= bytes.len(), "t_from_q8: the data runs past the bytes");
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = cols / 8, .data = q8_rows(bytes, at, rows * (cols / 32), 0, ListBuf())};
+}
+
+// Block i of the tensor's q8_0 blocks as four Lane8 (32 values).
+List(Lane8) q8_rows(List(UInt(8)) bytes, Int at, Int nblk, Int i, ListBuf(Lane8) b) {
+    if (i >= nblk) { return b.finish(); }
+    Int p = at + i * 34;
+    Float d = f16_from_bits((Int)bytes[p] + 256 * (Int)bytes[p + 1]);
+    ListBuf(Lane8) b1 = b.push(q8_lane(bytes, p + 2, d)).push(q8_lane(bytes, p + 10, d)).push(q8_lane(bytes, p + 18, d)).push(q8_lane(bytes, p + 26, d));
+    return q8_rows(bytes, at, nblk, i + 1, b1);
+}
+
+Lane8 q8_lane(List(UInt(8)) bytes, Int p, Float d) {
+    return Lane8 {.a = d * q8s(bytes[p]), .b = d * q8s(bytes[p + 1]), .c = d * q8s(bytes[p + 2]), .d = d * q8s(bytes[p + 3]), .e = d * q8s(bytes[p + 4]), .f = d * q8s(bytes[p + 5]), .g = d * q8s(bytes[p + 6]), .h = d * q8s(bytes[p + 7])};
+}
+
+Float q8s(UInt(8) x) { Int v = (Int)x; return (Float)(if (v >= 128) { v - 256 } else { v }); }

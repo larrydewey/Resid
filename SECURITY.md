@@ -779,6 +779,19 @@ Not guaranteed:
   as read (`filesystem.read_bytes`) are an ordinary list until they are
   wrapped, freed like any other memory of a program in secret mode.
 
+## Model files (`lib/gguf.resid`, `lib/whisper.resid`)
+
+A model file is untrusted input: an application downloads it, and a
+malicious one must cost a refusal, never a crash or a read outside the
+file. Everything here is pure Resid and needs no capability; reading the
+file is the caller's `filesystem(readonly)`.
+
+| Guarantee | Tests |
+|---|---|
+| `gguf_parse` is total: every offset and length is checked against the bytes left before it is used; counts are bounded by the bytes left before anything is allocated for them (13 bytes a key, 32 a tensor description); strings must be UTF-8 (RFC 3629: no overlong forms, no surrogates) without NUL; value and ggml types must be known; arrays nest at most 8 deep; keys and tensor names are unique; `general.alignment` is a power-of-two u32; tensors have 1-4 dimensions whose product stays below 2^62, a block size dividing the first dimension, a size that fits in the file, and offsets in gguf.cpp's sequential layout; the data section must hold them all. u64 values that do not fit in 63 bits are refused. | `tests/ml/run.sh`: 42 malformed files each breaking one rule (`gen_gguf.py`), every truncation of the valid files, 4000 mutants each (truncations, random bytes, runs of 0xff) parsed and their tensors decoded without an abort; the fuzz found an overflow in the tensor size computation, fixed by bounding sizes by the file before any sum |
+| Decoding (`gguf_decode`) reads only bytes the parser placed inside the data section, and refuses tensor types it cannot decode rather than guessing. | valid files of every decoded type against numpy's own conversions |
+| `whisper_load` refuses a vocabulary whose length array disagrees with its bytes, and a missing tensor or hyperparameter by name; `whisper_wav` refuses anything but PCM 16-bit mono 16 kHz and chunks running past the end. | `tests/ml/whisperprobe.resid` |
+
 ## Bootstrap
 
 `build/boot/seed.ll` is committed LLVM IR of the compiler. `./boot.sh`

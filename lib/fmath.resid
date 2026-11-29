@@ -1,0 +1,735 @@
+// --- lib/fmath.resid - elementary functions on Float --------------------
+// The real functions numerical code needs and the language does not
+// build in: exp, expm1, log, log1p, log2, log10, pow, sin, cos, tanh, erf,
+// erfc and the activation functions built on them (sigmoid, both GELUs,
+// SiLU), plus floor/ceil/round and exact powers of two. Everything is a
+// pure function of its arguments on `Float` (IEEE binary64); none needs a
+// capability.
+//
+// Method: the classic argument reduction plus a polynomial (fdlibm's
+// shape), with series coefficients that are exact rationals evaluated by
+// the compiler, never transcribed tables:
+//
+//   exp    x = k ln2 + r, |r| <= ln2/2 (ln2 split hi/lo, Cody-Waite),
+//          Taylor to r^13, then the exact scaling by 2^k (fm_pow2i).
+//   log    x = 2^e m, m in [sqrt(1/2), sqrt(2)), f = m - 1,
+//          log(1 + f) = f - s(f - R(s^2)) with s = f / (2 + f) and R the
+//          atanh series (fdlibm's identity).
+//   sin    x = n pi/2 + r, pi/2 in three parts (each 33 bits, so n * part
+//   cos    is exact for |n| < 2^20), Taylor to r^25 on |r| <= pi/4. The
+//          reduction is accurate for |x| < 2^19 pi/2 (about 823,550);
+//          past that x is first reduced exactly modulo the binary64 value
+//          of 2 pi (fm_fmod), which is not 2 pi: the result stays in
+//          [-1, 1] but is not the correctly rounded sine (no Payne-Hanek).
+//   erf    the everywhere-positive series 2/sqrt(pi) e^(-x^2) sum
+//          x^(2n+1) 2^n / (2n+1)!!, no cancellation, for |x| < 3; erfc's
+//          continued fraction past that (and for erfc from 1); exactly +-1
+//          from |x| >= 6. e^(-x^2) takes x^2 as an exact two-part sum.
+//
+// Accuracy (measured against Python's math module, tests/ml): exp, expm1,
+// log, log1p, sin, cos and tanh within 2 ulps; erf and erfc within 16;
+// pow within about |y log x| ulps, as exp(y log x) is; the GELUs inherit
+// the rounding of x / sqrt(2). The eight-lane forms match their scalar
+// forms to a few ulps, except fm_erfc_pos_v8 below 3, which is 1 - erf
+// (absolute accuracy 2^-52 only).
+// Special values follow C99 Annex F: exp(-inf) = 0, log(0) = -inf, log of
+// a negative number or NaN is NaN, sin(inf) is NaN, and so on.
+//
+// The `Vec(Float, 8)` forms (`fm_exp_v8`, `fm_erf_v8`, `fm_tanh_v8`) are
+// branch-free lane for lane versions for the tensor code (lib/tensor.resid):
+// same reduction, selects instead of branches, so LLVM keeps the lanes in
+// one vector register.
+//
+// Integer powers of two are built by multiplying exact powers 2^(2^i)
+// (there is no bit cast from Int to Float in the language): fm_pow2i is
+// exact for every k in [-1074, 1023].
+
+// ─── constants ──────────────────────────────────────────────────────
+
+/// Pi, the nearest binary64 value.
+pub Float fm_pi() { return 3.141592653589793; }
+
+/// The natural logarithm of 2.
+pub Float fm_ln2() { return 0.6931471805599453; }
+
+/// The natural logarithm of 10.
+pub Float fm_ln10() { return 2.302585092994046; }
+
+/// Positive infinity.
+pub Float fm_inf() { Float z = 0.0; return 1.0 / z; }
+
+/// A quiet NaN.
+pub Float fm_nan() { Float z = 0.0; return z / z; }
+
+Float fm_ln2_hi() { return 0.6931471803691238; }
+Float fm_ln2_lo() { return 0.00000000019082149292705877; }
+Float fm_inv_ln2() { return 1.4426950408889634; }
+Float fm_pio2_1() { return 1.5707963267341256; }
+Float fm_pio2_2() { return 0.00000000006077100506303966; }
+Float fm_pio2_3() { return 0.0000000000000000000020222662487959506; }
+Float fm_two_over_pi() { return 0.6366197723675814; }
+Float fm_two_over_sqrt_pi() { return 1.1283791670955126; }
+// 2^52 + 2^51: adding then subtracting it rounds to an integer (|x| < 2^51).
+Float fm_round_magic() { return 6755399441055744.0; }
+
+// ─── classification and rounding ────────────────────────────────────
+
+/// Whether `x` is NaN.
+pub Bool fm_is_nan(Float x) { return x != x; }
+
+/// Whether `x` is +infinity or -infinity.
+pub Bool fm_is_inf(Float x) { return x == fm_inf() || x == 0.0 - fm_inf(); }
+
+/// Whether `x` is neither infinite nor NaN.
+pub Bool fm_is_finite(Float x) { return x == x && x != fm_inf() && x != 0.0 - fm_inf(); }
+
+/// The absolute value of `x` (NaN stays NaN; -0.0 becomes 0.0).
+pub Float fm_abs(Float x) { return if (x < 0.0) { 0.0 - x } else { if (x == 0.0) { 0.0 } else { x } }; }
+
+/// `x` rounded toward zero (every |x| >= 2^52 is already an integer).
+pub Float fm_trunc(Float x) {
+    if (!(fm_abs(x) < 4503599627370496.0)) { return x; }
+    Float t = (Float)((Int)x);
+    // Keep the sign of a zero result (trunc(-0.5) is -0.0).
+    return if (t == 0.0 && x < 0.0) { 0.0 - 0.0 } else { t };
+}
+
+/// The largest integer not above `x`.
+pub Float fm_floor(Float x) {
+    Float t = fm_trunc(x);
+    return if (t > x) { t - 1.0 } else { t };
+}
+
+/// The smallest integer not below `x`.
+pub Float fm_ceil(Float x) {
+    Float t = fm_trunc(x);
+    return if (t < x) { t + 1.0 } else { t };
+}
+
+/// `x` rounded to the nearest integer, halves away from zero (C's round).
+pub Float fm_round(Float x) {
+    if (!(fm_abs(x) < 4503599627370496.0)) { return x; }
+    Float t = fm_trunc(x);
+    Float d = x - t;
+    return if (d >= 0.5) { t + 1.0 } else { if (d <= -0.5) { t - 1.0 } else { t } };
+}
+
+/// `x` rounded to the nearest integer, halves to even (IEEE's default).
+pub Float fm_rint(Float x) {
+    if (!(fm_abs(x) < 4503599627370496.0)) { return x; }
+    Float t = fm_trunc(x);
+    Float ad = fm_abs(x - t);
+    Float step = if (x < 0.0) { -1.0 } else { 1.0 };
+    if (ad < 0.5) { return t; }
+    if (ad > 0.5) { return t + step; }
+    // A half: the even neighbour.
+    return if (fm_trunc(t / 2.0) * 2.0 == t) { t } else { t + step };
+}
+
+// ─── exact powers of two ────────────────────────────────────────────
+
+/// 2^k exactly, for -1074 <= k <= 1023; 0 below and +infinity above.
+pub Float fm_pow2i(Int k) {
+    if (k > 1023) { return fm_inf(); }
+    if (k < -1074) { return 0.0; }
+    if (k >= 0) { return fm_pow2_pos(k, 1.0, 2.0); }
+    // 2^k for k < -1022 is subnormal: take 2^-600 first, so every factor
+    // and partial product stays normal until the last, exact, step.
+    if (k < -1000) { return fm_pow2_neg(0 - k - 600, 1.0, 0.5) * fm_pow2_neg(600, 1.0, 0.5); }
+    return fm_pow2_neg(0 - k, 1.0, 0.5);
+}
+
+// acc * 2^k for k >= 0, by the binary digits of k (b = 2^(2^i)).
+Float fm_pow2_pos(Int k, Float acc, Float b) {
+    if (k == 0) { return acc; }
+    Float acc2 = if (k % 2 == 1) { acc * b } else { acc };
+    return fm_pow2_pos(k / 2, acc2, b * b);
+}
+
+// acc * 2^-k for k >= 0 (b = 2^-(2^i)).
+Float fm_pow2_neg(Int k, Float acc, Float b) {
+    if (k == 0) { return acc; }
+    Float acc2 = if (k % 2 == 1) { acc * b } else { acc };
+    return fm_pow2_neg(k / 2, acc2, b * b);
+}
+
+/// `x` times 2^k, rounded once (C's ldexp/scalbn).
+pub Float fm_ldexp(Float x, Int k) {
+    // musl's scalbn: at most two exact pre-scalings; toward the subnormals
+    // they leave the exponent below -53, so the last product is the only
+    // rounding.
+    Float b = fm_pow2i(1023);
+    Float s = fm_pow2i(-1022 + 53);
+    if (k > 1023) {
+        Int k1 = k - 1023;
+        if (k1 > 1023) { return x * b * b * fm_pow2i(if (k1 - 1023 > 1023) { 1023 } else { k1 - 1023 }); }
+        return x * b * fm_pow2i(k1);
+    }
+    if (k < -1022) {
+        Int k1 = k + 1022 - 53;
+        if (k1 < -1022) { return x * s * s * fm_pow2i(if (k1 + 1022 - 53 < -1022) { -1022 } else { k1 + 1022 - 53 }); }
+        return x * s * fm_pow2i(k1);
+    }
+    return x * fm_pow2i(k);
+}
+
+/// The exponent e of a finite nonzero `x`: |x| = m 2^e with 1 <= m < 2.
+/// (0, infinity and NaN give -2147483648, the C FP_ILOGB0 convention.)
+pub Int fm_ilogb(Float x) {
+    Float a = fm_abs(x);
+    if (a == 0.0 || !fm_is_finite(a)) { return -2147483648; }
+    if (a >= 1.0) { return fm_ilogb_up(a, 0, 512); }
+    // A subnormal is first scaled into the normal range (exactly).
+    Bool sub = a < fm_pow2i(-1022);
+    Float a1 = if (sub) { a * fm_pow2i(64) } else { a };
+    return fm_ilogb_down(a1, if (sub) { -64 } else { 0 }, 512);
+}
+
+// e for a >= 1: binary search on the exponent (b halves from 512 to 1).
+Int fm_ilogb_up(Float a, Int e, Int b) {
+    if (b == 0) { return e; }
+    Float p = fm_pow2i(b);
+    return if (a >= p) { fm_ilogb_up(a / p, e + b, b / 2) } else { fm_ilogb_up(a, e, b / 2) };
+}
+
+// e for 2^-1022 <= a < 1 (c the scaling already applied): scale a up by
+// 2^b while the product stays below 1; it ends in [1/2, 1), exponent c - 1.
+Int fm_ilogb_down(Float a, Int c, Int b) {
+    if (b == 0) { return c - 1; }
+    Float q = a * fm_pow2i(b);
+    return if (q < 1.0) { fm_ilogb_down(q, c - b, b / 2) } else { fm_ilogb_down(a, c, b / 2) };
+}
+
+// ─── exponential ────────────────────────────────────────────────────
+
+/// e^x.
+pub Float fm_exp(Float x) {
+    if (fm_is_nan(x)) { return x; }
+    if (x > 709.782712893384) { return fm_inf(); }
+    if (x < -745.1332191019412) { return 0.0; }
+    Float kf = fm_rint(x * fm_inv_ln2());
+    Int k = (Int)kf;
+    Float r = (x - kf * fm_ln2_hi()) - kf * fm_ln2_lo();
+    Float p = fm_exp_poly(r);
+    // e^x = p * 2^k; past the normal range the scaling goes in two steps.
+    if (k > 1020) { return p * fm_pow2i(k - 2) * 4.0; }
+    if (k < -1020) { return p * fm_pow2i(k + 60) * fm_pow2i(-60); }
+    return p * fm_pow2i(k);
+}
+
+// e^r for |r| <= ln2/2: Taylor to r^13 in Horner form (remainder < 2^-57).
+Float fm_exp_poly(Float r) {
+    Float c13 = 1.0 / 6227020800.0;
+    Float c12 = 1.0 / 479001600.0;
+    Float c11 = 1.0 / 39916800.0;
+    Float c10 = 1.0 / 3628800.0;
+    Float c9 = 1.0 / 362880.0;
+    Float c8 = 1.0 / 40320.0;
+    Float c7 = 1.0 / 5040.0;
+    Float c6 = 1.0 / 720.0;
+    Float c5 = 1.0 / 120.0;
+    Float c4 = 1.0 / 24.0;
+    Float c3 = 1.0 / 6.0;
+    Float q = r * (1.0 + r * (0.5 + r * (c3 + r * (c4 + r * (c5 + r * (c6 + r * (c7 + r * (c8 + r * (c9 + r * (c10 + r * (c11 + r * (c12 + r * c13))))))))))));
+    return 1.0 + q;
+}
+
+/// e^x - 1, accurate near 0.
+pub Float fm_expm1(Float x) {
+    if (fm_is_nan(x)) { return x; }
+    if (fm_abs(x) > 1.0) { return if (x < -40.0) { -1.0 } else { fm_exp(x) - 1.0 }; }
+    // Taylor to x^20 (remainder below 2^-61 for |x| <= 1).
+    return x * fm_expm1_tail(x, 20, 1.0 / 21.0);
+}
+
+// (e^x - 1) / x = sum x^j / (j + 1)!, Horner from the top term down.
+Float fm_expm1_tail(Float x, Int j, Float acc) {
+    if (j == 0) { return acc; }
+    return fm_expm1_tail(x, j - 1, 1.0 + x * acc / (Float)(j + 1));
+}
+
+// ─── logarithms ─────────────────────────────────────────────────────
+
+/// The natural logarithm of `x`.
+pub Float fm_log(Float x) {
+    if (fm_is_nan(x) || x < 0.0) { return fm_nan(); }
+    if (x == 0.0) { return 0.0 - fm_inf(); }
+    if (x == fm_inf()) { return x; }
+    Int e0 = fm_ilogb(x);
+    Float m0 = fm_ldexp(x, 0 - e0);
+    // m in [sqrt(1/2), sqrt(2)).
+    Bool hi = m0 > 1.4142135623730951;
+    Float m = if (hi) { m0 * 0.5 } else { m0 };
+    Int e = if (hi) { e0 + 1 } else { e0 };
+    Float f = m - 1.0;
+    Float ef = (Float)e;
+    return ef * fm_ln2_hi() + (fm_log1p_core(f) + ef * fm_ln2_lo());
+}
+
+// log(1 + f) for |f| <= sqrt(2) - 1: f - s(f - R), s = f / (2 + f),
+// R = sum_{j>=1} 2 s^(2j) / (2j + 1) (the atanh series, to s^28).
+Float fm_log1p_core(Float f) {
+    Float s = f / (2.0 + f);
+    Float z = s * s;
+    Float r = z * (2.0 / 3.0 + z * (2.0 / 5.0 + z * (2.0 / 7.0 + z * (2.0 / 9.0 + z * (2.0 / 11.0 + z * (2.0 / 13.0 + z * (2.0 / 15.0 + z * (2.0 / 17.0 + z * (2.0 / 19.0 + z * (2.0 / 21.0 + z * (2.0 / 23.0 + z * (2.0 / 25.0 + z * (2.0 / 27.0 + z * (2.0 / 29.0))))))))))))));
+    return f - s * (f - r);
+}
+
+/// log(1 + x), accurate near 0.
+pub Float fm_log1p(Float x) {
+    if (fm_is_nan(x) || x < -1.0) { return fm_nan(); }
+    if (x == -1.0) { return 0.0 - fm_inf(); }
+    if (fm_abs(x) < 0.25) { return fm_log1p_core(x); }
+    // 1 + x rounded, with the rounding error added back to first order.
+    Float u = 1.0 + x;
+    Float c = (x - (u - 1.0)) / u;
+    return fm_log(u) + c;
+}
+
+/// The base-2 logarithm of `x` (exact for powers of two).
+pub Float fm_log2(Float x) {
+    if (x > 0.0 && fm_is_finite(x)) {
+        Int e = fm_ilogb(x);
+        Float m = fm_ldexp(x, 0 - e);
+        if (m == 1.0) { return (Float)e; }
+    }
+    return fm_log(x) * fm_inv_ln2();
+}
+
+/// The base-10 logarithm of `x`.
+pub Float fm_log10(Float x) { return fm_log(x) / fm_ln10(); }
+
+/// `x` to the power `y` (C's pow: pow(x, 0) = 1, integer powers of a
+/// negative base keep their sign, other negative bases give NaN).
+pub Float fm_pow(Float x, Float y) {
+    if (y == 0.0) { return 1.0; }
+    if (fm_is_nan(x) || fm_is_nan(y)) { return fm_nan(); }
+    Bool yint = fm_trunc(y) == y;
+    if (x < 0.0) {
+        if (!yint) { return fm_nan(); }
+        Float mag = fm_pow(0.0 - x, y);
+        Bool odd = fm_abs(y) < 9007199254740992.0 && fm_trunc(y / 2.0) * 2.0 != y;
+        return if (odd) { 0.0 - mag } else { mag };
+    }
+    if (x == 0.0) { return if (y > 0.0) { 0.0 } else { fm_inf() }; }
+    // Small integer powers exactly by squaring; the rest through exp/log.
+    if (yint && fm_abs(y) <= 64.0) {
+        Float p = fm_powi(x, (Int)fm_abs(y), 1.0);
+        return if (y < 0.0) { 1.0 / p } else { p };
+    }
+    return fm_exp(y * fm_log(x));
+}
+
+// acc * b^n by squaring.
+Float fm_powi(Float b, Int n, Float acc) {
+    if (n == 0) { return acc; }
+    Float acc2 = if (n % 2 == 1) { acc * b } else { acc };
+    return fm_powi(b * b, n / 2, acc2);
+}
+
+// ─── trigonometry ───────────────────────────────────────────────────
+
+/// The remainder of `x` divided by `y`, with the sign of `x`, computed
+/// exactly (C's fmod): x - n y for n = trunc(x / y).
+pub Float fm_fmod(Float x, Float y) {
+    if (fm_is_nan(x) || fm_is_nan(y) || !fm_is_finite(x) || y == 0.0) { return fm_nan(); }
+    Float ay = fm_abs(y);
+    Float ax = fm_abs(x);
+    if (!fm_is_finite(ay) || ax < ay) { return x; }
+    Float r = fm_fmod_go(ax, ay);
+    return if (x < 0.0) { 0.0 - r } else { r };
+}
+
+// ax mod ay for finite ax >= 0, ay > 0: subtract the largest ay 2^k that
+// fits, which is exact (the difference is below ay 2^k and on its grid).
+Float fm_fmod_go(Float ax, Float ay) {
+    if (ax < ay) { return ax; }
+    Int k = fm_ilogb(ax) - fm_ilogb(ay);
+    Float t = fm_ldexp(ay, k);
+    Float t2 = if (t > ax) { fm_ldexp(ay, k - 1) } else { t };
+    return fm_fmod_go(ax - t2, ay);
+}
+
+
+/// The sine of `x` (radians).
+pub Float fm_sin(Float x) {
+    if (!fm_is_finite(x)) { return fm_nan(); }
+    if (fm_abs(x) > 823550.0) { return fm_sin(fm_fmod(x, 6.283185307179586)); }
+    Float nf = fm_rint(x * fm_two_over_pi());
+    Float r = fm_trig_reduce(x, nf);
+    Int q = fm_quadrant(nf);
+    return if (q == 0) { fm_sin_poly(r) } else { if (q == 1) { fm_cos_poly(r) } else { if (q == 2) { 0.0 - fm_sin_poly(r) } else { 0.0 - fm_cos_poly(r) } } };
+}
+
+/// The cosine of `x` (radians).
+pub Float fm_cos(Float x) {
+    if (!fm_is_finite(x)) { return fm_nan(); }
+    if (fm_abs(x) > 823550.0) { return fm_cos(fm_fmod(x, 6.283185307179586)); }
+    Float nf = fm_rint(x * fm_two_over_pi());
+    Float r = fm_trig_reduce(x, nf);
+    Int q = fm_quadrant(nf);
+    return if (q == 0) { fm_cos_poly(r) } else { if (q == 1) { 0.0 - fm_sin_poly(r) } else { if (q == 2) { 0.0 - fm_cos_poly(r) } else { fm_sin_poly(r) } } };
+}
+
+// x - n pi/2 in three exact steps (Cody-Waite).
+Float fm_trig_reduce(Float x, Float nf) {
+    return ((x - nf * fm_pio2_1()) - nf * fm_pio2_2()) - nf * fm_pio2_3();
+}
+
+// n mod 4 for the integer-valued Float n (|n| < 2^52).
+Int fm_quadrant(Float nf) {
+    Float m = nf - fm_floor(nf / 4.0) * 4.0;
+    return (Int)m;
+}
+
+// sin r for |r| <= pi/4: Taylor to r^25.
+Float fm_sin_poly(Float r) {
+    Float z = r * r;
+    return r * fm_trig_tail(z, 12, 1.0, 1);
+}
+
+// cos r for |r| <= pi/4: Taylor to r^24.
+Float fm_cos_poly(Float r) {
+    Float z = r * r;
+    return fm_trig_tail(z, 12, 1.0, 0);
+}
+
+// 1 - z/(a(a+1)) (1 - z/((a+2)(a+3)) (...)) from the innermost term out:
+// with odd = 1 the sine series over r, with odd = 0 the cosine series.
+Float fm_trig_tail(Float z, Int j, Float acc, Int odd) {
+    if (j == 0) { return acc; }
+    Float d = (Float)((2 * j - 1 + odd) * (2 * j + odd));
+    return fm_trig_tail(z, j - 1, 1.0 - z * acc / d, odd);
+}
+
+// ─── hyperbolic and error functions ─────────────────────────────────
+
+/// The hyperbolic tangent of `x`.
+pub Float fm_tanh(Float x) {
+    if (fm_is_nan(x)) { return x; }
+    Float a = fm_abs(x);
+    if (a > 22.0) { return if (x > 0.0) { 1.0 } else { -1.0 }; }
+    if (a < 0.0000000037252902984619140625) { return x; }
+    Float t = fm_expm1(2.0 * a);
+    Float y = t / (t + 2.0);
+    return if (x < 0.0) { 0.0 - y } else { y };
+}
+
+/// The error function erf(x) = 2/sqrt(pi) * integral_0^x e^(-t^2) dt.
+pub Float fm_erf(Float x) {
+    if (fm_is_nan(x)) { return x; }
+    Float a = fm_abs(x);
+    Float y = if (a >= 6.0) { 1.0 } else { if (a < 3.0) { fm_erf_series(a) } else { 1.0 - fm_erfc_cf(a) } };
+    return if (x < 0.0) { 0.0 - y } else { y };
+}
+
+/// The complementary error function 1 - erf(x), accurate for large x.
+pub Float fm_erfc(Float x) {
+    if (fm_is_nan(x)) { return x; }
+    if (x < 0.0) { return 1.0 + fm_erf(0.0 - x); }
+    if (x < 1.0) { return 1.0 - fm_erf_series(x); }
+    if (x > 27.3) { return 0.0; }
+    return fm_erfc_cf(x);
+}
+
+// e^(-a^2), with a^2 carried as an exact sum hi + lo (Dekker's product,
+// no fused multiply-add), so the square's rounding does not reach the
+// result: e^(-hi) (1 - lo) to first order.
+Float fm_exp_neg_sq(Float a) {
+    Float c = 134217729.0 * a;
+    Float ah = c - (c - a);
+    Float al = a - ah;
+    Float hi = a * a;
+    Float lo = ((ah * ah - hi) + 2.0 * ah * al) + al * al;
+    return fm_exp(0.0 - hi) * (1.0 - lo);
+}
+
+// erf(a) for 0 <= a < 3: 2/sqrt(pi) e^(-a^2) sum_n a^(2n+1) 2^n / (2n+1)!!
+// (every term positive; stops when a term no longer changes the sum).
+Float fm_erf_series(Float a) {
+    Float z = 2.0 * a * a;
+    Float s = fm_erf_terms(z, a, a, 1);
+    return fm_two_over_sqrt_pi() * fm_exp_neg_sq(a) * s;
+}
+
+Float fm_erf_terms(Float z, Float t, Float s, Int n) {
+    Float t2 = t * z / (Float)(2 * n + 1);
+    Float s2 = s + t2;
+    if (s2 == s || n > 200) { return s2; }
+    return fm_erf_terms(z, t2, s2, n + 1);
+}
+
+// erfc(a) for a >= 3: e^(-a^2)/sqrt(pi) / (a + (1/2)/(a + 1/(a + (3/2)/(a + ...))))
+// by the modified Lentz method (under 200 steps for a >= 1, 33 at 3).
+Float fm_erfc_cf(Float a) {
+    Float tiny = 0.0000000000000000000000000000001;
+    Float f0 = a;
+    Float c0 = a;
+    Float d0 = 0.0;
+    Float cf = fm_erfc_lentz(a, f0, c0, d0, 1, tiny);
+    return fm_exp_neg_sq(a) / (cf * 1.7724538509055159);
+}
+
+Float fm_erfc_lentz(Float a, Float f, Float c, Float d, Int n, Float tiny) {
+    Float an = (Float)n * 0.5;
+    Float d1 = a + an * d;
+    Float d2 = if (d1 == 0.0) { tiny } else { d1 };
+    Float c1 = a + an / c;
+    Float c2 = if (c1 == 0.0) { tiny } else { c1 };
+    Float d3 = 1.0 / d2;
+    Float delta = c2 * d3;
+    Float f2 = f * delta;
+    if (fm_abs(delta - 1.0) < 0.0000000000000001 || n > 300) { return f2; }
+    return fm_erfc_lentz(a, f2, c2, d3, n + 1, tiny);
+}
+
+/// The logistic function 1 / (1 + e^(-x)).
+pub Float fm_sigmoid(Float x) {
+    return if (x >= 0.0) { 1.0 / (1.0 + fm_exp(0.0 - x)) } else { fm_exp(x) / (1.0 + fm_exp(x)) };
+}
+
+/// GELU, the exact form: x/2 (1 + erf(x / sqrt(2))) (PyTorch's default).
+pub Float fm_gelu(Float x) {
+    // For x < 0, 1 + erf(x/sqrt2) = erfc(|x|/sqrt2), computed without cancellation.
+    Float u = x * 0.7071067811865476;
+    return if (x >= 0.0) { 0.5 * x * (1.0 + fm_erf(u)) } else { 0.5 * x * fm_erfc(0.0 - u) };
+}
+
+/// GELU, the tanh approximation: x/2 (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3))).
+pub Float fm_gelu_tanh(Float x) {
+    return 0.5 * x * (1.0 + fm_tanh(0.7978845608028654 * (x + 0.044715 * x * x * x)));
+}
+
+/// SiLU (swish): x * sigmoid(x).
+pub Float fm_silu(Float x) { return x * fm_sigmoid(x); }
+
+// ─── eight lanes at once ────────────────────────────────────────────
+
+/// e^x in each lane (as fm_exp, NaN lanes excepted: they give an
+/// unspecified value, never a trap).
+pub Vec(Float, 8) fm_exp_v8(Vec(Float, 8) x0) {
+    // Clamp first, so k stays within [-1075, 1024] and every select below
+    // sees finite values; the clamped lanes are fixed at the end.
+    Vec(Float, 8) lo = splat(-745.2);
+    Vec(Float, 8) hi = splat(709.79);
+    Vec(Float, 8) x = min(max(x0, lo), hi);
+    Vec(Float, 8) kf = (x * fm_inv_ln2() + fm_round_magic()) - fm_round_magic();
+    Vec(Float, 8) r = (x - kf * fm_ln2_hi()) - kf * fm_ln2_lo();
+    Vec(Float, 8) p = fm_exp_poly_v8(r);
+    // 2^k as two factors, 2^k1 with k1 = clamp(k, -1000, 1000) and the
+    // rest (in [-75, 24]): both normal, and only the last product rounds.
+    Vec(Float, 8) klo = splat(-1000.0);
+    Vec(Float, 8) khi = splat(1000.0);
+    Vec(Float, 8) k1 = min(max(kf, klo), khi);
+    // The second factor is 1 unless a lane is past +-1000 (rare: skip it).
+    Vec(Bool, 8) inr = kf == k1;
+    Vec(Float, 8) one = splat(1.0);
+    Vec(Float, 8) f2 = if (inr.all()) { one } else { fm_pow2_v8(kf - k1) };
+    Vec(Float, 8) y = p * fm_pow2_v8(k1) * f2;
+    Vec(Bool, 8) under = x0 < -745.1332191019412;
+    Vec(Bool, 8) over = x0 > 709.782712893384;
+    Vec(Float, 8) zero = splat(0.0);
+    Vec(Float, 8) inf = splat(fm_inf());
+    return select(over, inf, select(under, zero, y));
+}
+
+Vec(Float, 8) fm_exp_poly_v8(Vec(Float, 8) r) {
+    Float c13 = 1.0 / 6227020800.0;
+    Float c12 = 1.0 / 479001600.0;
+    Float c11 = 1.0 / 39916800.0;
+    Float c10 = 1.0 / 3628800.0;
+    Float c9 = 1.0 / 362880.0;
+    Float c8 = 1.0 / 40320.0;
+    Float c7 = 1.0 / 5040.0;
+    Float c6 = 1.0 / 720.0;
+    Float c5 = 1.0 / 120.0;
+    Float c4 = 1.0 / 24.0;
+    Float c3 = 1.0 / 6.0;
+    Vec(Float, 8) p13 = r * c13 + c12;
+    Vec(Float, 8) p12 = r * p13 + c11;
+    Vec(Float, 8) p11 = r * p12 + c10;
+    Vec(Float, 8) p10 = r * p11 + c9;
+    Vec(Float, 8) p9 = r * p10 + c8;
+    Vec(Float, 8) p8 = r * p9 + c7;
+    Vec(Float, 8) p7 = r * p8 + c6;
+    Vec(Float, 8) p6 = r * p7 + c5;
+    Vec(Float, 8) p5 = r * p6 + c4;
+    Vec(Float, 8) p4 = r * p5 + c3;
+    Vec(Float, 8) p3 = r * p4 + 0.5;
+    Vec(Float, 8) p2 = r * p3 + 1.0;
+    Vec(Float, 8) q = r * p2;
+    return q + 1.0;
+}
+
+// 2^k in each lane for integer-valued k with |k| <= 1023: the product of
+// the powers 2^(+-2^i) whose bit of |k| is set, chosen by comparisons
+// (there is no bit cast). Exact while the result is normal.
+Vec(Float, 8) fm_pow2_v8(Vec(Float, 8) k) {
+    Vec(Bool, 8) neg = k < 0.0;
+    Vec(Float, 8) m10 = select(neg, 0.0 - k, k);
+    Vec(Float, 8) one = splat(1.0);
+    Vec(Bool, 8) b9 = m10 >= 512.0;
+    Vec(Float, 8) m9 = select(b9, m10 - 512.0, m10);
+    Vec(Float, 8) s9 = select(b9, select(neg, splat(fm_pow2i(-512)), splat(fm_pow2i(512))), one);
+    Vec(Bool, 8) b8 = m9 >= 256.0;
+    Vec(Float, 8) m8 = select(b8, m9 - 256.0, m9);
+    Vec(Float, 8) s8 = select(b8, select(neg, splat(fm_pow2i(-256)), splat(fm_pow2i(256))), one);
+    Vec(Bool, 8) b7 = m8 >= 128.0;
+    Vec(Float, 8) m7 = select(b7, m8 - 128.0, m8);
+    Vec(Float, 8) s7 = select(b7, select(neg, splat(fm_pow2i(-128)), splat(fm_pow2i(128))), one);
+    Vec(Bool, 8) b6 = m7 >= 64.0;
+    Vec(Float, 8) m6 = select(b6, m7 - 64.0, m7);
+    Vec(Float, 8) s6 = select(b6, select(neg, splat(fm_pow2i(-64)), splat(fm_pow2i(64))), one);
+    Vec(Bool, 8) b5 = m6 >= 32.0;
+    Vec(Float, 8) m5 = select(b5, m6 - 32.0, m6);
+    Vec(Float, 8) s5 = select(b5, select(neg, splat(fm_pow2i(-32)), splat(fm_pow2i(32))), one);
+    Vec(Bool, 8) b4 = m5 >= 16.0;
+    Vec(Float, 8) m4 = select(b4, m5 - 16.0, m5);
+    Vec(Float, 8) s4 = select(b4, select(neg, splat(fm_pow2i(-16)), splat(fm_pow2i(16))), one);
+    Vec(Bool, 8) b3 = m4 >= 8.0;
+    Vec(Float, 8) m3 = select(b3, m4 - 8.0, m4);
+    Vec(Float, 8) s3 = select(b3, select(neg, splat(fm_pow2i(-8)), splat(fm_pow2i(8))), one);
+    Vec(Bool, 8) b2 = m3 >= 4.0;
+    Vec(Float, 8) m2 = select(b2, m3 - 4.0, m3);
+    Vec(Float, 8) s2 = select(b2, select(neg, splat(fm_pow2i(-4)), splat(fm_pow2i(4))), one);
+    Vec(Bool, 8) b1 = m2 >= 2.0;
+    Vec(Float, 8) m1 = select(b1, m2 - 2.0, m2);
+    Vec(Float, 8) s1 = select(b1, select(neg, splat(fm_pow2i(-2)), splat(fm_pow2i(2))), one);
+    Vec(Bool, 8) b0 = m1 >= 1.0;
+    Vec(Float, 8) m0 = select(b0, m1 - 1.0, m1);
+    Vec(Float, 8) s0 = select(b0, select(neg, splat(fm_pow2i(-1)), splat(fm_pow2i(1))), one);
+    // Small factors first: no partial product leaves the normal range
+    // before the last.
+    return s0 * s1 * s2 * s3 * s4 * s5 * s6 * s7 * s8 * s9;
+}
+
+/// tanh in each lane (as fm_tanh for non-NaN lanes).
+pub Vec(Float, 8) fm_tanh_v8(Vec(Float, 8) x) {
+    Vec(Float, 8) zero = splat(0.0);
+    Vec(Float, 8) a = max(x, zero - x);
+    // |x| >= 1/4: (1 - e^(-2a)) / (1 + e^(-2a)); below, the odd Taylor
+    // series to x^27 in Horner form (remainder below 2^-80 relative).
+    Vec(Float, 8) cap = splat(30.0);
+    Vec(Float, 8) quarter = splat(0.25);
+    Vec(Float, 8) e = fm_exp_v8(zero - 2.0 * min(a, cap));
+    Vec(Float, 8) big = (1.0 - e) / (1.0 + e);
+    Vec(Float, 8) small = fm_tanh_small_v8(min(a, quarter));
+    Vec(Float, 8) y = select(a < 0.25, small, big);
+    return select(x < 0.0, zero - y, y);
+}
+
+// tanh(a) for 0 <= a <= 1/4 by its Taylor series to a^27.
+Vec(Float, 8) fm_tanh_small_v8(Vec(Float, 8) a) {
+    Vec(Float, 8) z = a * a;
+    Float t3 = -0.3333333333333333;
+    Float t5 = 0.13333333333333333;
+    Float t7 = -0.05396825396825397;
+    Float t9 = 0.021869488536155203;
+    Float t11 = -0.008863235529902197;
+    Float t13 = 0.003592128036572481;
+    Float t15 = -0.0014558343870513183;
+    Float t17 = 0.000590027440945586;
+    Float t19 = -0.00023912911424355248;
+    Float t21 = 0.00009691537956929451;
+    Float t23 = -0.000039278323883316835;
+    Float t25 = 0.000015918905069328964;
+    Float t27 = -0.000006451689215655431;
+    Vec(Float, 8) h0 = z * t27 + t25;
+    Vec(Float, 8) h1 = z * h0 + t23;
+    Vec(Float, 8) h2 = z * h1 + t21;
+    Vec(Float, 8) h3 = z * h2 + t19;
+    Vec(Float, 8) h4 = z * h3 + t17;
+    Vec(Float, 8) h5 = z * h4 + t15;
+    Vec(Float, 8) h6 = z * h5 + t13;
+    Vec(Float, 8) h7 = z * h6 + t11;
+    Vec(Float, 8) h8 = z * h7 + t9;
+    Vec(Float, 8) h9 = z * h8 + t7;
+    Vec(Float, 8) h10 = z * h9 + t5;
+    Vec(Float, 8) h11 = z * h10 + t3;
+    Vec(Float, 8) p = z * h11;
+    return a + a * p;
+}
+
+/// erf in each lane (as fm_erf for non-NaN lanes, within a few ulps).
+pub Vec(Float, 8) fm_erf_v8(Vec(Float, 8) x) {
+    Vec(Float, 8) zero = splat(0.0);
+    Vec(Float, 8) six = splat(6.0);
+    Vec(Float, 8) three = splat(3.0);
+    Vec(Float, 8) a = min(max(x, zero - x), six);
+    Vec(Bool, 8) small = a < 3.0;
+    Vec(Float, 8) ys = if (small.any()) { fm_erf_series_v8(min(a, three)) } else { zero };
+    Vec(Float, 8) yl = if (small.all()) { zero } else { 1.0 - fm_erfc_cf_v8(max(a, three)) };
+    Vec(Float, 8) y = select(small, ys, yl);
+    return select(x < 0.0, zero - y, y);
+}
+
+// e^(-a^2) in each lane, the square carried exactly (fm_exp_neg_sq).
+Vec(Float, 8) fm_exp_neg_sq_v8(Vec(Float, 8) a) {
+    Vec(Float, 8) c = 134217729.0 * a;
+    Vec(Float, 8) ah = c - (c - a);
+    Vec(Float, 8) al = a - ah;
+    Vec(Float, 8) hi = a * a;
+    Vec(Float, 8) lo = ((ah * ah - hi) + 2.0 * ah * al) + al * al;
+    Vec(Float, 8) nh = 0.0 - hi;
+    return fm_exp_v8(nh) * (1.0 - lo);
+}
+
+/// erfc in each lane for lanes >= 0: relative accuracy past 3, absolute
+/// (within 2^-52) below, where it is 1 - erf.
+pub Vec(Float, 8) fm_erfc_pos_v8(Vec(Float, 8) a0) {
+    Vec(Float, 8) top = splat(27.0);
+    Vec(Float, 8) three = splat(3.0);
+    Vec(Float, 8) a = min(a0, top);
+    Vec(Float, 8) zero = splat(0.0);
+    Vec(Bool, 8) small = a < 3.0;
+    // Each branch only when some lane needs it (GELU's inputs are mostly
+    // small: the continued fraction is rarely run).
+    Vec(Float, 8) ys = if (small.any()) { 1.0 - fm_erf_series_v8(min(a, three)) } else { zero };
+    Vec(Float, 8) yl = if (small.all()) { zero } else { fm_erfc_cf_v8(max(a, three)) };
+    Vec(Float, 8) y = select(small, ys, yl);
+    return select(a0 >= 27.0, zero, y);
+}
+
+// The erf series of fm_erf_series for lanes in [0, 3]: 64 terms reach
+// 2^-60 relative at 3 (term ratio 2a^2/(2n+1)); when every lane is below
+// 1 (below 2), 22 (36) terms do the same.
+Vec(Float, 8) fm_erf_series_v8(Vec(Float, 8) a) {
+    Vec(Float, 8) z = 2.0 * a * a;
+    Vec(Bool, 8) lt1 = a < 1.0;
+    Vec(Bool, 8) lt2 = a < 2.0;
+    Int terms = if (lt1.all()) { 22 } else { if (lt2.all()) { 36 } else { 64 } };
+    Vec(Float, 8) s = fm_erf_terms_v8(z, a, a, 1, terms);
+    return fm_two_over_sqrt_pi() * fm_exp_neg_sq_v8(a) * s;
+}
+
+Vec(Float, 8) fm_erf_terms_v8(Vec(Float, 8) z, Vec(Float, 8) t, Vec(Float, 8) s, Int n, Int terms) {
+    if (n > terms) { return s; }
+    // One scalar reciprocal a term, not eight lane divisions.
+    Vec(Float, 8) t2 = t * z * (1.0 / (Float)(2 * n + 1));
+    return fm_erf_terms_v8(z, t2, s + t2, n + 1, terms);
+}
+
+// erfc's continued fraction for lanes >= 3, a fixed 48 steps evaluated
+// from the bottom (enough below 2^-53 relative for a >= 3).
+Vec(Float, 8) fm_erfc_cf_v8(Vec(Float, 8) a) {
+    Vec(Float, 8) cf = fm_erfc_cf_back_v8(a, a, 48);
+    return fm_exp_neg_sq_v8(a) / (cf * 1.7724538509055159);
+}
+
+// a + (n/2) / (a + ((n+1)/2) / (...)), built from step n = 48 back to 1.
+Vec(Float, 8) fm_erfc_cf_back_v8(Vec(Float, 8) a, Vec(Float, 8) acc, Int n) {
+    if (n == 0) { return acc; }
+    return fm_erfc_cf_back_v8(a, a + ((Float)n * 0.5) / acc, n - 1);
+}
+
+/// Exact GELU in each lane: x/2 (1 + erf(x / sqrt(2))), with the negative
+/// side through erfc so the tail keeps its relative accuracy.
+pub Vec(Float, 8) fm_gelu_v8(Vec(Float, 8) x) {
+    Vec(Float, 8) zero = splat(0.0);
+    Vec(Float, 8) u = x * 0.7071067811865476;
+    Vec(Float, 8) ua = max(u, zero - u);
+    Vec(Float, 8) c = fm_erfc_pos_v8(ua);
+    // x >= 0: 1 + erf(u) = 2 - erfc(u); x < 0: erfc(|u|).
+    Vec(Float, 8) w = select(x >= 0.0, 2.0 - c, c);
+    return 0.5 * x * w;
+}

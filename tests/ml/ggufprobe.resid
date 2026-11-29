@@ -1,0 +1,207 @@
+// lib/gguf.resid against the files of gen_gguf.py, and a mutation fuzz.
+//
+//     ggufprobe check FILE.gguf FILE.want   PASS or FAIL lines
+//     ggufprobe fuzz FILE.gguf N SEED       N mutants parsed (and their
+//                                           tensors decoded); SUMMARY line
+//
+// The reader must refuse or accept each mutant without aborting: an abort
+// ends this program before its SUMMARY, which run.sh counts as a failure.
+import "../../lib/gguf.resid";
+import "../../lib/tensor.resid";
+import "../../lib/fmath.resid";
+
+Str hex_of(List(UInt(8)) b) { return hx_go(b, 0, StrBuf()); }
+
+Str hx_go(List(UInt(8)) b, Int i, StrBuf sb) {
+    if (i >= b.len()) { return sb.finish(); }
+    Str d = "0123456789abcdef";
+    Int v = (Int)b[i];
+    return hx_go(b, i + 1, sb.push(str_slice(d, v / 16, v / 16 + 1)).push(str_slice(d, v % 16, v % 16 + 1)));
+}
+
+Str str_hex(Str s) {
+    ListBuf(UInt(8)) b = ListBuf();
+    List(UInt(8)) bs = resid_bytes_append_str(b, s).finish();
+    return if (bs.len() == 0) { "-" } else { hex_of(bs) };
+}
+
+Int hexv(Int c) { return if (c >= 97) { c - 87 } else { c - 48 }; }
+
+Str unhex(Str h) {
+    if (h == "-") { return ""; }
+    List(UInt(8)) b = uh_go(h, 0, ListBuf());
+    return resid_str_from_bytes(b, 0, b.len());
+}
+
+List(UInt(8)) uh_go(Str h, Int i, ListBuf(UInt(8)) b) {
+    if (i + 1 >= str_len(h)) { return b.finish(); }
+    return uh_go(h, i + 2, b.push(u8(hexv(str_char_at(h, i)) * 16 + hexv(str_char_at(h, i + 1)))));
+}
+
+Bool feq(Float a, Float b) { return a == b || (fm_is_nan(a) && fm_is_nan(b)); }
+
+// One "key" line: key HEX TYPE KIND VALUE...
+Bool key_ok(Gguf g, List(Str) w) {
+    Str k = unhex(w[1]);
+    GgufValue v = gguf_get(g, k) else { GStr("\x01missing") };
+    Int t = str_parse_int(w[2]);
+    Str kind = w[3];
+    return match v {
+        GInt(ty, x) => kind == "i" && ty == t && f"{x}" == w[4],
+        GFloat(ty, x) => kind == "f" && ty == t && feq(x, str_parse_float(w[4])),
+        GBool(x) => kind == "b" && (if (x) { "1" } else { "0" }) == w[4],
+        GStr(s) => kind == "s" && t == 8 && str_hex(s) == w[4],
+        GInts(et, xs) => kind == "a" && t == 9 && et == str_parse_int(w[4]) && xs.len() == str_parse_int(w[5]) && ints_eq(xs, w, 6, 0),
+        GFloats(et, xs) => kind == "a" && t == 9 && et == str_parse_int(w[4]) && xs.len() == str_parse_int(w[5]) && floats_eq(xs, w, 6, 0),
+        GBools(xs) => kind == "a" && t == 9 && str_parse_int(w[4]) == 7 && xs.len() == str_parse_int(w[5]) && bools_eq(xs, w, 6, 0),
+        GStrs(xs) => kind == "a" && t == 9 && str_parse_int(w[4]) == 8 && xs.len() == str_parse_int(w[5]) && strs_eq(xs, w, 6, 0),
+        GArrays(xs) => kind == "a" && t == 9 && str_parse_int(w[4]) == 9 && xs.len() == str_parse_int(w[5])
+    };
+}
+
+Bool ints_eq(List(Int) xs, List(Str) w, Int at, Int i) {
+    if (i >= xs.len()) { return true; }
+    return f"{xs[i]}" == w[at + i] && ints_eq(xs, w, at, i + 1);
+}
+
+Bool floats_eq(List(Float) xs, List(Str) w, Int at, Int i) {
+    if (i >= xs.len()) { return true; }
+    return feq(xs[i], str_parse_float(w[at + i])) && floats_eq(xs, w, at, i + 1);
+}
+
+Bool bools_eq(List(Bool) xs, List(Str) w, Int at, Int i) {
+    if (i >= xs.len()) { return true; }
+    return (if (xs[i]) { "1" } else { "0" }) == w[at + i] && bools_eq(xs, w, at, i + 1);
+}
+
+Bool strs_eq(List(Str) xs, List(Str) w, Int at, Int i) {
+    if (i >= xs.len()) { return true; }
+    return str_hex(xs[i]) == w[at + i] && strs_eq(xs, w, at, i + 1);
+}
+
+// The non-empty words of w from i.
+Int words(List(Str) w, Int i, Int acc) {
+    if (i >= w.len()) { return acc; }
+    return words(w, i + 1, acc + (if (w[i] == "") { 0 } else { 1 }));
+}
+
+Str dims_text(List(Int) d) { return str_join(dt_go(d, 0, ListBuf()), ","); }
+
+List(Str) dt_go(List(Int) d, Int i, ListBuf(Str) b) {
+    if (i >= d.len()) { return b.finish(); }
+    return dt_go(d, i + 1, b.push(f"{d[i]}"));
+}
+
+// The want file's lines from i against the parsed file: "" when all
+// agree, else what differs.
+Str cmp_from(Gguf g, List(Str) ls, Int i, Int ti) {
+    if (i >= ls.len() || ls[i] == "") { return ""; }
+    List(Str) w = str_split(ls[i], " ");
+    Str k = w[0];
+    if (k == "version") { return if (f"{g.version}" == w[1]) { cmp_from(g, ls, i + 1, ti) } else { "version" }; }
+    if (k == "keys") { return if (g.keys.len() == str_parse_int(w[1])) { cmp_from(g, ls, i + 1, ti) } else { f"key count {g.keys.len()}" }; }
+    if (k == "key") { return if (key_ok(g, w)) { cmp_from(g, ls, i + 1, ti) } else { "key " + unhex(w[1]) }; }
+    if (k == "tensors") { return if (g.tensors.len() == str_parse_int(w[1])) { cmp_from(g, ls, i + 1, 0) } else { f"tensor count {g.tensors.len()}" }; }
+    if (k == "tensor") {
+        GgufTensor t = g.tensors[ti];
+        Bool same = str_hex(t.name) == w[1] && f"{t.ggml_type}" == w[2] && f"{t.nbytes}" == w[3] && dims_text(t.dims) == w[4] && t.offset % g.alignment == 0;
+        return if (same) { compare_values(g, t, ls, i + 1, ti) } else { "tensor " + t.name };
+    }
+    return cmp_from(g, ls, i + 1, ti);
+}
+
+Str compare_values(Gguf g, GgufTensor t, List(Str) ls, Int i, Int ti) {
+    List(Str) w = str_split(ls[i], " ");
+    Result(Tensor, Str) d = gguf_decode(g, t);
+    if (w[1] == "refused") {
+        return match d { Ok(x) => "decoded " + t.name, Err(e) => cmp_from(g, ls, i + 1, ti + 1) };
+    }
+    return match d {
+        Ok(x) => if (floats_eq(t_floats(x), w, 1, 0) && t_numel(x) == words(w, 1, 0)) { cmp_from(g, ls, i + 1, ti + 1) } else { "values of " + t.name },
+        Err(e) => "decode " + t.name + ": " + e
+    };
+}
+
+@requires(filesystem(readonly))
+Int check(Str path, Str wantp) {
+    List(UInt(8)) b = filesystem.read_bytes_u8(path);
+    List(Str) ls = str_split(filesystem.read_all(wantp), "\n");
+    List(Str) w0 = str_split(ls[0], " ");
+    Result(Gguf, Str) r = gguf_parse(b);
+    Str verdict = if (w0[0] == "err") {
+        match r { Ok(g) => "accepted a malformed file", Err(e) => if (str_contains(e, str_slice(ls[0], 4, str_len(ls[0])))) { "" } else { "wrong error: " + e } }
+    } else {
+        match r { Ok(g) => cmp_from(g, ls, 1, 0), Err(e) => "refused: " + e }
+    };
+    if (verdict == "") { println(f"PASS {path}"); return 0; }
+    println(f"FAIL {path}: {verdict}");
+    return 1;
+}
+
+// A 64-bit LCG (Knuth's MMIX constants, wrapping), for reproducible
+// mutants; rpos takes the high bits.
+Int rnd(Int s) { return wrapping_add(wrapping_mul(s, 6364136223846793005), 1442695040888963407); }
+
+Int rpos(Int s, Int n) { Int m = (s / 4294967296) % n; return if (m < 0) { m + n } else { m }; }
+
+// Mutant k of b: one of truncation, a random byte, a run of 0xff (huge
+// counts and lengths), or a random byte inside the first 64.
+List(UInt(8)) mutate(List(UInt(8)) b, Int s) {
+    Int kind = rpos(s, 4);
+    Int s2 = rnd(s);
+    Int n = b.len();
+    if (kind == 0) { return b[0 .. rpos(s2, n)]; }
+    Int at = if (kind == 3) { rpos(s2, if (n < 64) { n } else { 64 }) } else { rpos(s2, n) };
+    Int v = rpos(rnd(s2), 256);
+    if (kind == 2) { return set_run(b, at, 8, u8(255)); }
+    return b.with(at, u8(v));
+}
+
+List(UInt(8)) set_run(List(UInt(8)) b, Int at, Int k, UInt(8) v) {
+    if (k == 0 || at >= b.len()) { return b; }
+    return set_run(b.with(at, v), at + 1, k - 1, v);
+}
+
+// Decodes every tensor of an accepted mutant; counts decodes.
+Int decode_all(Gguf g, Int i, Int acc) {
+    if (i >= g.tensors.len()) { return acc; }
+    Int ok = match gguf_decode(g, g.tensors[i]) { Ok(t) => t_numel(t) * 0 + 1, Err(e) => 0 };
+    return decode_all(g, i + 1, acc + ok);
+}
+
+type Fz = { Int acc; Int ref; Int dec; };
+
+Fz fuzz_go(List(UInt(8)) b, Int k, Int n, Int s, Fz f) {
+    if (k >= n) { return f; }
+    List(UInt(8)) m = mutate(b, s);
+    Fz f2 = match gguf_parse(m) {
+        Ok(g) => Fz {.acc = f.acc + 1, .ref = f.ref, .dec = f.dec + decode_all(g, 0, 0)},
+        Err(e) => Fz {.acc = f.acc, .ref = f.ref + 1, .dec = f.dec}
+    };
+    return fuzz_go(b, k + 1, n, rnd(rnd(s)), f2);
+}
+
+// Every prefix of the file, too: each must be refused or parsed, never abort.
+Int prefixes(List(UInt(8)) b, Int i, Int refused) {
+    if (i >= b.len()) { return refused; }
+    Int r = match gguf_parse(b[0 .. i]) { Ok(g) => 0, Err(e) => 1 };
+    return prefixes(b, i + 1, refused + r);
+}
+
+@requires(filesystem(readonly))
+Int fuzz(Str path, Int n, Int seed) {
+    List(UInt(8)) b = filesystem.read_bytes_u8(path);
+    Fz f = fuzz_go(b, 0, n, seed, Fz {.acc = 0, .ref = 0, .dec = 0});
+    Int p = prefixes(b, 0, 0);
+    println(f"SUMMARY mutants={n} accepted={f.acc} refused={f.ref} decoded={f.dec} prefixes={b.len()} prefixes_refused={p}");
+    return 0;
+}
+
+@requires(filesystem(readonly), args)
+Int main() {
+    Str mode = args.get(1);
+    if (mode == "check") { return check(args.get(2), args.get(3)); }
+    if (mode == "fuzz") { return fuzz(args.get(2), str_parse_int(args.get(3)), str_parse_int(args.get(4))); }
+    eprintln("usage: ggufprobe check FILE WANT | fuzz FILE N SEED");
+    return 2;
+}
