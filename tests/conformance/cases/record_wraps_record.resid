@@ -1,0 +1,15 @@
+// The fix E0266 points to: a declared record wrapping the type takes its
+// own Show, everywhere its values go.
+type Raw = { Str number; };
+type Card = { Raw inner; };
+Str redact(Card c) { return "<card hidden>"; }
+Show(Card) = redact;
+Card card(Int n) { return Card {.inner = Raw {.number = f"4111-{n}"}}; }
+Str via(Card c) { return f"{c}"; }
+@requires(args)
+Int main() {
+    Int n = str_len(args.get(0)) * 0 + 7;
+    Card c = card(n);
+    println(f"{card(n)} {via(c)} {c} {[c]} {Some(c)}");
+    return 0;
+}

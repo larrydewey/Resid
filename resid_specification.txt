@@ -861,18 +861,21 @@ order; on other types, the element type's Ord instance.
 == and != on a type with an Eq instance, and < <= > >= on a
 type with an Ord instance, call it.
 
-An alias of a scalar (type Pin = Int; type Temp = Float;
-an alias of one, or a constraint type over one) is the
-scalar where it is compiled: its values are the scalar's,
-and a container of it is a container of the scalar
-(List(Pin) is a List(Int)). No behavior instance (Eq, Ord, Hash, Show, Serialize or
-a program's own) can be given for such a type, or for a
-type that holds one (Show(Pin), Show(List(Pin)),
-Eq(Option(Pin))): they are refused (E0266), since one
-could not hold everywhere its values go. A list of such
-values sorts by its scalar's order (sort(ps), or
-sort(ps, using = Ord(Int))). To give a type its own
-instances, make it a record: type Pin = { Int v; }.
+An alias (type Pin = Int; type Card = Raw; type Ints =
+List(Int); a constraint type; an alias of an alias) is
+the type it names where it is compiled: its values are
+that type's, and a container of it is a container of
+that type (List(Pin) is a List(Int)). No behavior
+instance (Eq, Ord, Hash, Show, Serialize or a program's
+own) can be given for an alias, or for a type that holds
+one (Show(Pin), Show(Card), Show(Ints), Show(List(Pin)),
+Eq(Option(Card))): they are refused (E0266), since one
+could not hold everywhere its values go. Only declared
+records and sums, and the built-in types, take
+instances. A list of aliases of a number sorts by the
+number's order (sort(ps), or sort(ps, using =
+Ord(Int))). To give a type its own instances, declare a
+record: type Card = { Raw inner; }.
 
 Bounded gives a type's least and greatest value, and takes
 no parameter, so it reads as a method on the receiver:

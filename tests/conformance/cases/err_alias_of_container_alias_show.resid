@@ -1,0 +1,6 @@
+// No alias takes a behavior instance (E0266): `type Pins = List(Pin)`.
+type Pin = Int;
+type Pins = List(Pin);
+Str redact_all(Pins ps) { return f"<{ps.len()} pins hidden>"; }
+Show(Pins) = redact_all;
+Int main() { return 0; }

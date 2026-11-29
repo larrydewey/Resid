@@ -1,0 +1,10 @@
+// No alias takes a behavior instance (E0266): an alias of an alias of a
+// record, and an alias of a container of a scalar alias.
+type Raw = { Str number; };
+type Card = Raw;
+type Card2 = Card;
+type Pin = Int;
+type Pins = List(Pin);
+Str redact(Card2 c) { return "<card hidden>"; }
+Show(Card2) = redact;
+Int main() { return 0; }

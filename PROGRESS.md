@@ -33,15 +33,17 @@ A call returning a scalar inside an expression or an expression statement
 now frees what it allocates when it returns (`one() + one() + one()` with
 three Argon2 stretches held 3.6 GB; now 1 GB), and each `residc test` test
 runs in a scope of its own (a test that may spawn at depth 0, as before).
-Scalar aliases (`type Pin = Int`, constraint types, aliases of them) are now
-their scalars everywhere they are compiled: calls returning one were
-emitted returning a pointer, and a hole or list slot read the value as an
-address. Language change (approved by the owner, 2026-11-29): behavior instances
-(Eq, Ord, Hash, Show, Serialize, a program's own) of such an alias, or of a type holding one
-(`List(Pin)`), are refused with E0266; make the alias a record (`type Pin =
-{ Int v; }`) to give it its own. A list of aliases sorts by its scalar's
-order. AGENTS.md (Scalar aliases; Scoped calls and statements) has the
-details.
+Aliases (`type Pin = Int`, `type Card = Raw`, `type Ints = List(Int)`,
+constraint types, aliases of them) are now the types they name everywhere
+they are compiled: calls returning a scalar alias were emitted returning a
+pointer, and a hole or list slot read the value as an address. Language
+change (approved by the owner, 2026-11-29): no alias takes a behavior
+instance (Eq, Ord, Hash, Show, Serialize, a program's own), nor does a type
+holding one (`List(Pin)`); E0266 refuses it, and only declared records and
+sums (and the built-in types) take instances: declare a record (`type Card
+= { Raw inner; }`) to give a type its own. A list of aliases of a number
+sorts by the number's order. AGENTS.md (Scalar aliases; Scoped calls and
+statements) has the details.
 
 ### 0zzd. Loop regions for `for` and `while`; f-strings are not leaves (2026-11-26)
 

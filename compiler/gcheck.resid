@@ -392,22 +392,15 @@ Bool gm_needs_covered(GK k, List(Str) ns, Int i, GU ui, Int depth) {
 Bool gm_builtin_behavior(Str b) { return b == "Show" || b == "Serialize" || b == "Eq" || b == "Ord" || b == "Hash"; }
 
 // The first of ts that is, or holds anywhere inside it (List(Pin),
-// Option(Map(Str, Pin)), ...), an alias or constraint type whose chain ends
-// at a scalar: one lowering compiles as something else (ct_erase), or "".
+// Option(Map(Str, Card)), ...), an alias of any type: one lowering
+// compiles as what it names (ct_erase), or "".
 Str gm_scalar_alias_in(GK k, List(Str) ts, Int i) {
     if (i >= ts.len()) { return ""; }
     Str t = str_trim(ts[i]);
-    Str e = gm_alias_end(k, t, 0);
-    if (e != t && (is_num(e) || e == "Bool")) { return t; }
     if (ct_erase_text(k.fs.ctn, k.fs.ctb, t) != t) { return t; }
     return gm_scalar_alias_in(k, ts, i + 1);
 }
 
-Str gm_alias_end(GK k, Str t, Int n) {
-    Str b = str_trim(ct_base_of(k.fs.ctn, k.fs.ctb, t));
-    if (b == t || n >= 64) { return b; }
-    return gm_alias_end(k, b, n + 1);
-}
 
 // Behaviors the language supplies for built-in types.
 Bool gm_builtin_inst(Str b, List(Str) args) {
@@ -842,15 +835,14 @@ Str gm_inst_err(GK k, Int i, List(Int) nls, Str smap, Int prel, List(Str) pk) {
     if (bps.len() != ts.len()) { return "behavior " + b + f" takes {bps.len()} type(s), " + inst + f" gives {ts.len()}"; }
     Int lev = k.gx.ilev[i];
     if (gm_builtin_behavior(b) && str_contains(inst, "Secret(")) { return "E0257: " + inst + ": Show, Serialize, Hash, Eq and Ord cannot be given for a secret; a public result would reveal it"; }
-    // E0266: a scalar alias or constraint type is its scalar where it is
-    // compiled (a parameter, a binding, a field, a list slot: ct_erase),
-    // so an instance of it would hold in some places and not in others (a
-    // redacting Show(Pin) printed the number from a parameter). Refused,
-    // as a scalar's own Show is; a record gives the type its own.
-    // Every behavior: a program's own one is dispatched by the erased type
-    // too (`label(p)` on a `Pin` parameter took Label(Int)'s instance).
+    // E0266: an alias, of any type (a scalar, a record, a list, another
+    // alias), is what it names where it is compiled (ct_erase), so an
+    // instance of it, or of a type holding one, would hold in some places
+    // and not in others (a redacting Show(Pin) printed the number from a
+    // parameter; Show(Card) for `type Card = Raw` the raw record). Only
+    // declared records and sums, and the built-in types, take instances.
     Str sae = gm_scalar_alias_in(k, ts, 0);
-    if (sae != "") { return "E0266: " + inst + ": " + sae + " is or holds an alias of a scalar, compiled as the scalar itself, so " + b + " cannot be given for it; make the alias a record (type Name = { ... };) to give it its own " + b; }
+    if (sae != "") { return "E0266: " + inst + ": " + sae + " is or holds an alias, compiled as the type it names, so " + b + " cannot be given for it; declare a record instead, such as type Card = { Raw inner; } for type Card = Raw, to give it its own " + b; }
     Bool scalar = b == "Show" && ts.len() == 1 && (is_num(ts[0]) || ts[0] == "Bool" || ts[0] == "Str");
     if (scalar && lev == 3) { return "behavior Show(" + ts[0] + "): numbers, Bool and Str have a fixed display; wrap the value in a record to give it its own format"; }
     Str dup = gm_dup_err(k, i, 0, inst);
