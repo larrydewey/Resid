@@ -437,11 +437,8 @@ pub Result(Tensor, Str) gguf_decode(Gguf g, GgufTensor t) {
     List(Int) shape = gguf_shape(t);
     Int n = gg_numel(t.dims, 0, 1);
     if (t.ggml_type == 8) { return Ok(t_from_q8(g.bytes, at, shape)); }
-    if (t.ggml_type == 0) { return Ok(t_from_floats(shape, gg_dec(g.bytes, at, 0, n, 0, ListBuf()))); }
-    if (t.ggml_type == 1) {
-        List(Float) tab = f16_table();
-        return Ok(t_from_floats(shape, gg_dec_f16(g.bytes, at, tab, 0, n, ListBuf())));
-    }
+    if (t.ggml_type == 0) { return Ok(t_from_f32(g.bytes, at, shape)); }
+    if (t.ggml_type == 1) { return Ok(t_from_f16(g.bytes, at, shape)); }
     if (t.ggml_type == 30) { return Ok(t_from_floats(shape, gg_dec(g.bytes, at, 0, n, 30, ListBuf()))); }
     if (t.ggml_type == 28) { return Ok(t_from_floats(shape, gg_dec(g.bytes, at, 0, n, 28, ListBuf()))); }
     return Err(f"gguf: {t.name}: decoding {ggml_type_name(t.ggml_type)} is not supported");
@@ -451,9 +448,4 @@ List(Float) gg_dec(List(UInt(8)) b, Int at, Int i, Int n, Int ty, ListBuf(Float)
     if (i >= n) { return out.finish(); }
     Float v = if (ty == 0) { f32_from_bits(gg_u32(b, at + 4 * i)) } else { if (ty == 30) { f32_from_bits(65536 * gg_u16(b, at + 2 * i)) } else { gg_f64(b, at + 8 * i) } };
     return gg_dec(b, at, i + 1, n, ty, out.push(v));
-}
-
-List(Float) gg_dec_f16(List(UInt(8)) b, Int at, List(Float) tab, Int i, Int n, ListBuf(Float) out) {
-    if (i >= n) { return out.finish(); }
-    return gg_dec_f16(b, at, tab, i + 1, n, out.push(tab[gg_u16(b, at + 2 * i)]));
 }
