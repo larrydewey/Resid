@@ -1,19 +1,147 @@
-# Unreleased
+# Resid v0.15.0
 
-## Language
+Changes since v0.14.0. Programs drive PCI devices through typed register blocks, sessions, DMA and drivers that run in the device host. There is a CPU ML runtime (Whisper, BERT embeddings and an HNSW index; the index's deletion rules are for Hythe), and there is post-quantum cryptography: a hybrid TLS key exchange, category 5 primitives for Hythe, and ML-DSA, ristretto255 and Merkle logs for the datastore work. Two red-team rounds and memory reports from BurrowDB and inkwarren drove the security fixes and most of the memory work. Symbolon asked for the public name lookup and the descriptors a child inherits, and Pylon for listening while confined.
 
-- **Editing secret text** (spec §48): `secret_str_splice(s, at, del, ins)`
-  returns the `Secret(Str)` `s` with `del` characters from character `at`
-  replaced by `ins`, without the `declassify` grant. A password field can
-  now take keystrokes while its text stays secret, so a GUI program no
-  longer needs `@requires(declassify)` on `main` to have one. Positions
-  count Unicode scalar values, as `.len()` does, and are clamped to the
-  text (never refused); a secret position or count is refused (E0255).
-  The name is reserved (E0259). An empty secret text is `classify("")`.
-  The result is valid UTF-8: a malformed character of `s` or `ins`
-  becomes U+FFFD, so the result's `.len()` is `s.len() - del +
-  ins.len()` whatever bytes meet at a join, and says nothing about the
-  bytes of a secret that is not valid UTF-8.
+## New
+
+- **Packed word types and register blocks.** A record marked `@word(N)` (N of 8, 16, 32 or 64) fits in one word, with `t_word` / `t_from_word` written by the compiler. A field's type says who owns it: `DeviceOwned(T)`, `DriverOwned(T)` or `DeviceLatch(Bool)` (E0295-E0297). A record of words marked `@registers(size = N)` with `@at(offset)` per register is a register block with typed `Reg(T)` handles (E0298 for overlap, bounds or a bad handle).
+- **Register access.**
+  - `device.mmio` makes one load or store in a PCI function's sysfs resource or a file under /dev/shm. `device.mmio_pci` names the function by address and checks its vendor and device ids, `device.pci_list` lists functions (`lib/dev/pci.resid`), and `device.mmio_win` takes a block whose place is known only at run time (`lib/dev/virtio_pci.resid`).
+  - A block that names its descriptors gets `t_read_r`, `t_write_r` and, for a `@clears_on_read` word, `t_take_r`. A read needs only `device(readonly)`.
+- **Device sessions.** A session keeps one device host alive for a block's window (a host per access costs about 2 ms). It is opened only by the scope a block generates (`t_session`, `t_session_ro`), and `@device` puts several blocks in one session. Batches (`device_batch`) carry up to 256 operations in one message: a disk sector read takes 1.4 ms as one batch against 6.9 ms as 22 messages.
+- **DMA and interrupts.** A session can reach its function through VFIO and give the device memory through the IOMMU (`device.dma_open`, `dma_read`, `dma_write`, `@device(dma = d)`). `dma_wait` sleeps for the device's MSI-X vector 0.
+- **Drivers in the host.** `@device(dma = d, driver = f)` runs `Int f(TSession)` inside the session's host, after its filter. The driver holds no capability but its device (E0219). Its loads and stores are direct: 3.1 ns against 28 us as a message. `request = T, reply = U` give typed messages (`dev_ask`, `dev_next`, `dev_answer`, with `DevMalformed` for bytes that are no request).
+- **ML runtime.**
+  - `lib/fmath.resid`: exp, log, pow, trigonometric functions, tanh, erf, GELU, SiLU and others in pure Resid, with eight-lane forms.
+  - `lib/tensor.resid`: dense CPU tensors with a blocked, threaded matrix product, softmax, layer norm, conv1d, and attention with a key/value cache. q8_0 weights stay packed through the matrix product (about 1.06 bytes a weight instead of 9). f16 and f32 tensors decode straight into blocks. `WMat` and `gguf_rows` share weight matrices and embedding rows between models.
+  - `lib/gguf.resid`: a total GGUF v2/v3 reader that checks every offset and length.
+  - `lib/whisper.resid`: Whisper speech recognition (log-mel front end, encoder, greedy decoder). With `tools/ml/whisper_to_gguf.py`, tiny.en, tiny and base.en transcribe whisper.cpp's JFK sample. `examples/whisper_transcribe.resid` transcribes a WAV file.
+  - `lib/bert.resid` and `lib/bert_unicode.resid`: BERT sentence embeddings (such as all-MiniLM-L6-v2 and bge-small-en-v1.5). The WordPiece tokenizer matches Hugging Face's character for character. Texts can be embedded in batches and over threads, with identical results either way. `tools/ml/bert_to_gguf.py` converts a model.
+  - `lib/hnsw.resid`: an HNSW index for semantic search over unit vectors. The same input always builds the same index. A deleted vector cannot be read back from the encoding, and a rebuild gives exactly the index built without it. The decoder accepts only the canonical encoding. A 100,000-vector build takes 1.1 ms an insert. `examples/semantic_search.resid` indexes a file's lines with a BERT model.
+- **Post-quantum TLS.** The TLS 1.3 client and server negotiate `X25519MLKEM768` (0x11EC, draft-ietf-tls-ecdhe-mlkem), with x25519 as the fallback.
+  - The client offers the hybrid, x25519 and secp256r1, with a share for each (`tls_client_cfg_groups`; `tlsclient_group` reports the group used).
+  - The server prefers the hybrid. `tls_cfg_groups` sets its order, and a list holding only the hybrid serves post-quantum clients only.
+  - HelloRetryRequest works in both directions, in the blocking handshake and the event loop. The server refuses malformed shares with illegal_parameter.
+  - Interoperates with openssl 3.5 and later. SECURITY.md has rows for the client and the server.
+- **Post-quantum primitives for Hythe.** ML-KEM-1024 alongside ML-KEM-768 in `lib/mlkem.resid` (the ML-KEM-768 API is unchanged), HMAC-SHA3-256 and HKDF-SHA3-256 (`lib/sha3kdf.resid`), and `lib/pqhybrid.resid`: an X-Wing KEM over ML-KEM-1024 and X25519, and a composite ML-DSA-87 + Ed25519 signature that is valid only when both halves verify.
+- **Datastore cryptography.**
+  - `lib/merkle.resid`: RFC 9162 Merkle transparency logs (inclusion and consistency proofs), C2SP signed-note checkpoints and witness cosignatures.
+  - `lib/ristretto255g.resid`: ristretto255 (RFC 9496) and Pedersen commitments, with strict canonical decoding.
+  - `lib/mldsa.resid`: ML-DSA (FIPS 204) at all three parameter sets, with hedged and deterministic signing on secret keys.
+- **File modes and locks** (for BurrowDB). `filesystem.create(path, mode)`, `create_new(path, mode)`, `set_mode`, `try_lock` / `unlock` (flock), and `open_rw` (the File a database locks). `create(path, mode)` and `open_rw` refuse a symbolic link in any path component, a FIFO, a device, a hard link and another user's file. `lib/filelock.resid` wraps the lock as a `Result`. All of these are write verbs.
+- **Public name lookup** (for Symbolon). `resid_tcp_resolve` and `lib/net.resid`'s `net_resolve`, `net_connect_addr` and `net_addr_is_public` (the RFC 6890 registries, with every IPv6 form that embeds an IPv4 address judged by that address) let a program check every address and dial the one it checked. The lookup now keeps every answer, up to 16 per family. A lookup and its connect share one 30 s budget.
+- **`process.run_with_fds(cmd, fds)`** (for Symbolon): `process.run` where the listed TCP or `resid_unix_*` descriptors stay open in that one child.
+- **`resid_sandbox_confine_listening`** (for Pylon): the same confinement as `resid_sandbox_confine`, but leaving TCP bind possible.
+- **`secret_str_splice(s, at, del, ins)`** edits a `Secret(Str)` without the declassify grant, so a password field no longer needs `@requires(declassify)`.
+- **Memory regions.**
+  - Loop regions now also cover for and while loops, loops whose body spawns, loops that return a sum, and tail loops that carry a changing `Str`.
+  - Loop generations: after the first compaction, a compaction moves only what is new.
+  - Each spawned job runs in a region of its own, and its memory is given back at the join.
+  - `RESID_MEM_LIMIT` charges every heap and region byte when it is handed out. A refusal inside a spawn becomes that spawn's `Err(RegionError)`.
+- **Stack overflows are reported.** A thread that overruns its stack prints "resid: abort: stack overflow" and exits 121 instead of dying of SIGSEGV. `residc test` runs tests on main's stack, as a normal build does (RB-30).
+- **Builtins:** `resid_bytes_find`, `resid_bytes_append_str` and `resid_str_from_bytes` (strings to bytes and back in one copy), and CRC-32C by the CPU's instruction (`resid_raw_crc32c`, used by `resid_crc32c` where SSE4.2 or the Arm CRC extension is present).
+- **New diagnostics:** E0212 for a lambda or spawn capturing a running spawn region; E0222 for a declared type with any built-in type's name; E0299 for a redeclared `RegionError` or `SourceLoc`; E0302 for a function, map, set, builder or fixed-capacity list as a map key. `concat` and for-loop variables now check element types.
+- **Faster.** Substring search (`str_index_of`, `str_contains`, `str_count`, `str_replace`, `str_split`, `resid_bytes_find`) is linear in the worst case (two-way search): RB-29's case went from 6 s to under 40 ms. The CBOR encoder writes packed bytes: `to_cbor` of 1 MB went from 253 MB and 0.32 s to 28 MB and 0.04 s.
+
+## Security
+
+- **Device access** (red team).
+  - A `CtapHid` literal outside `lib/dev/` is E0260 (F1).
+  - Session, DMA and driver handles can no longer be forged (DH-1), and sessions get random keys.
+  - A driver message through the read entry is refused (DH-2), and a negative resource number is refused (DRV-1).
+  - A dependency that acts on a session counts against its `devices` bound (F2).
+  - An MMIO store outside VFIO needs a function that no other driver holds and that has bus mastering off (DH-3).
+  - SECURITY.md has a "Hardware access" section (DH-4).
+- **Network and TLS.**
+  - IPv6 literals around `::` are read as written: `2001:db8::1` was read as `2001:db8:1::`.
+  - A host is canonicalised before name constraints are checked.
+  - A leaf with a keyUsage must allow digitalSignature.
+  - A CRL's extensions decide whether it is used: a delta or partitioned CRL no longer counts as covering every certificate.
+  - The HTTP server refuses a second Host and whitespace before a chunk size.
+  - Caller data never writes a header line of its own (RB-6).
+- **Supply chain.**
+  - A dependency's name or root can no longer inject depmap lines (SC-1).
+  - A bare import resolves through the depmap before a file beside the importer (SC-2).
+  - `residc verify` reports the compiler hash as attestation, and records `-rt` files (SC-3).
+  - A dependency's root stays inside its package (SC-4).
+- **Capabilities and sandbox.**
+  - A spawn runs under the sandbox frames that started it.
+  - Display verbs reach only sockets the display made.
+  - Every descriptor the runtime makes is close-on-exec.
+  - Confining is a write of `process` (PK-3), and a confined program reaches no Unix socket, other process or terminal input (PK-4).
+  - The run-time guard takes its write verbs from the compile-time list. Before this, `filesystem.remove`, `rename`, `sync` and `truncate`, and the debugger and pty builtins, passed under a read-only frame.
+- **Memory safety in compiled code.**
+  - Map keys are hashed and compared by their type, not as raw words. Records, sums, Options, Results, Decs and Bytes are now keys compared by value.
+  - Movers are chosen by the type's shape, not by a prefix of its text. This affected containers of closures, closures whose result is a constructor, user types named like built-ins, and boxed Float keys.
+  - A builder bound outside a while loop cannot be used in its condition (E0403).
+  - Guards were added against rebuilding a record in place while something still holds it.
+  - Name-matched rewrites stop when a pattern rebinds a name. A fused map-of-lists push could otherwise read and write arbitrary memory.
+  - The checker recognises built-in types by their whole spelling (RB-44).
+  - A fill that is not owned returns a frozen copy.
+  - The CBOR encoder refuses bytes outside 0..255 and code points that are not scalar values.
+  - `secret_str_splice` writes malformed characters as U+FFFD, so `.len()` reveals nothing about the secret's bytes.
+- **CGGMP.**
+  - A blind peer sends sigma only after the designated party's verdict: together with an abort's openings, it gave away the peer's key share.
+  - mod, fac and prm proofs require a 2048-bit modulus.
+  - Re-share announcements and dealers are checked.
+  - Rejection sampling is masked to the modulus's bit length, and every random stream is sized so that running out is negligible (RB-13). `cg_unit` no longer falls back to the nonce 1, and a Paillier ciphertext that is 1 mod N is refused.
+  - Peer values with a leading zero limb are refused, and the sender is blamed.
+  - Proof responses are bounded before any exponentiation: a 1 MB field cost a verifier about 85 s.
+- **Datastore crypto** (red-team rounds 1-4).
+  - `pc_open` and `pc_open_vec` accept only canonical openings, take the expected count, and do not overflow on a huge count.
+  - Notes are checked on the bytes they arrived as, through the byte entry points.
+  - Key names and origins follow the signed-note rules. Keys are identified by name and ID, and witnesses are counted by name.
+  - A cosignature covers the checkpoint's extension lines. This breaks compatibility with older cosignatures.
+  - ML-DSA signing reveals one bit per rejected try. It refuses a message, context or mu that is not bytes. `md_hint_unpack` checks its input.
+
+## Fixes
+
+- **Memory budget.** A large allocation is refused before it is touched (RB-19: a 1 GB `str_replace` reached 977 MB under a 100 MB limit). Large blocks are charged by the pages they cover, and region pages and slabs as they fill. Workers give their caches back after each job, and a refused large object's page is freed with its region.
+- **Spawns.** A depth-0 spawn's result moves to the heap, so the spawn's region is no longer leaked; before, spawns failed from about the 262,144th on. A spawn the budget refuses returns `Err`, and aborts leak nothing. Joins allocate nothing, and abort messages are cut at a character. A spawn's result page comes from the spawning thread's cache, so a spawn no longer costs an madvise.
+- **Leaks in loops.**
+  - `str_repeat` allocated from no region.
+  - A helper that formats with an f-string, concatenates in brackets, uses a list's `with`, slices, or does Dec arithmetic is no longer taken for allocation-free.
+  - A list literal in a for, while or spawn body no longer grows the stack each step (SIGSEGV within a few million steps).
+- **Lists.**
+  - An owned update thaws a frozen list after a copy's worth of path copies. Each list keeps its own thaw debt, and owned appends and grows charge it.
+  - A list frozen every few updates stays persistent.
+  - `xs.grow` shares its buffer's tip. An owned grow makes a transient, and grows reserve exactly what they need. A transient's full buffer grows where it lies.
+  - Lists sharing a buffer move as one copy (RB-31).
+  - Fewer needless freezes: a local a late read keeps (RB-35), anonymous chains, and lists in sum payloads (RB-37).
+  - Boxes and closures in settling moves are forwarded by destination (a bus error).
+- **Ownership and lowering.**
+  - A record of scalars read from a parameter no longer makes the caller's record shared (13.8 GB in resid-gui's raster ops).
+  - A record that reaches itself through nested lists moves every field.
+- **Key analysis (E0270).** A summary that cycles between states is frozen at their meet. The rounds stop at 100 with a warning. BurrowDB's SQL evaluator went from running out at 3000 MB to settling at 250 MB (RB-18).
+- **Checker.** A builtin method named like a user function no longer triggers E0219 in programs with generics.
+- **Tests.**
+  - `expect` matchers compare composite values by their typed text. Before, every composite `toEqual` passed. Matchers refuse secrets (E0255).
+  - A test block right after a record type now runs.
+- **Compiler.** The compiler no longer reads a file name its arena freed. `RESID_UNMAP_FREED=1` unmaps freed big blocks at once, so a read after free faults.
+
+## Tests
+
+- New `tests/ml`, built on committed vectors:
+  - `opsprobe`: tensor and fmath against numpy and Python's math.
+  - `ggufprobe`: valid and malformed GGUF files, a mutation fuzz and every truncation. The fuzz found an overflow in the tensor size computation, fixed.
+  - `whisperprobe`: a random-weight Whisper against a float64 numpy one.
+  - `bertprobe`: tokenizer ids against the tokenizers library, threads and batching to the bit, and a loader fuzz.
+  - `hnswprobe`: recall, deletion, rebuild, round trip and decoder fuzz.
+  - Real models are optional: `RESID_WHISPER_GGUF` / `RESID_WHISPER_WAV` and `RESID_BERT_MODELS`.
+- New constant-time cases under valgrind: `tls-hybrid-secret`, `tls-hrr-secret`, `tls-client-draw`, `mlkem1024`, `sha3kdf`, `pqhybrid`, `r255-secret`, `mldsa-secret`, `mldsa-secret-entry`. `secretprobe` had answered "unknown case" for `mlkem1024`, `sha3kdf` and `pqhybrid`, so the valgrind comparison passed without running them (dd993551). They run now, and the pqhybrid case's output starts with its name, so the harness counts it as passed.
+- `tests/tls`: `pqprobe` (every refusal), `pqsock` (loopback sockets), and interop against openssl `s_server` and `s_client`, skipped when openssl lacks the group.
+- `tests/crypto`:
+  - Vectors: Merkle logs from golang.org/x/mod, ristretto255 from libsodium plus RFC 9496's invalid encodings, ML-DSA from NIST ACVP and OpenSSL, ML-KEM-1024 against OpenSSL, and SHA3 HMAC/HKDF and the hybrids against Python references.
+  - New fuzz kinds: `note`, `r255`, `mldsasig`, `mldsapk`, `mldsahint`.
+  - Red-team cases for Merkle, ristretto255 and ML-DSA, and CGGMP cases for modulus size, draws, normal form, response bounds and the blind flow.
+- `tests/device`: `virtio_vm.sh` (opt-in) boots QEMU and drives a virtio entropy device, disk and network device from Resid, including drivers running in their host. `tests/runtime` adds `device_mmio.c`, `device_pci.c` and `device_session.c`.
+- `tests/runtime/mem` holds the memory fixes under `RESID_MEM_LIMIT`. Some also run under `RESID_UNMAP_FREED=1`, and `RESID_FAULT` injects budget refusals. `resolve_hosts` tests the name lookup against /etc/hosts and a fake DNS server in a namespace. `tests/runtime/overflow` covers stack overflows.
+- New conformance areas: packed words and register blocks, map key kinds, loop region escapes, spawn result regions, list aliasing after grow and fill, `str_search` (6,600 random cases against a naive search), test-mode tail calls a million deep, file modes and locks, `net_resolve` and `net_addr_public`, `secret_str_splice`, and the capability guard (`lambda_caps_*`).
+- `tests/pkg`, `tests/provenance` and `tests/http` gain the supply-chain and header-injection cases.
+- Suites run on the release machine with the release compiler:
+  - conformance 855, crypto 21,917 (58 vector files), ct 105 (constant time under valgrind, with the negative control caught), ml 1,949 (47 GGUF files; real models not given), provenance 79, reduce 29, tls 276;
+  - the ct coverage gate reaches 450 of 545 secret library functions, and `tests/ct/uncovered.txt` lists 78 with a reason. It fails on 17 `lib/dev/` device-engine and session functions from the device work, which no case reaches and the list does not name; master fails on the same 17. The valgrind cases were run past the gate;
+  - `tools/check_doc_comments.py` finds 11 undocumented declarations, the same 11 as master, and `tools/attest/verify_pins.py` finds the pins current.
 
 # Resid v0.5.1
 
