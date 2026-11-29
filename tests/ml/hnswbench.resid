@@ -1,0 +1,193 @@
+// Times lib/hnsw.resid and measures its recall@10 against exact search.
+//
+//     hnswbench random DIM N M EF_C Q EF...    N random unit vectors
+//     hnswbench embed MODEL TEXTS N OUT        embed the first N lines of
+//                                              TEXTS (8 threads), binary32
+//                                              big-endian to OUT
+//     hnswbench file EMB DIM N M EF_C Q EF...  the first N vectors of an
+//                                              embed file indexed, the next
+//                                              Q the queries
+//
+// Prints the build time (and a vector's), the encoding's size and its
+// encode and decode times, and for each EF the time a query and the
+// recall@10; then the time to delete 1% of the vectors and the recall
+// after.
+import "../../lib/hnsw.resid";
+import "../../lib/bert.resid";
+import "../../lib/gguf.resid";
+import "../../lib/tensor.resid";
+import "../../lib/fmath.resid";
+
+Int rnd(Int s) { return wrapping_add(wrapping_mul(s, 6364136223846793005), 1442695040888963407); }
+
+Float runit(Int s) { return (Float)((s >> 11) & 9007199254740991) / 9007199254740992.0; }
+
+List(Float) rvec(Int dim, Int seed) {
+    List(Float) v = rv_go(dim, rnd(seed ^ 3141592653589793), 0, ListBuf());
+    Float n = sqrt(sq(v, 0, 0.0));
+    return scale(v, 1.0 / n, 0, ListBuf());
+}
+
+List(Float) rv_go(Int dim, Int s, Int i, ListBuf(Float) b) {
+    if (i >= dim) { return b.finish(); }
+    Int s2 = rnd(s);
+    Float g = sqrt(0.0 - 2.0 * fm_log(runit(s) + 0.0000000001)) * fm_cos(2.0 * fm_pi() * runit(s2));
+    return rv_go(dim, rnd(s2), i + 1, b.push(g));
+}
+
+Float sq(List(Float) v, Int i, Float acc) {
+    if (i >= v.len()) { return acc; }
+    return sq(v, i + 1, acc + v[i] * v[i]);
+}
+
+List(Float) scale(List(Float) v, Float f, Int i, ListBuf(Float) b) {
+    if (i >= v.len()) { return b.finish(); }
+    return scale(v, f, i + 1, b.push(v[i] * f));
+}
+
+List(List(Float)) rvecs(Int dim, Int n, Int seed, Int i, ListBuf(List(Float)) b) {
+    if (i >= n) { return b.finish(); }
+    return rvecs(dim, n, seed, i + 1, b.push(rvec(dim, seed + i)));
+}
+
+Hnsw build(Hnsw h, List(List(Float)) vs, Int i, Int n) {
+    if (i >= n) { return h; }
+    Hnsw h2 = hnsw_insert(h, i, vs[i]) else { h };
+    return build(h2, vs, i + 1, n);
+}
+
+Int overlap(List(HnswHit) a, List(HnswHit) b, Int i, Int acc) {
+    if (i >= a.len()) { return acc; }
+    return overlap(a, b, i + 1, acc + (if (has_id(b, a[i].id, 0)) { 1 } else { 0 }));
+}
+
+Bool has_id(List(HnswHit) xs, Int id, Int i) {
+    if (i >= xs.len()) { return false; }
+    return xs[i].id == id || has_id(xs, id, i + 1);
+}
+
+List(List(HnswHit)) exact_all(Hnsw h, List(List(Float)) qs, Int i, ListBuf(List(HnswHit)) b) {
+    if (i >= qs.len()) { return b.finish(); }
+    return exact_all(h, qs, i + 1, b.push(hnsw_exact(h, qs[i], 10)));
+}
+
+Int recall_go(Hnsw h, List(List(Float)) qs, List(List(HnswHit)) want, Int ef, Int i, Int acc) {
+    if (i >= qs.len()) { return acc; }
+    return recall_go(h, qs, want, ef, i + 1, acc + overlap(hnsw_search(h, qs[i], 10, ef), want[i], 0, 0));
+}
+
+@requires(clock(readonly))
+Int report_ef(Hnsw h, List(List(Float)) qs, List(List(HnswHit)) want, Int ef) {
+    Int t0 = clock.monotonic_ns();
+    Int hit = recall_go(h, qs, want, ef, 0, 0);
+    Int dt = clock.monotonic_ns() - t0;
+    Float r = (Float)hit / (Float)(10 * qs.len());
+    println(f"  ef {ef:width 4}: {(Float)dt / 1000.0 / (Float)qs.len():precision 1} us a query, recall@10 {r:precision 4}");
+    return 0;
+}
+
+@requires(clock(readonly))
+Int report_efs(Hnsw h, List(List(Float)) qs, List(List(HnswHit)) want, List(Int) efs, Int i) {
+    if (i >= efs.len()) { return 0; }
+    _ = report_ef(h, qs, want, efs[i]);
+    return report_efs(h, qs, want, efs, i + 1);
+}
+
+Hnsw del_go(Hnsw h, Int i, Int n, Int step) {
+    if (i >= n) { return h; }
+    return del_go(hnsw_delete(h, i), i + step, n, step);
+}
+
+@requires(clock(readonly))
+Int run(List(List(Float)) vs, Int dim, Int n, Int m, Int efc, Int q, List(Int) efs) {
+    Hnsw e = hnsw_with(dim, m, efc, 1) else { hnsw_new(dim) };
+    Int t0 = clock.monotonic_ns();
+    Hnsw h = build(e, vs, 0, n);
+    Int t1 = clock.monotonic_ns();
+    println(f"{n} vectors of {dim}, m {m}, ef_c {efc}: build {(Float)(t1 - t0) / 1000000000.0:precision 2} s ({(Float)(t1 - t0) / 1000.0 / (Float)n:precision 1} us a vector)");
+    List(UInt(8)) enc = hnsw_encode(h);
+    Int t2 = clock.monotonic_ns();
+    Result(Hnsw, Str) dr = hnsw_decode(enc);
+    Int t3 = clock.monotonic_ns();
+    Str dok = match dr { Ok(x) => if (hnsw_len(x) == n) { "ok" } else { "FAILED" }, Err(err) => "FAILED: " + err };
+    println(f"  encoding {enc.len()} bytes ({(Float)enc.len() / (Float)n:precision 0} a vector): encode {(Float)(t2 - t1) / 1000000.0:precision 0} ms, decode {(Float)(t3 - t2) / 1000000.0:precision 0} ms ({dok})");
+    List(List(Float)) qs = vs[n .. n + q];
+    Int t4 = clock.monotonic_ns();
+    List(List(HnswHit)) want = exact_all(h, qs, 0, ListBuf());
+    Int t5 = clock.monotonic_ns();
+    println(f"  exact scan: {(Float)(t5 - t4) / 1000.0 / (Float)q:precision 1} us a query");
+    _ = report_efs(h, qs, want, efs, 0);
+    Int t6 = clock.monotonic_ns();
+    Hnsw g = del_go(h, 0, n, 100);
+    Int t7 = clock.monotonic_ns();
+    println(f"  delete 1% ({n - hnsw_len(g)} vectors): {(Float)(t7 - t6) / 1000.0 / (Float)(n - hnsw_len(g)):precision 0} us a deletion; after it:");
+    List(List(HnswHit)) want2 = exact_all(g, qs, 0, ListBuf());
+    return report_efs(g, qs, want2, efs, 0);
+}
+
+@requires(args)
+List(Int) ints_from(Int i, ListBuf(Int) b) {
+    if (i >= args.count()) { return b.finish(); }
+    return ints_from(i + 1, b.push(str_parse_int(args.get(i))));
+}
+
+// ─── embeddings to and from a file ──────────────────────────────────
+
+List(UInt(8)) f32_be(List(List(Float)) vs, Int i, Int j, ListBuf(UInt(8)) b) {
+    if (i >= vs.len()) { return b.finish(); }
+    if (j >= vs[i].len()) { return f32_be(vs, i + 1, 0, b); }
+    Int u = f32_bits(vs[i][j]);
+    return f32_be(vs, i, j + 1, b.push(u8(u / 16777216)).push(u8(u / 65536 % 256)).push(u8(u / 256 % 256)).push(u8(u % 256)));
+}
+
+List(List(Float)) from_f32(List(UInt(8)) b, Int dim, Int i, Int n, ListBuf(List(Float)) out) {
+    if (i >= n) { return out.finish(); }
+    return from_f32(b, dim, i + 1, n, out.push(bert_l2_normalize(ff_go(b, i * dim * 4, 0, dim, ListBuf()))));
+}
+
+List(Float) ff_go(List(UInt(8)) b, Int at, Int j, Int dim, ListBuf(Float) out) {
+    if (j >= dim) { return out.finish(); }
+    Int p = at + 4 * j;
+    return ff_go(b, at, j + 1, dim, out.push(f32_from_bits((Int)b[p] * 16777216 + (Int)b[p + 1] * 65536 + (Int)b[p + 2] * 256 + (Int)b[p + 3])));
+}
+
+@requires(clock(readonly), filesystem)
+Int embed(Bert m, Str texts, Int n, Str out) {
+    List(Str) ls = str_split(filesystem.read_all(texts), "\n");
+    List(Str) ts = ls[0 .. (if (n < ls.len()) { n } else { ls.len() })];
+    Int t0 = clock.monotonic_ns();
+    List(List(Float)) es = bert_embed_all(t_ctx(8), m, ts);
+    Int t1 = clock.monotonic_ns();
+    _ = filesystem.write_bytes(out, f32_be(es, 0, 0, ListBuf()));
+    println(f"embedded {es.len()} texts on 8 threads: {(Float)(t1 - t0) / 1000000.0 / (Float)es.len():precision 2} ms a text");
+    return 0;
+}
+
+Int fail(Str e) { eprintln(e); return 1; }
+
+@requires(clock(readonly), filesystem, args)
+Int main() {
+    Str mode = args.get(1);
+    if (mode == "random") {
+        Int dim = str_parse_int(args.get(2));
+        Int n = str_parse_int(args.get(3));
+        Int q = str_parse_int(args.get(6));
+        return run(rvecs(dim, n + q, 1, 0, ListBuf()), dim, n, str_parse_int(args.get(4)), str_parse_int(args.get(5)), q, ints_from(7, ListBuf()));
+    }
+    if (mode == "embed") {
+        return match gguf_parse(filesystem.read_bytes_u8(args.get(2))) {
+            Ok(g) => match bert_load(g) { Ok(m) => embed(m, args.get(3), str_parse_int(args.get(4)), args.get(5)), Err(e) => fail(e) },
+            Err(e) => fail(e)
+        };
+    }
+    if (mode == "file") {
+        Int dim = str_parse_int(args.get(3));
+        Int n = str_parse_int(args.get(4));
+        Int q = str_parse_int(args.get(7));
+        List(UInt(8)) b = filesystem.read_bytes_u8(args.get(2));
+        if (b.len() < (n + q) * dim * 4) { return fail("the embedding file holds fewer than N + Q vectors"); }
+        return run(from_f32(b, dim, 0, n + q, ListBuf()), dim, n, str_parse_int(args.get(5)), str_parse_int(args.get(6)), q, ints_from(8, ListBuf()));
+    }
+    eprintln("usage: hnswbench random DIM N M EF_C Q EF... | embed MODEL TEXTS N OUT | file EMB DIM N M EF_C Q EF...");
+    return 2;
+}

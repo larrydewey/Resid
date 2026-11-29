@@ -7,7 +7,10 @@
 # whisper_ref.py), and lib/bert.resid: two random BERT models against a
 # float64 numpy BERT (vectors/bert, gen_bert.py, bert_ref.py), the
 # uncased vocabulary's token ids for 447 texts against Hugging Face
-# tokenizers, and a mutation fuzz of the model loader. The vectors are
+# tokenizers, and a mutation fuzz of the model loader; and lib/hnsw.resid
+# (hnswprobe.resid): recall against exact search, deletion leaving no
+# trace in the encoding, rebuilds, the encoding's round trip, and a
+# mutation fuzz of its decoder. The vectors are
 # committed: this needs neither the network nor python.
 #
 # With RESID_WHISPER_GGUF (a model converted by tools/ml/whisper_to_gguf.py)
@@ -44,6 +47,7 @@ build tests/ml/opsprobe.resid opsprobe
 build tests/ml/ggufprobe.resid ggufprobe
 build tests/ml/whisperprobe.resid whisperprobe
 build tests/ml/bertprobe.resid bertprobe
+build tests/ml/hnswprobe.resid hnswprobe
 
 pass=0; fail=0
 tally() {  # tally NAME OUTPUT: add a probe's SUMMARY counts
@@ -79,6 +83,8 @@ for f in "$B"/tiny_*.gguf; do
     out="$("$W/bertprobe" fuzz "$f" 3000 "$(basename "$f" .gguf | cksum | cut -d' ' -f1)" 2>&1)"
     if printf '%s' "$out" | grep -q '^SUMMARY mutants='; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL bert fuzz $(basename "$f")"; printf '%s\n' "$out" | tail -2; fi
 done
+tally hnsw "$("$W/hnswprobe" check 2>&1)"
+tally hnsw-fuzz "$("$W/hnswprobe" fuzz 4000 20261129 2>&1)"
 for spec in ${RESID_BERT_MODELS:-}; do
     out="$("$W/bertprobe" model "${spec%:*}" "$B/model_texts.txt" "$B/${spec##*:}.ref" 2>&1)"
     echo "$(basename "${spec%:*}"): $(printf '%s\n' "$out" | sed -n 's/^min cosine //p' | sed 's/^/min cosine /')"
