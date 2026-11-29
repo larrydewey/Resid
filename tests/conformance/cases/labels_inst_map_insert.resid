@@ -1,0 +1,26 @@
+// An instance function that reads outside data (@TMP@/in.txt) decides
+// what an instance use returns; a declassify decided by it is reported
+// (E0291) under `--profile check`, as a direct call's would be. The labels
+// pass joins what an instance's functions acquire into each use: the
+// instance named as a value, a builtin that calls instances (sort,
+// compare, least), an operator, a map or set operation, an f-string, a
+// generic function's call through @needs (map_insert).
+type KeyRec = { Int n; };
+@requires(filesystem(readonly))
+Int flip() { return filesystem.read_bytes_u8("@TMP@/in.txt").len(); }
+@requires(filesystem(readonly))
+Bool key_eq(KeyRec a, KeyRec b) { return flip() > 0 || a.n == b.n; }
+Eq(KeyRec) = key_eq;
+@requires(filesystem(readonly))
+Int key_hash(KeyRec a) { return if (flip() > 0) { 0 } else { a.n }; }
+Hash(KeyRec) = key_hash;
+
+@requires(filesystem(readonly), declassify)
+Int main() {
+    Map(KeyRec, Int) m = {KeyRec {.n = 1}: 5};
+    Bool c = m.insert(KeyRec {.n = 2}, 6).len() > 1;
+    Secret(Int) s = secret(rt 5);
+    Int v = if (c) { declassify(s, "shown when the file decides") } else { 0 };
+    println(f"{v}");
+    return 0;
+}

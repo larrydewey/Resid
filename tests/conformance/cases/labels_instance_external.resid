@@ -1,8 +1,9 @@
 // Outside data sorted by a user Ord instance of a type spelled with type
-// constructors still carries its label (`--profile check`): the instance
-// computes nothing (labels_instance_type_args), but the list it orders
-// does, so a declassify the sorted list decides is reported (E0291) as it
-// is without the instance.
+// constructors still carries its label (`--profile check`): the instance's
+// functions here acquire nothing, but the list it orders does, so a
+// declassify the sorted list decides is reported (E0291) as it is without
+// the instance. The labels_inst_* cases cover instance functions that
+// acquire outside data themselves.
 Int key_order(List(UInt(8)) a, List(UInt(8)) b) { return resid_bytes_cmp(a, 0, a.len(), b, 0, b.len()); }
 List(UInt(8)) key_least(List(UInt(8)) a, List(UInt(8)) b) { return if (key_order(a, b) <= 0) { a } else { b }; }
 List(UInt(8)) key_greatest(List(UInt(8)) a, List(UInt(8)) b) { return if (key_order(a, b) >= 0) { a } else { b }; }

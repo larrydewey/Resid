@@ -43,7 +43,7 @@ type LbG = { Int cur; Map(Int, Bool) edges; Map(Int, Bool) chd; };
 // Fixed for one run: the graph, its def column, newline offsets and the
 // package lines (for the standard library's dispatch sites), and whether
 // this pass records explanations.
-type LbC = { Kg g; List(Int) def; List(Int) nls; Str smap; List(Str) pk; Int prel; Bool rec; Map(Str, Bool) bnames; Map(Int, Str) origin; };
+type LbC = { Kg g; List(Int) def; List(Int) nls; Str smap; List(Str) pk; Int prel; Bool rec; Map(Str, Bool) bnames; Map(Int, Str) origin; Map(Str, List(Int)) bfn; Map(Str, List(Int)) ifn; };
 
 type LbE = { LbV v; LbT t; };
 
@@ -224,6 +224,12 @@ LbE lb_e(LbC c, Int id, LbV pc, LbT t) {
         return le(r.v, lt_exit(lt_res(r.t, lv_join(r.t.res, lv_join(r.v, pc))), lv_join(r.v, pc)));
     }
     if (k == "lambda") { return lb_lambda(c, id, t); }
+    // Operators, map and set literals and f-strings call the instances of
+    // Eq, Ord, Hash and Show their operands' types have (lb_implicit).
+    if (k == "bin" || k == "map" || k == "set" || k == "fstr") {
+        LbE iv = lb_implicit(c, k, n.text, t);
+        return lb_kids(c, id, 0, n.nk, pc, iv.v, iv.t);
+    }
     if (k == "field" && c.origin.len() > 0) {
         // A field of signed evidence that whoever asked for it, or the
         // host, chose is External whatever its record's label
@@ -327,20 +333,26 @@ LbE lb_call(LbC c, Int id, LbV pc, LbT t) {
     Int d = lb_def(c, id);
     if (d == -2) {
         // A behavior instance named as a value (`Ord(List(UInt(8)))`)
-        // computes nothing, and its argument is a type, spelled as calls
-        // of type constructors (`List`, `Map`, a record's name) that are
-        // no builtins to label (RB-53). Known by its whole name when the
+        // has a type for its argument, spelled as calls of type
+        // constructors (`List`, `Map`, a record's name) that are no
+        // builtins to label (RB-53). Known by its whole name when the
         // program declares it, else (a built-in or generic instance) by
         // every call in its argument naming a type; any other call there
         // is labelled below, so no builtin escapes the table.
-        if (c.bnames.contains(n.text) && n.nk > 0 && (c.bnames.contains(lb_inst(c.g, id)) || lb_type_args(c, id, 0))) { return lb_at(c, id, lv_in(), t); }
-        // A behavior named as a value (an instance) computes nothing.
-        Int b = if (c.bnames.contains(n.text)) { 1 } else { lb_builtin(n.text) };
+        // Its value carries what its functions' results acquire, as a
+        // function used as a value does (lb_ref): the instance's own when
+        // the program declares it, else every instance of the behavior.
+        Bool inst = c.bnames.contains(n.text);
+        LbE iv = if (inst) { lb_fns(c, c.ifn.get(lb_inst(c.g, id)) else { c.bfn.get(n.text) else { [] } }, 0, lv_in(), t) } else { lb_implicit(c, "call", n.text, t) };
+        if (inst && n.nk > 0 && (c.bnames.contains(lb_inst(c.g, id)) || lb_type_args(c, id, 0))) { return lb_at(c, id, iv.v, iv.t); }
+        // A behavior named as a value (an instance) computes nothing of
+        // its own; a builtin that calls instances (sort) joins theirs.
+        Int b = if (inst) { 1 } else { lb_builtin(n.text) };
         if (b == 0) {
             LbE a0 = lb_kids(c, id, 0, n.nk, pc, lv_in(), t);
             return le(a0.v, lt_fail(a0.t, "no integrity label for builtin `" + n.text + "`: every builtin needs an entry in the source table (compiler/labels.resid lb_builtin)", id));
         }
-        LbE a = lb_kids(c, id, 0, n.nk, pc, lv_in(), t);
+        LbE a = lb_kids(c, id, 0, n.nk, pc, iv.v, iv.t);
         if (n.text == "declassify" && !lb_exempt(c, id, a.t)) {
             LbT td = lb_disclose(c, id, lv_join(a.v, lv_join(pc, a.t.rb.ctl)), "E0291", "outside data decides whether, or what, this declassify discloses", a.t);
             return le(a.v, td);
@@ -377,7 +389,39 @@ LbE lb_mcall(LbC c, Int id, LbV pc, LbT t) {
         LbE a = lb_kids(c, id, 1, n.nk, pc, lv_in(), t);
         return lb_source(c, id, rn.text + "." + n.text, a.t);
     }
-    return lb_kids(c, id, 0, n.nk, pc, lv_in(), t);
+    LbE iv = lb_implicit(c, "mcall", n.text, t);
+    return lb_kids(c, id, 0, n.nk, pc, iv.v, iv.t);
+}
+
+// The behaviors whose instances a builtin call, method, operator or
+// literal may call on its operands, whatever their type (the pass has no
+// types): ordering, equality, hashing and text. An over-approximation, so
+// sound: an instance that acquires nothing adds nothing.
+List(Str) lb_implicit_bs(Str kind, Str t) {
+    if (kind == "bin") { return if (t == "==" || t == "!=") { ["Eq"] } else { if (t == "<" || t == "<=" || t == ">" || t == ">=") { ["Ord"] } else { [] } }; }
+    if (kind == "map" || kind == "set") { return ["Eq", "Hash"]; }
+    if (kind == "fstr") { return ["Show"]; }
+    if (t == "sort" || t == "sort_by" || t == "sorted" || t == "compare" || t == "least" || t == "greatest" || t == "min" || t == "max" || t == "clamp" || t == "Reverse") { return ["Ord"]; }
+    if (t == "insert" || t == "get" || t == "contains" || t == "remove" || t == "union" || t == "intersect" || t == "intersection" || t == "difference" || t == "has" || t == "contains_key") { return ["Eq", "Hash"]; }
+    if (t == "eq" || t == "index_of" || t == "count" || t == "dedup" || t == "unique" || t == "find") { return ["Eq"]; }
+    if (t == "hash") { return ["Hash"]; }
+    if (t == "show" || t == "to_str") { return ["Show"]; }
+    return [];
+}
+
+LbE lb_implicit(LbC c, Str kind, Str t, LbT tt) { return lb_bs(c, lb_implicit_bs(kind, t), 0, le(lv_in(), tt)); }
+
+LbE lb_bs(LbC c, List(Str) bs, Int i, LbE acc) {
+    if (i >= bs.len()) { return acc; }
+    return lb_bs(c, bs, i + 1, lb_fns(c, c.bfn.get(bs[i]) else { [] }, 0, acc.v, acc.t));
+}
+
+// fs's results joined into acc, each as a function used as a value
+// carries what it acquires (lb_ref), with an edge to it.
+LbE lb_fns(LbC c, List(Int) fs, Int i, LbV acc, LbT t) {
+    if (i >= fs.len()) { return le(acc, t); }
+    LbV s = t.sum.get(fs[i]) else { lv_in() };
+    return lb_fns(c, fs, i + 1, lv_join(acc, LbV {.x = s.x, .d = 0, .k = s.k}), lt_edge(t, fs[i]));
 }
 
 // A call of function f by its summary.
@@ -641,6 +685,49 @@ Str lb_inst_args(Kg g, Int id, Int i, Str acc) {
     return lb_inst_args(g, id, i + 1, if (acc == "") { a } else { acc + ", " + a });
 }
 
+// Every function node by name, and by the name before `__` (an
+// instantiation, `show_pair__g_Int`, or a specialization).
+Map(Str, List(Int)) lb_fn_index(Kg g, Int id, Int i, Map(Str, List(Int)) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    Int d = kg_kid(g, id, i);
+    KN n = g.ns[d];
+    Int u = str_index_of(n.text, "__", 1);
+    Map(Str, List(Int)) a1 = if (n.kind == "fn") { lb_add(lb_add(acc, n.text, d), if (u > 0) { str_slice(n.text, 0, u) } else { n.text }, if (u > 0) { d } else { -1 }) } else { acc };
+    Map(Str, List(Int)) a2 = if (n.kind == "sandbox") { lb_fn_index(g, d, 0, a1) } else { a1 };
+    return lb_fn_index(g, id, i + 1, a2);
+}
+
+Map(Str, List(Int)) lb_add(Map(Str, List(Int)) m, Str k, Int v) {
+    if (v < 0) { return m; }
+    List(Int) old = m.get(k) else { [] };
+    return if (old.contains(v)) { m } else { m.insert(k, old.concat([v])) };
+}
+
+// The function nodes of each instance, by behavior (by.name) or by the
+// instance's whole name (whole = true): from each `behavior` node's
+// `compare=f,least=g` (or `f`) part.
+Map(Str, List(Int)) lb_inst_fns(Kg g, Int id, Int i, Map(Str, List(Int)) fx, Bool whole, Map(Str, List(Int)) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    Int d = kg_kid(g, id, i);
+    KN n = g.ns[d];
+    Str key = if (whole) { n.text + "(" + kg_part(n.aux, 1) + ")" } else { n.text };
+    Map(Str, List(Int)) a1 = if (n.kind == "behavior") { lb_add_all(acc, key, lb_verb_fns(str_split(kg_part(n.aux, 2), ","), 0, fx, [])) } else { acc };
+    Map(Str, List(Int)) a2 = if (n.kind == "sandbox") { lb_inst_fns(g, d, 0, fx, whole, a1) } else { a1 };
+    return lb_inst_fns(g, id, i + 1, fx, whole, a2);
+}
+
+List(Int) lb_verb_fns(List(Str) vs, Int i, Map(Str, List(Int)) fx, List(Int) acc) {
+    if (i >= vs.len()) { return acc; }
+    Int e = str_find_char(vs[i], 61, 0);
+    Str f = str_trim(if (e >= 0) { str_slice(vs[i], e + 1, str_len(vs[i])) } else { vs[i] });
+    return lb_verb_fns(vs, i + 1, fx, acc.concat(fx.get(f) else { [] }));
+}
+
+Map(Str, List(Int)) lb_add_all(Map(Str, List(Int)) m, Str k, List(Int) vs) {
+    List(Int) old = m.get(k) else { [] };
+    return m.insert(k, old.concat(vs));
+}
+
 // Whether call id's arguments, from i, are a type: names, literals (the 8
 // of UInt(8)) and calls of a built-in type's or a declared type's name
 // whose own arguments are a type.
@@ -650,7 +737,8 @@ Bool lb_type_args(LbC c, Int id, Int i) {
     KN n = c.g.ns[k];
     Int d = lb_def(c, k);
     Bool decl = d >= 0 && (c.g.ns[d].kind == "struct_t" || c.g.ns[d].kind == "sum_t");
-    Bool ty = n.kind == "ref" || n.kind == "lit" || (n.kind == "call" && (decl || (d == -2 && gm_builtin_type(n.text))) && lb_type_args(c, k, 0));
+    // A name is a type's (or a type parameter's), never a value's.
+    Bool ty = (n.kind == "ref" && (d < 0 || decl)) || n.kind == "lit" || (n.kind == "call" && (decl || (d == -2 && gm_builtin_type(n.text))) && lb_type_args(c, k, 0));
     return ty && lb_type_args(c, id, i + 1);
 }
 
@@ -671,7 +759,11 @@ pub LBR lb_run(Kg g, Int unit, List(Int) def, Str src, Str smap) {
     Map(Str, Bool) bn = lb_behaviors(g, unit, 0, bn0);
     Map(Int, Str) or0 = {};
     Map(Int, Str) orig = if (str_contains(src, "@layout_origins(")) { lb_origins(g, unit, 0, or0) } else { or0 };
-    LbC c0 = LbC {.g = g, .def = def, .nls = nls, .smap = smap, .pk = gm_pk(smap), .prel = gm_prelude_pos(src), .rec = false, .bnames = bn, .origin = orig};
+    Map(Str, List(Int)) fx0 = {};
+    Map(Str, List(Int)) fx = lb_fn_index(g, unit, 0, fx0);
+    Map(Str, List(Int)) bfn = lb_inst_fns(g, unit, 0, fx, false, fx0);
+    Map(Str, List(Int)) ifn = lb_inst_fns(g, unit, 0, fx, true, fx0);
+    LbC c0 = LbC {.g = g, .def = def, .nls = nls, .smap = smap, .pk = gm_pk(smap), .prel = gm_prelude_pos(src), .rec = false, .bnames = bn, .origin = orig, .bfn = bfn, .ifn = ifn};
     Map(Int, LbV) e = {};
     Map(Int, Int) w = {};
     Map(Int, Str) s = {};
@@ -681,7 +773,7 @@ pub LBR lb_run(Kg g, Int unit, List(Int) def, Str src, Str smap) {
     LbT t0 = LbT {.env = e, .sum = e, .why = w, .src = s, .res = lv_in(), .brk = lv_in(), .gx = LbG {.cur = -1, .edges = nb, .chd = nb}, .err = "", .errat = -1, .rb = LbR {.ctl = lv_in(), .cs = cs0, .dis = ds0, .warn = []}};
     LbT t1 = lb_fix(c0, unit, t0);
     if (t1.err != "") { return LBR {.text = "", .err = t1.err, .errat = t1.errat, .warn = []}; }
-    LbC c1 = LbC {.g = g, .def = def, .nls = nls, .smap = smap, .pk = c0.pk, .prel = c0.prel, .rec = true, .bnames = bn, .origin = orig};
+    LbC c1 = LbC {.g = g, .def = def, .nls = nls, .smap = smap, .pk = c0.pk, .prel = c0.prel, .rec = true, .bnames = bn, .origin = orig, .bfn = bfn, .ifn = ifn};
     LbT t2 = lb_decls(c1, unit, 0, LbT {.env = e, .sum = t1.sum, .why = w, .src = s, .res = lv_in(), .brk = lv_in(), .gx = LbG {.cur = -1, .edges = nb, .chd = nb}, .err = "", .errat = -1, .rb = LbR {.ctl = lv_in(), .cs = t1.rb.cs, .dis = t1.rb.dis, .warn = []}});
     return LBR {.text = lb_text(t2, sort(t2.why.keys()), 0, StrBuf()), .err = t2.err, .errat = t2.errat, .warn = t2.rb.warn};
 }

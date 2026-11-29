@@ -1,0 +1,28 @@
+// An instance function that reads outside data (@TMP@/in.txt) decides
+// what an instance use returns; a declassify decided by it is reported
+// (E0291) under `--profile check`, as a direct call's would be. The labels
+// pass joins what an instance's functions acquire into each use: the
+// instance named as a value, a builtin that calls instances (sort,
+// compare, least), an operator, a map or set operation, an f-string, a
+// generic function's call through @needs (sort_using_bytes).
+type KeyRec = { Int n; };
+@requires(filesystem(readonly))
+Int flip() { return filesystem.read_bytes_u8("@TMP@/in.txt").len(); }
+@requires(filesystem(readonly))
+Int key_order(List(UInt(8)) a, List(UInt(8)) b) { return if (flip() > 0) { b.len() - a.len() } else { a.len() - b.len() }; }
+@requires(filesystem(readonly))
+List(UInt(8)) key_least(List(UInt(8)) a, List(UInt(8)) b) { return if (key_order(a, b) <= 0) { a } else { b }; }
+@requires(filesystem(readonly))
+List(UInt(8)) key_greatest(List(UInt(8)) a, List(UInt(8)) b) { return if (key_order(a, b) >= 0) { a } else { b }; }
+Ord(List(UInt(8))) = { .compare = key_order, .least = key_least, .greatest = key_greatest };
+
+@requires(filesystem(readonly), declassify)
+Int main() {
+    List(UInt(8)) one = [1];
+    List(UInt(8)) two = [1, 2];
+    Bool c = sort([one, two], using = Ord(List(UInt(8))))[0].len() > 1;
+    Secret(Int) s = secret(rt 5);
+    Int v = if (c) { declassify(s, "shown when the file decides") } else { 0 };
+    println(f"{v}");
+    return 0;
+}

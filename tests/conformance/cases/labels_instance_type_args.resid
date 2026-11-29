@@ -1,8 +1,9 @@
 // behavior_instance_type_args under `--profile check`: the integrity labels
 // pass (compiler/labels.resid lb_call) takes an instance named as a value,
-// `Ord(List(UInt(8)))`, as computing nothing, and its argument as a type,
-// not as calls of builtins named List, Map, Option or Result, which have no
-// label (E0271 refused this program, RB-53). labels_instance_external shows
+// `Ord(List(UInt(8)))`, with its argument as a type, not as calls of
+// builtins named List, Map, Option or Result, which have no label (E0271
+// refused this program, RB-53); its value carries what its functions
+// acquire (nothing here). labels_instance_external and labels_inst_* show
 // the labels still flow through such a sort.
 type Pair(T) = { T a; T b; };
 type Task = { Str name; Int p; };
