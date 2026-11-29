@@ -380,7 +380,9 @@ List(Lane8) mm_groups(Mat a, Mat b, List(Lane8) bias, Int a0, Int a1, Int g, Int
     Int b6 = b.off + mm_clamp(j + 6, last) * b.rs;
     Int b7 = b.off + mm_clamp(j + 7, last) * b.rs;
     Vec(Float, 8) z = splat(0.0);
-    Vec(Float, 16) s = tk_k28(a.data, a0, a1, b.data, b0, b1, b2, b3, b4, b5, b6, b7, 0, t_blocks(a.cols), z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z);
+    // A whole group's rows are b.rs apart: the strided kernel keeps one
+    // offset for them; the last, partial group repeats its last row.
+    Vec(Float, 16) s = if (j + 7 <= last) { tk_k28s(a.data, a0, a1, b.data, b0, b.rs, 0, t_blocks(a.cols), z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z) } else { tk_k28(a.data, a0, a1, b.data, b0, b1, b2, b3, b4, b5, b6, b7, 0, t_blocks(a.cols), z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z) };
     Vec(Float, 8) bv = if (bias.len() > g) { lane8_vec(bias[g]) } else { z };
     Vec(Float, 8) lo = [s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]];
     Vec(Float, 8) hi = [s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]];
@@ -391,6 +393,36 @@ List(Lane8) mm_groups(Mat a, Mat b, List(Lane8) bias, Int a0, Int a1, Int g, Int
 }
 
 Int mm_clamp(Int j, Int last) { return if (j > last) { last } else { j }; }
+
+// tk_k28 for rows of b at p, p + rs, ..., p + 7 rs (a whole group):
+// fewer live offsets, so the loop keeps them in registers.
+Vec(Float, 16) tk_k28s(List(Lane8) ad, Int a0, Int a1, List(Lane8) bd, Int b0, Int rs, Int k, Int n, Vec(Float, 8) c00, Vec(Float, 8) c01, Vec(Float, 8) c02, Vec(Float, 8) c03, Vec(Float, 8) c04, Vec(Float, 8) c05, Vec(Float, 8) c06, Vec(Float, 8) c07, Vec(Float, 8) c10, Vec(Float, 8) c11, Vec(Float, 8) c12, Vec(Float, 8) c13, Vec(Float, 8) c14, Vec(Float, 8) c15, Vec(Float, 8) c16, Vec(Float, 8) c17) {
+    if (k >= n) {
+        return [c00.sum(), c01.sum(), c02.sum(), c03.sum(), c04.sum(), c05.sum(), c06.sum(), c07.sum(), c10.sum(), c11.sum(), c12.sum(), c13.sum(), c14.sum(), c15.sum(), c16.sum(), c17.sum()];
+    }
+    Lane8 ra0 = ad[a0 + k];
+    Vec(Float, 8) x0 = [ra0.a, ra0.b, ra0.c, ra0.d, ra0.e, ra0.f, ra0.g, ra0.h];
+    Lane8 ra1 = ad[a1 + k];
+    Vec(Float, 8) x1 = [ra1.a, ra1.b, ra1.c, ra1.d, ra1.e, ra1.f, ra1.g, ra1.h];
+    Int p = b0 + k;
+    Lane8 rb0 = bd[p];
+    Vec(Float, 8) y0 = [rb0.a, rb0.b, rb0.c, rb0.d, rb0.e, rb0.f, rb0.g, rb0.h];
+    Lane8 rb1 = bd[p + 1 * rs];
+    Vec(Float, 8) y1 = [rb1.a, rb1.b, rb1.c, rb1.d, rb1.e, rb1.f, rb1.g, rb1.h];
+    Lane8 rb2 = bd[p + 2 * rs];
+    Vec(Float, 8) y2 = [rb2.a, rb2.b, rb2.c, rb2.d, rb2.e, rb2.f, rb2.g, rb2.h];
+    Lane8 rb3 = bd[p + 3 * rs];
+    Vec(Float, 8) y3 = [rb3.a, rb3.b, rb3.c, rb3.d, rb3.e, rb3.f, rb3.g, rb3.h];
+    Lane8 rb4 = bd[p + 4 * rs];
+    Vec(Float, 8) y4 = [rb4.a, rb4.b, rb4.c, rb4.d, rb4.e, rb4.f, rb4.g, rb4.h];
+    Lane8 rb5 = bd[p + 5 * rs];
+    Vec(Float, 8) y5 = [rb5.a, rb5.b, rb5.c, rb5.d, rb5.e, rb5.f, rb5.g, rb5.h];
+    Lane8 rb6 = bd[p + 6 * rs];
+    Vec(Float, 8) y6 = [rb6.a, rb6.b, rb6.c, rb6.d, rb6.e, rb6.f, rb6.g, rb6.h];
+    Lane8 rb7 = bd[p + 7 * rs];
+    Vec(Float, 8) y7 = [rb7.a, rb7.b, rb7.c, rb7.d, rb7.e, rb7.f, rb7.g, rb7.h];
+    return tk_k28s(ad, a0, a1, bd, b0, rs, k + 1, n, c00 + x0 * y0, c01 + x0 * y1, c02 + x0 * y2, c03 + x0 * y3, c04 + x0 * y4, c05 + x0 * y5, c06 + x0 * y6, c07 + x0 * y7, c10 + x1 * y0, c11 + x1 * y1, c12 + x1 * y2, c13 + x1 * y3, c14 + x1 * y4, c15 + x1 * y5, c16 + x1 * y6, c17 + x1 * y7);
+}
 
 // The kernel: rows a0, a1 of ad against rows b0..b7 of bd over blocks
 // [k, n), sixteen eight-lane accumulators; the result's lane 8i + j is
@@ -563,40 +595,48 @@ Vec(Float, 8) silu_v8(Vec(Float, 8) x) {
 // ─── reductions over rows ───────────────────────────────────────────
 
 /// Softmax over the last dimension of every row.
-pub Tensor t_softmax(Tensor t) { return sm_tensor(t, false, 0); }
+pub Tensor t_softmax(Tensor t) { return sm_tensor(t, 1.0, false, 0); }
 
 /// Softmax over each row with a causal mask: row r of each matrix (the
 /// last two dimensions) sees columns 0 .. r + offset, the others get
 /// probability 0. `offset` is how many earlier positions a key/value cache
 /// already holds.
-pub Tensor t_softmax_causal(Tensor t, Int offset) { return sm_tensor(t, true, offset); }
+pub Tensor t_softmax_causal(Tensor t, Int offset) { return sm_tensor(t, 1.0, true, offset); }
 
-Tensor sm_tensor(Tensor t, Bool causal, Int offset) {
+/// softmax(scale * x) over each row, optionally causal (as
+/// t_softmax_causal): the scaling and the softmax in one pass over the
+/// data, as attention needs them.
+pub Tensor t_softmax_scaled(Tensor t, Float scale, Bool causal, Int offset) { return sm_tensor(t, scale, causal, offset); }
+
+Tensor sm_tensor(Tensor t, Float scale, Bool causal, Int offset) {
     Int per = if (t.shape.len() >= 2) { t.shape[t.shape.len() - 2] } else { 1 };
-    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = sm_rows(t, causal, offset, per, 0, ListBuf())};
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = sm_rows(t, scale, causal, offset, per, 0, ListBuf())};
 }
 
-List(Lane8) sm_rows(Tensor t, Bool causal, Int offset, Int per, Int r, ListBuf(Lane8) b) {
+// Each row: the maximum of the visible lanes (scaled), then e^(x - max)
+// for each block once, kept with their running sum, then the blocks
+// divided by the sum; masked and padding lanes are 0.
+List(Lane8) sm_rows(Tensor t, Float scale, Bool causal, Int offset, Int per, Int r, ListBuf(Lane8) b) {
     if (r >= t.rows) { return b.finish(); }
     Int v0 = if (causal) { (r % per) + offset + 1 } else { t.cols };
     Int v = if (v0 > t.cols) { t.cols } else { if (v0 < 0) { 0 } else { v0 } };
     Int base = r * t.rb;
-    Float mx = sm_max(t.data, base, v, 0, 0.0 - fm_inf());
+    Vec(Float, 8) ninf = splat(0.0 - fm_inf());
+    Float mx = sm_lane_max(sm_max(t.data, base, v, scale, 0, ninf));
     Vec(Float, 8) z = splat(0.0);
-    Vec(Float, 8) sv = sm_sum(t.data, base, v, mx, 0, z);
-    Float s = sv.sum();
-    return sm_rows(t, causal, offset, per, r + 1, sm_write(t.data, base, v, mx, 1.0 / s, 0, t.rb, b));
+    List(Lane8) es = sm_exps(t.data, base, v, scale, mx, 0, t.rb, ListBuf());
+    Float s = sm_sum(es, 0, z).sum();
+    return sm_rows(t, scale, causal, offset, per, r + 1, sm_div(es, 1.0 / s, 0, b));
 }
 
-// The largest of the first v lanes of the row at base.
-Float sm_max(List(Lane8) d, Int base, Int v, Int j, Float acc) {
+// Lane maxima of the first v lanes (scaled) of the row at base.
+Vec(Float, 8) sm_max(List(Lane8) d, Int base, Int v, Float scale, Int j, Vec(Float, 8) acc) {
     if (j * 8 >= v) { return acc; }
-    Vec(Float, 8) x = lane8_vec(d[base + j]);
+    Vec(Float, 8) x = lane8_vec(d[base + j]) * scale;
     Vec(Int(32), 8) ix = lanes();
     Vec(Float, 8) ninf = splat(0.0 - fm_inf());
     Vec(Float, 8) xm = select(ix < i32(v - j * 8), x, ninf);
-    Float m = sm_lane_max(xm);
-    return sm_max(d, base, v, j + 1, if (m > acc) { m } else { acc });
+    return sm_max(d, base, v, scale, j + 1, max(acc, xm));
 }
 
 Float sm_lane_max(Vec(Float, 8) x) {
@@ -609,25 +649,30 @@ Float sm_lane_max(Vec(Float, 8) x) {
     return if (e > f) { e } else { f };
 }
 
-// Lane sums of e^(x - mx) over the visible lanes.
-Vec(Float, 8) sm_sum(List(Lane8) d, Int base, Int v, Float mx, Int j, Vec(Float, 8) acc) {
-    if (j * 8 >= v) { return acc; }
-    Vec(Float, 8) e = sm_exp_block(d[base + j], v - j * 8, mx);
-    return sm_sum(d, base, v, mx, j + 1, acc + e);
+// e^(scale x - mx) for every block of the row, 0 past v (blocks wholly
+// past it skip the exponential).
+List(Lane8) sm_exps(List(Lane8) d, Int base, Int v, Float scale, Float mx, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b.finish(); }
+    Lane8 l = if (j * 8 >= v) { lane8_zero() } else { vec_lane8(sm_exp_block(d[base + j], v - j * 8, scale, mx)) };
+    return sm_exps(d, base, v, scale, mx, j + 1, rb, b.push(l));
 }
 
-Vec(Float, 8) sm_exp_block(Lane8 l, Int keep, Float mx) {
-    Vec(Float, 8) x = lane8_vec(l) - mx;
+Vec(Float, 8) sm_exp_block(Lane8 l, Int keep, Float scale, Float mx) {
+    Vec(Float, 8) x = lane8_vec(l) * scale - mx;
     Vec(Float, 8) e = fm_exp_v8(x);
     Vec(Int(32), 8) ix = lanes();
     Vec(Float, 8) z = splat(0.0);
     return select(ix < i32(keep), e, z);
 }
 
-ListBuf(Lane8) sm_write(List(Lane8) d, Int base, Int v, Float mx, Float inv, Int j, Int rb, ListBuf(Lane8) b) {
-    if (j >= rb) { return b; }
-    Lane8 l = if (j * 8 >= v) { lane8_zero() } else { vec_lane8(sm_exp_block(d[base + j], v - j * 8, mx) * inv) };
-    return sm_write(d, base, v, mx, inv, j + 1, rb, b.push(l));
+Vec(Float, 8) sm_sum(List(Lane8) es, Int j, Vec(Float, 8) acc) {
+    if (j >= es.len()) { return acc; }
+    return sm_sum(es, j + 1, acc + lane8_vec(es[j]));
+}
+
+ListBuf(Lane8) sm_div(List(Lane8) es, Float inv, Int j, ListBuf(Lane8) b) {
+    if (j >= es.len()) { return b; }
+    return sm_div(es, inv, j + 1, b.push(vec_lane8(lane8_vec(es[j]) * inv)));
 }
 
 /// Layer normalization of every row: (x - mean) / sqrt(var + eps) * gamma
@@ -742,9 +787,12 @@ ListBuf(Float) im2col_row(Tensor x, Int k, Int t0, Int q, Int n, ListBuf(Float) 
 /// positions). The result is [T, d].
 pub Tensor t_attention(Ctx cx, Mat q, Mat k, Mat v, Bool causal) {
     Int d = q.cols;
-    Tensor s0 = t_matmul_t(cx, q, k);
-    Tensor s = t_scale(s0, 1.0 / sqrt((Float)d));
-    Tensor p = if (causal) { t_softmax_causal(s, k.rows - q.rows) } else { t_softmax(s) };
+    // Many queries (an encoder): q k^T as q times the keys transposed, by
+    // the p v kernel, which streams the S-long rows of k^T instead of
+    // running the tiled product's short d-long dot products. One query (a
+    // decoder step): the tiled product, with no transpose to pay for.
+    Tensor s = if (q.rows >= 32) { t_matmul_pv(t_from_mat(q), t_mat(t_transpose(t_from_mat(k)))) } else { t_matmul_t(cx, q, k) };
+    Tensor p = t_softmax_scaled(s, 1.0 / sqrt((Float)d), causal, k.rows - q.rows);
     return t_matmul_pv(p, v);
 }
 
@@ -763,17 +811,36 @@ List(Lane8) pv_rows(Tensor p, Mat v, Int db, Int t, ListBuf(Lane8) b) {
     return pv_rows(p, v, db, t + 1, pv_groups(p, v, db, t, 0, b));
 }
 
-// Output blocks [8g, 8g + 8) of row t.
+// Output blocks [8g, 8g + 8) of row t. A group runs at j0 = 8g, or for
+// the last, partial one at db - 8 (overlapping the previous group; only
+// its new blocks are kept), so the kernel always reads eight consecutive
+// blocks; narrower views (db < 8) take the clamping kernel.
 ListBuf(Lane8) pv_groups(Tensor p, Mat v, Int db, Int t, Int g, ListBuf(Lane8) b) {
     if (g * 8 >= db) { return b; }
     Int j = g * 8;
-    Int lb = db - 1;
     Vec(Float, 8) z = splat(0.0);
-    Vec(Float, 64) r = pv_go(p.data, t * p.rb, v.data, v.off, v.rs, v.rows - 1, mm_clamp(j, lb), mm_clamp(j + 1, lb), mm_clamp(j + 2, lb), mm_clamp(j + 3, lb), mm_clamp(j + 4, lb), mm_clamp(j + 5, lb), mm_clamp(j + 6, lb), mm_clamp(j + 7, lb), 0, p.rb, z, z, z, z, z, z, z, z);
-    return pv_groups(p, v, db, t, g + 1, pv_push(r, 0, db - j, b));
+    Int full = v.rows / 8;
+    Int nsb = p.rb;
+    Int j0 = if (j + 8 <= db) { j } else { db - 8 };
+    Bool wide = db >= 8;
+    Vec(Float, 64) r0 = if (wide) { pv_go(p.data, t * p.rb, v.data, v.off + j0, v.rs, 0, if (full < nsb) { full } else { nsb }, z, z, z, z, z, z, z, z) } else { z64() };
+    // Rows past the last full eight of v: the clamping kernel, from there.
+    Int lb = db - 1;
+    Int c0 = if (wide) { j0 } else { j };
+    Vec(Float, 64) r = if (full < nsb || !wide) { pv_go_clamp(p.data, t * p.rb, v.data, v.off, v.rs, v.rows - 1, mm_clamp(c0, lb), mm_clamp(c0 + 1, lb), mm_clamp(c0 + 2, lb), mm_clamp(c0 + 3, lb), mm_clamp(c0 + 4, lb), mm_clamp(c0 + 5, lb), mm_clamp(c0 + 6, lb), mm_clamp(c0 + 7, lb), if (wide) { full } else { 0 }, nsb, v64(r0, 0), v64(r0, 1), v64(r0, 2), v64(r0, 3), v64(r0, 4), v64(r0, 5), v64(r0, 6), v64(r0, 7)) } else { r0 };
+    Int skip = if (wide) { j - j0 } else { 0 };
+    return pv_groups(p, v, db, t, g + 1, pv_push(r, skip, skip + (if (db - j < 8) { db - j } else { 8 }), b));
 }
 
-// The first n (at most 8) of the eight blocks in r.
+Vec(Float, 64) z64() { return splat(0.0); }
+
+// Lanes [8i, 8i + 8) of r.
+Vec(Float, 8) v64(Vec(Float, 64) r, Int i) {
+    Int o = i * 8;
+    return [r[o], r[o + 1], r[o + 2], r[o + 3], r[o + 4], r[o + 5], r[o + 6], r[o + 7]];
+}
+
+// Blocks [i, n) (n at most 8) of the eight blocks in r.
 ListBuf(Lane8) pv_push(Vec(Float, 64) r, Int i, Int n, ListBuf(Lane8) b) {
     if (i >= n || i >= 8) { return b; }
     Int o = i * 8;
@@ -781,11 +848,223 @@ ListBuf(Lane8) pv_push(Vec(Float, 64) r, Int i, Int n, ListBuf(Lane8) b) {
     return pv_push(r, i + 1, n, b.push(l));
 }
 
-// The kernel: over p's blocks [sb, nsb) of the row at pbase, the eight
-// rows of v those lanes weight, each times its p entry, into eight
-// accumulators (output blocks j0..j7 of the row). Rows past the last of v
-// are only ever weighted by p's zero padding, so they read the last row.
-Vec(Float, 64) pv_go(List(Lane8) pd, Int pbase, List(Lane8) vd, Int voff, Int vrs, Int last, Int j0, Int j1, Int j2, Int j3, Int j4, Int j5, Int j6, Int j7, Int sb, Int nsb, Vec(Float, 8) c0, Vec(Float, 8) c1, Vec(Float, 8) c2, Vec(Float, 8) c3, Vec(Float, 8) c4, Vec(Float, 8) c5, Vec(Float, 8) c6, Vec(Float, 8) c7) {
+// The kernel for eight whole rows of v a step and eight consecutive
+// blocks from vbase (v.off + j0): the rows of step sb start at vbase + 8
+// sb rs + u rs, so one offset and the stride address every block.
+Vec(Float, 64) pv_go(List(Lane8) pd, Int pbase, List(Lane8) vd, Int vbase, Int rs, Int sb, Int nsb, Vec(Float, 8) c0, Vec(Float, 8) c1, Vec(Float, 8) c2, Vec(Float, 8) c3, Vec(Float, 8) c4, Vec(Float, 8) c5, Vec(Float, 8) c6, Vec(Float, 8) c7) {
+    if (sb >= nsb) {
+        return [c0[0], c0[1], c0[2], c0[3], c0[4], c0[5], c0[6], c0[7], c1[0], c1[1], c1[2], c1[3], c1[4], c1[5], c1[6], c1[7], c2[0], c2[1], c2[2], c2[3], c2[4], c2[5], c2[6], c2[7], c3[0], c3[1], c3[2], c3[3], c3[4], c3[5], c3[6], c3[7], c4[0], c4[1], c4[2], c4[3], c4[4], c4[5], c4[6], c4[7], c5[0], c5[1], c5[2], c5[3], c5[4], c5[5], c5[6], c5[7], c6[0], c6[1], c6[2], c6[3], c6[4], c6[5], c6[6], c6[7], c7[0], c7[1], c7[2], c7[3], c7[4], c7[5], c7[6], c7[7]];
+    }
+    Lane8 pl = pd[pbase + sb];
+    Int q0 = vbase + sb * 8 * rs;
+    Int q1 = q0 + rs;
+    Int q2 = q1 + rs;
+    Int q3 = q2 + rs;
+    Int q4 = q3 + rs;
+    Int q5 = q4 + rs;
+    Int q6 = q5 + rs;
+    Int q7 = q6 + rs;
+    Lane8 w00 = vd[q0];
+    Vec(Float, 8) x00 = [w00.a, w00.b, w00.c, w00.d, w00.e, w00.f, w00.g, w00.h];
+    Vec(Float, 8) e00 = c0 + x00 * pl.a;
+    Lane8 w01 = vd[q0 + 1];
+    Vec(Float, 8) x01 = [w01.a, w01.b, w01.c, w01.d, w01.e, w01.f, w01.g, w01.h];
+    Vec(Float, 8) e01 = c1 + x01 * pl.a;
+    Lane8 w02 = vd[q0 + 2];
+    Vec(Float, 8) x02 = [w02.a, w02.b, w02.c, w02.d, w02.e, w02.f, w02.g, w02.h];
+    Vec(Float, 8) e02 = c2 + x02 * pl.a;
+    Lane8 w03 = vd[q0 + 3];
+    Vec(Float, 8) x03 = [w03.a, w03.b, w03.c, w03.d, w03.e, w03.f, w03.g, w03.h];
+    Vec(Float, 8) e03 = c3 + x03 * pl.a;
+    Lane8 w04 = vd[q0 + 4];
+    Vec(Float, 8) x04 = [w04.a, w04.b, w04.c, w04.d, w04.e, w04.f, w04.g, w04.h];
+    Vec(Float, 8) e04 = c4 + x04 * pl.a;
+    Lane8 w05 = vd[q0 + 5];
+    Vec(Float, 8) x05 = [w05.a, w05.b, w05.c, w05.d, w05.e, w05.f, w05.g, w05.h];
+    Vec(Float, 8) e05 = c5 + x05 * pl.a;
+    Lane8 w06 = vd[q0 + 6];
+    Vec(Float, 8) x06 = [w06.a, w06.b, w06.c, w06.d, w06.e, w06.f, w06.g, w06.h];
+    Vec(Float, 8) e06 = c6 + x06 * pl.a;
+    Lane8 w07 = vd[q0 + 7];
+    Vec(Float, 8) x07 = [w07.a, w07.b, w07.c, w07.d, w07.e, w07.f, w07.g, w07.h];
+    Vec(Float, 8) e07 = c7 + x07 * pl.a;
+    Lane8 w10 = vd[q1];
+    Vec(Float, 8) x10 = [w10.a, w10.b, w10.c, w10.d, w10.e, w10.f, w10.g, w10.h];
+    Vec(Float, 8) e10 = e00 + x10 * pl.b;
+    Lane8 w11 = vd[q1 + 1];
+    Vec(Float, 8) x11 = [w11.a, w11.b, w11.c, w11.d, w11.e, w11.f, w11.g, w11.h];
+    Vec(Float, 8) e11 = e01 + x11 * pl.b;
+    Lane8 w12 = vd[q1 + 2];
+    Vec(Float, 8) x12 = [w12.a, w12.b, w12.c, w12.d, w12.e, w12.f, w12.g, w12.h];
+    Vec(Float, 8) e12 = e02 + x12 * pl.b;
+    Lane8 w13 = vd[q1 + 3];
+    Vec(Float, 8) x13 = [w13.a, w13.b, w13.c, w13.d, w13.e, w13.f, w13.g, w13.h];
+    Vec(Float, 8) e13 = e03 + x13 * pl.b;
+    Lane8 w14 = vd[q1 + 4];
+    Vec(Float, 8) x14 = [w14.a, w14.b, w14.c, w14.d, w14.e, w14.f, w14.g, w14.h];
+    Vec(Float, 8) e14 = e04 + x14 * pl.b;
+    Lane8 w15 = vd[q1 + 5];
+    Vec(Float, 8) x15 = [w15.a, w15.b, w15.c, w15.d, w15.e, w15.f, w15.g, w15.h];
+    Vec(Float, 8) e15 = e05 + x15 * pl.b;
+    Lane8 w16 = vd[q1 + 6];
+    Vec(Float, 8) x16 = [w16.a, w16.b, w16.c, w16.d, w16.e, w16.f, w16.g, w16.h];
+    Vec(Float, 8) e16 = e06 + x16 * pl.b;
+    Lane8 w17 = vd[q1 + 7];
+    Vec(Float, 8) x17 = [w17.a, w17.b, w17.c, w17.d, w17.e, w17.f, w17.g, w17.h];
+    Vec(Float, 8) e17 = e07 + x17 * pl.b;
+    Lane8 w20 = vd[q2];
+    Vec(Float, 8) x20 = [w20.a, w20.b, w20.c, w20.d, w20.e, w20.f, w20.g, w20.h];
+    Vec(Float, 8) e20 = e10 + x20 * pl.c;
+    Lane8 w21 = vd[q2 + 1];
+    Vec(Float, 8) x21 = [w21.a, w21.b, w21.c, w21.d, w21.e, w21.f, w21.g, w21.h];
+    Vec(Float, 8) e21 = e11 + x21 * pl.c;
+    Lane8 w22 = vd[q2 + 2];
+    Vec(Float, 8) x22 = [w22.a, w22.b, w22.c, w22.d, w22.e, w22.f, w22.g, w22.h];
+    Vec(Float, 8) e22 = e12 + x22 * pl.c;
+    Lane8 w23 = vd[q2 + 3];
+    Vec(Float, 8) x23 = [w23.a, w23.b, w23.c, w23.d, w23.e, w23.f, w23.g, w23.h];
+    Vec(Float, 8) e23 = e13 + x23 * pl.c;
+    Lane8 w24 = vd[q2 + 4];
+    Vec(Float, 8) x24 = [w24.a, w24.b, w24.c, w24.d, w24.e, w24.f, w24.g, w24.h];
+    Vec(Float, 8) e24 = e14 + x24 * pl.c;
+    Lane8 w25 = vd[q2 + 5];
+    Vec(Float, 8) x25 = [w25.a, w25.b, w25.c, w25.d, w25.e, w25.f, w25.g, w25.h];
+    Vec(Float, 8) e25 = e15 + x25 * pl.c;
+    Lane8 w26 = vd[q2 + 6];
+    Vec(Float, 8) x26 = [w26.a, w26.b, w26.c, w26.d, w26.e, w26.f, w26.g, w26.h];
+    Vec(Float, 8) e26 = e16 + x26 * pl.c;
+    Lane8 w27 = vd[q2 + 7];
+    Vec(Float, 8) x27 = [w27.a, w27.b, w27.c, w27.d, w27.e, w27.f, w27.g, w27.h];
+    Vec(Float, 8) e27 = e17 + x27 * pl.c;
+    Lane8 w30 = vd[q3];
+    Vec(Float, 8) x30 = [w30.a, w30.b, w30.c, w30.d, w30.e, w30.f, w30.g, w30.h];
+    Vec(Float, 8) e30 = e20 + x30 * pl.d;
+    Lane8 w31 = vd[q3 + 1];
+    Vec(Float, 8) x31 = [w31.a, w31.b, w31.c, w31.d, w31.e, w31.f, w31.g, w31.h];
+    Vec(Float, 8) e31 = e21 + x31 * pl.d;
+    Lane8 w32 = vd[q3 + 2];
+    Vec(Float, 8) x32 = [w32.a, w32.b, w32.c, w32.d, w32.e, w32.f, w32.g, w32.h];
+    Vec(Float, 8) e32 = e22 + x32 * pl.d;
+    Lane8 w33 = vd[q3 + 3];
+    Vec(Float, 8) x33 = [w33.a, w33.b, w33.c, w33.d, w33.e, w33.f, w33.g, w33.h];
+    Vec(Float, 8) e33 = e23 + x33 * pl.d;
+    Lane8 w34 = vd[q3 + 4];
+    Vec(Float, 8) x34 = [w34.a, w34.b, w34.c, w34.d, w34.e, w34.f, w34.g, w34.h];
+    Vec(Float, 8) e34 = e24 + x34 * pl.d;
+    Lane8 w35 = vd[q3 + 5];
+    Vec(Float, 8) x35 = [w35.a, w35.b, w35.c, w35.d, w35.e, w35.f, w35.g, w35.h];
+    Vec(Float, 8) e35 = e25 + x35 * pl.d;
+    Lane8 w36 = vd[q3 + 6];
+    Vec(Float, 8) x36 = [w36.a, w36.b, w36.c, w36.d, w36.e, w36.f, w36.g, w36.h];
+    Vec(Float, 8) e36 = e26 + x36 * pl.d;
+    Lane8 w37 = vd[q3 + 7];
+    Vec(Float, 8) x37 = [w37.a, w37.b, w37.c, w37.d, w37.e, w37.f, w37.g, w37.h];
+    Vec(Float, 8) e37 = e27 + x37 * pl.d;
+    Lane8 w40 = vd[q4];
+    Vec(Float, 8) x40 = [w40.a, w40.b, w40.c, w40.d, w40.e, w40.f, w40.g, w40.h];
+    Vec(Float, 8) e40 = e30 + x40 * pl.e;
+    Lane8 w41 = vd[q4 + 1];
+    Vec(Float, 8) x41 = [w41.a, w41.b, w41.c, w41.d, w41.e, w41.f, w41.g, w41.h];
+    Vec(Float, 8) e41 = e31 + x41 * pl.e;
+    Lane8 w42 = vd[q4 + 2];
+    Vec(Float, 8) x42 = [w42.a, w42.b, w42.c, w42.d, w42.e, w42.f, w42.g, w42.h];
+    Vec(Float, 8) e42 = e32 + x42 * pl.e;
+    Lane8 w43 = vd[q4 + 3];
+    Vec(Float, 8) x43 = [w43.a, w43.b, w43.c, w43.d, w43.e, w43.f, w43.g, w43.h];
+    Vec(Float, 8) e43 = e33 + x43 * pl.e;
+    Lane8 w44 = vd[q4 + 4];
+    Vec(Float, 8) x44 = [w44.a, w44.b, w44.c, w44.d, w44.e, w44.f, w44.g, w44.h];
+    Vec(Float, 8) e44 = e34 + x44 * pl.e;
+    Lane8 w45 = vd[q4 + 5];
+    Vec(Float, 8) x45 = [w45.a, w45.b, w45.c, w45.d, w45.e, w45.f, w45.g, w45.h];
+    Vec(Float, 8) e45 = e35 + x45 * pl.e;
+    Lane8 w46 = vd[q4 + 6];
+    Vec(Float, 8) x46 = [w46.a, w46.b, w46.c, w46.d, w46.e, w46.f, w46.g, w46.h];
+    Vec(Float, 8) e46 = e36 + x46 * pl.e;
+    Lane8 w47 = vd[q4 + 7];
+    Vec(Float, 8) x47 = [w47.a, w47.b, w47.c, w47.d, w47.e, w47.f, w47.g, w47.h];
+    Vec(Float, 8) e47 = e37 + x47 * pl.e;
+    Lane8 w50 = vd[q5];
+    Vec(Float, 8) x50 = [w50.a, w50.b, w50.c, w50.d, w50.e, w50.f, w50.g, w50.h];
+    Vec(Float, 8) e50 = e40 + x50 * pl.f;
+    Lane8 w51 = vd[q5 + 1];
+    Vec(Float, 8) x51 = [w51.a, w51.b, w51.c, w51.d, w51.e, w51.f, w51.g, w51.h];
+    Vec(Float, 8) e51 = e41 + x51 * pl.f;
+    Lane8 w52 = vd[q5 + 2];
+    Vec(Float, 8) x52 = [w52.a, w52.b, w52.c, w52.d, w52.e, w52.f, w52.g, w52.h];
+    Vec(Float, 8) e52 = e42 + x52 * pl.f;
+    Lane8 w53 = vd[q5 + 3];
+    Vec(Float, 8) x53 = [w53.a, w53.b, w53.c, w53.d, w53.e, w53.f, w53.g, w53.h];
+    Vec(Float, 8) e53 = e43 + x53 * pl.f;
+    Lane8 w54 = vd[q5 + 4];
+    Vec(Float, 8) x54 = [w54.a, w54.b, w54.c, w54.d, w54.e, w54.f, w54.g, w54.h];
+    Vec(Float, 8) e54 = e44 + x54 * pl.f;
+    Lane8 w55 = vd[q5 + 5];
+    Vec(Float, 8) x55 = [w55.a, w55.b, w55.c, w55.d, w55.e, w55.f, w55.g, w55.h];
+    Vec(Float, 8) e55 = e45 + x55 * pl.f;
+    Lane8 w56 = vd[q5 + 6];
+    Vec(Float, 8) x56 = [w56.a, w56.b, w56.c, w56.d, w56.e, w56.f, w56.g, w56.h];
+    Vec(Float, 8) e56 = e46 + x56 * pl.f;
+    Lane8 w57 = vd[q5 + 7];
+    Vec(Float, 8) x57 = [w57.a, w57.b, w57.c, w57.d, w57.e, w57.f, w57.g, w57.h];
+    Vec(Float, 8) e57 = e47 + x57 * pl.f;
+    Lane8 w60 = vd[q6];
+    Vec(Float, 8) x60 = [w60.a, w60.b, w60.c, w60.d, w60.e, w60.f, w60.g, w60.h];
+    Vec(Float, 8) e60 = e50 + x60 * pl.g;
+    Lane8 w61 = vd[q6 + 1];
+    Vec(Float, 8) x61 = [w61.a, w61.b, w61.c, w61.d, w61.e, w61.f, w61.g, w61.h];
+    Vec(Float, 8) e61 = e51 + x61 * pl.g;
+    Lane8 w62 = vd[q6 + 2];
+    Vec(Float, 8) x62 = [w62.a, w62.b, w62.c, w62.d, w62.e, w62.f, w62.g, w62.h];
+    Vec(Float, 8) e62 = e52 + x62 * pl.g;
+    Lane8 w63 = vd[q6 + 3];
+    Vec(Float, 8) x63 = [w63.a, w63.b, w63.c, w63.d, w63.e, w63.f, w63.g, w63.h];
+    Vec(Float, 8) e63 = e53 + x63 * pl.g;
+    Lane8 w64 = vd[q6 + 4];
+    Vec(Float, 8) x64 = [w64.a, w64.b, w64.c, w64.d, w64.e, w64.f, w64.g, w64.h];
+    Vec(Float, 8) e64 = e54 + x64 * pl.g;
+    Lane8 w65 = vd[q6 + 5];
+    Vec(Float, 8) x65 = [w65.a, w65.b, w65.c, w65.d, w65.e, w65.f, w65.g, w65.h];
+    Vec(Float, 8) e65 = e55 + x65 * pl.g;
+    Lane8 w66 = vd[q6 + 6];
+    Vec(Float, 8) x66 = [w66.a, w66.b, w66.c, w66.d, w66.e, w66.f, w66.g, w66.h];
+    Vec(Float, 8) e66 = e56 + x66 * pl.g;
+    Lane8 w67 = vd[q6 + 7];
+    Vec(Float, 8) x67 = [w67.a, w67.b, w67.c, w67.d, w67.e, w67.f, w67.g, w67.h];
+    Vec(Float, 8) e67 = e57 + x67 * pl.g;
+    Lane8 w70 = vd[q7];
+    Vec(Float, 8) x70 = [w70.a, w70.b, w70.c, w70.d, w70.e, w70.f, w70.g, w70.h];
+    Vec(Float, 8) e70 = e60 + x70 * pl.h;
+    Lane8 w71 = vd[q7 + 1];
+    Vec(Float, 8) x71 = [w71.a, w71.b, w71.c, w71.d, w71.e, w71.f, w71.g, w71.h];
+    Vec(Float, 8) e71 = e61 + x71 * pl.h;
+    Lane8 w72 = vd[q7 + 2];
+    Vec(Float, 8) x72 = [w72.a, w72.b, w72.c, w72.d, w72.e, w72.f, w72.g, w72.h];
+    Vec(Float, 8) e72 = e62 + x72 * pl.h;
+    Lane8 w73 = vd[q7 + 3];
+    Vec(Float, 8) x73 = [w73.a, w73.b, w73.c, w73.d, w73.e, w73.f, w73.g, w73.h];
+    Vec(Float, 8) e73 = e63 + x73 * pl.h;
+    Lane8 w74 = vd[q7 + 4];
+    Vec(Float, 8) x74 = [w74.a, w74.b, w74.c, w74.d, w74.e, w74.f, w74.g, w74.h];
+    Vec(Float, 8) e74 = e64 + x74 * pl.h;
+    Lane8 w75 = vd[q7 + 5];
+    Vec(Float, 8) x75 = [w75.a, w75.b, w75.c, w75.d, w75.e, w75.f, w75.g, w75.h];
+    Vec(Float, 8) e75 = e65 + x75 * pl.h;
+    Lane8 w76 = vd[q7 + 6];
+    Vec(Float, 8) x76 = [w76.a, w76.b, w76.c, w76.d, w76.e, w76.f, w76.g, w76.h];
+    Vec(Float, 8) e76 = e66 + x76 * pl.h;
+    Lane8 w77 = vd[q7 + 7];
+    Vec(Float, 8) x77 = [w77.a, w77.b, w77.c, w77.d, w77.e, w77.f, w77.g, w77.h];
+    Vec(Float, 8) e77 = e67 + x77 * pl.h;
+    return pv_go(pd, pbase, vd, vbase, rs, sb + 1, nsb, e70, e71, e72, e73, e74, e75, e76, e77);
+}
+
+// The clamping kernel: over p's blocks [sb, nsb) of the row at pbase,
+// the eight rows of v those lanes weight, each times its p entry, into
+// eight accumulators (output blocks j0..j7 of the row). Rows past the
+// last of v are only ever weighted by p's zero padding, so they read the
+// last row.
+Vec(Float, 64) pv_go_clamp(List(Lane8) pd, Int pbase, List(Lane8) vd, Int voff, Int vrs, Int last, Int j0, Int j1, Int j2, Int j3, Int j4, Int j5, Int j6, Int j7, Int sb, Int nsb, Vec(Float, 8) c0, Vec(Float, 8) c1, Vec(Float, 8) c2, Vec(Float, 8) c3, Vec(Float, 8) c4, Vec(Float, 8) c5, Vec(Float, 8) c6, Vec(Float, 8) c7) {
     if (sb >= nsb) {
         return [c0[0], c0[1], c0[2], c0[3], c0[4], c0[5], c0[6], c0[7], c1[0], c1[1], c1[2], c1[3], c1[4], c1[5], c1[6], c1[7], c2[0], c2[1], c2[2], c2[3], c2[4], c2[5], c2[6], c2[7], c3[0], c3[1], c3[2], c3[3], c3[4], c3[5], c3[6], c3[7], c4[0], c4[1], c4[2], c4[3], c4[4], c4[5], c4[6], c4[7], c5[0], c5[1], c5[2], c5[3], c5[4], c5[5], c5[6], c5[7], c6[0], c6[1], c6[2], c6[3], c6[4], c6[5], c6[6], c6[7], c7[0], c7[1], c7[2], c7[3], c7[4], c7[5], c7[6], c7[7]];
     }
@@ -799,15 +1078,199 @@ Vec(Float, 64) pv_go(List(Lane8) pd, Int pbase, List(Lane8) vd, Int voff, Int vr
     Int r5 = voff + (if (s0 + 5 > last) { last } else { s0 + 5 }) * vrs;
     Int r6 = voff + (if (s0 + 6 > last) { last } else { s0 + 6 }) * vrs;
     Int r7 = voff + (if (s0 + 7 > last) { last } else { s0 + 7 }) * vrs;
-    Vec(Float, 8) d0 = lane8_vec(vd[r0 + j0]) * pl.a + lane8_vec(vd[r1 + j0]) * pl.b + lane8_vec(vd[r2 + j0]) * pl.c + lane8_vec(vd[r3 + j0]) * pl.d + lane8_vec(vd[r4 + j0]) * pl.e + lane8_vec(vd[r5 + j0]) * pl.f + lane8_vec(vd[r6 + j0]) * pl.g + lane8_vec(vd[r7 + j0]) * pl.h;
-    Vec(Float, 8) d1 = lane8_vec(vd[r0 + j1]) * pl.a + lane8_vec(vd[r1 + j1]) * pl.b + lane8_vec(vd[r2 + j1]) * pl.c + lane8_vec(vd[r3 + j1]) * pl.d + lane8_vec(vd[r4 + j1]) * pl.e + lane8_vec(vd[r5 + j1]) * pl.f + lane8_vec(vd[r6 + j1]) * pl.g + lane8_vec(vd[r7 + j1]) * pl.h;
-    Vec(Float, 8) d2 = lane8_vec(vd[r0 + j2]) * pl.a + lane8_vec(vd[r1 + j2]) * pl.b + lane8_vec(vd[r2 + j2]) * pl.c + lane8_vec(vd[r3 + j2]) * pl.d + lane8_vec(vd[r4 + j2]) * pl.e + lane8_vec(vd[r5 + j2]) * pl.f + lane8_vec(vd[r6 + j2]) * pl.g + lane8_vec(vd[r7 + j2]) * pl.h;
-    Vec(Float, 8) d3 = lane8_vec(vd[r0 + j3]) * pl.a + lane8_vec(vd[r1 + j3]) * pl.b + lane8_vec(vd[r2 + j3]) * pl.c + lane8_vec(vd[r3 + j3]) * pl.d + lane8_vec(vd[r4 + j3]) * pl.e + lane8_vec(vd[r5 + j3]) * pl.f + lane8_vec(vd[r6 + j3]) * pl.g + lane8_vec(vd[r7 + j3]) * pl.h;
-    Vec(Float, 8) d4 = lane8_vec(vd[r0 + j4]) * pl.a + lane8_vec(vd[r1 + j4]) * pl.b + lane8_vec(vd[r2 + j4]) * pl.c + lane8_vec(vd[r3 + j4]) * pl.d + lane8_vec(vd[r4 + j4]) * pl.e + lane8_vec(vd[r5 + j4]) * pl.f + lane8_vec(vd[r6 + j4]) * pl.g + lane8_vec(vd[r7 + j4]) * pl.h;
-    Vec(Float, 8) d5 = lane8_vec(vd[r0 + j5]) * pl.a + lane8_vec(vd[r1 + j5]) * pl.b + lane8_vec(vd[r2 + j5]) * pl.c + lane8_vec(vd[r3 + j5]) * pl.d + lane8_vec(vd[r4 + j5]) * pl.e + lane8_vec(vd[r5 + j5]) * pl.f + lane8_vec(vd[r6 + j5]) * pl.g + lane8_vec(vd[r7 + j5]) * pl.h;
-    Vec(Float, 8) d6 = lane8_vec(vd[r0 + j6]) * pl.a + lane8_vec(vd[r1 + j6]) * pl.b + lane8_vec(vd[r2 + j6]) * pl.c + lane8_vec(vd[r3 + j6]) * pl.d + lane8_vec(vd[r4 + j6]) * pl.e + lane8_vec(vd[r5 + j6]) * pl.f + lane8_vec(vd[r6 + j6]) * pl.g + lane8_vec(vd[r7 + j6]) * pl.h;
-    Vec(Float, 8) d7 = lane8_vec(vd[r0 + j7]) * pl.a + lane8_vec(vd[r1 + j7]) * pl.b + lane8_vec(vd[r2 + j7]) * pl.c + lane8_vec(vd[r3 + j7]) * pl.d + lane8_vec(vd[r4 + j7]) * pl.e + lane8_vec(vd[r5 + j7]) * pl.f + lane8_vec(vd[r6 + j7]) * pl.g + lane8_vec(vd[r7 + j7]) * pl.h;
-    return pv_go(pd, pbase, vd, voff, vrs, last, j0, j1, j2, j3, j4, j5, j6, j7, sb + 1, nsb, c0 + d0, c1 + d1, c2 + d2, c3 + d3, c4 + d4, c5 + d5, c6 + d6, c7 + d7);
+    Lane8 w00 = vd[r0 + j0];
+    Vec(Float, 8) x00 = [w00.a, w00.b, w00.c, w00.d, w00.e, w00.f, w00.g, w00.h];
+    Vec(Float, 8) e00 = c0 + x00 * pl.a;
+    Lane8 w01 = vd[r0 + j1];
+    Vec(Float, 8) x01 = [w01.a, w01.b, w01.c, w01.d, w01.e, w01.f, w01.g, w01.h];
+    Vec(Float, 8) e01 = c1 + x01 * pl.a;
+    Lane8 w02 = vd[r0 + j2];
+    Vec(Float, 8) x02 = [w02.a, w02.b, w02.c, w02.d, w02.e, w02.f, w02.g, w02.h];
+    Vec(Float, 8) e02 = c2 + x02 * pl.a;
+    Lane8 w03 = vd[r0 + j3];
+    Vec(Float, 8) x03 = [w03.a, w03.b, w03.c, w03.d, w03.e, w03.f, w03.g, w03.h];
+    Vec(Float, 8) e03 = c3 + x03 * pl.a;
+    Lane8 w04 = vd[r0 + j4];
+    Vec(Float, 8) x04 = [w04.a, w04.b, w04.c, w04.d, w04.e, w04.f, w04.g, w04.h];
+    Vec(Float, 8) e04 = c4 + x04 * pl.a;
+    Lane8 w05 = vd[r0 + j5];
+    Vec(Float, 8) x05 = [w05.a, w05.b, w05.c, w05.d, w05.e, w05.f, w05.g, w05.h];
+    Vec(Float, 8) e05 = c5 + x05 * pl.a;
+    Lane8 w06 = vd[r0 + j6];
+    Vec(Float, 8) x06 = [w06.a, w06.b, w06.c, w06.d, w06.e, w06.f, w06.g, w06.h];
+    Vec(Float, 8) e06 = c6 + x06 * pl.a;
+    Lane8 w07 = vd[r0 + j7];
+    Vec(Float, 8) x07 = [w07.a, w07.b, w07.c, w07.d, w07.e, w07.f, w07.g, w07.h];
+    Vec(Float, 8) e07 = c7 + x07 * pl.a;
+    Lane8 w10 = vd[r1 + j0];
+    Vec(Float, 8) x10 = [w10.a, w10.b, w10.c, w10.d, w10.e, w10.f, w10.g, w10.h];
+    Vec(Float, 8) e10 = e00 + x10 * pl.b;
+    Lane8 w11 = vd[r1 + j1];
+    Vec(Float, 8) x11 = [w11.a, w11.b, w11.c, w11.d, w11.e, w11.f, w11.g, w11.h];
+    Vec(Float, 8) e11 = e01 + x11 * pl.b;
+    Lane8 w12 = vd[r1 + j2];
+    Vec(Float, 8) x12 = [w12.a, w12.b, w12.c, w12.d, w12.e, w12.f, w12.g, w12.h];
+    Vec(Float, 8) e12 = e02 + x12 * pl.b;
+    Lane8 w13 = vd[r1 + j3];
+    Vec(Float, 8) x13 = [w13.a, w13.b, w13.c, w13.d, w13.e, w13.f, w13.g, w13.h];
+    Vec(Float, 8) e13 = e03 + x13 * pl.b;
+    Lane8 w14 = vd[r1 + j4];
+    Vec(Float, 8) x14 = [w14.a, w14.b, w14.c, w14.d, w14.e, w14.f, w14.g, w14.h];
+    Vec(Float, 8) e14 = e04 + x14 * pl.b;
+    Lane8 w15 = vd[r1 + j5];
+    Vec(Float, 8) x15 = [w15.a, w15.b, w15.c, w15.d, w15.e, w15.f, w15.g, w15.h];
+    Vec(Float, 8) e15 = e05 + x15 * pl.b;
+    Lane8 w16 = vd[r1 + j6];
+    Vec(Float, 8) x16 = [w16.a, w16.b, w16.c, w16.d, w16.e, w16.f, w16.g, w16.h];
+    Vec(Float, 8) e16 = e06 + x16 * pl.b;
+    Lane8 w17 = vd[r1 + j7];
+    Vec(Float, 8) x17 = [w17.a, w17.b, w17.c, w17.d, w17.e, w17.f, w17.g, w17.h];
+    Vec(Float, 8) e17 = e07 + x17 * pl.b;
+    Lane8 w20 = vd[r2 + j0];
+    Vec(Float, 8) x20 = [w20.a, w20.b, w20.c, w20.d, w20.e, w20.f, w20.g, w20.h];
+    Vec(Float, 8) e20 = e10 + x20 * pl.c;
+    Lane8 w21 = vd[r2 + j1];
+    Vec(Float, 8) x21 = [w21.a, w21.b, w21.c, w21.d, w21.e, w21.f, w21.g, w21.h];
+    Vec(Float, 8) e21 = e11 + x21 * pl.c;
+    Lane8 w22 = vd[r2 + j2];
+    Vec(Float, 8) x22 = [w22.a, w22.b, w22.c, w22.d, w22.e, w22.f, w22.g, w22.h];
+    Vec(Float, 8) e22 = e12 + x22 * pl.c;
+    Lane8 w23 = vd[r2 + j3];
+    Vec(Float, 8) x23 = [w23.a, w23.b, w23.c, w23.d, w23.e, w23.f, w23.g, w23.h];
+    Vec(Float, 8) e23 = e13 + x23 * pl.c;
+    Lane8 w24 = vd[r2 + j4];
+    Vec(Float, 8) x24 = [w24.a, w24.b, w24.c, w24.d, w24.e, w24.f, w24.g, w24.h];
+    Vec(Float, 8) e24 = e14 + x24 * pl.c;
+    Lane8 w25 = vd[r2 + j5];
+    Vec(Float, 8) x25 = [w25.a, w25.b, w25.c, w25.d, w25.e, w25.f, w25.g, w25.h];
+    Vec(Float, 8) e25 = e15 + x25 * pl.c;
+    Lane8 w26 = vd[r2 + j6];
+    Vec(Float, 8) x26 = [w26.a, w26.b, w26.c, w26.d, w26.e, w26.f, w26.g, w26.h];
+    Vec(Float, 8) e26 = e16 + x26 * pl.c;
+    Lane8 w27 = vd[r2 + j7];
+    Vec(Float, 8) x27 = [w27.a, w27.b, w27.c, w27.d, w27.e, w27.f, w27.g, w27.h];
+    Vec(Float, 8) e27 = e17 + x27 * pl.c;
+    Lane8 w30 = vd[r3 + j0];
+    Vec(Float, 8) x30 = [w30.a, w30.b, w30.c, w30.d, w30.e, w30.f, w30.g, w30.h];
+    Vec(Float, 8) e30 = e20 + x30 * pl.d;
+    Lane8 w31 = vd[r3 + j1];
+    Vec(Float, 8) x31 = [w31.a, w31.b, w31.c, w31.d, w31.e, w31.f, w31.g, w31.h];
+    Vec(Float, 8) e31 = e21 + x31 * pl.d;
+    Lane8 w32 = vd[r3 + j2];
+    Vec(Float, 8) x32 = [w32.a, w32.b, w32.c, w32.d, w32.e, w32.f, w32.g, w32.h];
+    Vec(Float, 8) e32 = e22 + x32 * pl.d;
+    Lane8 w33 = vd[r3 + j3];
+    Vec(Float, 8) x33 = [w33.a, w33.b, w33.c, w33.d, w33.e, w33.f, w33.g, w33.h];
+    Vec(Float, 8) e33 = e23 + x33 * pl.d;
+    Lane8 w34 = vd[r3 + j4];
+    Vec(Float, 8) x34 = [w34.a, w34.b, w34.c, w34.d, w34.e, w34.f, w34.g, w34.h];
+    Vec(Float, 8) e34 = e24 + x34 * pl.d;
+    Lane8 w35 = vd[r3 + j5];
+    Vec(Float, 8) x35 = [w35.a, w35.b, w35.c, w35.d, w35.e, w35.f, w35.g, w35.h];
+    Vec(Float, 8) e35 = e25 + x35 * pl.d;
+    Lane8 w36 = vd[r3 + j6];
+    Vec(Float, 8) x36 = [w36.a, w36.b, w36.c, w36.d, w36.e, w36.f, w36.g, w36.h];
+    Vec(Float, 8) e36 = e26 + x36 * pl.d;
+    Lane8 w37 = vd[r3 + j7];
+    Vec(Float, 8) x37 = [w37.a, w37.b, w37.c, w37.d, w37.e, w37.f, w37.g, w37.h];
+    Vec(Float, 8) e37 = e27 + x37 * pl.d;
+    Lane8 w40 = vd[r4 + j0];
+    Vec(Float, 8) x40 = [w40.a, w40.b, w40.c, w40.d, w40.e, w40.f, w40.g, w40.h];
+    Vec(Float, 8) e40 = e30 + x40 * pl.e;
+    Lane8 w41 = vd[r4 + j1];
+    Vec(Float, 8) x41 = [w41.a, w41.b, w41.c, w41.d, w41.e, w41.f, w41.g, w41.h];
+    Vec(Float, 8) e41 = e31 + x41 * pl.e;
+    Lane8 w42 = vd[r4 + j2];
+    Vec(Float, 8) x42 = [w42.a, w42.b, w42.c, w42.d, w42.e, w42.f, w42.g, w42.h];
+    Vec(Float, 8) e42 = e32 + x42 * pl.e;
+    Lane8 w43 = vd[r4 + j3];
+    Vec(Float, 8) x43 = [w43.a, w43.b, w43.c, w43.d, w43.e, w43.f, w43.g, w43.h];
+    Vec(Float, 8) e43 = e33 + x43 * pl.e;
+    Lane8 w44 = vd[r4 + j4];
+    Vec(Float, 8) x44 = [w44.a, w44.b, w44.c, w44.d, w44.e, w44.f, w44.g, w44.h];
+    Vec(Float, 8) e44 = e34 + x44 * pl.e;
+    Lane8 w45 = vd[r4 + j5];
+    Vec(Float, 8) x45 = [w45.a, w45.b, w45.c, w45.d, w45.e, w45.f, w45.g, w45.h];
+    Vec(Float, 8) e45 = e35 + x45 * pl.e;
+    Lane8 w46 = vd[r4 + j6];
+    Vec(Float, 8) x46 = [w46.a, w46.b, w46.c, w46.d, w46.e, w46.f, w46.g, w46.h];
+    Vec(Float, 8) e46 = e36 + x46 * pl.e;
+    Lane8 w47 = vd[r4 + j7];
+    Vec(Float, 8) x47 = [w47.a, w47.b, w47.c, w47.d, w47.e, w47.f, w47.g, w47.h];
+    Vec(Float, 8) e47 = e37 + x47 * pl.e;
+    Lane8 w50 = vd[r5 + j0];
+    Vec(Float, 8) x50 = [w50.a, w50.b, w50.c, w50.d, w50.e, w50.f, w50.g, w50.h];
+    Vec(Float, 8) e50 = e40 + x50 * pl.f;
+    Lane8 w51 = vd[r5 + j1];
+    Vec(Float, 8) x51 = [w51.a, w51.b, w51.c, w51.d, w51.e, w51.f, w51.g, w51.h];
+    Vec(Float, 8) e51 = e41 + x51 * pl.f;
+    Lane8 w52 = vd[r5 + j2];
+    Vec(Float, 8) x52 = [w52.a, w52.b, w52.c, w52.d, w52.e, w52.f, w52.g, w52.h];
+    Vec(Float, 8) e52 = e42 + x52 * pl.f;
+    Lane8 w53 = vd[r5 + j3];
+    Vec(Float, 8) x53 = [w53.a, w53.b, w53.c, w53.d, w53.e, w53.f, w53.g, w53.h];
+    Vec(Float, 8) e53 = e43 + x53 * pl.f;
+    Lane8 w54 = vd[r5 + j4];
+    Vec(Float, 8) x54 = [w54.a, w54.b, w54.c, w54.d, w54.e, w54.f, w54.g, w54.h];
+    Vec(Float, 8) e54 = e44 + x54 * pl.f;
+    Lane8 w55 = vd[r5 + j5];
+    Vec(Float, 8) x55 = [w55.a, w55.b, w55.c, w55.d, w55.e, w55.f, w55.g, w55.h];
+    Vec(Float, 8) e55 = e45 + x55 * pl.f;
+    Lane8 w56 = vd[r5 + j6];
+    Vec(Float, 8) x56 = [w56.a, w56.b, w56.c, w56.d, w56.e, w56.f, w56.g, w56.h];
+    Vec(Float, 8) e56 = e46 + x56 * pl.f;
+    Lane8 w57 = vd[r5 + j7];
+    Vec(Float, 8) x57 = [w57.a, w57.b, w57.c, w57.d, w57.e, w57.f, w57.g, w57.h];
+    Vec(Float, 8) e57 = e47 + x57 * pl.f;
+    Lane8 w60 = vd[r6 + j0];
+    Vec(Float, 8) x60 = [w60.a, w60.b, w60.c, w60.d, w60.e, w60.f, w60.g, w60.h];
+    Vec(Float, 8) e60 = e50 + x60 * pl.g;
+    Lane8 w61 = vd[r6 + j1];
+    Vec(Float, 8) x61 = [w61.a, w61.b, w61.c, w61.d, w61.e, w61.f, w61.g, w61.h];
+    Vec(Float, 8) e61 = e51 + x61 * pl.g;
+    Lane8 w62 = vd[r6 + j2];
+    Vec(Float, 8) x62 = [w62.a, w62.b, w62.c, w62.d, w62.e, w62.f, w62.g, w62.h];
+    Vec(Float, 8) e62 = e52 + x62 * pl.g;
+    Lane8 w63 = vd[r6 + j3];
+    Vec(Float, 8) x63 = [w63.a, w63.b, w63.c, w63.d, w63.e, w63.f, w63.g, w63.h];
+    Vec(Float, 8) e63 = e53 + x63 * pl.g;
+    Lane8 w64 = vd[r6 + j4];
+    Vec(Float, 8) x64 = [w64.a, w64.b, w64.c, w64.d, w64.e, w64.f, w64.g, w64.h];
+    Vec(Float, 8) e64 = e54 + x64 * pl.g;
+    Lane8 w65 = vd[r6 + j5];
+    Vec(Float, 8) x65 = [w65.a, w65.b, w65.c, w65.d, w65.e, w65.f, w65.g, w65.h];
+    Vec(Float, 8) e65 = e55 + x65 * pl.g;
+    Lane8 w66 = vd[r6 + j6];
+    Vec(Float, 8) x66 = [w66.a, w66.b, w66.c, w66.d, w66.e, w66.f, w66.g, w66.h];
+    Vec(Float, 8) e66 = e56 + x66 * pl.g;
+    Lane8 w67 = vd[r6 + j7];
+    Vec(Float, 8) x67 = [w67.a, w67.b, w67.c, w67.d, w67.e, w67.f, w67.g, w67.h];
+    Vec(Float, 8) e67 = e57 + x67 * pl.g;
+    Lane8 w70 = vd[r7 + j0];
+    Vec(Float, 8) x70 = [w70.a, w70.b, w70.c, w70.d, w70.e, w70.f, w70.g, w70.h];
+    Vec(Float, 8) e70 = e60 + x70 * pl.h;
+    Lane8 w71 = vd[r7 + j1];
+    Vec(Float, 8) x71 = [w71.a, w71.b, w71.c, w71.d, w71.e, w71.f, w71.g, w71.h];
+    Vec(Float, 8) e71 = e61 + x71 * pl.h;
+    Lane8 w72 = vd[r7 + j2];
+    Vec(Float, 8) x72 = [w72.a, w72.b, w72.c, w72.d, w72.e, w72.f, w72.g, w72.h];
+    Vec(Float, 8) e72 = e62 + x72 * pl.h;
+    Lane8 w73 = vd[r7 + j3];
+    Vec(Float, 8) x73 = [w73.a, w73.b, w73.c, w73.d, w73.e, w73.f, w73.g, w73.h];
+    Vec(Float, 8) e73 = e63 + x73 * pl.h;
+    Lane8 w74 = vd[r7 + j4];
+    Vec(Float, 8) x74 = [w74.a, w74.b, w74.c, w74.d, w74.e, w74.f, w74.g, w74.h];
+    Vec(Float, 8) e74 = e64 + x74 * pl.h;
+    Lane8 w75 = vd[r7 + j5];
+    Vec(Float, 8) x75 = [w75.a, w75.b, w75.c, w75.d, w75.e, w75.f, w75.g, w75.h];
+    Vec(Float, 8) e75 = e65 + x75 * pl.h;
+    Lane8 w76 = vd[r7 + j6];
+    Vec(Float, 8) x76 = [w76.a, w76.b, w76.c, w76.d, w76.e, w76.f, w76.g, w76.h];
+    Vec(Float, 8) e76 = e66 + x76 * pl.h;
+    Lane8 w77 = vd[r7 + j7];
+    Vec(Float, 8) x77 = [w77.a, w77.b, w77.c, w77.d, w77.e, w77.f, w77.g, w77.h];
+    Vec(Float, 8) e77 = e67 + x77 * pl.h;
+    return pv_go_clamp(pd, pbase, vd, voff, vrs, last, j0, j1, j2, j3, j4, j5, j6, j7, sb + 1, nsb, e70, e71, e72, e73, e74, e75, e76, e77);
 }
 
 

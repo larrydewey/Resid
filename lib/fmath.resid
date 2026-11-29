@@ -652,7 +652,10 @@ pub Vec(Float, 8) fm_erf_v8(Vec(Float, 8) x) {
     Vec(Float, 8) six = splat(6.0);
     Vec(Float, 8) three = splat(3.0);
     Vec(Float, 8) a = min(max(x, zero - x), six);
-    Vec(Float, 8) y = select(a < 3.0, fm_erf_series_v8(min(a, three)), 1.0 - fm_erfc_cf_v8(max(a, three)));
+    Vec(Bool, 8) small = a < 3.0;
+    Vec(Float, 8) ys = if (small.any()) { fm_erf_series_v8(min(a, three)) } else { zero };
+    Vec(Float, 8) yl = if (small.all()) { zero } else { 1.0 - fm_erfc_cf_v8(max(a, three)) };
+    Vec(Float, 8) y = select(small, ys, yl);
     return select(x < 0.0, zero - y, y);
 }
 
@@ -674,22 +677,32 @@ pub Vec(Float, 8) fm_erfc_pos_v8(Vec(Float, 8) a0) {
     Vec(Float, 8) three = splat(3.0);
     Vec(Float, 8) a = min(a0, top);
     Vec(Float, 8) zero = splat(0.0);
-    Vec(Float, 8) y = select(a < 3.0, 1.0 - fm_erf_series_v8(min(a, three)), fm_erfc_cf_v8(max(a, three)));
+    Vec(Bool, 8) small = a < 3.0;
+    // Each branch only when some lane needs it (GELU's inputs are mostly
+    // small: the continued fraction is rarely run).
+    Vec(Float, 8) ys = if (small.any()) { 1.0 - fm_erf_series_v8(min(a, three)) } else { zero };
+    Vec(Float, 8) yl = if (small.all()) { zero } else { fm_erfc_cf_v8(max(a, three)) };
+    Vec(Float, 8) y = select(small, ys, yl);
     return select(a0 >= 27.0, zero, y);
 }
 
 // The erf series of fm_erf_series for lanes in [0, 3]: 64 terms reach
-// 2^-60 relative at 3 (term ratio 2a^2/(2n+1)).
+// 2^-60 relative at 3 (term ratio 2a^2/(2n+1)); when every lane is below
+// 1 (below 2), 22 (36) terms do the same.
 Vec(Float, 8) fm_erf_series_v8(Vec(Float, 8) a) {
     Vec(Float, 8) z = 2.0 * a * a;
-    Vec(Float, 8) s = fm_erf_terms_v8(z, a, a, 1);
+    Vec(Bool, 8) lt1 = a < 1.0;
+    Vec(Bool, 8) lt2 = a < 2.0;
+    Int terms = if (lt1.all()) { 22 } else { if (lt2.all()) { 36 } else { 64 } };
+    Vec(Float, 8) s = fm_erf_terms_v8(z, a, a, 1, terms);
     return fm_two_over_sqrt_pi() * fm_exp_neg_sq_v8(a) * s;
 }
 
-Vec(Float, 8) fm_erf_terms_v8(Vec(Float, 8) z, Vec(Float, 8) t, Vec(Float, 8) s, Int n) {
-    if (n > 64) { return s; }
-    Vec(Float, 8) t2 = t * z / (Float)(2 * n + 1);
-    return fm_erf_terms_v8(z, t2, s + t2, n + 1);
+Vec(Float, 8) fm_erf_terms_v8(Vec(Float, 8) z, Vec(Float, 8) t, Vec(Float, 8) s, Int n, Int terms) {
+    if (n > terms) { return s; }
+    // One scalar reciprocal a term, not eight lane divisions.
+    Vec(Float, 8) t2 = t * z * (1.0 / (Float)(2 * n + 1));
+    return fm_erf_terms_v8(z, t2, s + t2, n + 1, terms);
 }
 
 // erfc's continued fraction for lanes >= 3, a fixed 48 steps evaluated
