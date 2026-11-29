@@ -2695,10 +2695,16 @@ Int list_grow_own(Int l, Int owned, Int n, Int w, Int k, Bool boxed) {
     // A root's grow (2) of a receiver with elements, or of none, never
     // returns the receiver transient: list_grow (frozen_or_self).
     if (owned == 0 || (owned == 2 && (c > 0 || n == 0)) || rec_words(ltype(l)) != 0) { return list_grow(l, n, w, k); }
-    if (no_thaw(l)) { return frozen_from(list_grow(l, n, w, k), l, 0); }
+    // A frozen list's grow is a persistent append of n elements: charged
+    // to its debt as an owned concat is (append_cost), so a run of owned
+    // grows of a frozen trie thaws it once their paths cost a copy, then
+    // grows in place. A flat one shares its tip or is copied once and is
+    // never thawed by a grow, as an append is not.
+    if (no_thaw(l) && (lflat(l) || no_thaw_cost(l, append_cost(l, n)))) { return frozen_from(list_grow(l, n, w, k), l, append_cost(l, n)); }
     // The first copy is exact; a transient without room doubles
-    // (grow_cap), so a run of grows stays amortized.
-    Int t = if (owned == 1 && ltransient(l)) { l } else { with_fresh(l, n) };
+    // (grow_cap), so a run of grows stays amortized. A frozen list copied
+    // here is thawed, as rt_list_concat_own's copy is (thaw).
+    Int t = if (owned == 1 && ltransient(l)) { l } else { thaw_from(with_fresh(l, n), l) };
     _ = if (c == 0 && k != 0) { st64(t + 24, k) } else { 0 };
     Int f0 = lroot(t);
     Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { with_grow(t, f0, c, c + n) };
