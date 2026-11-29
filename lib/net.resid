@@ -1,0 +1,195 @@
+// ─── lib/net.resid — name lookup, and dialling an address you checked ──
+//
+// resid_tcp_connect(name, port) looks the name up and dials what it finds,
+// and the caller never sees the addresses. A program that must not reach
+// some addresses (a fetcher given URLs by strangers must not reach this
+// machine, its private network or a cloud metadata service) needs them
+// first, and must dial exactly the address it checked: a second lookup,
+// even a connect to the name, may answer differently (DNS rebinding).
+//
+//   1. net_resolve(name): every address, by the very lookup connect makes
+//      (an address literal, localhost, /etc/hosts, then DNS; at most 16
+//      IPv6 then 16 IPv4 addresses, in the order connect tries them);
+//   2. check each address: the bytes, 4 for IPv4, 16 for IPv6. Only an
+//      IPv4-mapped IPv6 address (::ffff:a.b.c.d) comes back as its 4 IPv4
+//      bytes; every other IPv6 form that carries an IPv4 address
+//      (::a.b.c.d, ::ffff:0:a.b.c.d, 64:ff9b::/96, 6to4, Teredo) comes back
+//      as its 16 bytes, so check with net_addr_is_public, which reads the
+//      IPv4 address inside them, or with a policy that does as much;
+//   3. net_connect_addr(address, port): a connect to that literal address,
+//      with no lookup of any kind (an unspecified or IPv4-mapped address
+//      is refused: what it reaches is not what its bytes say);
+//   4. for TLS, tls_client_on(fd, tls_client_cfg(name, store, alpn)) on
+//      that socket, which checks the certificate against the name.
+//
+// Everything is `network(readonly)`: a lookup is the one connect makes.
+
+/// Why a name gave no addresses.
+/// `ResolveBadName`: the host is neither an address literal nor a name
+/// (empty, or a character no host name has). `ResolveNotFound`: a
+/// nameserver answered that the name does not exist or has no address.
+/// `ResolveNoAnswer`: the lookup could not finish: no nameserver
+/// answered (none is configured, or none could be reached), the 30 s a
+/// lookup may take ran out, or /etc/hosts is over 16 MiB; trying again
+/// later may help.
+type ResolveError = ResolveBadName | ResolveNotFound | ResolveNoAnswer;
+
+/// Returns a short English description of a lookup error.
+pub Str resolve_error_text(ResolveError e) {
+    return match e {
+        ResolveBadName => "the host is neither an address nor a name",
+        ResolveNotFound => "the name has no address",
+        ResolveNoAnswer => "the lookup could not finish: no nameserver answered in time"
+    };
+}
+Show(ResolveError) = resolve_error_text;
+
+/// Every address `host` resolves to, by the lookup resid_tcp_connect makes:
+/// an IPv4 (strict dotted quad) or IPv6 literal (brackets allowed) is
+/// itself and is never looked up, and a host that looks like a literal but
+/// is none (127.1, 0x7f.1, 010.0.0.1, [::1) is ResolveBadName;
+/// `localhost` and names under it are 127.0.0.1; otherwise every
+/// /etc/hosts line naming it, else AAAA and A queries to the first three
+/// nameservers of /etc/resolv.conf, within 30 s. Each address is its
+/// bytes: 4 for IPv4 (an IPv4-mapped IPv6 address included), 16 for IPv6;
+/// IPv6 ones first, at most 16 of each family, each once. Ok is never
+/// empty. Check each with net_addr_is_public (or a policy of your own)
+/// before dialling it with net_connect_addr.
+@requires(network(readonly))
+pub Result(List(List(Int)), ResolveError) net_resolve(Str host) {
+    List(Int) r = resid_tcp_resolve(host);
+    Int st = if (r.len() > 0) { r[0] } else { 3 };
+    if (st == 1) { return Err(ResolveBadName); }
+    if (st == 2) { return Err(ResolveNotFound); }
+    if (st != 0 || r.len() < 2) { return Err(ResolveNoAnswer); }
+    List(List(Int)) none = [];
+    return Ok(net_records(r, 1, none));
+}
+
+// The [n, address (n bytes)] records of r from i on.
+List(List(Int)) net_records(List(Int) r, Int i, List(List(Int)) acc) {
+    if (i >= r.len()) { return acc; }
+    Int n = r[i];
+    if (i + 1 + n > r.len()) { return acc; }
+    return net_records(r, i + 1 + n, acc.concat([r[i + 1..i + 1 + n]]));
+}
+
+/// The address `a` (4 or 16 bytes, each 0..255) as the literal text
+/// resid_tcp_connect dials without a lookup: "a.b.c.d", or eight hex
+/// groups "x:x:x:x:x:x:x:x". "" for anything else.
+pub Str net_addr_text(List(Int) a) {
+    if (!net_addr_ok(a, 0)) { return ""; }
+    if (a.len() == 4) { return f"{a[0]}.{a[1]}.{a[2]}.{a[3]}"; }
+    return net_groups(a, 0, "");
+}
+
+Bool net_addr_ok(List(Int) a, Int i) {
+    if (i == 0 && a.len() != 4 && a.len() != 16) { return false; }
+    if (i >= a.len()) { return true; }
+    return a[i] >= 0 && a[i] <= 255 && net_addr_ok(a, i + 1);
+}
+
+Str net_groups(List(Int) a, Int i, Str acc) {
+    if (i >= 16) { return acc; }
+    Int g = a[i] * 256 + a[i + 1];
+    return net_groups(a, i + 2, acc + (if (i == 0) { "" } else { ":" }) + f"{g:hex}");
+}
+
+/// A connection to the address `a` (4 or 16 bytes, as net_resolve gives
+/// them) on `port`, or -1. The address is dialled as it is: no name is
+/// looked up, in /etc/hosts or DNS, so the socket reaches the address the
+/// caller checked and no other. -1 also when `a` is no address, is
+/// unspecified (0.0.0.0 or ::, which reach this machine) or is an
+/// IPv4-mapped IPv6 address (::ffff:a.b.c.d reaches a.b.c.d: pass the 4
+/// bytes; net_resolve never returns one).
+@requires(network(readonly))
+pub Int net_connect_addr(List(Int) a, Int port) {
+    Str t = net_addr_text(a);
+    if (t == "" || net_all_zero(a, 0, a.len()) || net_mapped(a)) { return 0 - 1; }
+    return resid_tcp_connect(t, port);
+}
+
+Bool net_all_zero(List(Int) a, Int i, Int n) {
+    if (i >= n) { return true; }
+    return a[i] == 0 && net_all_zero(a, i + 1, n);
+}
+
+// ::ffff:a.b.c.d
+Bool net_mapped(List(Int) a) {
+    return a.len() == 16 && net_all_zero(a, 0, 10) && a[10] == 255 && a[11] == 255;
+}
+
+/// Whether `a` (4 or 16 bytes, as net_resolve gives them) is an address on
+/// the public Internet: false for anything else, including bytes that are
+/// no address. It follows the RFC 6890 special-purpose registries
+/// (conservatively: a block that is not globally reachable in all of it
+/// is excluded whole).
+///
+/// IPv4, not public: 0.0.0.0/8 (this network), 10.0.0.0/8, 100.64.0.0/10
+/// (shared CGN space), 127.0.0.0/8 (loopback), 169.254.0.0/16 (link
+/// local), 172.16.0.0/12, 192.0.0.0/24 (IETF protocol assignments),
+/// 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 (documentation),
+/// 192.88.99.0/24 (6to4 relay anycast), 192.168.0.0/16, 198.18.0.0/15
+/// (benchmarking), 224.0.0.0/4 (multicast), 240.0.0.0/4 (reserved,
+/// 255.255.255.255 included).
+///
+/// IPv6 that carries an IPv4 address is judged by that address (public
+/// only when it is): ::a.b.c.d (IPv4-compatible, ::/96 apart from :: and
+/// ::1), ::ffff:a.b.c.d (IPv4-mapped), ::ffff:0:a.b.c.d (SIIT),
+/// 64:ff9b::a.b.c.d (NAT64, 64:ff9b::/96), 2002:AABB:CCDD::/48 (6to4,
+/// a.b.c.d in bytes 2-5), and Teredo (2001:0::/32: the server, bytes 4-7,
+/// and the client, bytes 12-15 inverted, must both be public).
+///
+/// Other IPv6, not public: :: and ::1, everything outside 2000::/3 (so
+/// fc00::/7 unique local, fe80::/10 link local, fec0::/10, ff00::/8
+/// multicast, 100::/64 discard, 64:ff9b:1::/48 local NAT64), and within it
+/// 2001::/23 (IETF protocol assignments, Teredo aside), 2001:db8::/32 and
+/// 3fff::/20 (documentation).
+pub Bool net_addr_is_public(List(Int) a) {
+    if (!net_addr_ok(a, 0)) { return false; }
+    if (a.len() == 4) { return net_v4_public(a[0], a[1], a[2], a[3]); }
+    Bool z10 = net_all_zero(a, 0, 10);
+    // ::/96 (compatible; :: and ::1 inside it), ::ffff:0:0/96 mapped,
+    // ::ffff:0:0:0/96 SIIT, 64:ff9b::/96 NAT64: the last four bytes.
+    if (z10 && a[10] == 0 && a[11] == 0) {
+        if (net_all_zero(a, 10, 15) && a[15] <= 1) { return false; }
+        return net_v4_public(a[12], a[13], a[14], a[15]);
+    }
+    if (z10 && a[10] == 255 && a[11] == 255) { return net_v4_public(a[12], a[13], a[14], a[15]); }
+    Bool z8 = net_all_zero(a, 0, 8);
+    if (z8 && a[8] == 255 && a[9] == 255 && a[10] == 0 && a[11] == 0) { return net_v4_public(a[12], a[13], a[14], a[15]); }
+    Bool nat64 = a[0] == 0 && a[1] == 100 && a[2] == 255 && a[3] == 155 && net_all_zero(a, 4, 12);
+    if (nat64) { return net_v4_public(a[12], a[13], a[14], a[15]); }
+    if (a[0] == 32 && a[1] == 2) { return net_v4_public(a[2], a[3], a[4], a[5]); }               // 2002::/16
+    if (a[0] == 32 && a[1] == 1 && a[2] == 0 && a[3] == 0) {                                     // 2001::/32 Teredo
+        return net_v4_public(a[4], a[5], a[6], a[7]) && net_v4_public(255 - a[12], 255 - a[13], 255 - a[14], 255 - a[15]);
+    }
+    if (a[0] < 32 || a[0] > 63) { return false; }                                                // outside 2000::/3
+    if (a[0] == 32 && a[1] == 1 && a[2] < 2) { return false; }                                   // 2001::/23
+    if (a[0] == 32 && a[1] == 1 && a[2] == 13 && a[3] == 184) { return false; }                  // 2001:db8::/32
+    if (a[0] == 63 && a[1] == 255 && a[2] < 16) { return false; }                                // 3fff::/20
+    return true;
+}
+
+Bool net_v4_public(Int a, Int b, Int c, Int d) {
+    if (a == 0 || a == 10 || a == 127 || a >= 224) { return false; }
+    if (a == 100 && b >= 64 && b < 128) { return false; }
+    if (a == 169 && b == 254) { return false; }
+    if (a == 172 && b >= 16 && b < 32) { return false; }
+    if (a == 192 && b == 0 && (c == 0 || c == 2)) { return false; }
+    if (a == 192 && b == 88 && c == 99) { return false; }
+    if (a == 192 && b == 168) { return false; }
+    if (a == 198 && (b == 18 || b == 19)) { return false; }
+    if (a == 198 && b == 51 && c == 100) { return false; }
+    if (a == 203 && b == 0 && c == 113) { return false; }
+    return d >= 0;
+}
+
+/// The address a connected socket's peer has, as net_resolve gives
+/// addresses (4 or 16 bytes); empty when `fd` is not a connected socket.
+@requires(network(readonly))
+pub List(Int) net_peer_addr(Int fd) {
+    List(Int) p = resid_tcp_peer(fd);
+    if (p.len() < 3) { List(Int) none = []; return none; }
+    return p[1..1 + p[0]];
+}

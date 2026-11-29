@@ -1,0 +1,24 @@
+// A lookup made through a closure is guarded like a connect: refused at
+// force time under a sandbox without `network`, with the same message,
+// and allowed under `network(readonly)`, which covers both (a lookup is
+// part of connecting out; neither is a network write).
+sandbox (filesystem(readonly)) { Int run_fs(Int closure(Int) f, Int x) { return f(x); } }
+sandbox (network(readonly)) { Int run_ro(Int closure(Int) f, Int x) { return f(x); } }
+
+@requires(network, filesystem)
+Int main() {
+    Int r = rt 0;
+    Int lfd = resid_tcp_listen(0);
+    Int port = resid_tcp_bound_port(lfd);
+    Int closure(Int) look = lambda(v) { resid_tcp_resolve("localhost").len() + v };
+    Int closure(Int) dial = lambda(v) { if (resid_tcp_connect("localhost", port) >= 0) { 1 + v } else { v } };
+    println(report("resolve", spawn (network, filesystem) { return run_fs(look, r); }));
+    println(report("connect", spawn (network, filesystem) { return run_fs(dial, r); }));
+    println(report("resolve readonly", spawn (network) { return run_ro(look, r); }));
+    println(report("connect readonly", spawn (network) { return run_ro(dial, r); }));
+    return 0;
+}
+
+Str report(Str what, Result(Int, RegionError) r) {
+    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
+}

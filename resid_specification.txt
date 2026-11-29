@@ -1322,6 +1322,25 @@ then run under network(readonly) while only the code that
 binds the public listener holds network. The TCP verbs act
 only on IPv4 and IPv6 sockets.
 
+Looking a name up is part of connecting out, so it is a
+read: resid_tcp_resolve(host) (net_resolve in
+lib/net.resid) gives every address resid_tcp_connect(host,
+port) would try, by the same lookup, in the same order: an
+address literal is itself and is never looked up;
+localhost is 127.0.0.1; otherwise every /etc/hosts line
+naming host, else the AAAA and A answers of the first
+three nameservers in /etc/resolv.conf. At most 16 IPv6 and
+16 IPv4 addresses are kept, each once. An IPv4 literal is
+a strict dotted quad (no leading zeros); a host that looks
+like a literal but is none (127.1, 0x7f.1, [::1) is
+refused, never looked up. A lookup and the connect after it
+take at most 30 s together. A program that must not reach
+some addresses resolves, checks each address
+(net_addr_is_public covers the special-purpose ranges),
+and dials the literal it checked (net_connect_addr), so a
+second lookup cannot answer differently; a lookup that
+finds nothing says whether a nameserver answered.
+
 display has no modes: connecting to a window server, opening
 a window, drawing into it and reading from it all act on
 what the program itself put on screen, so a program is in it

@@ -258,7 +258,8 @@ address needs `network`'s write (`resid_tcp_listen_at`). See
 
 | Builtin | Returns | Mode |
 |---|---|---|
-| `resid_tcp_connect(host, port)` | a connected socket, or -1; `host` is an IPv4 or IPv6 literal (brackets allowed) or a name, whose IPv6 and IPv4 addresses are tried in turn | read |
+| `resid_tcp_connect(host, port)` | a connected socket, or -1; `host` is an IPv4 or IPv6 literal (brackets allowed), dialled with no lookup, or a name, whose IPv6 and IPv4 addresses are tried in turn | read |
+| `resid_tcp_resolve(host)` | `List(Int)`: `[status, then n, address (n bytes) per address]`, the addresses `resid_tcp_connect` would try, in its order; status 0 found, 1 `host` is no name, 2 not found, 3 no nameserver answered | read |
 | `resid_tcp_send(fd, s)`, `resid_tcp_send_bin(fd, bytes)` | `Bool`; at most 1 MB of bytes per call | read |
 | `resid_tcp_recv_all(fd)` | `Str`: everything until the peer closes, at most 4 MB | read |
 | `resid_tcp_recv_bin(fd, n)` | `List(Int)`: exactly `n` bytes, zero-filled past EOF | read |
@@ -279,11 +280,79 @@ address needs `network`'s write (`resid_tcp_listen_at`). See
 | `resid_udp_send_to(fd, addr, port, bytes)` | `Bool`: one datagram to `addr` (4 or 16 bytes) | read |
 | `resid_udp_recv_from(fd, max)` | `List(Int)`: one waiting datagram as `[n, address (n bytes), port_hi, port_lo, data...]` (an IPv4 sender is 4 bytes, also on an IPv6 socket), empty when none is waiting | read |
 
-Sockets have a 30 s timeout on any one receive or blocked send, and a
-connect gives up after 30 s (5 s for an address of a name when another
-is left to try). Names are looked up in `/etc/hosts`, then with AAAA
-and A queries to the nameservers of `/etc/resolv.conf` (IPv4 or IPv6). `network(readonly)` grants every row
-marked read: exposing a port to other machines is the only write.
+Sockets have a 30 s timeout on any one receive or blocked send. A
+connect, its name lookup included, gives up after 30 s; each address of
+a name but the last gets at most 5 s. An address literal is never looked
+up: an IPv4 one is a strict dotted quad (no leading zeros), and a host
+that looks like a literal but is none (`127.1`, `0x7f.1`, `[::1`) is
+refused. `localhost` and names under it are 127.0.0.1; other names are
+looked up in `/etc/hosts` (every line naming them), then with AAAA and A
+queries (3 s each) to the first three nameservers of `/etc/resolv.conf`
+(IPv4 or IPv6), a dotless name under the first six search domains first;
+at most 16 IPv6 and 16 IPv4 addresses are kept, each once, IPv6 first,
+and an IPv4-mapped IPv6 address counts as its IPv4 address. `network(readonly)` grants every row
+marked read: exposing a port to other machines is the only write; a
+lookup is a read, like the connect that makes it.
+
+### Checking where a name leads
+
+A program that fetches what strangers name (a URL in a message) must not
+reach this machine, its private network or a metadata service, and must
+dial the address it checked: a second lookup, a connect to the name
+included, may answer differently (DNS rebinding). `lib/net.resid` gives
+the addresses first, by connect's own lookup, and dials a checked address
+as a literal, which is never looked up again. For TLS, the handshake runs
+on that socket against the name:
+
+```resid
+import "net.resid";
+import "tlsclient.resid";
+
+// The policy: the public Internet only (RFC 6890's special-purpose
+// ranges excluded, and IPv6 forms that carry IPv4 judged by it).
+Bool allowed(List(Int) a) { return net_addr_is_public(a); }
+
+// A socket to the first address of `name` that `allowed` accepts, or -1.
+@requires(network(readonly))
+Int dial_checked(Str name, Int port) {
+    return match net_resolve(name) {             // every address, once
+        Ok(xs) => dial_first(xs, 0, port),
+        Err(e) => 0 - 1
+    };
+}
+
+@requires(network(readonly))
+Int dial_first(List(List(Int)) xs, Int i, Int port) {
+    if (i >= xs.len()) { return 0 - 1; }
+    if (!allowed(xs[i])) { return dial_first(xs, i + 1, port); }
+    Int fd = net_connect_addr(xs[i], port);       // the checked address, no lookup
+    return if (fd >= 0) { fd } else { dial_first(xs, i + 1, port) };
+}
+
+// TLS on the checked socket; the certificate must be the name's.
+@requires(network(readonly), clock(readonly), declassify)
+Str fetch_hello(Str name, TrustStore store) {
+    Int fd = dial_checked(name, 443);
+    if (fd < 0) { return "refused: no allowed address"; }
+    TlsDial d = tls_client_on(fd, tls_client_cfg(name, store, ["http/1.1"]));
+    return if (d.err == "") { "connected" } else { d.err };
+}
+```
+
+`net_resolve` returns `Err(ResolveNotFound)` when a nameserver says the
+name has no address, `Err(ResolveNoAnswer)` when the lookup could not
+finish (no nameserver answered within the 30 s), and
+`Err(ResolveBadName)` for a host no name could be (a malformed literal
+included); `Ok` always holds at least one address. `net_connect_addr`
+refuses an unspecified address (0.0.0.0, ::) and an IPv4-mapped one.
+`net_addr_is_public(a)` is false for 0/8, 10/8, 100.64/10, 127/8,
+169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16,
+198.18/15, 198.51.100/24, 203.0.113/24, 224/4 and 240/4; for ::, ::1,
+everything outside 2000::/3 (fc00::/7, fe80::/10, ff00::/8, ...),
+2001::/23, 2001:db8::/32 and 3fff::/20; and it judges ::a.b.c.d,
+::ffff:a.b.c.d, ::ffff:0:a.b.c.d, 64:ff9b::/96, 2002::/16 and Teredo by
+the IPv4 address inside. `net_peer_addr(fd)` gives a connected socket's
+peer in the same form, to compare with what was checked.
 `lib/http.resid`, `lib/httpserv.resid` and `lib/tls.resid` are built on
 these builtins.
 

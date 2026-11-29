@@ -1,0 +1,7 @@
+// Looking a name up is a use of `network`: without a grant it is refused
+// at compile time, and a read-only grant is enough (resolving is the
+// lookup a connect makes; see net_resolve).
+Int main() {
+    List(Int) r = resid_tcp_resolve("localhost");
+    return r[0];
+}

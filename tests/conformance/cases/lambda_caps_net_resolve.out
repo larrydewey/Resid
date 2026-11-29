@@ -1,0 +1,4 @@
+resolve: failed: capability not granted: network
+connect: failed: capability not granted: network
+resolve readonly: ok 6
+connect readonly: ok 1
