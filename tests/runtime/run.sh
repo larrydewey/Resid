@@ -574,22 +574,34 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_exact.resid -o "$W/grow_exa
 else
     fail=$((fail + 1)); echo "FAIL a copying grow takes its exact length: $(tail -1 "$W/grow_exact.out" "$W/grow_exact.log" 2>/dev/null | tr '\n' ' ')"
 fi
-# A list grown to its exact length, then appended to: the buffer grows
-# where it lies (list.resid buf_extend, heap_regrow), outside
-# every region and in a spawn's, words and bytes, owned and shared. Each
-# under RESID_MEM_LIMIT=140 (64 MB lists); before, each took 192 MB.
+# A list grown to its exact length, then appended to by its owner: the
+# buffer grows where it lies (list.resid buf_extend, heap_regrow), outside
+# every region and in a spawn's, words and bytes. Each under
+# RESID_MEM_LIMIT=140 (64 MB lists); before, each took 192 MB.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_append.resid -o "$W/grow_append") > "$W/grow_append.log" 2>&1; then
     ga=""
-    for m in own shared ownb sharedb s-own s-shared s-ownb s-sharedb; do
+    for m in own ownb s-own s-ownb; do
         ga="$ga$(RESID_MEM_LIMIT=140 timeout 120 "$W/grow_append" "$m" 2>&1 | tail -1)|"
     done
-    if [ "$ga" = "own 8000010 0|shared 8000000 8000001 5|ownb 64000010 0|sharedb 64000000 64000001 5|own 8000010 0|shared 8000000 8000001 5|ownb 64000010 0|sharedb 64000000 64000001 5|" ]; then
+    if [ "$ga" = "own 8000010 0|ownb 64000010 0|own 8000010 0|ownb 64000010 0|" ]; then
         pass=$((pass + 1))
     else
         fail=$((fail + 1)); echo "FAIL a grown list appended to: $ga"
     fi
 else
     fail=$((fail + 1)); echo "FAIL a grown list appended to: $(tail -1 "$W/grow_append.log")"
+fi
+# A growth the memory budget refuses leaves the buffer as it was
+# (list.resid buf_extend charges before it claims the capacity, and a
+# shared tip never grows in place): the parent's 64 MB list is refused
+# under RESID_MEM_LIMIT=40. Before, a child's refused append left the
+# capacity claimed and the parent filled the pages uncharged.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_charge.resid -o "$W/grow_charge") > "$W/grow_charge.log" 2>&1 \
+    && [ "$(RESID_MEM_LIMIT=40 timeout 120 "$W/grow_charge" more 2>&1 | tail -1)" = "outer region error" ] \
+    && [ "$(RESID_MEM_LIMIT=40 timeout 120 "$W/grow_charge" 2>&1 | tail -1)" = "child region error; parent 4200000 1" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a refused growth stays refused: $(RESID_MEM_LIMIT=40 timeout 120 "$W/grow_charge" more 2>&1 | tail -1) $(tail -1 "$W/grow_charge.log")"
 fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are

@@ -1,22 +1,32 @@
-// A list made by grow at its exact length, then appended to (the red
-// team's memx): the append grows the buffer where it lies instead of
-// copying it to twice the length while the first copy stays charged
-// (runtime/rt/list.resid buf_extend, tip_extend, heap_regrow; region.resid
-// lg_extend). Outside every region (the plain modes) a large heap buffer
-// takes the room its block was rounded to, and a transient's moves with
-// its mapping; in a spawn's region (the "s-" modes) a large block grows
-// into the rest of its page run. 8M words or 64M bytes each; run.sh runs
-// each mode under RESID_MEM_LIMIT=140. Before, each took 3 lists' worth of
-// budget, 192 MB, and was refused.
+// A list made by grow at its exact length, then appended to by its owner
+// (the red team's memx): the owned append grows the buffer where it lies
+// instead of copying it to twice the length while the first copy stays
+// charged (runtime/rt/list.resid buf_extend, heap_regrow; region.resid
+// lg_charge). Outside every region (the plain modes) a large heap buffer
+// takes the room its block was rounded to, or moves with its mapping; in a
+// spawn's region (the "s-" modes) a large block grows into the rest of its
+// page run. 8M words or 64M bytes each; run.sh runs the owned modes under
+// RESID_MEM_LIMIT=140. Before, each took 3 lists' worth of budget, 192 MB,
+// and was refused. The shared modes (an append to a list another name
+// still holds) copy: growing a shared buffer in place would claim the
+// slots past it, and the list it was appended to would leave its buffer
+// at its own next append.
 List(Int) pushn(List(Int) xs, Int i, Int n) { if (i >= n) { return xs; } return pushn(xs.concat([i]), i + 1, n); }
 List(UInt(8)) pushb(List(UInt(8)) xs, Int i, Int n) { if (i >= n) { return xs; } return pushb(xs.concat([(UInt(8)) i]), i + 1, n); }
 
+// Each grow's receiver dies at it, so the grow and the appends after it
+// are owned (lower.resid lw_list_run, 1). The `with`s are what make the
+// compiler track lists at all (lo_has_with): a program with no `with` or
+// `fill` updates no list in place.
+List(Int) own_words(Int n) { List(Int) e = []; return pushn(e.grow(n, 1), 0, 10).with(0, 1); }
+List(UInt(8)) own_bytes(Int n) { List(UInt(8)) eb = []; return pushb(eb.grow(n, (UInt(8)) 1), 0, 10).with(0, (UInt(8)) 1); }
+
 Str work(Str w, Int n) {
+    if (w == "own") { List(Int) g = own_words(n); return f"own {g.len()} {g[n]}"; }
+    if (w == "ownb") { List(UInt(8)) g = own_bytes(8 * n); return f"ownb {g.len()} {g[8 * n]}"; }
     List(Int) e = [];
     List(UInt(8)) eb = [];
-    if (w == "own") { List(Int) g = pushn(e.grow(n, 1), 0, 10); return f"own {g.len()} {g[n]}"; }
     if (w == "shared") { List(Int) g = e.grow(n, 1); List(Int) h = g.concat([5]); return f"shared {g.len()} {h.len()} {h[n]}"; }
-    if (w == "ownb") { List(UInt(8)) g = pushb(eb.grow(8 * n, (UInt(8)) 1), 0, 10); return f"ownb {g.len()} {g[8 * n]}"; }
     List(UInt(8)) g = eb.grow(8 * n, (UInt(8)) 1);
     List(UInt(8)) h = g.concat([(UInt(8)) 5]);
     return f"sharedb {g.len()} {h.len()} {h[8 * n]}";

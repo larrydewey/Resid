@@ -144,7 +144,7 @@ pub Int bl_widen(Int l, Int k) {
 pub Int bl_append_core(Int into, Int v, Int src, Int m, Bool wide, Int k) {
     Int f = lroot(v);
     Int n = lcount(v);
-    Bool tip = f != 0 && !ltransient(v) && ((n + m <= ld64(f + 8) && resid_raw_cas(f, n, n + m)) || tip_extend(f, n, m, 1));
+    Bool tip = f != 0 && !ltransient(v) && n + m <= ld64(f + 8) && resid_raw_cas(f, n, n + m);
     Int dst = if (tip) { f } else { bl_flat_new(if (f != 0) { (n + m) * 2 } else { n + m }) };
     _ = if (!tip && n > 0) { mcopy(dst + 24, f + 24, n) } else { 0 };
     _ = if (wide) { bl_put_words(dst + 24 + n, src, 0, m) } else { mcopy(dst + 24 + n, src, m) };
@@ -376,7 +376,7 @@ pub Int bl_grow_own(Int l0, Int owned, Int n, Int w) {
 
 Int bl_grow_tip(Int l, Int c, Int n, Int w, Int k) {
     Int f = if (c > 0) { lroot(l) } else { 0 };
-    Bool tip = f != 0 && !ltransient(l) && ((c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n)) || tip_extend(f, c, n, 1));
+    Bool tip = f != 0 && !ltransient(l) && c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n);
     Int dst = if (tip) { f } else { bl_flat_new(grow_cap(if (f != 0 && !ltransient(l)) { c } else { 0 }, c + n)) };
     _ = if (!tip) { (if (c > 0) { mcopy(dst + 24, f + 24, c) } else { 0 }) + st64(dst, c + n) } else { 0 };
     _ = resid_raw_fill(dst + 24 + c, w & 255, n);

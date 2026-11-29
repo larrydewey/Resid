@@ -2642,8 +2642,7 @@ Int fill_target(Int l, Int owned, Int from, Int n) {
 // kind yet (`[]`), so it takes k. A flat list that is its buffer's tip
 // shares the buffer as an append does (append_core): the new slots are
 // claimed atomically past every header's count, so xs still sees only its
-// own elements; a tip without room grows where it lies when it can
-// (tip_extend), else is copied doubled (grow_cap). A run of grows is so
+// own elements, and a buffer without room is copied doubled (grow_cap). A run of grows is so
 // amortized O(1) an element, as concat is, and leaves no copy behind per call. Any other list (empty,
 // transient, a trie) is copied into a fresh buffer of exactly its new
 // length, that the next grow can share; a list of inline records into a
@@ -2718,7 +2717,7 @@ Int list_grow(Int l, Int n, Int w, Int k) {
 
 Int grow_tip(Int l, Int c, Int n, Int w, Int k) {
     Int f = if (c > 0 && lflat(l)) { lroot(l) } else { 0 };
-    Bool tip = f != 0 && !ltransient(l) && ((c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n)) || tip_extend(f, c, n, 8));
+    Bool tip = f != 0 && !ltransient(l) && c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n);
     // A buffer extended past its room doubles; an empty, transient or
     // trie list is copied exactly (grow_cap).
     Int dst = if (tip) { f } else { flat_new(grow_cap(if (f != 0 && !ltransient(l)) { c } else { 0 }, c + n)) };
@@ -2968,7 +2967,7 @@ Int with_grow(Int t, Int f0, Int n, Int need) {
 }
 
 // with_grow of 4096 slots or more, which tries to keep its buffer first
-// (a small one is copied: cheaper than the checks, tip_extend).
+// (a small one is copied: cheaper than the checks).
 @noinline
 Int with_grow_big(Int t, Int f0, Int n, Int need) {
     Bool heap = no_arena();
