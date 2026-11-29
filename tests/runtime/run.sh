@@ -435,12 +435,12 @@ fi
 # has no region is named with its reason; without the flag nothing is said.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/loop_report.resid -o "$W/loop_report" --loop-report) > "$W/loop_report.log" 2>&1 \
     && [ "$(grep -c '^note: loop: ' "$W/loop_report.log")" = 3 ] \
-    && grep -q '^note: loop: probe keeps .*: it returns Result(Int, Str) and carries no heap value that changes' "$W/loop_report.log" \
+    && grep -q '^note: loop: tree keeps .*: it also calls itself outside the tail' "$W/loop_report.log" \
     && grep -q '^note: loop: join keeps .*: it carries a StrBuf' "$W/loop_report.log" \
-    && grep -q '^note: loop: fan keeps each step.s garbage of its for loop over i until it returns: its body spawns' "$W/loop_report.log" \
+    && grep -q '^note: loop: again keeps each step.s garbage of its for loop over i until it returns: it returns a call of itself from the loop' "$W/loop_report.log" \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/loop_report.resid -o "$W/loop_report2") > "$W/loop_report2.log" 2>&1 \
     && ! grep -q '^note: loop: ' "$W/loop_report2.log" \
-    && [ "$("$W/loop_report")" = "true true 3 4" ]; then
+    && [ "$("$W/loop_report")" = "true true true 3 4" ]; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL loop report: $(grep '^note: loop: \|rror' "$W/loop_report.log" | head -3 | tr '\n' ' ')"
@@ -560,6 +560,98 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_depth0.resid -o "$W/spawn_
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL depth-0 spawns returning region values: $(tail -1 "$W/spawn_depth0.out" "$W/spawn_depth0.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# Loops whose body spawns (RB-33, lower.resid lr_region_ok and lw_ret;
+# ctl.resid moves a job's result out of its region when its block lies in
+# one): tail loops spawning on no step, every step or every 100th, each
+# step making 160 KB of garbage, a loop carrying spawn results, a for loop,
+# and 300k spawning steps. Measured: 7 MB; before, 4000 steps kept 644 MB
+# whether the spawn ran or not, and a loop spawning every step recursed.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_loops.resid -o "$W/spawn_loops") > "$W/spawn_loops.log" 2>&1 \
+    && RESID_MEM_LIMIT=32 timeout 120 "$W/spawn_loops" > "$W/spawn_loops.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/spawn_loops.out")" = "53786 85234 54102 3997 3997 3 4000 300000 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loops whose body spawns: $(tail -1 "$W/spawn_loops.out" "$W/spawn_loops.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# Tail loops carrying a Str that changes (RB-32, lower.resid lr_evac_tys):
+# 300k steps of 16 KB garbage each, in three shapes, in a spawn too, and an
+# in-place accumulator (which keeps no region). Measured: 9 MB; before,
+# each loop kept every step's garbage (about 5 GB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/str_carry.resid -o "$W/str_carry") > "$W/str_carry.log" 2>&1 \
+    && RESID_MEM_LIMIT=32 timeout 120 "$W/str_carry" > "$W/str_carry.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/str_carry.out")" = "ok 2000 299999 even 01234560 100000 012345678901 ok 2000 299999 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loops carrying a Str: $(tail -1 "$W/str_carry.out" "$W/str_carry.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# Owned lists ending in a Result or an Option (RB-37, lo_ce_con): two
+# million writes or pushes. Measured: 43 MB; before, 112 MB for the two
+# Result loops (each `with` copied a path).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/result_lists.resid -o "$W/result_lists") > "$W/result_lists.log" 2>&1 \
+    && [ "$(for m in b d p; do RESID_MEM_LIMIT=80 timeout 120 "$W/result_lists" $m; done | tr '\n' ' ')" = "2000127 2097279 2000127 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL owned lists ending in a sum: $(tail -1 "$W/result_lists.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# A spawn made in a loop's region takes its result region's page from the
+# spawning thread's cache, and the join gives it back (ctl.resid,
+# rt_spawn_start): with no budget, spawn_depth0's 350k spawns make a few
+# madvise calls. Before, a page the worker took went back to the kernel at
+# every compaction: about a million (and three times the run time).
+# Skipped without strace.
+if command -v strace > /dev/null 2>&1 && [ -x "$W/spawn_depth0" ]; then
+    nmad=$(strace -f -c -e trace=madvise "$W/spawn_depth0" 2>&1 > /dev/null | awk '$NF == "madvise" { print $4 }')
+    if [ -n "$nmad" ] && [ "$nmad" -lt 10000 ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL spawn result pages from the spawning thread's cache: ${nmad:-no count} madvise calls"
+    fi
+fi
+# Refusals forced at each point of a spawn's start and of a job's region
+# push (ctl.resid, rt_fault: RESID_FAULT=k, every RESID_FAULT_EVERY-th
+# reach): half the spawns refused, as Err, the rest run. At point 2 (the
+# start's heap copy of the frames made, its region copy refused), the
+# copy is given back: before, 500,000 lost copies ran the budget out and
+# about 36,000 more starts were refused.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_faults.resid -o "$W/spawn_faults") > "$W/spawn_faults.log" 2>&1 \
+    && [ "$(for k in 1 2 3; do RESID_FAULT=$k RESID_FAULT_EVERY=2 RESID_MEM_LIMIT=32 timeout 120 "$W/spawn_faults" 1000000; done | tr '\n' ' ')" = "job ran true refused 500000 main refused 500 job ran true refused 500000 main refused 0 job ran true refused 500000 main refused 500 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL forced refusals in spawn starts: $(tail -1 "$W/spawn_faults.log" 2>/dev/null)"
+fi
+# Tail loops returning a sum with only scalars carried, and a non-tail
+# fold returning one (RB-42, lower.resid lr_region_ok and lw_con): 200
+# steps that each call a function making a 4 MB list. Measured: 12 MB;
+# before, 1.6 GB.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/result_loops.resid -o "$W/result_loops") > "$W/result_loops.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/result_loops" > "$W/result_loops.out" 2>&1 \
+    && [ "$(cat "$W/result_loops.out")" = "794 total 794 794 200 1 794" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loops returning a sum: $(tail -1 "$W/result_loops.out" "$W/result_loops.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# Spawns under a used-up budget (ctl.resid, rt_spawn_start's catch;
+# region.resid, region_grow; ctl.resid, sp_snapshot): a refused start is
+# the spawn's Err(RegionError), from main and from a job, and 1500 jobs the
+# budget aborts while their regions run leave room for a 12 MB job. Before,
+# main aborted at the first refused start, a job at its own, and the
+# aborted jobs' lost pages and heap left no room.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_refused.resid -o "$W/spawn_refused") > "$W/spawn_refused.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 300 "$W/spawn_refused" > "$W/spawn_refused.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/spawn_refused.out")" = "main: refused some true job: ran true, refused some true aborted 1500: 12 MB before true, after true " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL spawns under a used-up budget: $(tail -1 "$W/spawn_refused.out" "$W/spawn_refused.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# Large results of spawns in a loop with a region (ctl.resid, rt_spawn_out:
+# a large run moves into the job's result region by adoption), read back.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_big.resid -o "$W/spawn_big") > "$W/spawn_big.log" 2>&1 \
+    && RESID_MEM_LIMIT=48 timeout 120 "$W/spawn_big" > "$W/spawn_big.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/spawn_big.out")" = "2075 6003000050 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL large spawn results in a loop: $(tail -1 "$W/spawn_big.out" "$W/spawn_big.log" 2>/dev/null | tr '\n' ' ')"
 fi
 # Owned updates of a large list a call froze (map.resid, no_thaw_cost):
 # after about one copy's worth of path copies the list is thawed and then

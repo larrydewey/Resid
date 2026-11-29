@@ -1,0 +1,42 @@
+// Tail loops carrying a Str that changes every step (RB-32): each step
+// makes a 2,000-element list it drops, and the carried Str is a new
+// f-string, a literal picked by a branch, or a slice of the last one. A
+// carried Str moves (lr_evac_tys, resid_mv_str), so each loop has a
+// region; an in-place accumulator (f__sacc) still has none. run.sh sets
+// RESID_MEM_LIMIT. Before, each loop kept every step's garbage until it
+// returned (300,000 steps: about 5 GB each), in a spawn too, where the job
+// held it until the join.
+Int work(Int n, Int i) { List(Int) z = []; List(Int) b = z.grow(n, i); return b.len() + b[n / 2] % 7; }
+
+Str fresh(Int i, Int n, Str acc) {
+    if (i >= n) { return acc; }
+    return fresh(i + 1, n, f"ok {work(2000, i)} {i}");
+}
+
+Str picked(Int i, Int n, Str acc) {
+    if (i >= n) { return acc; }
+    return picked(i + 1, n, if (work(2000, i) % 2 == 0) { "even" } else { "odd" });
+}
+
+Str sliced(Int i, Int n, Str acc) {
+    if (i >= n) { return acc; }
+    Str t = f"{acc}{work(2000, i) % 10}";
+    return sliced(i + 1, n, str_slice(t, str_len(t) - 8, str_len(t)));
+}
+
+// An accumulator (the rewrite's f__sacc worker): its string grows in place.
+Str grown(Int i, Int n, Str acc) {
+    if (i >= n) { return acc; }
+    return grown(i + 1, n, acc + f"{i % 10}");
+}
+
+Int main() {
+    println(fresh(0, 300000, ""));
+    println(picked(0, 300000, ""));
+    println(sliced(0, 300000, "abcdefgh"));
+    Str g = grown(0, 100000, "");
+    println(f"{str_len(g)} {str_slice(g, 0, 12)}");
+    Result(Str, RegionError) r = spawn () { return fresh(0, 300000, ""); };
+    println(r else { "err" });
+    return 0;
+}

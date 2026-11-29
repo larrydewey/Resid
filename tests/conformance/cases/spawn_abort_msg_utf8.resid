@@ -1,0 +1,20 @@
+// A failure message too long for its buffer is cut before the character
+// it would split (ctl.resid, cstr_copy_chars), so a spawn's RegionError
+// message is a valid Str at every padding. Before, a cut at byte 1023
+// left a lone UTF-8 lead byte (tail shown as U+FFFD).
+Int chars(Str s, Int i, Int acc) { if (i >= str_len(s)) { return acc; } return chars(s, i + 1, acc + str_char_at(s, i) % 7); }
+Str msg(Int pad, Int n) {
+    Result(Int, RegionError) r = spawn () {
+        expect(str_repeat("a", pad) + str_repeat("é", n)).toBe("x");
+        return 1;
+    };
+    return match (r) { Ok(v) => "ok", Err(e) => e.message };
+}
+Int main() {
+    for (Int p in 0..4) {
+        Str m = msg(p, 700);
+        Str tail = str_slice(m, str_len(m) - 3, str_len(m));
+        println(f"pad {p}: len {str_len(m)} chars {chars(m, 0, 0)} tail [{tail}] idx {str_index_of(m, "é", 400)} split {str_split(m, "é").len()}");
+    }
+    return 0;
+}

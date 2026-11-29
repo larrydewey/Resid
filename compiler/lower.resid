@@ -4447,11 +4447,55 @@ List(Str) lw_fx_rest(List(Str) ls, Int i, ListBuf(Str) acc) {
 GT lw_con(LW w, Int id, Str n, List(Str) env, GT c) {
     if (w.g.ns[id].nk != 1) { return lw_gerr(n + " arity", c); }
     Str pw = if (n == "Some") { lw_want_arg(w.want, "Option", 0) } else { if (n == "Ok") { lw_want_arg(w.want, "Result", 0) } else { lw_want_arg(w.want, "Result", 1) } };
-    GT p = lw_part(w, lw_kid(w, id, 0), pw, env, c);
+    GT pr = lw_part(w, lw_kid(w, id, 0), pw, env, c);
+    if (pr.err != "") { return pr; }
+    // A scalar payload computed by calls that may allocate runs in a scope
+    // of its own, as a scalar binding does (lw_bind): what the calls made
+    // is garbage once the scalar is known (RB-42: a non-tail fold
+    // returning Ok(r + f(x)) kept every level's garbage of f).
+    SW sw = lw_scope_wants(w, lw_kid(w, id, 0), SW {.found = false, .no = false});
+    Bool scoped = scal_ll(ll_ty(pr.ty)) && sw.found && !sw.no && !resid_rtmod();
+    Str screg = f"%t{pr.tmp + 1}";
+    Int cn = c.lines.len();
+    GT p0 = if (scoped) { GT {.pos = pr.pos, .val = pr.val, .ty = pr.ty, .cnt = pr.cnt, .err = "", .glines = pr.glines, .lines = pr.lines[0..cn].concat([screg + " = call i64 @resid_scope_push()"]).concat(pr.lines[cn..pr.lines.len()]).concat(["call void @resid_scope_pop(i64 " + screg + ")"]), .tmp = pr.tmp + 1, .lbl = pr.lbl, .tail = pr.tail} } else { pr };
+    GT p = lw_con_freezes(w, lw_con_refs(w, lw_kid(w, id, 0)), 0, env, p0);
     if (p.err != "") { return p; }
     Str ty = if (n == "Some") { "Option(" + p.ty + ")" } else { if (n == "Ok") { "Result(" + p.ty + ", _)" } else { "Result(_, " + p.ty + ")" } };
     Str tag = if (n == "Err") { "2" } else { "1" };
     return lw_box_one(p, ty, tag, w.fs);
+}
+
+// The variables a Some/Ok/Err payload holds that lo_ce_con lets a chain
+// end in: the payload itself, or a struct literal's fields, each a bare
+// reference.
+List(Int) lw_con_refs(LW w, Int p) {
+    Int pu = lo_unparen(w.g, p);
+    Str k = w.g.ns[pu].kind;
+    if (k == "ref") { return [pu]; }
+    if (k == "struct") { return lw_con_field_refs(w, pu, 0, []); }
+    return [];
+}
+
+List(Int) lw_con_field_refs(LW w, Int s, Int i, List(Int) acc) {
+    if (i >= w.g.ns[s].nk) { return acc; }
+    Int fi = kg_kid(w.g, s, i);
+    Int e = if (w.g.ns[fi].nk > 0) { lo_unparen(w.g, kg_kid(w.g, fi, 0)) } else { -1 };
+    return lw_con_field_refs(w, s, i + 1, if (e >= 0 && w.g.ns[e].kind == "ref") { acc.concat([e]) } else { acc });
+}
+
+// Each such variable of a Map/Set or tracked List type frozen (a no-op
+// unless an owned chain made it transient), after the payload is built.
+GT lw_con_freezes(LW w, List(Int) rs, Int i, List(Str) env, GT c) {
+    if (i >= rs.len()) { return c; }
+    // Only a variable bound to such a type is lowered again (a ref is a
+    // register or a load; a future's would wait again).
+    Str bty = ct_base_of(w.fs.ctn, w.fs.ctb, strip_owned_cg(cg_env_ty(env_lookup(env, lw_text(w, rs[i])))));
+    if (!lo_whole(w.lo, bty)) { return lw_con_freezes(w, rs, i + 1, env, c); }
+    GT r = lw_expr(w, rs[i], env, c);
+    if (r.err != "") { return r; }
+    List(Str) fl = if (lo_whole(w.lo, r.ty)) { r.lines.concat(["call ptr " + lo_freeze_fn(r.ty) + "(ptr " + r.val + ")"]) } else { r.lines };
+    GT f = GT {.pos = c.pos, .val = c.val, .ty = c.ty, .cnt = c.cnt, .err = "", .glines = r.glines, .lines = fl, .tmp = r.tmp, .lbl = r.lbl, .tail = c.tail};
+    return lw_con_freezes(w, rs, i + 1, env, f);
 }
 
 // The one-slot tagged box of payload p (tag 1 Some/Ok, 2 Err) of type ty.
@@ -4747,7 +4791,19 @@ ST lw_ret(LW w, Int id, List(Str) env, Bool in_main, ST g) {
     Str reg = f"%t{t1}";
     List(Str) wrel = with_release_lines(env, env.len() - 1, 0, []);
     Bool im = in_main && num_norm_cg(vty) == "Int(64)" && fam_head(vty) == "Int";
-    List(Str) lv0 = v2.lines.concat(wrel).concat(lw_fut_waits(env, env.len() - 1, 0, nil_list()));
+    // A self call returned as it is stays a tail call (a jump, tco_scan):
+    // the running regions this step started are released after its
+    // arguments are made and before the call, not after it returns. Its
+    // arguments are registers by then (a use of a future already waited),
+    // the callee cannot name this frame's futures (no closure or spawn
+    // captures one), and a Result lies apart from its block
+    // (resid_spawn_release), so nothing reads a released block. After the
+    // call, each step's blocks stayed until the whole recursion returned
+    // and the loop was no loop: every step a stack frame.
+    List(Str) fwl = lw_fut_waits(env, env.len() - 1, 0, nil_list());
+    Int nv2 = v2.lines.len();
+    Bool self_tail = !in_main && fwl.len() > 0 && nv2 > 0 && w.fname != "" && str_starts_with(v2.lines[nv2 - 1], v2.val + " = call ") && str_contains(v2.lines[nv2 - 1], " @" + w.fname + "(");
+    List(Str) lv0 = if (self_tail) { v2.lines[0..nv2 - 1].concat(fwl).concat([v2.lines[nv2 - 1]]).concat(wrel) } else { v2.lines.concat(wrel).concat(fwl) };
     List(Str) base = if (im) { lv0.concat([reg + " = trunc i64 " + v2.val + " to i32"]) } else { lv0 };
     Str rn_main = if (in_main) { "ret i32 0" } else { "ret " + ll_ty(vty) + " " + v2.val };
     // A call that wrote the result slot itself is returned as it is.
@@ -4996,10 +5052,10 @@ ST lw_for(LW w, Int id, List(Str) env, Bool in_main, ST g) {
 // older objects go through the runtime's region tests (bar_keep,
 // region_use); own.resid takes no binder bound outside a loop as cur
 // inside it (ow_stmt), so no owned write skips them. Refused (and named
-// by --loop-report): a body that spawns (as lr_region_ok), a `return` of
-// a value with no move, of a fixed-capacity value or from a spawn's body,
-// and a `return` of a call of the function itself (a tail call, which
-// stays a jump).
+// by --loop-report): a `return` of a value with no move, of a
+// fixed-capacity value or from a spawn's body, and a `return` of a call
+// of the function itself (a tail call, which stays a jump). A body that
+// spawns has a region (lr_region_ok says why that is sound).
 type LIT = { List(Str) lines; Bool on; };
 
 LIT lw_iter(LW w, Int id, List(Str) ls0, Int st, List(Int) nodes, Str rety, Str tag, Str what, Str pre) {
@@ -5032,7 +5088,6 @@ List(Str) lw_iter_hoist(List(Str) ls, Int i, ListBuf(Str) acc) {
 // (or is in the runtime, which manages its own memory).
 Str lw_iter_why(LW w, List(Str) ls, Int st, List(Int) nodes, Str rety, Str rev) {
     if (resid_rtmod() || !lw_iter_allocs(w, ls, st)) { return "-"; }
-    if (lw_iter_spawns(w.g, nodes, 0)) { return "its body spawns"; }
     return lw_iter_rets_why(w, ls, st, rety, rev);
 }
 
@@ -5049,11 +5104,6 @@ Str lw_outer_builder_kids(LW w, Int id, Int i, List(Str) env) {
     Str b = lw_outer_builder(w, lw_kid(w, id, i), env);
     if (b != "") { return b; }
     return lw_outer_builder_kids(w, id, i + 1, env);
-}
-
-Bool lw_iter_spawns(Kg g, List(Int) nodes, Int i) {
-    if (i >= nodes.len()) { return false; }
-    return lg_spawns(g, nodes[i]) || lw_iter_spawns(g, nodes, i + 1);
 }
 
 // lr_allocates, where a push or a box is garbage too (in a tail loop it
@@ -5739,11 +5789,15 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     LSC sc0 = lw_share_caps(w, cap0.vals, cap0.tys, 0, LSC {.g = lw_step(c, "", "", c.lines, imax(c.tmp, body.tmp)), .vals = nil_list()});
     Int tf0 = sc0.g.tmp + 1;
     Str arr = f"%t{tf0}";
-    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat([arr + f" = call ptr @resid_gmalloc(i64 {(ncap + 1) * 8})"]));
+    // The captures are staged in this frame (an argument array, which a
+    // loop's lowering moves to the entry block) and copied by the runtime
+    // under the start's catch: a refused allocation of them is then the
+    // spawn's Err(RegionError), not an abort of this thread.
+    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat([arr + f" = alloca [{ncap + 1} x ptr]"]));
     Int tn = tf0 + 1 + ncap * 2;
     Str r = f"%t{tn}";
-    Str rtf = if (start) { "@resid_spawn_start" } else { "@resid_spawn" };
-    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]), .lines = cl5.concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + ")"]), .tmp = tn, .lbl = body.lbl, .tail = false};
+    Str rtf = if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" };
+    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]), .lines = cl5.concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + f", i64 {(ncap + 1) * 8})"]), .tmp = tn, .lbl = body.lbl, .tail = false};
 }
 
 // Captured values made shared (frozen maps, shared records), in order.
@@ -6189,7 +6243,7 @@ PG lw_fn_body(LW w0, Int d, PG g) {
     // "k|size|hdr" each; a region loop moves them into its region when it
     // takes one, and cannot be one if a mover is missing.
     List(Str) cmv = lr_cur_moves(w, w.own.get(0 - 2199023255552 - d) else { lw_noro() }, tyl);
-    List(Str) evs = lr_evac_tys(w.fs, tyl, 0, []);
+    List(Str) evs = lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(fn_lines0, 0));
     // A cur record moved into L may be what an exit returns: every exit
     // must then move its result out (rev), as a returned parameter is no
     // longer an older value.
@@ -6257,14 +6311,12 @@ Bool lr_report(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev, List(Str) cmv,
 
 Str lr_why_not(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev, List(Str) cmv, List(Str) evs, Int h) {
     if (tyl.contains("StrBuf")) { return "it carries a StrBuf"; }
-    if (lg_spawns(w.g, lw_kid(w, d, w.g.ns[d].nk - 1))) { return "its body spawns"; }
     Str rty = lw_text(w, lw_kid(w, d, 0));
     Bool newc = lr_new_changing(w.fs, ls, h + 1, tyl);
     Bool newr = lr_new_kind(w.fs, rty, []);
-    Bool carr = newc || (newr && lr_ptr_changing(ls, h + 1));
-    if (newr && !carr) { return "it returns " + rty + " and carries no heap value that changes (taken for a short call)"; }
-    if (carr && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "(")) { return "it also calls itself outside the tail"; }
-    Int bad = lr_phi_bad(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, []));
+    if ((newc || newr) && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "(")) { return "it also calls itself outside the tail"; }
+    if (newr && !newc && !lr_ptr_changing(ls, h + 1) && !lr_step_allocs(w, ls, h)) { return "it returns " + rty + ", carries no heap value that changes and allocates only on its way out"; }
+    Int bad = lr_phi_bad(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(ls, 0)));
     if (bad >= 0 && bad < tyl.len()) { return f"parameter {bad + 1} changes and has no move: " + lr_why_ty(w.fs, tyl[bad], []); }
     if (bv_has(ls, h + 1, " = musttail call ")) { return "one of its exits is a tail call of another function"; }
     if (!lr_exits_ok(ls, h + 1, rev != "")) { return "it returns a new value that has no move: " + lr_why_ty(w.fs, rty, []); }
@@ -6329,22 +6381,36 @@ Bool lr_region_ok(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev) {
     if (resid_rtmod()) { return false; }
     // A builder carried by value holds a heap buffer the region must not free.
     if (tyl.contains("StrBuf")) { return false; }
-    // A spawn's region runs on with what it captured: nothing may move.
+    // A body that spawns may have a region (RB-33): a spawn's block lies in
+    // the region current at the spawn, and every region a step starts is
+    // released before the step's back edge or exit (lw_fut_waits, lw_ret);
+    // the runtime also joins every running region whose block lies in what
+    // a compaction or a pop frees before freeing it (spawn_join_from in
+    // resid_loop_move and resid_scope_pop). A joined child's pages join
+    // its block's region, L (region_adopt_detached), and what the step
+    // carries on is moved out of L like anything else made in it. So
+    // nothing a running child reads or writes is freed or moved under it,
+    // as for a spawn in a function the loop calls (spawn_result_regions).
     // A lambda's environment moves with its mover (lw_clo_mover).
-    if (lg_spawns(w.g, lw_kid(w, d, w.g.ns[d].nk - 1))) { return false; }
     Int h = lw_find_line(ls, "tco.head:", 1);
-    // A sum or closure (lr_new_kind) earns a region only where the loop
-    // carries one that changes: a loop that only returns one, or one that
-    // also calls itself outside the tail (a tree recursion, as deep as the
-    // stack), would pay the region on every short call for no garbage.
+    // A loop that carries or returns a sum or closure (lr_new_kind) and
+    // also calls itself outside the tail (a tree recursion, as deep as
+    // the stack) would pay a region at every level: none. A loop that only
+    // returns one, carrying scalars, has one like any other (RB-42: a loop
+    // returning Result(Int, Str) kept every step's garbage, callees' too,
+    // 785 MB where the same loop returning Int kept 12 MB); its exits move
+    // the sum out (lr_ret_evac), as a record's are. The region is lazy, so
+    // a short call pays its entry and the exit's test, nothing more.
     Bool newc = lr_new_changing(w.fs, ls, h + 1, tyl);
     Bool newr = lr_new_kind(w.fs, lw_text(w, lw_kid(w, d, 0)), []);
-    // A loop that returns one while it carries any heap value that changes
-    // is an accumulating loop, not a short call: its steps make garbage
-    // (a protocol round returning a Result kept every step's otherwise).
-    Bool carr = newc || (newr && lr_ptr_changing(ls, h + 1));
-    if ((newr && !carr) || (carr && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "("))) { return false; }
-    return lr_phis_ok(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [])) && lr_exits_ok(ls, h + 1, rev != "") && lr_allocates(w, ls, h + 1);
+    if ((newc || newr) && lr_calls_self(ls, 0, "@" + w.g.ns[d].text + "(")) { return false; }
+    // Such a loop that carries only what does not change by pointer earns
+    // its region only when a step that goes on allocates (lr_step_allocs):
+    // one that allocates only on its way out (a tree descent that builds
+    // its result at the end, CD's tree_insert) has no garbage to free and
+    // would pay the exit move on every call (CD 3.6% slower).
+    if (newr && !newc && !lr_ptr_changing(ls, h + 1) && !lr_step_allocs(w, ls, h)) { return false; }
+    return lr_phis_ok(ls, h + 1, lr_evac_tys(w.fs, tyl, 0, [], lr_sacc(ls, 0))) && lr_exits_ok(ls, h + 1, rev != "") && lr_allocates(w, ls, h + 1);
 }
 
 // A changing loop parameter (a phi with another value in) of a type that
@@ -6365,6 +6431,90 @@ Bool lr_ptr_changing(List(Str) ls, Int i) {
     Str reg = str_slice(l, 0, str_find_char(l, 32, 0));
     Bool hit = str_contains(l, " = phi ptr ") && !lr_same_in(str_split(l, "[ "), 2, reg);
     return hit || lr_ptr_changing(ls, i + 1);
+}
+
+// Whether a block of the loop (from its head at line h) that can reach a
+// back edge (a tco.s block) calls something that may allocate: a step
+// that goes on makes garbage. The blocks are the label lines; a block's
+// successors are the labels its lines name.
+type LBk = { List(Str) names; List(Int) starts; List(Str) succ; };
+
+Bool lr_step_allocs(LW w, List(Str) ls, Int h) {
+    LBk b = lr_blocks(ls, h + 1, LBk {.names = ["tco.head"], .starts = [h + 1], .succ = [","]});
+    List(Bool) r = lr_reach(b, lr_reach_init(b, 0, []));
+    return lr_blocks_alloc(w, ls, b, r, 0);
+}
+
+Bool lr_is_label(Str l) { return str_ends_with(l, ":") && !str_contains(l, " ") && !str_starts_with(l, ";"); }
+
+LBk lr_blocks(List(Str) ls, Int i, LBk acc) {
+    if (i >= ls.len()) { return acc; }
+    Str l = ls[i];
+    if (lr_is_label(l)) { return lr_blocks(ls, i + 1, LBk {.names = acc.names.concat([str_slice(l, 0, str_len(l) - 1)]), .starts = acc.starts.concat([i + 1]), .succ = acc.succ.concat([","])}); }
+    Int k = acc.succ.len() - 1;
+    Str s2 = lr_labels_in(l, 0, acc.succ[k]);
+    return lr_blocks(ls, i + 1, if (s2 == acc.succ[k]) { acc } else { LBk {.names = acc.names, .starts = acc.starts, .succ = acc.succ.with(k, s2)} });
+}
+
+// The labels a line names ("label %X"), added to ",a,b,".
+Str lr_labels_in(Str l, Int from, Str acc) {
+    Int at = str_index_of(l, "label %", from);
+    if (at < 0) { return acc; }
+    Int st = at + 7;
+    Int e = lr_label_end(l, st);
+    Str nm = str_slice(l, st, e);
+    return lr_labels_in(l, e, if (str_contains(acc, "," + nm + ",")) { acc } else { acc + nm + "," });
+}
+
+Int lr_label_end(Str l, Int i) {
+    if (i >= str_len(l)) { return i; }
+    Int c = str_char_at(l, i);
+    if (c == 32 || c == 44 || c == 93) { return i; }
+    return lr_label_end(l, i + 1);
+}
+
+List(Bool) lr_reach_init(LBk b, Int i, List(Bool) acc) {
+    if (i >= b.names.len()) { return acc; }
+    return lr_reach_init(b, i + 1, acc.concat([str_starts_with(b.names[i], "tco.s")]));
+}
+
+// Blocks that reach a back edge: a fixed point.
+List(Bool) lr_reach(LBk b, List(Bool) r) {
+    List(Bool) r2 = lr_reach_step(b, r, 0, r);
+    if (lr_same_bools(r, r2, 0)) { return r2; }
+    return lr_reach(b, r2);
+}
+
+List(Bool) lr_reach_step(LBk b, List(Bool) r, Int i, List(Bool) acc) {
+    if (i >= b.names.len()) { return acc; }
+    Bool hit = !acc[i] && lr_succ_in(b, r, str_split(b.succ[i], ","), 0);
+    return lr_reach_step(b, r, i + 1, if (hit) { acc.with(i, true) } else { acc });
+}
+
+Bool lr_succ_in(LBk b, List(Bool) r, List(Str) ss, Int j) {
+    if (j >= ss.len()) { return false; }
+    Int k = if (ss[j] == "") { 0 - 1 } else { lr_block_at(b.names, ss[j], 0) };
+    if (k >= 0 && r[k]) { return true; }
+    return lr_succ_in(b, r, ss, j + 1);
+}
+
+Int lr_block_at(List(Str) ns, Str n, Int i) {
+    if (i >= ns.len()) { return 0 - 1; }
+    if (ns[i] == n) { return i; }
+    return lr_block_at(ns, n, i + 1);
+}
+
+Bool lr_same_bools(List(Bool) a, List(Bool) b, Int i) {
+    if (i >= a.len()) { return true; }
+    if (a[i] != b[i]) { return false; }
+    return lr_same_bools(a, b, i + 1);
+}
+
+Bool lr_blocks_alloc(LW w, List(Str) ls, LBk b, List(Bool) r, Int i) {
+    if (i >= b.names.len()) { return false; }
+    Int e = if (i + 1 < b.names.len()) { b.starts[i + 1] - 1 } else { ls.len() };
+    if (r[i] && lr_allocates(w, ls[b.starts[i]..e], 0)) { return true; }
+    return lr_blocks_alloc(w, ls, b, r, i + 1);
 }
 
 // A call of the function itself left in its body (not the tail call).
@@ -8088,13 +8238,28 @@ Str lr_evac_fn(Str ty) {
 // to something is moved by its own type's move. A record type whose
 // fields all have one gets a compiled `resid.rec.evac.T` (lw_program).
 
-// Each parameter's move ("" for none, or a carried Str: an in-place string
-// accumulator keeps its own buffer).
-List(Str) lr_evac_tys(Funcs fs, List(Str) tyl, Int i, List(Str) acc) {
+// Each parameter's move ("" for none). A carried Str moves as any string
+// does (resid_mv_str), except in a loop that appends to a string in place
+// (sacc: it calls resid_sacc_*, the accumulator rewrite's worker f__sacc):
+// an accumulator's buffer has a header before it ({arena, len, cap},
+// runtime text.resid) and grows where it lies, which a plain string's
+// move would drop. Only that worker holds an accumulator (resid_sacc_from
+// makes one at its entry and it is returned to the wrapper), so no other
+// loop's Str is one. Without the move a loop carrying a changing Str kept
+// every step's garbage until it returned (RB-32: a spawn running such a
+// loop held the whole of it until the join).
+List(Str) lr_evac_tys(Funcs fs, List(Str) tyl, Int i, List(Str) acc, Bool sacc) {
     if (i >= tyl.len()) { return acc; }
     Str t = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(tyl[i]));
-    Str e = if (t == "Str" && !lr_user_ty(fs, t)) { "" } else { lr_move(fs, t, []) };
-    return lr_evac_tys(fs, tyl, i + 1, acc.concat([if (e == "-") { "" } else { e }]));
+    Str e = if (t == "Str" && sacc && !lr_user_ty(fs, t)) { "" } else { lr_move(fs, t, []) };
+    return lr_evac_tys(fs, tyl, i + 1, acc.concat([if (e == "-") { "" } else { e }]), sacc);
+}
+
+// Whether a function's lines append to a string in place (lr_evac_tys).
+Bool lr_sacc(List(Str) ls, Int i) {
+    if (i >= ls.len()) { return false; }
+    if (str_contains(ls[i], "@resid_sacc_")) { return true; }
+    return lr_sacc(ls, i + 1);
 }
 
 // A spawn's result's move (lw_ret), on its boxed slot value: a scalar's
@@ -9019,17 +9184,6 @@ type LOC = { Bool ok; Bool mut; List(Int) ce; Bool bare; };
 // struct item linear field-wise.
 type LOS = { Bool ok; Bool mut; List(Int) ce; List(Int) chain; Bool fw; };
 
-Bool lg_spawns(Kg g, Int id) {
-    if (g.ns[id].kind == "spawn") { return true; }
-    return lg_spawns_kids(g, id, 0);
-}
-
-Bool lg_spawns_kids(Kg g, Int id, Int i) {
-    if (i >= g.ns[id].nk) { return false; }
-    if (lg_spawns(g, kg_kid(g, id, i))) { return true; }
-    return lg_spawns_kids(g, id, i + 1);
-}
-
 Bool lg_closure(Kg g, Int id) {
     Str k = g.ns[id].kind;
     if (k == "lambda" || k == "spawn") { return true; }
@@ -9292,6 +9446,7 @@ LOC lo_ce(Kg g, Int id, LV lov, LOP lop) {
         if (!lo_args_after(g, u, 1, lov, b.bare, lop)) { return lo_cfail(); }
         return LOC {.ok = true, .mut = true, .ce = b.ce.concat(lo_with_val_ce(g, u, lop)).concat([u]), .bare = false};
     }
+    if (k == "call" && (t == "Ok" || t == "Some" || t == "Err") && g.ns[u].nk == 1 && lov.f == "" && !lov.whole && lov.mfs.len() == 0) { return lo_ce_con(g, kg_kid(g, u, 0), lov, lop); }
     if (k == "call" && lop.lin.contains(t)) { return lo_ce_call(g, u, 0, lov, lop, -1, lo_cfail(), -1, false); }
     if (k == "struct" && !lov.whole) { return lo_ce_fields(g, u, 0, lov, lop, false, lo_cfail()); }
     if (k == "ifx") { return lo_ce_ifx(g, u, lov, lop); }
@@ -9307,6 +9462,33 @@ LOC lo_ce(Kg g, Int id, LV lov, LOP lop) {
         }
     }
     return lo_cfail();
+}
+
+// `Ok(v)`, `Some(v)` or `Err(v)` of a whole Map/Set/List item v, bare or
+// as one field of a struct literal (`Ok(Pos {.out = v, .n = v.len()})`):
+// the chain ends in the sum (RB-37: a loop returning a Result owned none of
+// its lists). Lowering freezes every such variable it puts into the
+// payload (lw_con, lw_con_freezes), as a call result outside a chain is
+// frozen (lo_freeze): a sum payload never holds a transient table or list,
+// since a match on the sum may bind it again and a later owned write would
+// reach the sum's copy. Nothing writes v in place here, so the other
+// fields may read v anywhere. No record is made unique: the struct
+// literal is not part of the chain.
+LOC lo_ce_con(Kg g, Int p, LV lov, LOP lop) {
+    Int pu = lo_unparen(g, p);
+    if (lo_cls(g, pu, lov) == 1) { return LOC {.ok = true, .mut = false, .ce = [], .bare = false}; }
+    if (g.ns[pu].kind != "struct") { return lo_cfail(); }
+    return lo_ce_con_fields(g, pu, 0, lov, lop, false);
+}
+
+LOC lo_ce_con_fields(Kg g, Int s, Int i, LV lov, LOP lop, Bool seen) {
+    if (i >= g.ns[s].nk) { return if (seen) { LOC {.ok = true, .mut = false, .ce = [], .bare = false} } else { lo_cfail() }; }
+    Int fi = kg_kid(g, s, i);
+    if (g.ns[fi].nk == 0) { return lo_ce_con_fields(g, s, i + 1, lov, lop, seen); }
+    Int e = kg_kid(g, fi, 0);
+    if (!lo_has(g, e, lov) || lo_rd(g, e, lov, lop)) { return lo_ce_con_fields(g, s, i + 1, lov, lop, seen); }
+    if (seen || lo_cls(g, lo_unparen(g, e), lov) != 1) { return lo_cfail(); }
+    return lo_ce_con_fields(g, s, i + 1, lov, lop, true);
 }
 
 // An if-expression consumes V when its condition only reads V and each

@@ -1,0 +1,25 @@
+// Refusals at each point of a spawn's start and of a job's region push,
+// forced by the runtime's test hook (RESID_FAULT=k, every
+// RESID_FAULT_EVERY-th reach; ctl.resid, rt_fault): each refused spawn is
+// an Err(RegionError), the others run, and nothing a refused start took
+// stays taken. run.sh runs it under RESID_MEM_LIMIT=32 with each point.
+// Point 2 refuses the start between its heap copy of the sandbox frames
+// and the copy into the block's region: a million refusals in a job (whose
+// spawns run under its frames) must not keep a million heap copies; before
+// (164c2068) the copy was lost and the job ran out of budget.
+Int tries(Int i, Int n, Int errs) {
+    if (i >= n) { return errs; }
+    Result(Int, RegionError) r = spawn () { return i; };
+    Int v = r else { 0 - 1 };
+    return tries(i + 1, n, errs + (if (v < 0) { 1 } else { 0 }));
+}
+
+@requires(args)
+Int main() {
+    Int n = str_parse_int(args.get(1));
+    Result(Int, RegionError) j = spawn () { return tries(0, n, 0); };
+    Int jr = j else { 0 - 1 };
+    Int mr = tries(0, 1000, 0);
+    println(f"job ran {jr >= 0} refused {jr} main refused {mr}");
+    return 0;
+}

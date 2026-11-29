@@ -1,0 +1,32 @@
+// Loops that return a Result while they update their own list in place
+// (RB-37): the list's chain ends in the Result (lo_ce_con), so `with` and
+// `concat` are owned, as in a loop returning the list or a record. Two
+// million writes each. run.sh sets RESID_MEM_LIMIT. Before: 112 MB for
+// either Result loop (every `with` a path copy), 33 MB for the others.
+type Pos = { Int bp; List(Int) out; Int n; };
+
+Result(Pos, Str) b(List(Int) out, Int n, Int m) {
+    if (n >= m) { return Ok(Pos {.bp = 0, .out = out, .n = n}); }
+    if (n >= out.len()) { return b(out.grow(max(4096, out.len()), 0), n, m); }
+    return b(out.with(n, n & 255), n + 1, m);
+}
+
+Result(List(Int), Str) d(List(Int) out, Int n, Int m) {
+    if (n >= m) { return Ok(out); }
+    if (n >= out.len()) { return d(out.grow(max(4096, out.len()), 0), n, m); }
+    return d(out.with(n, n & 255), n + 1, m);
+}
+
+Option(List(Int)) p(List(Int) out, Int n, Int m) {
+    if (n >= m) { return Some(out); }
+    return p(out.concat([n & 255]), n + 1, m);
+}
+
+@requires(args)
+Int main() {
+    Str k = args.get(1);
+    List(Int) e = [];
+    Int r = if (k == "b") { match (b(e, 0, 2000000)) { Ok(q) => q.n + q.out[1999999], Err(_) => -1 } } else { if (k == "d") { match (d(e, 0, 2000000)) { Ok(l) => l.len() + l[1999999], Err(_) => -1 } } else { match (p(e, 0, 2000000)) { Some(l) => l.len() + l[1999999], None => -1 } } };
+    println(f"{r}");
+    return 0;
+}

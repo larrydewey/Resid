@@ -1,0 +1,30 @@
+// Large results of spawns made in a loop with a region (RB-33 follow-up):
+// a 1.6 MB list or a 1.5 MB string each step, every 10th kept. The job's
+// return moves a large run into the job's result region by adoption
+// (ctl.resid, rt_spawn_out sets rg_compact), not by a copy, and the
+// loop's compaction adopts it again. run.sh sets RESID_MEM_LIMIT. Before,
+// each result was copied at the return and again at every compaction that
+// kept it (101 MB, 3.3 times as long).
+List(Int) build(Int n, List(Int) acc) { if (acc.len() >= n) { return acc; } return build(n, acc.concat([acc.len() * 3 + 1])); }
+
+Int bigs(Int i, Int n, List(List(Int)) kept, Int acc) {
+    if (i >= n) { return acc + kept.len() + kept[kept.len() - 1][150000] + kept[1][149999]; }
+    List(Int) junk = build(300, [i]);
+    Result(List(Int), RegionError) r = spawn () { List(Int) z = []; return z.grow(200000, i + junk[1]); };
+    List(Int) got = r else { [] };
+    return bigs(i + 1, n, if (i % 10 == 0) { kept.concat([got]) } else { kept }, acc + got[199999]);
+}
+
+Int bigstr(Int i, Int n, List(Str) kept) {
+    if (i >= n) { return kept.len() * 1000000000 + str_len(kept[kept.len() - 1]) + str_len(kept[0]); }
+    List(Int) junk = build(300, [i]);
+    Result(Str, RegionError) r = spawn () { return str_repeat(f"{i % 10}", 1500000 + junk[0]); };
+    Str got = r else { "" };
+    return bigstr(i + 1, n, if (i % 10 == 0) { kept.concat([got]) } else { kept });
+}
+
+Int main() {
+    println(f"{bigs(0, 60, [[0]], 0)}");
+    println(f"{bigstr(0, 60, [])}");
+    return 0;
+}

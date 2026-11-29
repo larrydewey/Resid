@@ -2,12 +2,24 @@
 // (run.sh greps the three notes). The reasons here are deliberate rules of
 // lr_region_ok and lw_iter, so they stay as movers are added.
 
-// Returns a sum and carries only scalars: taken for a short call.
+// Returns a sum and carries only scalars: has a region (RB-42), no note.
 Result(Int, Str) probe(Int i, Int n, Int acc) {
     if (i >= n) { return Ok(acc); }
     Str s = f"step {i} of {n}";
     if (str_len(s) == 0) { return Err(s); }
     return probe(i + 1, n, acc + str_len(s));
+}
+
+// Returns a sum and also calls itself outside the tail (a tree
+// recursion): no region, named.
+Result(Int, Str) tree(Int i, Int n) {
+    if (i >= n) { return Ok(0); }
+    Str s = f"step {i}";
+    if (i % 3 == 0) {
+        Int l = tree(i + 1, n) else { 0 };
+        return Ok(l + str_len(s));
+    }
+    return tree(i + 1, n);
 }
 
 // Carries a StrBuf.
@@ -16,7 +28,17 @@ Str join(Int i, Int n, StrBuf b) {
     return join(i + 1, n, b.push(f"{i * 3},"));
 }
 
-// A for loop whose body spawns: no region (lw_iter), named.
+// A for loop that returns a call of its own function (a tail call, which
+// stays a jump): no region (lw_iter), named.
+Int again(Int n) {
+    for (Int i in 0..n) {
+        Str s = f"step {i}";
+        if (n > 100 && str_len(s) == 0) { return again(n - 1); }
+    }
+    return 0;
+}
+
+// A for loop whose body spawns: has a region (RB-33), so no note.
 Int fan(Int n) {
     for (Int i in 0..n) {
         Str s = f"step {i}";
@@ -46,6 +68,7 @@ Int total(Int i, Int n, List(Int) xs) {
 Int main() {
     Int n = 1000 + clock.monotonic_ns() % 7;
     Int a = match (probe(0, n, 0)) { Ok(v) => v, Err(e) => 0 - 1 };
-    println(f"{a > 0} {str_len(join(0, n, StrBuf())) > 0} {total(0, n, [])} {fan(3) + scan(4)}");
+    Int t = tree(0, 30) else { 0 };
+    println(f"{a > 0} {t > 0} {str_len(join(0, n, StrBuf())) > 0} {total(0, n, [])} {fan(3) + scan(4) + again(2)}");
     return 0;
 }
