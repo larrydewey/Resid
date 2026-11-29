@@ -1,0 +1,3 @@
+// Types for the spawn_file cases: a record holding a File, a recursive one.
+type Holder = { File f; };
+type Tree = { Int v; List(Tree) kids; };

@@ -1270,7 +1270,8 @@ GKT gk_expr0(GK k, Int id, Str exp) {
         Bool has = ty_is(exp, "Result(") && str_ends_with(exp, ", RegionError)");
         if (!has) { return gterr(k, "a spawn's Result needs a declared type: Result(T, RegionError) r = spawn (...) { ... };", id); }
         Str vt = str_slice(exp, 7, str_len(exp) - 14);
-        if (vt == "File") { return gterr(k, "a spawn region returns values, not handles (spec §19)", id); }
+        Str fp = gk_file_path(k.fs, [vt], [vt], 0, []);
+        if (fp != "") { return gterr(k, "a spawn region returns values, not open files (spec §19): its result type " + (if (fp == "File") { "is File" } else { "reaches a File: " + fp }) + "; close the file inside the region and return what was read", id); }
         if (str_contains(vt, "Secret(")) { return gterr(k, "E0255: a spawn region cannot return a secret (" + vt + "): its Result crosses the region boundary; keep the secret inside the region, or declassify it", id); }
         GKS b = gk_stmt(k, gk_kid(k, id, 0), vt);
         if (b.err != "") { return gt_of(b); }
@@ -6269,6 +6270,73 @@ Int key_comma(Str t, Int i, Int depth) {
     Int c = str_char_at(t, i);
     if (c == 44 && depth == 0) { return i; }
     return key_comma(t, i + 1, if (c == 40) { depth + 1 } else { if (c == 41) { depth - 1 } else { depth } });
+}
+
+// How a spawn region's result type reaches a File, as a path, or "" when
+// it holds none (spec §19: a region returns values, not open files). A
+// breadth-first walk over the type texts the result reaches, as
+// lr_reach_buf in lower.resid walks a loop's carried types: each record,
+// sum and alias is expanded once (one visited list for every path), and
+// a type names another only as a whole identifier, so List, Map, Option,
+// Result and a generic type's arguments are seen in the text itself. A
+// generic type is taken to hold its arguments, used or not (fail closed).
+// ws: the texts still to look at, from i; ps: the path to each.
+Str gk_file_path(Sigs fs, List(Str) ws, List(Str) ps, Int i, List(Str) seen) {
+    if (i >= ws.len()) { return ""; }
+    List(Str) toks = gk_ty_idents(ws[i], 0, 0, []);
+    if (toks.contains("File")) { return ps[i]; }
+    GFP n = gk_fp_more(fs, toks, ps[i], 0, GFP {.ws = [], .ps = [], .seen = seen});
+    return gk_file_path(fs, ws.concat(n.ws), ps.concat(n.ps), i + 1, n.seen);
+}
+
+// The texts a step of gk_file_path queues, their paths and the names seen.
+type GFP = { List(Str) ws; List(Str) ps; List(Str) seen; };
+
+// Queue the fields, variants or target of each declared type among toks.
+GFP gk_fp_more(Sigs fs, List(Str) toks, Str path, Int j, GFP a) {
+    if (j >= toks.len()) { return a; }
+    Str t = toks[j];
+    if (a.seen.contains(t)) { return gk_fp_more(fs, toks, path, j + 1, a); }
+    Int ri = key_index(fs.stn, t, 0);
+    Int si = key_index(fs.sun, t, 0);
+    Int ci = key_index(fs.ctn, t, 0);
+    Bool decl = ri >= 0 || si >= 0 || ci >= 0;
+    GFP a1 = GFP {.ws = a.ws, .ps = a.ps, .seen = if (decl) { a.seen.concat([t]) } else { a.seen }};
+    GFP a2 = if (ri >= 0 && ri < fs.stf.len()) { gk_fp_fields(fs.stf[ri], t, path, 0, a1) } else { a1 };
+    GFP a3 = if (si >= 0 && si < fs.suv.len()) { gk_fp_variants(sumv_names(fs.suv[si]), sumv_types(fs.suv[si]), t, path, 0, a2) } else { a2 };
+    GFP a4 = if (ci >= 0 && ci < fs.ctb.len()) { gk_fp_add(a3, fs.ctb[ci], path + " -> " + t + " = " + fs.ctb[ci]) } else { a3 };
+    return gk_fp_more(fs, toks, path, j + 1, a4);
+}
+
+GFP gk_fp_add(GFP a, Str w, Str p) { return GFP {.ws = a.ws.concat([w]), .ps = a.ps.concat([p]), .seen = a.seen}; }
+
+// Each field of a record's "name:Type,name:Type" table, as R.name: Type.
+GFP gk_fp_fields(Str fields, Str r, Str path, Int i, GFP a) {
+    Int n = str_len(fields);
+    if (i >= n) { return a; }
+    Int e = key_comma(fields, i, 0);
+    Str ent = str_slice(fields, i, e);
+    Int co = str_find_char(ent, 58, 0);
+    Str ty = if (co < 0) { "" } else { str_trim(str_slice(ent, co + 1, str_len(ent))) };
+    GFP a2 = if (co < 0) { a } else { gk_fp_add(a, ty, path + " -> " + r + "." + str_trim(str_slice(ent, 0, co)) + ": " + ty) };
+    return gk_fp_fields(fields, r, path, e + 1, a2);
+}
+
+// Each variant of a sum with a payload, as S.Variant(Payload).
+GFP gk_fp_variants(List(Str) vn, List(Str) vt, Str s, Str path, Int i, GFP a) {
+    if (i >= vn.len() || i >= vt.len()) { return a; }
+    Str ty = str_trim(vt[i]);
+    GFP a2 = if (ty == "") { a } else { gk_fp_add(a, ty, path + " -> " + s + "." + vn[i] + "(" + ty + ")") };
+    return gk_fp_variants(vn, vt, s, path, i + 1, a2);
+}
+
+// The identifiers of a type's text; a token starts at b.
+List(Str) gk_ty_idents(Str t, Int i, Int b, List(Str) acc) {
+    if (i >= str_len(t)) { return if (i > b) { acc.concat([str_slice(t, b, i)]) } else { acc }; }
+    Int c = str_char_at(t, i);
+    if (is_alnum(c) || c == 95) { return gk_ty_idents(t, i + 1, b, acc); }
+    List(Str) a2 = if (i > b) { acc.concat([str_slice(t, b, i)]) } else { acc };
+    return gk_ty_idents(t, i + 1, i + 1, a2);
 }
 
 Bool key_unresolved(Str t) { return t == "_" || ty_names(t, "Unknown") || str_contains(t, "(_") || str_contains(t, "_)") || str_contains(t, " _"); }

@@ -1,0 +1,10 @@
+// A File reached through types of an imported module (spec §19).
+import "_spawn_file_mod.resid";
+type Wrap = { Tree t; Option(Holder) h; };
+@requires(filesystem)
+Int main() {
+    Result(Wrap, RegionError) r = spawn (filesystem) {
+        return Wrap {.t = Tree {.v = 1, .kids = []}, .h = None};
+    };
+    return 0;
+}

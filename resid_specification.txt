@@ -1247,7 +1247,15 @@ Rules:
     reached any other way is bounded by that frame
     when it runs (§21.3).
   - Residual forcing uses only the child’s CapEnv.
-  - Returns pure values or residuals.
+  - Returns pure values or residuals, never open files:
+    a region's result type may not reach File, at the
+    top or through a record's field, a sum's variant,
+    Option, Result, List, Map, Set, a generic type's
+    argument or an alias. The checker refuses one and
+    names the path to the File (Held -> Held.f: File).
+    A generic type counts as holding its arguments
+    whether or not it uses them. Close the file inside
+    the region and return what was read.
   - Mutable handles moved; immutable views shareable.
   - Child failure → Err(RegionError) to parent.
   - Nested spawn permitted.
