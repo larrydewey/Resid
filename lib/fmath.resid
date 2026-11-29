@@ -521,7 +521,11 @@ pub Vec(Float, 8) fm_exp_v8(Vec(Float, 8) x0) {
     Vec(Float, 8) klo = splat(-1000.0);
     Vec(Float, 8) khi = splat(1000.0);
     Vec(Float, 8) k1 = min(max(kf, klo), khi);
-    Vec(Float, 8) y = p * fm_pow2_v8(k1) * fm_pow2_v8(kf - k1);
+    // The second factor is 1 unless a lane is past +-1000 (rare: skip it).
+    Vec(Bool, 8) inr = kf == k1;
+    Vec(Float, 8) one = splat(1.0);
+    Vec(Float, 8) f2 = if (inr.all()) { one } else { fm_pow2_v8(kf - k1) };
+    Vec(Float, 8) y = p * fm_pow2_v8(k1) * f2;
     Vec(Bool, 8) under = x0 < -745.1332191019412;
     Vec(Bool, 8) over = x0 > 709.782712893384;
     Vec(Float, 8) zero = splat(0.0);

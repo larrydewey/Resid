@@ -859,9 +859,66 @@ pub Tensor t_attention(Ctx cx, Mat q, Mat k, Mat v, Bool causal) {
     // running the tiled product's short d-long dot products. One query (a
     // decoder step): the tiled product, with no transpose to pay for.
     Tensor s = if (q.rows >= 32) { t_matmul_pv(t_from_mat(q), t_mat(t_transpose(t_from_mat(k)))) } else { t_matmul_t(cx, q, k) };
-    Tensor p = t_softmax_scaled(s, 1.0 / sqrt((Float)d), causal, k.rows - q.rows);
-    return t_matmul_pv(p, v);
+    // softmax(s) v with the division moved past the product: the row's
+    // exponentials e (one pass), then (e v) / sum(e), as flash attention
+    // does: a pass over the T x S scores saved.
+    SmExp e = sm_unnormalized(s, 1.0 / sqrt((Float)d), causal, k.rows - q.rows);
+    return t_scale_rows(t_matmul_pv(e.e, v), e.inv);
 }
+
+/// Every row r of `t` times `f[r]`.
+pub Tensor t_scale_rows(Tensor t, List(Float) f) {
+    assert(f.len() == t.rows, "t_scale_rows: one factor a row");
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = sr_go(t, f, 0, 0, ListBuf())};
+}
+
+List(Lane8) sr_go(Tensor t, List(Float) f, Int r, Int j, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    if (j >= t.rb) { return sr_go(t, f, r + 1, 0, b); }
+    return sr_go(t, f, r, j + 1, b.push(vec_lane8(lane8_vec(t.data[r * t.rb + j]) * f[r])));
+}
+
+/// A softmax's numerators e^(scale x - max) (masked and padding lanes 0)
+/// and each row's 1 / sum.
+type SmExp = { Tensor e; List(Float) inv; };
+
+SmExp sm_unnormalized(Tensor t, Float scale, Bool causal, Int offset) {
+    Int per = if (t.shape.len() >= 2) { t.shape[t.shape.len() - 2] } else { 1 };
+    List(Lane8) e = sm_un_rows(t, scale, causal, offset, per, 0, ListBuf());
+    Vec(Float, 8) z = splat(0.0);
+    return SmExp {.e = Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = e}, .inv = sm_invs(e, t.rb, 0, t.rows, ListBuf())};
+}
+
+// Each row's exponentials, straight into one builder.
+List(Lane8) sm_un_rows(Tensor t, Float scale, Bool causal, Int offset, Int per, Int r, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    Int v0 = if (causal) { (r % per) + offset + 1 } else { t.cols };
+    Int v = if (v0 > t.cols) { t.cols } else { if (v0 < 0) { 0 } else { v0 } };
+    Int base = r * t.rb;
+    Vec(Float, 8) ninf = splat(0.0 - fm_inf());
+    Float mx = sm_lane_max(sm_max(t.data, base, v, scale, 0, ninf));
+    return sm_un_rows(t, scale, causal, offset, per, r + 1, sm_exps_into(t.data, base, v, scale, mx, 0, t.rb, b));
+}
+
+ListBuf(Lane8) sm_exps_into(List(Lane8) d, Int base, Int v, Float scale, Float mx, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b; }
+    Lane8 l = if (j * 8 >= v) { lane8_zero() } else { vec_lane8(sm_exp_block(d[base + j], v - j * 8, scale, mx)) };
+    return sm_exps_into(d, base, v, scale, mx, j + 1, rb, b.push(l));
+}
+
+// 1 / (the sum of row r's lanes) for every row.
+List(Float) sm_invs(List(Lane8) e, Int rb, Int r, Int rows, ListBuf(Float) b) {
+    if (r >= rows) { return b.finish(); }
+    Vec(Float, 8) z = splat(0.0);
+    Float s = sm_row_sum(e, r * rb, 0, rb, z).sum();
+    return sm_invs(e, rb, r + 1, rows, b.push(1.0 / s));
+}
+
+Vec(Float, 8) sm_row_sum(List(Lane8) e, Int base, Int j, Int rb, Vec(Float, 8) acc) {
+    if (j >= rb) { return acc; }
+    return sm_row_sum(e, base, j + 1, rb, acc + lane8_vec(e[base + j]));
+}
+
 
 /// p v for a tensor p [T, S] and a view v [S, d]: [T, d]. Each output row
 /// accumulates the rows of v scaled by p's entries (eight rows of v a
