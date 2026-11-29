@@ -1,0 +1,626 @@
+import "tensor.resid";
+import "gguf.resid";
+import "fmath.resid";
+import "bert_unicode.resid";
+
+// --- lib/bert.resid - BERT sentence embeddings on the CPU --------------
+// A BERT-family encoder (sentence-transformers' all-MiniLM-L6-v2,
+// BAAI's bge-small-en-v1.5 and other uncased BERT models) on
+// lib/tensor.resid: the WordPiece tokenizer, the encoder, pooling and L2
+// normalization, giving one unit vector a text. Pure functions: reading
+// the model file is the caller's (filesystem).
+//
+// The file is GGUF in llama.cpp's BERT layout, as tools/ml/bert_to_gguf.py
+// writes it: hyperparameters under `bert.*` (context_length,
+// embedding_length, feed_forward_length, block_count,
+// attention.head_count, attention.layer_norm_epsilon, pooling_type 1 mean
+// or 2 CLS, and this library's own max_seq_length, the longest input in
+// tokens, special tokens included), the vocabulary as
+// `tokenizer.ggml.tokens` in llama.cpp's "phantom space" form (a token
+// that starts a word carries a leading U+2581, a continuation carries
+// none, a bracketed special token is as it is), and the tensors
+// token_embd, token_types, position_embd, token_embd_norm and per layer
+// blk.N.{attn_q, attn_k, attn_v, attn_output, attn_output_norm, ffn_up,
+// ffn_down, layer_output_norm}.
+//
+// Tokenizer: Hugging Face's BertNormalizer (control and format characters
+// removed, white space to spaces, a space either side of each CJK
+// ideograph, accents stripped by canonical decomposition, lowercase),
+// the BertPreTokenizer (split at white space, each punctuation character
+// a word of its own), and WordPiece (greedy longest match, "##" on
+// continuations, a word over 100 characters or with no full match is
+// [UNK]). What each code point does comes from tables generated from that
+// library (lib/bert_unicode.resid, tools/ml/gen_bert_unicode.py), so the
+// ids are the ones transformers gives, character for character. One
+// difference, for marks the tables keep (a few rare spacing marks with a
+// combining class): the library reorders them canonically and this does
+// not. Cased models (no lowercasing) are not supported.
+//
+// Encoder (post-norm, as BERT): x = LN(word + position + type 0
+// embeddings); each layer x = LN(x + attn(x)), x = LN(x + W2 gelu(W1 x)),
+// attention unmasked (one text, no padding). Then the mean of the token
+// vectors (or the [CLS] vector) divided by its length.
+//
+// Everything computes in binary64; weights decode from f32/f16/bf16/q8_0
+// at load, except the word embeddings, which stay in the file's bytes and
+// are decoded a row at a time (about 105 MB saved for a 30522 x 384
+// table). Results match a float64 reimplementation (tests/ml/bert_ref.py)
+// to rounding.
+
+/// BERT's hyperparameters.
+/// `pooling` 1 mean, 2 CLS; `max_seq` the longest input in tokens,
+/// [CLS] and [SEP] included (longer texts are cut).
+type BertHp = { Int n_vocab; Int n_ctx; Int n_embd; Int n_head; Int n_layer; Int n_ff; Float eps; Int pooling; Int max_seq; };
+
+/// One encoder layer's weights.
+type BLayer = { WMat wq; Tensor bq; WMat wk; Tensor bk; WMat wv; Tensor bv; WMat wo; Tensor bo; Tensor ln1g; Tensor ln1b; WMat wu; Tensor bu; WMat wd; Tensor bd; Tensor ln2g; Tensor ln2b; };
+
+/// The normalizer's per-code-point tables (lib/bert_unicode.resid).
+type BertNorm = { List(Int) ranges; List(Int) keys; List(Int) starts; List(Int) cps; };
+
+/// A WordPiece vocabulary.
+/// `tokens` by id (continuations with their "##"), `ids` the inverse.
+type BertVocab = { List(Str) tokens; Map(Str, Int) ids; Int unk; Int cls; Int sep; Int pad; BertNorm norm; };
+
+/// A loaded BERT model.
+type Bert = { BertHp hp; GgufRows tok; Tensor pos; Tensor type0; Tensor elng; Tensor elnb; List(BLayer) layers; BertVocab vocab; };
+
+// ─── the tokenizer ──────────────────────────────────────────────────
+
+/// The normalizer's tables.
+pub BertNorm bert_norm() { return BertNorm {.ranges = bu_ranges(), .keys = bu_map_keys(), .starts = bu_map_starts(), .cps = bu_map_cps()}; }
+
+/// A vocabulary from its tokens (WordPiece form: continuations start with
+/// "##"), the special tokens found by name. Fails without [UNK], [CLS] and
+/// [SEP].
+pub Result(BertVocab, Str) bert_vocab_from(List(Str) tokens) {
+    Map(Str, Int) ids = bv_ids(tokens, 0, {});
+    Int unk = ids.get("[UNK]") else { -1 };
+    Int cls = ids.get("[CLS]") else { -1 };
+    Int sep = ids.get("[SEP]") else { -1 };
+    Int pad = ids.get("[PAD]") else { 0 };
+    if (unk < 0 || cls < 0 || sep < 0) { return Err("bert: the vocabulary has no [UNK], [CLS] or [SEP]"); }
+    return Ok(BertVocab {.tokens = tokens, .ids = ids, .unk = unk, .cls = cls, .sep = sep, .pad = pad, .norm = bert_norm()});
+}
+
+// The id of each token: the last line that holds it, as transformers
+// reads a vocab.txt.
+Map(Str, Int) bv_ids(List(Str) ts, Int i, Map(Str, Int) m) {
+    if (i >= ts.len()) { return m; }
+    return bv_ids(ts, i + 1, m.insert(ts[i], i));
+}
+
+/// A vocabulary from a vocab.txt file's text (one token a line, ids from 0).
+pub Result(BertVocab, Str) bert_vocab_txt(Str text) {
+    List(Str) ls = str_split(text, "\n");
+    // A final newline leaves an empty last line; a token is never empty.
+    Int n = if (ls.len() > 0 && ls[ls.len() - 1] == "") { ls.len() - 1 } else { ls.len() };
+    return bert_vocab_from(bv_trim_cr(ls, 0, n, ListBuf()));
+}
+
+List(Str) bv_trim_cr(List(Str) ls, Int i, Int n, ListBuf(Str) b) {
+    if (i >= n) { return b.finish(); }
+    Str l = ls[i];
+    Int k = str_len(l);
+    Str t = if (k > 0 && str_char_at(l, k - 1) == 13) { str_slice(l, 0, k - 1) } else { l };
+    return bv_trim_cr(ls, i + 1, n, b.push(t));
+}
+
+/// The WordPiece form of a token in llama.cpp's phantom-space form: a
+/// leading U+2581 dropped (a word's start), a bracketed special token as
+/// it is, anything else a continuation ("##" added).
+pub Str bert_unphantom(Str t) {
+    Int n = str_len(t);
+    if (n > 0 && str_char_at(t, 0) == 9601) { return str_slice(t, 1, n); }
+    if (n >= 2 && str_char_at(t, 0) == 91 && str_char_at(t, n - 1) == 93) { return t; }
+    return "##" + t;
+}
+
+List(Str) bv_unphantom(List(Str) ts, Int i, ListBuf(Str) b) {
+    if (i >= ts.len()) { return b.finish(); }
+    return bv_unphantom(ts, i + 1, b.push(bert_unphantom(ts[i])));
+}
+
+/// The vocabulary of a GGUF file (`tokenizer.ggml.tokens`, phantom-space
+/// form; the special ids from `tokenizer.ggml.*_token_id` when present).
+pub Result(BertVocab, Str) bert_vocab_gguf(Gguf g) {
+    Str model = gguf_str(g, "tokenizer.ggml.model") else { "" };
+    if (model != "bert") { return Err(f"bert: tokenizer.ggml.model is \"{model}\", not \"bert\""); }
+    Bool lower = bv_bool(gguf_get(g, "bert.tokenizer.lowercase"), true);
+    if (!lower) { return Err("bert: cased tokenizers (no lowercasing) are not supported"); }
+    List(Str) none = [];
+    List(Str) raw = gguf_strs(g, "tokenizer.ggml.tokens") else { none };
+    if (raw.len() == 0) { return Err("bert: no tokenizer.ggml.tokens"); }
+    BertVocab v = bert_vocab_from(bv_unphantom(raw, 0, ListBuf()))?;
+    Int n = v.tokens.len();
+    Int unk = bv_special(g, "unknown", v.unk, n)?;
+    Int cls = bv_special(g, "cls", v.cls, n)?;
+    Int sep = bv_special(g, "seperator", v.sep, n)?;
+    Int pad = bv_special(g, "padding", v.pad, n)?;
+    return Ok(BertVocab {.tokens = v.tokens, .ids = v.ids, .unk = unk, .cls = cls, .sep = sep, .pad = pad, .norm = v.norm});
+}
+
+Bool bv_bool(Option(GgufValue) v, Bool dflt) {
+    if (Some(x) = v) { return match x { GBool(b) => b, _ => dflt }; }
+    return dflt;
+}
+
+// llama.cpp spells it "seperator".
+Result(Int, Str) bv_special(Gguf g, Str what, Int dflt, Int n) {
+    Int id = gguf_int(g, f"tokenizer.ggml.{what}_token_id") else { dflt };
+    if (id < 0 || id >= n) { return Err(f"bert: tokenizer.ggml.{what}_token_id {id} is not a token"); }
+    return Ok(id);
+}
+
+// The code of a code point: the last range starting at or before it.
+Int bn_code(List(Int) rs, Int cp) {
+    if (cp >= 97 && cp <= 122) { return 0; }
+    return bn_search(rs, cp, 0, rs.len() / 3 - 1);
+}
+
+Int bn_search(List(Int) rs, Int cp, Int lo, Int hi) {
+    if (lo >= hi) { return rs[lo * 3 + 2]; }
+    Int mid = (lo + hi + 1) / 2;
+    if (rs[mid * 3] <= cp) { return bn_search(rs, cp, mid, hi); }
+    return bn_search(rs, cp, lo, mid - 1);
+}
+
+// The index of `cp` among the map's keys (it is one: its code says so).
+Int bn_key(List(Int) ks, Int cp, Int lo, Int hi) {
+    if (lo >= hi) { return lo; }
+    Int mid = (lo + hi) / 2;
+    if (ks[mid] < cp) { return bn_key(ks, cp, mid + 1, hi); }
+    return bn_key(ks, cp, lo, mid);
+}
+
+/// The normalized, pre-tokenized code points of `text`: each word's code
+/// points, words separated by -1 (runs of -1 and a leading or trailing
+/// one are possible; they separate nothing).
+pub List(Int) bert_pretokenize(BertNorm n, Str text) { return bp_go(n, text, 0, str_len(text), ListBuf()); }
+
+List(Int) bp_go(BertNorm n, Str s, Int i, Int len, ListBuf(Int) b) {
+    if (i >= len) { return b.finish(); }
+    Int cp = str_char_at(s, i);
+    Int code = bn_code(n.ranges, cp);
+    Int act = code % 8;
+    ListBuf(Int) b2 = if (act == 0) { bp_char(cp, code >= 8, b) } else { if (act == 1) { b } else { if (act == 2) { b.push(-1) } else { if (act == 3) { b.push(-1).push(cp).push(-1) } else { if (act == 4) { bp_mapped(n, cp, b) } else { bp_hangul(cp, b) } } } } };
+    return bp_go(n, s, i + 1, len, b2);
+}
+
+// A kept character: punctuation is a word of its own.
+ListBuf(Int) bp_char(Int cp, Bool punct, ListBuf(Int) b) {
+    if (punct) { return b.push(-1).push(cp).push(-1); }
+    return b.push(cp);
+}
+
+ListBuf(Int) bp_mapped(BertNorm n, Int cp, ListBuf(Int) b) {
+    if (cp >= 65 && cp <= 90) { return b.push(cp + 32); }
+    Int k = bn_key(n.keys, cp, 0, n.keys.len() - 1);
+    return bp_outs(n, n.starts[k], n.starts[k + 1], b);
+}
+
+// A map's outputs: a space separates, punctuation stands alone.
+ListBuf(Int) bp_outs(BertNorm n, Int i, Int e, ListBuf(Int) b) {
+    if (i >= e) { return b; }
+    Int d = n.cps[i];
+    ListBuf(Int) b2 = if (d == 32) { b.push(-1) } else { bp_char(d, bn_code(n.ranges, d) >= 8, b) };
+    return bp_outs(n, i + 1, e, b2);
+}
+
+// A Hangul syllable's canonical decomposition: leading consonant, vowel,
+// and a trailing consonant unless it has none.
+ListBuf(Int) bp_hangul(Int cp, ListBuf(Int) b) {
+    Int s = cp - 44032;
+    Int t = s % 28;
+    ListBuf(Int) b2 = b.push(4352 + s / 588).push(4449 + (s % 588) / 28);
+    return if (t == 0) { b2 } else { b2.push(4519 + t) };
+}
+
+/// The WordPiece ids of `text`, without [CLS] and [SEP].
+pub List(Int) bert_wordpiece(BertVocab v, Str text) {
+    List(Int) cps = bert_pretokenize(v.norm, text);
+    return wp_words(v, cps, 0, 0, ListBuf());
+}
+
+// Words of cps from `i`, the current one starting at `w`.
+List(Int) wp_words(BertVocab v, List(Int) cps, Int w, Int i, ListBuf(Int) out) {
+    if (i >= cps.len() || cps[i] < 0) {
+        ListBuf(Int) o2 = if (i > w) { wp_word(v, cps, w, i, out) } else { out };
+        if (i >= cps.len()) { return o2.finish(); }
+        return wp_words(v, cps, i + 1, i + 1, o2);
+    }
+    return wp_words(v, cps, w, i + 1, out);
+}
+
+// One word, cps[w .. e): its pieces, or [UNK] when it is over 100
+// characters or some part of it matches nothing.
+ListBuf(Int) wp_word(BertVocab v, List(Int) cps, Int w, Int e, ListBuf(Int) out) {
+    if (e - w > 100) { return out.push(v.unk); }
+    List(Int) pieces = wp_pieces(v, cps, w, w, e, ListBuf());
+    if (pieces.len() == 0) { return out.push(v.unk); }
+    return wp_push(pieces, 0, out);
+}
+
+ListBuf(Int) wp_push(List(Int) xs, Int i, ListBuf(Int) b) {
+    if (i >= xs.len()) { return b; }
+    return wp_push(xs, i + 1, b.push(xs[i]));
+}
+
+// Greedy longest match from `p`: the pieces, or empty when one fails.
+List(Int) wp_pieces(BertVocab v, List(Int) cps, Int w, Int p, Int e, ListBuf(Int) b) {
+    if (p >= e) { return b.finish(); }
+    Str pre = if (p > w) { "##" } else { "" };
+    Int got = wp_longest(v, cps, pre, p, e);
+    if (got < 0) { List(Int) _drop = b.finish(); List(Int) none = []; return none; }
+    Int id = got / 1024;
+    Int end = p + got % 1024;
+    return wp_pieces(v, cps, w, end, e, b.push(id));
+}
+
+// The longest cps[p .. q) (q from e down) in the vocabulary, as
+// id * 1024 + (q - p), or -1.
+Int wp_longest(BertVocab v, List(Int) cps, Str pre, Int p, Int q) {
+    if (q <= p) { return -1; }
+    Str key = wp_str(cps, p, q, StrBuf().push(pre));
+    Int id = v.ids.get(key) else { -1 };
+    if (id >= 0) { return id * 1024 + (q - p); }
+    return wp_longest(v, cps, pre, p, q - 1);
+}
+
+Str wp_str(List(Int) cps, Int i, Int e, StrBuf b) {
+    if (i >= e) { return b.finish(); }
+    return wp_str(cps, i + 1, e, b.push_char(cps[i]));
+}
+
+/// The model input for `text`: [CLS], its WordPiece ids cut to
+/// max_len - 2, [SEP].
+pub List(Int) bert_encode_text(BertVocab v, Str text, Int max_len) {
+    List(Int) ids = bert_wordpiece(v, text);
+    Int keep = if (ids.len() > max_len - 2) { max_len - 2 } else { ids.len() };
+    ListBuf(Int) b = ListBuf();
+    return wp_push(ids[0 .. keep], 0, b.push(v.cls)).push(v.sep).finish();
+}
+
+/// The model input for `text` under the model's own limit.
+pub List(Int) bert_tokens(Bert m, Str text) { return bert_encode_text(m.vocab, text, m.hp.max_seq); }
+
+/// The text of token ids (WordPiece pieces joined, "##" continuations
+/// glued on, words separated by spaces).
+pub Str bert_detokenize(BertVocab v, List(Int) ids) { return bd_go(v, ids, 0, StrBuf()); }
+
+Str bd_go(BertVocab v, List(Int) ids, Int i, StrBuf b) {
+    if (i >= ids.len()) { return b.finish(); }
+    Int id = ids[i];
+    Str t = if (id >= 0 && id < v.tokens.len()) { v.tokens[id] } else { "[UNK]" };
+    Bool cont = str_starts_with(t, "##");
+    StrBuf b2 = if (cont) { b.push(str_slice(t, 2, str_len(t))) } else { if (i > 0) { b.push(" ").push(t) } else { b.push(t) } };
+    return bd_go(v, ids, i + 1, b2);
+}
+
+// ─── loading ────────────────────────────────────────────────────────
+
+/// Loads a BERT model from a parsed GGUF file (f32/f16/bf16 weights
+/// decode to Float, q8_0 matrices stay packed).
+pub Result(Bert, Str) bert_load(Gguf g) { return bert_load_with(g, false); }
+
+/// Loads a BERT model; with `quantize`, every f32/f16 weight matrix is
+/// quantized to packed q8_0 as it loads (about a ninth of the memory).
+/// Every tensor's shape is checked against the hyperparameters, so a
+/// file that loads cannot make the encoder index out of range.
+pub Result(Bert, Str) bert_load_with(Gguf g, Bool quantize) {
+    Str arch = gguf_str(g, "general.architecture") else { "" };
+    if (arch != "bert") { return Err(f"bert: general.architecture is \"{arch}\", not \"bert\""); }
+    BertHp hp = bt_hp(g)?;
+    BertVocab v = bert_vocab_gguf(g)?;
+    GgufRows tok = gguf_rows(g, "token_embd.weight")?;
+    if (tok.rows != v.tokens.len() || tok.cols != hp.n_embd) { return Err(f"bert: token_embd.weight is [{tok.rows}, {tok.cols}], want [{v.tokens.len()}, {hp.n_embd}]"); }
+    Int d = hp.n_embd;
+    Tensor types = bt_t(g, "token_types.weight", -1, d)?;
+    if (types.rows < 1) { return Err("bert: token_types.weight has no rows"); }
+    List(BLayer) layers = bt_layers(g, hp, quantize, 0, ListBuf())?;
+    return Ok(Bert {.hp = BertHp {.n_vocab = tok.rows, .n_ctx = hp.n_ctx, .n_embd = d, .n_head = hp.n_head, .n_layer = hp.n_layer, .n_ff = hp.n_ff, .eps = hp.eps, .pooling = hp.pooling, .max_seq = hp.max_seq}, .tok = tok, .pos = bt_t(g, "position_embd.weight", hp.n_ctx, d)?, .type0 = t_reshape(t_rows(types, 0, 1), [d]), .elng = bt_t(g, "token_embd_norm.weight", 0, d)?, .elnb = bt_t(g, "token_embd_norm.bias", 0, d)?, .layers = layers, .vocab = v});
+}
+
+Result(Int, Str) bt_int(Gguf g, Str key, Int lo) {
+    Int v = gguf_int(g, "bert." + key) else { lo - 1 };
+    if (v < lo || v > 1048576) { return Err(f"bert: bert.{key} missing or out of range"); }
+    return Ok(v);
+}
+
+Result(BertHp, Str) bt_hp(Gguf g) {
+    Int ctx = bt_int(g, "context_length", 3)?;
+    Int d = bt_int(g, "embedding_length", 8)?;
+    Int heads = bt_int(g, "attention.head_count", 1)?;
+    if (d % heads != 0 || (d / heads) % 8 != 0) { return Err(f"bert: {heads} heads do not split {d} into multiples of 8"); }
+    Int pool = gguf_int(g, "bert.pooling_type") else { 1 };
+    if (pool != 1 && pool != 2) { return Err(f"bert: pooling type {pool} (1 mean and 2 CLS are supported)"); }
+    Int ms = gguf_int(g, "bert.max_seq_length") else { ctx };
+    if (ms < 3 || ms > ctx) { return Err(f"bert: max_seq_length {ms} is not in 3 .. {ctx}"); }
+    Float eps = gguf_float(g, "bert.attention.layer_norm_epsilon") else { 0.000000000001 };
+    if (!(eps > 0.0 && eps < 1.0)) { return Err("bert: layer_norm_epsilon is not in (0, 1)"); }
+    return Ok(BertHp {.n_vocab = 0, .n_ctx = ctx, .n_embd = d, .n_head = heads, .n_layer = bt_int(g, "block_count", 1)?, .n_ff = bt_int(g, "feed_forward_length", 8)?, .eps = eps, .pooling = pool, .max_seq = ms});
+}
+
+// A tensor of shape [rows, cols] (rows -1: any; rows 0: a vector [cols]).
+Result(Tensor, Str) bt_t(Gguf g, Str name, Int rows, Int cols) {
+    Tensor t = gguf_tensor(g, name)?;
+    Bool ok = if (rows == 0) { t.shape.len() == 1 && t.cols == cols } else { t.shape.len() == 2 && t.cols == cols && (rows < 0 || t.rows == rows) };
+    Str want = if (rows == 0) { f"[{cols}]" } else { f"[{rows}, {cols}]" };
+    if (!ok) { return Err(f"bert: {name} has shape {t.shape}, want {want}"); }
+    return Ok(t);
+}
+
+// A weight matrix [rows, cols].
+Result(WMat, Str) bt_w(Gguf g, Str name, Int rows, Int cols, Bool qz) {
+    GgufTensor t = gguf_find(g, name) else { GgufTensor {.name = "", .dims = [], .ggml_type = -1, .offset = 0, .nbytes = 0} };
+    if (t.ggml_type < 0) { return Err(f"bert: no tensor {name}"); }
+    if (t.dims.len() != 2 || t.dims[0] != cols || t.dims[1] != rows) { return Err(f"bert: {name} has shape {gguf_shape(t)}, want [{rows}, {cols}]"); }
+    return gguf_wmat(g, name, qz);
+}
+
+Result(List(BLayer), Str) bt_layers(Gguf g, BertHp hp, Bool qz, Int i, ListBuf(BLayer) out) {
+    if (i >= hp.n_layer) { return Ok(out.finish()); }
+    Result(BLayer, Str) r = bt_layer(g, f"blk.{i}.", hp, qz);
+    if (Err(e) = r) { List(BLayer) _drop = out.finish(); return Err(e); }
+    Tensor none = t_none();
+    WMat nm = WFull(none);
+    BLayer l = r else { BLayer {.wq = nm, .bq = none, .wk = nm, .bk = none, .wv = nm, .bv = none, .wo = nm, .bo = none, .ln1g = none, .ln1b = none, .wu = nm, .bu = none, .wd = nm, .bd = none, .ln2g = none, .ln2b = none} };
+    return bt_layers(g, hp, qz, i + 1, out.push(l));
+}
+
+Result(BLayer, Str) bt_layer(Gguf g, Str p, BertHp hp, Bool qz) {
+    Int d = hp.n_embd;
+    Int ff = hp.n_ff;
+    return Ok(BLayer {.wq = bt_w(g, p + "attn_q.weight", d, d, qz)?, .bq = bt_t(g, p + "attn_q.bias", 0, d)?, .wk = bt_w(g, p + "attn_k.weight", d, d, qz)?, .bk = bt_t(g, p + "attn_k.bias", 0, d)?, .wv = bt_w(g, p + "attn_v.weight", d, d, qz)?, .bv = bt_t(g, p + "attn_v.bias", 0, d)?, .wo = bt_w(g, p + "attn_output.weight", d, d, qz)?, .bo = bt_t(g, p + "attn_output.bias", 0, d)?, .ln1g = bt_t(g, p + "attn_output_norm.weight", 0, d)?, .ln1b = bt_t(g, p + "attn_output_norm.bias", 0, d)?, .wu = bt_w(g, p + "ffn_up.weight", ff, d, qz)?, .bu = bt_t(g, p + "ffn_up.bias", 0, ff)?, .wd = bt_w(g, p + "ffn_down.weight", d, ff, qz)?, .bd = bt_t(g, p + "ffn_down.bias", 0, d)?, .ln2g = bt_t(g, p + "layer_output_norm.weight", 0, d)?, .ln2b = bt_t(g, p + "layer_output_norm.bias", 0, d)?});
+}
+
+// ─── the encoder ────────────────────────────────────────────────────
+
+/// The last layer's token vectors [T, n_embd] for model input `ids`
+/// ([CLS] ... [SEP], at most n_ctx of them, every id in the vocabulary).
+pub Tensor bert_hidden(Ctx cx, Bert m, List(Int) ids) {
+    Int t = ids.len();
+    assert(t >= 1 && t <= m.hp.n_ctx, "bert_hidden: input longer than the model's context");
+    Tensor e = t_add(t_add(gguf_rows_get(m.tok, ids), t_rows(m.pos, 0, t)), m.type0);
+    Tensor x = t_layernorm(e, m.elng, m.elnb, m.hp.eps);
+    return bh_layers(cx, m, x, 0);
+}
+
+Tensor bh_layers(Ctx cx, Bert m, Tensor x, Int i) {
+    if (i >= m.layers.len()) { return x; }
+    return bh_layers(cx, m, bert_layer(cx, m.layers[i], x, m.hp.n_head, m.hp.eps), i + 1);
+}
+
+/// One encoder layer: self-attention and the feed-forward block, each
+/// added to its input and layer-normalized.
+pub Tensor bert_layer(Ctx cx, BLayer l, Tensor x, Int heads, Float eps) {
+    Tensor q = wm_linear(cx, x, l.wq, l.bq);
+    Tensor k = wm_linear(cx, x, l.wk, l.bk);
+    Tensor v = wm_linear(cx, x, l.wv, l.bv);
+    Tensor a = wm_linear(cx, t_mha(cx, q, k, v, heads, false), l.wo, l.bo);
+    Tensor x1 = t_layernorm(t_add(x, a), l.ln1g, l.ln1b, eps);
+    Tensor h = wm_linear(cx, t_gelu(wm_linear(cx, x1, l.wu, l.bu)), l.wd, l.bd);
+    return t_layernorm(t_add(x1, h), l.ln2g, l.ln2b, eps);
+}
+
+/// The pooled vector of token vectors h [T, D]: their mean (pooling 1) or
+/// the first ([CLS], pooling 2), not normalized.
+pub List(Float) bert_pool(Tensor h, Int pooling) {
+    if (pooling == 2) { return t_floats(t_rows(h, 0, 1)); }
+    Tensor ones = t_from_floats([1, h.rows], bp_ones(h.rows, ListBuf()));
+    Tensor s = t_matmul_pv(ones, t_mat(h));
+    return t_floats(t_scale(s, 1.0 / (Float)h.rows));
+}
+
+List(Float) bp_ones(Int n, ListBuf(Float) b) {
+    if (n <= 0) { return b.finish(); }
+    return bp_ones(n - 1, b.push(1.0));
+}
+
+/// `v` divided by its Euclidean length (sentence-transformers' Normalize:
+/// a length below 1e-12 counts as 1e-12).
+pub List(Float) bert_l2_normalize(List(Float) v) {
+    Float n = sqrt(bn_sq(v, 0, 0.0));
+    Float d = if (n < 0.000000000001) { 0.000000000001 } else { n };
+    return bn_div(v, d, 0, ListBuf());
+}
+
+Float bn_sq(List(Float) v, Int i, Float acc) {
+    if (i >= v.len()) { return acc; }
+    return bn_sq(v, i + 1, acc + v[i] * v[i]);
+}
+
+List(Float) bn_div(List(Float) v, Float d, Int i, ListBuf(Float) b) {
+    if (i >= v.len()) { return b.finish(); }
+    return bn_div(v, d, i + 1, b.push(v[i] / d));
+}
+
+/// The embedding of model input `ids`: pooled, then of length 1.
+pub List(Float) bert_embed_ids(Ctx cx, Bert m, List(Int) ids) {
+    return bert_l2_normalize(bert_pool(bert_hidden(cx, m, ids), m.hp.pooling));
+}
+
+/// The embedding of a text: a unit vector of n_embd values (the text cut
+/// to the model's max_seq tokens).
+pub List(Float) bert_embed(Ctx cx, Bert m, Str text) { return bert_embed_ids(cx, m, bert_tokens(m, text)); }
+
+// ─── batches ────────────────────────────────────────────────────────
+
+/// The last layer's token vectors for several inputs at once: their rows
+/// stacked ([sum of lengths, n_embd], input i's rows after those of the
+/// inputs before it). The products run over the whole stack, so each
+/// weight is read once a batch rather than once a text (a short text's
+/// products are too small to keep a core busy and spend their time
+/// streaming weights); attention runs within each input. Row for row the
+/// result is bert_hidden's, to the bit.
+pub Tensor bert_hidden_batch(Ctx cx, Bert m, List(List(Int)) idss) {
+    List(Int) offs = bb_offsets(idss, 0, 0, ListBuf());
+    List(Int) all = bb_flat(idss, 0, ListBuf());
+    List(Int) pos = bb_positions(idss, 0, ListBuf());
+    Tensor e = t_add(t_add(gguf_rows_get(m.tok, all), t_embedding(m.pos, pos)), m.type0);
+    Tensor x = t_layernorm(e, m.elng, m.elnb, m.hp.eps);
+    return bb_layers(cx, m, offs, x, 0);
+}
+
+// Where each input's rows start, and the total at the end.
+List(Int) bb_offsets(List(List(Int)) xs, Int i, Int at, ListBuf(Int) b) {
+    if (i >= xs.len()) { return b.push(at).finish(); }
+    assert(xs[i].len() >= 1, "bert_hidden_batch: an empty input");
+    return bb_offsets(xs, i + 1, at + xs[i].len(), b.push(at));
+}
+
+List(Int) bb_flat(List(List(Int)) xs, Int i, ListBuf(Int) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    return bb_flat(xs, i + 1, wp_push(xs[i], 0, b));
+}
+
+// Each row's position within its input (every input checked against the
+// context).
+List(Int) bb_positions(List(List(Int)) xs, Int i, ListBuf(Int) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    return bb_positions(xs, i + 1, bb_range(0, xs[i].len(), b));
+}
+
+ListBuf(Int) bb_range(Int i, Int n, ListBuf(Int) b) {
+    if (i >= n) { return b; }
+    return bb_range(i + 1, n, b.push(i));
+}
+
+Tensor bb_layers(Ctx cx, Bert m, List(Int) offs, Tensor x, Int i) {
+    if (i >= m.layers.len()) { return x; }
+    return bb_layers(cx, m, offs, bb_layer(cx, m.layers[i], offs, x, m.hp.n_head, m.hp.eps), i + 1);
+}
+
+Tensor bb_layer(Ctx cx, BLayer l, List(Int) offs, Tensor x, Int heads, Float eps) {
+    Tensor q = wm_linear(cx, x, l.wq, l.bq);
+    Tensor k = wm_linear(cx, x, l.wk, l.bk);
+    Tensor v = wm_linear(cx, x, l.wv, l.bv);
+    Tensor att = t_stack_rows(bb_attend(cx, q, k, v, offs, heads, 0, ListBuf()), x.cols);
+    Tensor a = wm_linear(cx, att, l.wo, l.bo);
+    Tensor x1 = t_layernorm(t_add(x, a), l.ln1g, l.ln1b, eps);
+    Tensor h = wm_linear(cx, t_gelu(wm_linear(cx, x1, l.wu, l.bu)), l.wd, l.bd);
+    return t_layernorm(t_add(x1, h), l.ln2g, l.ln2b, eps);
+}
+
+// Attention within each input's rows.
+List(Tensor) bb_attend(Ctx cx, Tensor q, Tensor k, Tensor v, List(Int) offs, Int heads, Int i, ListBuf(Tensor) b) {
+    if (i + 1 >= offs.len()) { return b.finish(); }
+    Int r0 = offs[i];
+    Int r1 = offs[i + 1];
+    Tensor o = t_mha(cx, t_rows(q, r0, r1), t_rows(k, r0, r1), t_rows(v, r0, r1), heads, false);
+    return bb_attend(cx, q, k, v, offs, heads, i + 1, b.push(o));
+}
+
+/// 2-D tensors of `cols` columns, their rows one after another.
+pub Tensor t_stack_rows(List(Tensor) ts, Int cols) {
+    Int rb = t_blocks(cols);
+    Int rows = sr_rows(ts, cols, 0, 0);
+    return Tensor {.shape = [rows, cols], .rows = rows, .cols = cols, .rb = rb, .data = sr_copy(ts, 0, ListBuf())};
+}
+
+Int sr_rows(List(Tensor) ts, Int cols, Int i, Int acc) {
+    if (i >= ts.len()) { return acc; }
+    assert(ts[i].cols == cols, "t_stack_rows: column counts differ");
+    return sr_rows(ts, cols, i + 1, acc + ts[i].rows);
+}
+
+List(Lane8) sr_copy(List(Tensor) ts, Int i, ListBuf(Lane8) b) {
+    if (i >= ts.len()) { return b.finish(); }
+    return sr_copy(ts, i + 1, sr_blocks(ts[i].data, 0, b));
+}
+
+ListBuf(Lane8) sr_blocks(List(Lane8) d, Int j, ListBuf(Lane8) b) {
+    if (j >= d.len()) { return b; }
+    return sr_blocks(d, j + 1, b.push(d[j]));
+}
+
+/// The embeddings of several model inputs, computed as one batch.
+pub List(List(Float)) bert_embed_batch(Ctx cx, Bert m, List(List(Int)) idss) {
+    Tensor h = bert_hidden_batch(cx, m, idss);
+    List(Int) offs = bb_offsets(idss, 0, 0, ListBuf());
+    return bb_pool(m, h, offs, 0, ListBuf());
+}
+
+List(List(Float)) bb_pool(Bert m, Tensor h, List(Int) offs, Int i, ListBuf(List(Float)) b) {
+    if (i + 1 >= offs.len()) { return b.finish(); }
+    List(Float) e = bert_l2_normalize(bert_pool(t_rows(h, offs[i], offs[i + 1]), m.hp.pooling));
+    return bb_pool(m, h, offs, i + 1, b.push(e));
+}
+
+/// The embeddings of several texts, in order. The texts go in batches of
+/// up to about 512 tokens (bert_hidden_batch); with more than one thread
+/// they are first shared out among `cx.threads` spawn regions, each
+/// running its batches on one thread. The values do not depend on the
+/// batching or the thread count.
+pub List(List(Float)) bert_embed_all(Ctx cx, Bert m, List(Str) texts) {
+    Int n = texts.len();
+    List(List(Int)) idss = be_tokens(m, texts, 0, ListBuf());
+    if (cx.threads <= 1 || n <= 1) { return be_batches(m, idss, 0, n, ListBuf()); }
+    Int parts = if (cx.threads < n) { cx.threads } else { n };
+    return be_join(be_par(m, idss, 0, parts), 0, ListBuf());
+}
+
+List(List(Int)) be_tokens(Bert m, List(Str) ts, Int i, ListBuf(List(Int)) b) {
+    if (i >= ts.len()) { return b.finish(); }
+    return be_tokens(m, ts, i + 1, b.push(bert_tokens(m, ts[i])));
+}
+
+// Inputs [i, e) in batches of at most 512 rows (a longer input alone).
+List(List(Float)) be_batches(Bert m, List(List(Int)) idss, Int i, Int e, ListBuf(List(Float)) b) {
+    if (i >= e) { return b.finish(); }
+    Int j = be_cut(idss, i, e, 0);
+    List(List(Float)) got = bert_embed_batch(t_ctx(1), m, idss[i .. j]);
+    return be_batches(m, idss, j, e, be_push(got, 0, b));
+}
+
+// The end of the batch from i: as many inputs as fit in 512 rows, at
+// least one.
+Int be_cut(List(List(Int)) idss, Int i, Int e, Int rows) {
+    if (i >= e) { return e; }
+    Int r = rows + idss[i].len();
+    if (rows > 0 && r > 512) { return i; }
+    return be_cut(idss, i + 1, e, r);
+}
+
+// Part p of `parts` (inputs [n p / parts, n (p + 1) / parts)) in its own
+// region; part p's region runs while the rest are started.
+List(List(List(Float))) be_par(Bert m, List(List(Int)) idss, Int p, Int parts) {
+    List(List(List(Float))) none = [];
+    if (p >= parts) { return none; }
+    Int n = idss.len();
+    Int i0 = n * p / parts;
+    Int i1 = n * (p + 1) / parts;
+    Result(List(List(Float)), RegionError) mine = spawn () { return be_batches(m, idss, i0, i1, ListBuf()); };
+    List(List(List(Float))) rest = be_par(m, idss, p + 1, parts);
+    List(List(Float)) got = match mine { Ok(x) => x, Err(e) => be_failed(e) };
+    return [got].concat(rest);
+}
+
+List(List(Float)) be_failed(RegionError e) {
+    assert(false, "bert: an embedding region failed: " + e.message);
+    List(List(Float)) none = [];
+    return none;
+}
+
+List(List(Float)) be_join(List(List(List(Float))) parts, Int i, ListBuf(List(Float)) b) {
+    if (i >= parts.len()) { return b.finish(); }
+    return be_join(parts, i + 1, be_push(parts[i], 0, b));
+}
+
+ListBuf(List(Float)) be_push(List(List(Float)) xs, Int i, ListBuf(List(Float)) b) {
+    if (i >= xs.len()) { return b; }
+    return be_push(xs, i + 1, b.push(xs[i]));
+}
+
+/// The cosine similarity of two vectors of the same length.
+pub Float bert_cosine(List(Float) a, List(Float) b) {
+    Float ab = bc_dot(a, b, 0, 0.0);
+    Float aa = bc_dot(a, a, 0, 0.0);
+    Float bb = bc_dot(b, b, 0, 0.0);
+    return ab / sqrt(aa * bb);
+}
+
+Float bc_dot(List(Float) a, List(Float) b, Int i, Float acc) {
+    if (i >= a.len()) { return acc; }
+    return bc_dot(a, b, i + 1, acc + a[i] * b[i]);
+}

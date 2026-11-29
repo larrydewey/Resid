@@ -1,0 +1,52 @@
+// Times sentence embedding (lib/bert.resid): the texts of a file (one a
+// line), embedded one after another on one thread, then shared out over
+// THREADS spawn regions; prints milliseconds a text and the mean token
+// count.
+//
+//     embedbench MODEL.gguf TEXTS [THREADS] [REPS]
+import "../../lib/bert.resid";
+import "../../lib/gguf.resid";
+import "../../lib/tensor.resid";
+
+Int tok_sum(Bert m, List(Str) ts, Int i, Int acc) {
+    if (i >= ts.len()) { return acc; }
+    return tok_sum(m, ts, i + 1, acc + bert_tokens(m, ts[i]).len());
+}
+
+// The fastest of `reps` runs, in nanoseconds.
+@requires(clock(readonly))
+Int best(Bert m, List(Str) ts, Int th, Int reps, Int acc) {
+    if (reps <= 0) { return acc; }
+    Int t0 = clock.monotonic_ns();
+    List(List(Float)) es = bert_embed_all(t_ctx(th), m, ts);
+    Int dt = clock.monotonic_ns() - t0 + es.len() * 0;
+    return best(m, ts, th, reps - 1, if (acc < 0 || dt < acc) { dt } else { acc });
+}
+
+@requires(clock(readonly), filesystem(readonly), args)
+Int run(Bert m, List(Str) ts, Int th, Int reps) {
+    Int n = ts.len();
+    // Tokenizing alone (the count is printed, so the work is kept).
+    Int t0 = clock.monotonic_ns();
+    Int nt = tok_sum(m, ts, 0, 0);
+    Int tt = clock.monotonic_ns() - t0;
+    Float toks = (Float)nt / (Float)n;
+    Float one = (Float)best(m, ts, 1, reps, -1) / 1000000.0 / (Float)n;
+    Float many = (Float)best(m, ts, th, reps, -1) / 1000000.0 / (Float)n;
+    println(f"{n} texts, {toks:precision 1} tokens each: tokenize {(Float)tt / 1000.0 / (Float)n:precision 1} us, embed 1 thread {one:precision 2} ms a text, {th} threads {many:precision 2} ms a text ({one / many:precision 1}x)");
+    return 0;
+}
+
+Int fail(Str e) { eprintln(e); return 1; }
+
+@requires(clock(readonly), filesystem(readonly), args)
+Int main() {
+    Int th = if (args.count() > 3) { str_parse_int(args.get(3)) } else { 8 };
+    Int reps = if (args.count() > 4) { str_parse_int(args.get(4)) } else { 3 };
+    List(Str) ls = str_split(filesystem.read_all(args.get(2)), "\n");
+    List(Str) ts = if (ls.len() > 0 && ls[ls.len() - 1] == "") { ls[0 .. ls.len() - 1] } else { ls };
+    return match gguf_parse(filesystem.read_bytes_u8(args.get(1))) {
+        Ok(g) => match bert_load(g) { Ok(m) => run(m, ts, th, reps), Err(e) => fail(e) },
+        Err(e) => fail(e)
+    };
+}

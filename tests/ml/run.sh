@@ -4,12 +4,21 @@
 # valid and malformed GGUF files (vectors/gguf, gen_gguf.py) plus a
 # mutation fuzz and every truncation, and lib/whisper.resid on a random
 # model against a float64 numpy Whisper (vectors/whisper, gen_whisper.py,
-# whisper_ref.py). The vectors are committed: this needs neither the
-# network nor python.
+# whisper_ref.py), and lib/bert.resid: two random BERT models against a
+# float64 numpy BERT (vectors/bert, gen_bert.py, bert_ref.py), the
+# uncased vocabulary's token ids for 447 texts against Hugging Face
+# tokenizers, and a mutation fuzz of the model loader. The vectors are
+# committed: this needs neither the network nor python.
 #
 # With RESID_WHISPER_GGUF (a model converted by tools/ml/whisper_to_gguf.py)
 # and RESID_WHISPER_WAV (16 kHz mono 16-bit), it also transcribes the file
 # and, when RESID_WHISPER_TEXT is set, compares the text.
+#
+# With RESID_BERT_MODELS, a space-separated list of FILE.gguf:NAME (models
+# converted by tools/ml/bert_to_gguf.py, NAME minilm for all-MiniLM-L6-v2
+# or bge for bge-small-en-v1.5), each model embeds vectors/bert's
+# model_texts.txt and is compared with NAME.ref (sentence-transformers'
+# embeddings): the ids must match and every cosine be at least 0.9999.
 #
 # Usage: tests/ml/run.sh [-c COMPILER]
 set -uo pipefail
@@ -34,6 +43,7 @@ build() {
 build tests/ml/opsprobe.resid opsprobe
 build tests/ml/ggufprobe.resid ggufprobe
 build tests/ml/whisperprobe.resid whisperprobe
+build tests/ml/bertprobe.resid bertprobe
 
 pass=0; fail=0
 tally() {  # tally NAME OUTPUT: add a probe's SUMMARY counts
@@ -61,6 +71,19 @@ for f in "$ROOT"/tests/ml/vectors/gguf/valid_*.gguf; do
 done
 
 tally whisper "$("$W/whisperprobe" "$ROOT/tests/ml/vectors/whisper" 2>&1)"
+
+B="$ROOT/tests/ml/vectors/bert"
+tally bert "$("$W/bertprobe" tiny "$B" 2>&1)"
+tally bert-tokens "$("$W/bertprobe" tokens "$B" 2>&1)"
+for f in "$B"/tiny_*.gguf; do
+    out="$("$W/bertprobe" fuzz "$f" 3000 "$(basename "$f" .gguf | cksum | cut -d' ' -f1)" 2>&1)"
+    if printf '%s' "$out" | grep -q '^SUMMARY mutants='; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL bert fuzz $(basename "$f")"; printf '%s\n' "$out" | tail -2; fi
+done
+for spec in ${RESID_BERT_MODELS:-}; do
+    out="$("$W/bertprobe" model "${spec%:*}" "$B/model_texts.txt" "$B/${spec##*:}.ref" 2>&1)"
+    echo "$(basename "${spec%:*}"): $(printf '%s\n' "$out" | sed -n 's/^min cosine //p' | sed 's/^/min cosine /')"
+    tally "bert ${spec##*:}" "$out"
+done
 
 if [ -n "${RESID_WHISPER_GGUF:-}" ] && [ -n "${RESID_WHISPER_WAV:-}" ]; then
     build examples/whisper_transcribe.resid transcribe
