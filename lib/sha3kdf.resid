@@ -1,0 +1,106 @@
+// sha3kdf.resid — HMAC-SHA3-256 (RFC 2104 over FIPS 202, as NIST SP
+// 800-224 permits) and HKDF-SHA3-256 (RFC 5869), generic over
+// lib/word.resid's Word64(W, B) like lib/keccakg.resid: one implementation
+// for public bytes and for secret ones (Secret(UInt(64)) lanes and
+// Secret(UInt(8)) bytes), whose copy the compiler checks. No branch,
+// index or comparison depends on a key, a message or an output; lengths
+// are public.
+//
+// HMAC uses SHA3-256's rate, 136 bytes, as its block size: a key longer
+// than that is hashed first, and shorter keys are padded with zeros.
+
+import "word.resid";
+import "keccakg.resid";
+
+// x xor k for one byte, through a 64-bit word (Word64 has no byte verbs).
+@needs(Word64(W, B))
+B s3_xork(B b, Int k) { return d_byte(d_xor(d_from_byte(b), d_lift(wrapping_u64(k))), 0); }
+
+@needs(Word64(W, B))
+List(B) s3_xor_pad(List(B) kb, Int x, Int i, ListBuf(B) acc) {
+    if (i >= kb.len()) { return acc.finish(); }
+    return s3_xor_pad(kb, x, i + 1, acc.push(s3_xork(kb[i], x)));
+}
+
+@needs(Word64(W, B))
+List(B) s3_zeros(Int n, Int i, ListBuf(B) acc) {
+    if (i >= n) { return acc.finish(); }
+    B z = d_byte(d_lift(wrapping_u64(0)), 0);
+    return s3_zeros(n, i + 1, acc.push(z));
+}
+
+// 32 zero bytes, the salt RFC 5869 uses when none is given (`like` only
+// fixes the element type).
+@needs(Word64(W, B))
+List(B) s3_zero_salt(List(B) like) {
+    ListBuf(B) zb = ListBuf();
+    return s3_zeros(32, 0, zb);
+}
+
+@needs(Word64(W, B))
+List(B) s3_key_block(List(B) key) {
+    List(B) k = if (key.len() > 136) { sha3_256g(key) } else { key };
+    ListBuf(B) zb = ListBuf();
+    return k.concat(s3_zeros(136 - k.len(), 0, zb));
+}
+
+/// HMAC-SHA3-256 of `msg` under `key`; 32 bytes.
+///
+/// A key longer than 136 bytes (SHA3-256's rate) is hashed first. At secret
+/// types the key, every intermediate and the output stay secret.
+@needs(Word64(W, B))
+@key_from(key, msg)
+pub List(B) hmac_sha3_256g(List(B) key, List(B) msg) {
+    List(B) kb = s3_key_block(key);
+    ListBuf(B) ib = ListBuf();
+    ListBuf(B) ob = ListBuf();
+    List(B) inner = sha3_256g(s3_xor_pad(kb, 54, 0, ib).concat(msg));
+    return sha3_256g(s3_xor_pad(kb, 92, 0, ob).concat(inner));
+}
+
+/// HKDF-Extract with HMAC-SHA3-256: the 32-byte pseudorandom key from
+/// `salt` and the input keying material `ikm`.
+///
+/// An empty salt means 32 zero bytes, as RFC 5869 says.
+@needs(Word64(W, B))
+@key_from(salt, ikm)
+pub List(B) hkdf_sha3_256_extractg(List(B) salt, List(B) ikm) {
+    List(B) s = if (salt.len() == 0) { s3_zero_salt(salt) } else { salt };
+    return hmac_sha3_256g(s, ikm);
+}
+
+@needs(Word64(W, B))
+List(B) s3_expand(List(B) prk, List(B) info, Int len, Int c, List(B) t, ListBuf(B) okm, Int have) {
+    if (have >= len) { return okm.finish(); }
+    B cb = d_byte(d_lift(wrapping_u64(c)), 0);
+    List(B) tn = hmac_sha3_256g(prk, t.concat(info).concat([cb]));
+    Int take = if (len - have < 32) { len - have } else { 32 };
+    return s3_expand(prk, info, len, c + 1, tn, s3_push_n(okm, tn, 0, take), have + take);
+}
+
+@needs(Word64(W, B))
+ListBuf(B) s3_push_n(ListBuf(B) out, List(B) src, Int i, Int n) {
+    if (i >= n) { return out; }
+    return s3_push_n(out.push(src[i]), src, i + 1, n);
+}
+
+/// HKDF-Expand with HMAC-SHA3-256: `len` bytes of output keying material
+/// from the pseudorandom key `prk` and the context `info`.
+///
+/// `len` is at most 255 * 32 = 8160; a larger request gives an empty list.
+@needs(Word64(W, B))
+@key_from(prk, info)
+pub List(B) hkdf_sha3_256_expandg(List(B) prk, List(B) info, Int len) {
+    if (len < 0 || len > 8160) { return []; }
+    List(B) t0 = [];
+    ListBuf(B) okm = ListBuf();
+    return s3_expand(prk, info, len, 1, t0, okm, 0);
+}
+
+/// HKDF with HMAC-SHA3-256 (extract, then expand): `len` bytes from
+/// `salt`, `ikm` and `info`.
+@needs(Word64(W, B))
+@key_from(salt, ikm, info)
+pub List(B) hkdf_sha3_256g(List(B) salt, List(B) ikm, List(B) info, Int len) {
+    return hkdf_sha3_256_expandg(hkdf_sha3_256_extractg(salt, ikm), info, len);
+}
