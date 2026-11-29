@@ -1,7 +1,7 @@
 status: read_all names itself true, read_bytes true, read_bytes_u8 true, sha256 32
-status by handle: true
+status by handle: true, failed false
 mem: read_all [] read_bytes 0 read_bytes_u8 0 sha256 0 read_range 0
-mem by handle: [], open true
+mem by handle: [], failed true, open true
 directory: read_all [] read_bytes 0 sha256 0
 in.txt: [hi
 ] [104, 105, 10]

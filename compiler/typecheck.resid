@@ -4255,7 +4255,7 @@ Bool is_prov_verb_filesystem(Str v) {
     if (v == "write_bytes" || v == "write_secret") { return true; }
     if (v == "is_dir") { return true; }
     if (v == "create_dir") { return true; }
-    if (v == "create" || v == "create_new" || v == "is_open" || v == "size") { return true; }
+    if (v == "create" || v == "create_new" || v == "is_open" || v == "read_failed" || v == "size") { return true; }
     if (v == "write_handle" || v == "read_some" || v == "read_at") { return true; }
     if (v == "try_lock" || v == "unlock" || v == "set_mode" || v == "open_rw") { return true; }
     if (v == "remove" || v == "rename" || v == "modified_ms") { return true; }

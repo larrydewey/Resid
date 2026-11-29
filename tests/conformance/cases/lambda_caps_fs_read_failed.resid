@@ -1,0 +1,22 @@
+// read_failed is a read (spec §20): a closure over main's File, called in
+// `sandbox (filesystem(readonly))`, may make a read fail and ask the flag;
+// neither closes the File.
+sandbox (filesystem(readonly)) {
+    Int run_ro(Int closure(Int) f, Int x) { return f(x); }
+}
+
+@requires(filesystem)
+Int main() {
+    File d = filesystem.open("@TMP@");
+    Int closure(Int) rd = lambda(v) { filesystem.read_some(d, 4).len() + v };
+    Int closure(Int) ask = lambda(v) { if (filesystem.read_failed(d)) { 1 } else { 0 } };
+    Int r = rt 0;
+    println(report("ask before", spawn (filesystem) { return run_ro(ask, r); }));
+    println(report("failing read", spawn (filesystem) { return run_ro(rd, r); }));
+    println(report("ask after", spawn (filesystem) { return run_ro(ask, r); }) + f", open {filesystem.is_open(d)}");
+    return 0;
+}
+
+Str report(Str what, Result(Int, RegionError) r) {
+    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
+}

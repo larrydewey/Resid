@@ -1,0 +1,3 @@
+ask before: ok 0
+failing read: ok 0
+ask after: ok 1, open true

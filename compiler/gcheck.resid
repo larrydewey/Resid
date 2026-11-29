@@ -2664,7 +2664,7 @@ Str gk_provider_params(Str fam, Str m) {
     Bool path = m == "read_all" || m == "exists" || m == "is_dir" || m == "create_dir" || m == "open" || m == "list_dir" || m == "read_bytes" || m == "read_bytes_u8" || m == "sha256" || m == "create" || m == "create_new" || m == "remove" || m == "modified_ms" || m == "open_rw";
     if (path) { return "Str"; }
     // size takes an open File or a path (gk_provider accepts the path).
-    if (m == "read_handle" || m == "close" || m == "is_open" || m == "size") { return "File"; }
+    if (m == "read_handle" || m == "close" || m == "is_open" || m == "read_failed" || m == "size") { return "File"; }
     if (m == "write_handle") { return "File,List(Int)"; }
     if (m == "read_some") { return "File,Int"; }
     // Advisory locks and permissions on an open File.
@@ -2728,7 +2728,8 @@ GKT gk_provider(GK kp, Int id, Str fam, Str m) {
         // Files in pieces: a File open for writing, and packed pieces read
         // from one (empty at the end of the file).
         if (m == "create" || m == "create_new") { return gt(k, "File", id); }
-        if (m == "is_open" || m == "write_handle") { return gt(k, "Bool", id); }
+        // read_failed: a read through the File (any copy) has failed.
+        if (m == "is_open" || m == "read_failed" || m == "write_handle") { return gt(k, "Bool", id); }
         if (m == "read_some" || m == "read_at") { return gt(k, "List(UInt(8))", id); }
         // try_lock: 0 locked, 1 held through another open file, -1 failed.
         if (m == "try_lock") { return gt(k, "Int", id); }

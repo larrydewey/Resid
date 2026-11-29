@@ -2,18 +2,18 @@
 // size is, and a read that fails fails the whole read (spec §16): a /proc
 // file (size 0) gives its content to read_bytes, read_bytes_u8, read_all,
 // read_handle and sha256; /proc/self/mem (EIO at offset 0) and a directory
-// (EISDIR) give nothing.
+// (EISDIR) give nothing, and read_handle marks its File (read_failed).
 @requires(filesystem)
 Int main() {
     Str st = "/proc/self/status";
     Str all = filesystem.read_all(st);
     println(f"status: read_all names itself {str_contains(all, "Name:")}, read_bytes {filesystem.read_bytes(st).len() > 0}, read_bytes_u8 {filesystem.read_bytes_u8(st).len() > 0}, sha256 {filesystem.sha256(st).len()}");
     File h = filesystem.open(st);
-    println(f"status by handle: {str_contains(filesystem.read_handle(h), "Name:")}");
+    println(f"status by handle: {str_contains(filesystem.read_handle(h), "Name:")}, failed {filesystem.read_failed(h)}");
     Str mem = "/proc/self/mem";
     println(f"mem: read_all [{filesystem.read_all(mem)}] read_bytes {filesystem.read_bytes(mem).len()} read_bytes_u8 {filesystem.read_bytes_u8(mem).len()} sha256 {filesystem.sha256(mem).len()} read_range {filesystem.read_range(mem, 0, 8).len()}");
     File m = filesystem.open(mem);
-    println(f"mem by handle: [{filesystem.read_handle(m)}], open {filesystem.is_open(m)}");
+    println(f"mem by handle: [{filesystem.read_handle(m)}], failed {filesystem.read_failed(m)}, open {filesystem.is_open(m)}");
     println(f"directory: read_all [{filesystem.read_all("@TMP@")}] read_bytes {filesystem.read_bytes("@TMP@").len()} sha256 {filesystem.sha256("@TMP@").len()}");
     println(f"in.txt: [{filesystem.read_all("@TMP@/in.txt")}] {filesystem.read_bytes("@TMP@/in.txt")}");
     println(f"read_range_u8: status {filesystem.read_range_u8(st, 0, 66000).len() > 0}, mem {filesystem.read_range_u8(mem, 0, 8).len()}, in.txt {filesystem.read_range_u8("@TMP@/in.txt", 1, 10)}");

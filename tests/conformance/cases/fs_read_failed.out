@@ -1,0 +1,12 @@
+/proc/self/mem (EIO): 0 bytes, open true, failed true
+directory (EISDIR): 0 bytes, open true, failed true
+write-only (EBADF): 0 bytes, open true, failed true
+an empty file: 0 bytes, open true, failed false
+to the end: 3 bytes, failed false
+read_at on a directory: 0, failed true
+read_handle on write-only: [], failed true, open true
+before: false false
+after a failed read through a list's copy: true true read-only true
+closed: open false, failed true
+never open: failed false
+by path: read_bytes 0 read_all [] sha256 0 in.txt 32

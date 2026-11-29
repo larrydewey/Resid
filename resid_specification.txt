@@ -2072,11 +2072,16 @@ when closed or not a regular file); is_open(f) whether f holds an
 open file. A failed open gives a File that is not open. A failed
 read through a File gives the bytes read before the failure
 (read_some, read_at; none when it failed at once: a File open for
-writing only, a directory), or "" (read_handle, a whole-file
-read), and leaves the File open: a read never ends a File, whose copies
-other code may still use, as a read-only grant may read but not
-close. So an empty piece is the end of the file or a failure;
-where that matters, compare the bytes read with size(f).
+writing only, a directory, an I/O error), or "" (read_handle, a
+whole-file read), and leaves the File open:
+a read never ends a File, whose copies other code may still use,
+as a read-only grant may read but not close. It sets the File's
+read-failed flag instead: read_failed(f) is true once any read
+through any copy of f has failed, and stays true (a later read
+that works, and a close, keep it), so a loop that reads until an
+empty piece asks it once at the end to tell a failure from the
+end of the file. read_failed is a read. A closed or never opened
+File reads nothing and sets no flag (is_open tells those apart).
 Copies of a File name the same open file; close or the end of
 a `with` closes it.
 Closing a File frees its descriptor at once, but the small box

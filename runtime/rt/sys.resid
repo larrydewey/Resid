@@ -429,18 +429,34 @@ Int dir_chunk(Int fd, Int buf, Int p, Int end, Int arr0, Int n, Int cap) {
 }
 
 // ─── File handles (spec §16) ──────────────────────────────────────────
-// A handle box (tag 12, one slot) holds the file descriptor, or -1.
+// A handle box (tag 12, one slot) holds the file descriptor, or -1, and
+// after its slot a word outside the box's slots: nonzero once a read
+// through the File has failed (handle_fail; read_failed). Every copy of
+// the File is the same box, so every copy sees it; it stays set until the
+// process ends (a closed File keeps it too).
 
 Int file_tag() { return 12; }
 
 @export("resid_fs_open", "ptr(ptr)")
 pub Int rt_fs_open(Int path) {
     Int fd = if (path_ok(path)) { sys_open(path, o_rdonly(), 0) } else { 0 - 1 };
-    Int h = xmalloc(24);
+    Int h = xmalloc(32);
     _ = st32(h, file_tag());
     _ = st32(h + 4, 1);
     _ = st64(h + 8, resid_raw_addr("File"));
+    _ = st64(h + 24, 0);
     return st64(h + 16, if (fd < 0) { 0 - 1 } else { fd }) * 0 + h;
+}
+
+// A read through File h failed: the flag every copy sees.
+Int handle_fail(Int h) { return st64(h + 24, 1); }
+
+// Whether a read through the File has failed since it was opened (sticky:
+// a later read that works does not clear it). A read of the flag only.
+@export("resid_fs_read_failed", "i8(ptr)")
+pub Int rt_fs_read_failed(Int h) {
+    if (h == 0 || ld32(h) != file_tag()) { return 0; }
+    return if (ld64(h + 24) != 0) { 1 } else { 0 };
 }
 
 Int handle_fd(Int h) {
@@ -470,10 +486,11 @@ pub Int rt_fs_read_handle(Int h) {
     Int fd = handle_take(h, 0 - 2);
     if (fd < 0) { return xempty(); }
     // From the start (a FIFO or a socket, which cannot seek, from where it
-    // is), to the end, as a whole-file read: a read that fails gives "";
-    // it never closes the File.
+    // is), to the end, as a whole-file read: a read that fails gives ""
+    // and marks the File (read_failed); it never closes it.
     Int sk = sc(8, fd, 0, 0);
     Int p = if (sk >= 0 || sk == 0 - 29) { read_whole(fd) } else { 0 };
+    _ = if (p == 0) { handle_fail(h) } else { 0 };
     _ = st64(h + 16, fd);
     if (p == 0) { return xempty(); }
     return arena_adopt(p, whole_len());

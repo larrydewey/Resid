@@ -38,6 +38,7 @@ answer to "what time is it" is knowledge the program does not have. See
 | `read_at(File, offset, n)` | `List(UInt(8))`: `n` bytes at `offset` (fewer at the end, empty past it); the handle's offset does not move | read |
 | `size(File)` | `Int`: the file's size, `-1` when the handle is closed or not a regular file | read |
 | `is_open(File)` | `Bool`: the handle holds an open file | read |
+| `read_failed(File)` | `Bool`: a read through this `File` (any copy of it) has failed since it was opened; stays `true` (a later read that works, and `close`, keep it) | read |
 | `create(path)` → `File` | open for writing: created, or an existing file truncated | write |
 | `create_new(path)` → `File` | open for writing only when nothing is at the path: an existing file, directory or symbolic link (even a dangling one) is refused | write |
 | `create(path, mode)`, `create_new(path, mode)` → `File` | the same, with the file's permission bits exactly `mode` (`0` to `0x1FF`, i.e. `0o777`; `384` = `0x180` = `0o600` is owner-only) whatever the umask. Never through a symbolic link at the last component; `create(path, mode)` also refuses one in any directory component, while `create_new(path, mode)` follows those as `open` does. `create` takes an existing file only when it is a regular file the program's user owns, with one link (see [Permissions](#permissions)) | write |
@@ -99,9 +100,12 @@ fails (`false`, `-1` or an empty list). A write that fails returns
 `false` and leaves the handle open; so does a *read* that fails, after
 returning the bytes read before the failure. A read never closes a
 `File`: its copies may be in use elsewhere, and code that may read may
-not close (`close` is a write). So an empty piece is the end of the file
-or a failure; where that matters, compare the bytes read with
-`size(f)`. `n <= 0` or a negative offset reads nothing and leaves the
+not close (`close` is a write). It sets the `File`'s flag instead:
+`read_failed(f)` is `true` once a read through any copy of `f` has
+failed (EIO, a directory, a `File` open for writing only) and stays
+`true`, so a loop that reads until an empty piece asks it once at the
+end: an empty piece with `read_failed` false is the end of the file.
+`read_failed` is a read, so read-only code may ask it. `n <= 0` or a negative offset reads nothing and leaves the
 handle as it was. Writes through a handle opened by `open`, and reads
 through one opened by `create`, fail (the handle stays open).
 `create` follows a symbolic link at the path as `write_bytes` does;
