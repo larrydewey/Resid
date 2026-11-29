@@ -1,6 +1,7 @@
-// A File carried through loops in a record, a list and a closure moves as
-// the handle it is (lower.resid lr_handle_ty, RB-52): the loop gets its
-// region, and what comes out still names the open file. The capability
+// A File carried through loops in a record and a list moves as the handle
+// it is (lower.resid lr_handle_ty, RB-52): the loop gets its region, and
+// what comes out still names the open file; a closure over it keeps the
+// moves it had (no region for its loop). The capability
 // checks are unchanged by the move: a closure over the carried File,
 // called in `sandbox (filesystem(readonly))`, may read through it but not
 // write (checked at run time, spec §21.3), and each call is made inside a

@@ -1,6 +1,7 @@
 // Map-grow loops: a tail loop carries a map and inserts one entry a step,
 // the value made at that step. `mapgrow KIND N` runs one: s Str values, b
-// Bytes, l List(Int), r a record, w Int(128) keys. run.sh compares two
+// Bytes, l List(Int), r a record, w Int(128) keys, ws Int(128) keys with
+// Str values, wl List(Int(128)) values. run.sh compares two
 // compilers by time and peak memory. A map that a loop region moves is
 // walked whole at every compaction (runtime/rt/map.resid map_move), so a
 // region costs such a loop time it saves nowhere else.
@@ -10,12 +11,14 @@ Map(Int, Bytes) gb(Map(Int, Bytes) m, Int i, Int n) { if (i >= n) { return m; } 
 Map(Int, Str) gs(Map(Int, Str) m, Int i, Int n) { if (i >= n) { return m; } return gs(m.insert(i, f"v{i % 26}"), i + 1, n); }
 Map(Int(128), Int) gw(Map(Int(128), Int) m, Int i, Int n) { if (i >= n) { return m; } return gw(m.insert((Int(128)) i, i), i + 1, n); }
 Map(Int, List(Int)) gl(Map(Int, List(Int)) m, Int i, Int n) { if (i >= n) { return m; } return gl(m.insert(i, [i, i]), i + 1, n); }
+Map(Int(128), Str) gws(Map(Int(128), Str) m, Int i, Int n) { if (i >= n) { return m; } return gws(m.insert((Int(128)) i, f"v{i % 26}"), i + 1, n); }
+Map(Int, List(Int(128))) gwl(Map(Int, List(Int(128))) m, Int i, Int n) { if (i >= n) { return m; } return gwl(m.insert(i, [(Int(128)) i]), i + 1, n); }
 Map(Int, Box2) gr(Map(Int, Box2) m, Int i, Int n) { if (i >= n) { return m; } return gr(m.insert(i, Box2 {.a = i, .b = "x"}), i + 1, n); }
 @requires(args)
 Int main() {
     Str w = args.get(1);
     Int n = str_parse_int(args.get(2));
-    Int r = if (w == "b") { gb({}, 0, n).len() } else if (w == "s") { gs({}, 0, n).len() } else if (w == "w") { gw({}, 0, n).len() } else if (w == "l") { gl({}, 0, n).len() } else { gr({}, 0, n).len() };
+    Int r = if (w == "b") { gb({}, 0, n).len() } else if (w == "s") { gs({}, 0, n).len() } else if (w == "w") { gw({}, 0, n).len() } else if (w == "l") { gl({}, 0, n).len() } else if (w == "ws") { gws({}, 0, n).len() } else if (w == "wl") { gwl({}, 0, n).len() } else { gr({}, 0, n).len() };
     println(f"{r}");
     return 0;
 }

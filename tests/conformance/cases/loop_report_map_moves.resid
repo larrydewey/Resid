@@ -1,0 +1,21 @@
+// A map or set moves out of a loop region only where it did before the
+// RB-52 moves (a File, a Bytes, a list of wide integers; lower.resid
+// lr_rb52_off): a compaction walks a moved map whole, so a loop growing one
+// that had no region ran 30 to 80 times slower with one. --loop-report
+// names each of these loops as keeping its garbage; the program still
+// runs correctly.
+type Box(T) = { T v; };
+Bytes mk(Int i) { BytesBuf(8) b = BytesBuf(); Bytes(8) f = b.push(65 + i % 26).push(66).finish(); return (Bytes) f; }
+Map(Int(128), Str) ws(Map(Int(128), Str) m, Int i, Int n) { if (i >= n) { return m; } return ws(m.insert((Int(128)) i, f"v{i % 26}"), i + 1, n); }
+Set(Int(128)) wset(Set(Int(128)) m, Int i, Int n) { if (i >= n) { return m; } return wset(m.insert((Int(128)) i), i + 1, n); }
+Map(Int, List(Int(128))) wl(Map(Int, List(Int(128))) m, Int i, Int n) { if (i >= n) { return m; } return wl(m.insert(i, [(Int(128)) i]), i + 1, n); }
+Map(Int, Bytes) bm(Map(Int, Bytes) m, Int i, Int n) { if (i >= n) { return m; } return bm(m.insert(i, mk(i)), i + 1, n); }
+Map(Int, Box(Bytes)) gb(Map(Int, Box(Bytes)) m, Int i, Int n) { if (i >= n) { return m; } return gb(m.insert(i, Box {.v = mk(i)}), i + 1, n); }
+@requires(filesystem)
+Map(Str, File) fm(Map(Str, File) m, File f, Int i, Int n) { if (i >= n) { return m; } return fm(m.insert(f"k{i}", f), f, i + 1, n); }
+@requires(filesystem)
+Int main() {
+    File f = filesystem.open("@TMP@/in.txt");
+    println(f"{ws({}, 0, 1000).len()} {wset({}, 0, 1000).len()} {wl({}, 0, 1000).len()} {bm({}, 0, 1000).len()} {gb({}, 0, 1000).len()} {fm({}, f, 0, 1000).len()}");
+    return 0;
+}

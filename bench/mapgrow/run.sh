@@ -13,7 +13,7 @@ for c in "$@"; do
     "$c" "$HERE/mapgrow.resid" -o "$W/mg$i" > "$W/mg$i.log" 2>&1 || { echo "build failed: $c"; tail -3 "$W/mg$i.log"; exit 1; }
 done
 printf "%-6s" kind; for j in $(seq 1 $i); do printf "  %22s" "compiler $j (s, peak KB)"; done; echo
-for k in s b l r w; do
+for k in s b l r w ws wl; do
     printf "%-6s" "$k"
     for j in $(seq 1 $i); do
         /usr/bin/time -f "%e %M" -o "$W/t" "$W/mg$j" "$k" "$N" > /dev/null
