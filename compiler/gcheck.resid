@@ -6381,10 +6381,11 @@ Int gk_out_clo_kids(GK k, Int root, Int id, Int i) {
 }
 
 // Spawn results that can hold a closure (fc "S|id|T"): every lambda the
-// region may make, in its body and in every function it calls or names,
-// transitively (with the Show and sort functions it reaches), must
-// capture nothing that reaches a File (fc "L|id|why"). A call of a
-// behavior verb (its instance is not known here) fails closed.
+// region may make, in its body and in every function it calls or names
+// whose result can hold a closure, transitively (with the Show and sort
+// functions it reaches; gk_sc_new), must capture nothing that reaches a
+// File (fc "L|id|why"). A call of a behavior verb (its instance is not
+// known here) fails closed.
 Bool gk_spawn_clos(GK k, List(Str) fc, Int i, Str src, Str smap) {
     if (i >= fc.len()) { return false; }
     List(Str) f = str_split(fc[i], "|");
@@ -6409,14 +6410,22 @@ Str gk_sc_walk(GK k, List(Str) fc, List(Int) ns, Int j, List(Str) done, List(Str
     Int bv = gk_sc_verb(k, n);
     if (bv >= 0) { return "it calls the behavior verb " + k.g.ns[bv].text + ", whose closures cannot be known here"; }
     GKF fa = gk_facts(k, n, GKF {.calls = none, .provs = none, .writes = none});
-    List(Str) more = gk_sc_new(fa.calls, 0, done, []);
+    List(Str) more = gk_sc_new(k, fa.calls, 0, done, []);
     return gk_sc_walk(k, fc, ns.concat(gk_sc_nodes(k, more, 0, [])), j + 1, done.concat(more), none);
 }
 
-List(Str) gk_sc_new(List(Str) cs, Int i, List(Str) done, List(Str) acc) {
+// The called or named functions a closure may come back from: those not
+// queued yet whose result type can hold a closure (or is generic). A
+// function whose result cannot hold one gives none back, so the lambdas
+// it makes (and those of the functions it calls) stay inside it: there
+// is no other way out of a function (a lambda captures nothing mutable).
+List(Str) gk_sc_new(GK k, List(Str) cs, Int i, List(Str) done, List(Str) acc) {
     if (i >= cs.len()) { return acc; }
-    Bool add = !done.contains(cs[i]) && !acc.contains(cs[i]);
-    return gk_sc_new(cs, i + 1, done, if (add) { acc.concat([cs[i]]) } else { acc });
+    Int fi = ck_fn_index(k.fs, cs[i]);
+    Str rt = if (fi >= 0 && fi < k.fs.rets.len()) { k.fs.rets[fi] } else { "closure" };
+    Bool out = gm_has_var(rt) || gk_reach_path(k.fs, "closure", [rt], [rt], 0, []) != "";
+    Bool add = out && !done.contains(cs[i]) && !acc.contains(cs[i]);
+    return gk_sc_new(k, cs, i + 1, done, if (add) { acc.concat([cs[i]]) } else { acc });
 }
 
 List(Int) gk_sc_nodes(GK k, List(Str) names, Int i, List(Int) acc) {
