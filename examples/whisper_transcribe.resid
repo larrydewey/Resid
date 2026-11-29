@@ -3,7 +3,10 @@
 // whisper.cpp's ggml-*.bin files), greedy decoding, on the CPU.
 //
 //     residc examples/whisper_transcribe.resid -o transcribe -O3 -march=native
-//     ./transcribe whisper-tiny.en.gguf jfk.wav [THREADS]
+//     ./transcribe whisper-tiny.en.gguf jfk.wav [THREADS] [q8]
+//
+// With "q8", weight matrices are quantized to packed q8_0 as the model
+// loads (about a ninth of the memory).
 //
 // Prints the text, then on stderr a "timing:" line: load, front end,
 // encoder and decoder times and the real-time factor (processing time
@@ -45,7 +48,7 @@ Int main() {
     if (args.count() < 3) { return fail("usage: whisper_transcribe MODEL.gguf AUDIO.wav [THREADS]"); }
     Int t0 = clock.monotonic_ns();
     return match gguf_parse(filesystem.read_bytes_u8(args.get(1))) {
-        Ok(g) => match whisper_load(g) { Ok(m) => run(m, t0, clock.monotonic_ns()), Err(e) => fail(e) },
+        Ok(g) => match whisper_load_with(g, args.get(4) == "q8") { Ok(m) => run(m, t0, clock.monotonic_ns()), Err(e) => fail(e) },
         Err(e) => fail(e)
     };
 }

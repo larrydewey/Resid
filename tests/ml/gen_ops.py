@@ -199,6 +199,20 @@ for n, (scale, rows) in enumerate([(1.0, 1), (0.01, 2), (300.0, 3)]):
     q = np.clip(np.sign(blocks * idd[:, None]) * np.floor(np.abs(blocks * idd[:, None]) + 0.5), -128, 127)
     case(f"q8_roundtrip_{n}", "q8", [], [x], (q * d[:, None]).reshape(x.shape))
 
+# ── products with packed q8_0 weights (quantized by lib, ggml's rule) ──
+def q8_dq(w):
+    blocks = w.reshape(-1, 32)
+    d0 = np.abs(blocks).max(1) / 127.0
+    d = d0.astype(np.float16).astype(np.float64)
+    idd = np.where(d0 == 0, 0.0, 1.0 / np.where(d0 == 0, 1, d0))
+    q = np.clip(np.sign(blocks * idd[:, None]) * np.floor(np.abs(blocks * idd[:, None]) + 0.5), -128, 127)
+    return (q * d[:, None]).reshape(w.shape)
+
+
+for (m, kk, n, th) in [(1, 32, 5, 1), (3, 64, 17, 1), (40, 96, 70, 3), (2, 32, 300, 2)]:
+    x, w, b = R(m, kk), R(n, kk), R(n)
+    case(f"linear_q8_{m}x{kk}x{n}_t{th}", "linear_q8", [("threads", th)], [x, w, b], x @ q8_dq(w).T + b)
+
 # ── fmath, scalar checks ─────────────────────────────────────────────
 def mf(fn, x, y=0.0):
     try:

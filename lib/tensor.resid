@@ -68,6 +68,16 @@ type Tensor = { List(Int) shape; Int rows; Int cols; Int rb; List(Lane8) data; }
 /// are zero.
 type Mat = { List(Lane8) data; Int off; Int rs; Int rows; Int cols; };
 
+/// A weight matrix whose rows are q8_0 blocks, kept packed.
+/// Row r's `cols / 32` blocks of 34 bytes (ggml's layout) start at
+/// `at + r * (cols / 32) * 34` in `bytes`; `cols` is a multiple of 32.
+/// About 1.06 bytes a weight instead of a Tensor's 9.
+type QMat = { List(UInt(8)) bytes; Int at; Int rows; Int cols; };
+
+/// The right operand of a product: a matrix view, or packed q8_0 rows
+/// (decoded a cache-sized panel at a time inside the product).
+type WSrc = WDense(Mat) | WQ8(QMat);
+
 /// Settings for the tensor operations.
 /// `threads` is how many spawn regions a large product is split into (1
 /// runs it on the caller's thread).
@@ -250,8 +260,62 @@ pub Tensor t_linear(Ctx cx, Tensor x, Tensor w, Tensor bias) {
     assert(x.cols == w.cols, "t_linear: inner dimensions differ");
     assert(bias.rows * bias.cols == 0 || (bias.rows == 1 && bias.cols == w.rows), "t_linear: the bias does not match");
     List(Int) shp = if (x.shape.len() == 0) { [w.rows] } else { x.shape[0 .. x.shape.len() - 1].concat([w.rows]) };
-    Mat r = mm(cx, t_mat(x), t_mat(w), bias.data);
+    Mat r = mm(cx, t_mat(x), WDense(t_mat(w)), bias.data);
     return Tensor {.shape = shp, .rows = x.rows, .cols = w.rows, .rb = t_blocks(w.rows), .data = r.data};
+}
+
+/// x w^T + bias with w a packed q8_0 matrix [N, K]: as t_linear, each
+/// panel of w decoded just before it is used (so the weights stay at q8_0
+/// size; the decoded panel, at most about 256 KB, is all that is
+/// expanded).
+pub Tensor t_linear_q8(Ctx cx, Tensor x, QMat w, Tensor bias) {
+    assert(x.cols == w.cols, "t_linear_q8: inner dimensions differ");
+    assert(bias.rows * bias.cols == 0 || (bias.rows == 1 && bias.cols == w.rows), "t_linear_q8: the bias does not match");
+    List(Int) shp = if (x.shape.len() == 0) { [w.rows] } else { x.shape[0 .. x.shape.len() - 1].concat([w.rows]) };
+    Mat r = mm(cx, t_mat(x), WQ8(w), bias.data);
+    return Tensor {.shape = shp, .rows = x.rows, .cols = w.rows, .rb = t_blocks(w.rows), .data = r.data};
+}
+
+/// A q8_0 matrix [rows, cols] over packed bytes from `at` (bounds checked).
+pub QMat qmat(List(UInt(8)) bytes, Int at, Int rows, Int cols) {
+    assert(cols % 32 == 0 && rows >= 0 && at >= 0 && at <= bytes.len() - rows * (cols / 32) * 34, "qmat: the blocks do not fit in the bytes");
+    return QMat {.bytes = bytes, .at = at, .rows = rows, .cols = cols};
+}
+
+/// A packed q8_0 matrix quantized from a 2-D tensor (cols a multiple of 32).
+pub QMat t_quantize_q8(Tensor t) {
+    assert(t.cols % 32 == 0, "t_quantize_q8: the row length must be a multiple of 32");
+    List(Float) xs = t_floats(t);
+    return QMat {.bytes = q8_pack(xs, 0, ListBuf()), .at = 0, .rows = t.rows, .cols = t.cols};
+}
+
+List(UInt(8)) q8_pack(List(Float) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    return q8_pack(xs, i + 32, q8_push(q8_bytes(q8_quantize(xs, i)), 0, b));
+}
+
+ListBuf(UInt(8)) q8_push(List(Int) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b; }
+    return q8_push(xs, i + 1, b.push(u8(xs[i])));
+}
+
+/// A packed q8_0 matrix decoded to a tensor.
+pub Tensor t_from_qmat(QMat q) { return t_from_q8(q.bytes, q.at, [q.rows, q.cols]); }
+
+// The weight's rows and columns.
+Int ws_rows(WSrc w) { return match w { WDense(m) => m.rows, WQ8(q) => q.rows }; }
+Int ws_cols(WSrc w) { return match w { WDense(m) => m.cols, WQ8(q) => q.cols }; }
+
+// Rows [8 g0, 8 g1) of the weight (clipped to its rows) as a view: a view
+// of the same storage, or the q8_0 rows decoded.
+Mat ws_panel(WSrc w, Int g0, Int g1) {
+    Int n = ws_rows(w);
+    Int r0 = g0 * 8;
+    Int r1 = if (g1 * 8 > n) { n } else { g1 * 8 };
+    return match w {
+        WDense(m) => Mat {.data = m.data, .off = m.off + r0 * m.rs, .rs = m.rs, .rows = r1 - r0, .cols = m.cols},
+        WQ8(q) => t_mat(t_from_q8(q.bytes, q.at + r0 * (q.cols / 32) * 34, [r1 - r0, q.cols]))
+    };
 }
 
 /// The empty tensor (shape [0]): "no bias" for t_linear.
@@ -260,7 +324,7 @@ pub Tensor t_none() { return t_zeros([0]); }
 /// a b^T for matrix views a [M, K] and b [N, K]: a tensor [M, N].
 pub Tensor t_matmul_t(Ctx cx, Mat a, Mat b) {
     List(Lane8) nb = [];
-    Mat r = mm(cx, a, b, nb);
+    Mat r = mm(cx, a, WDense(b), nb);
     return Tensor {.shape = [a.rows, b.rows], .rows = a.rows, .cols = b.rows, .rb = t_blocks(b.rows), .data = r.data};
 }
 
@@ -271,9 +335,9 @@ pub Tensor t_matmul(Ctx cx, Tensor a, Tensor b) {
 
 // The product a b^T (+ bias per column when bias is not empty) as a
 // contiguous matrix [a.rows, b.rows].
-Mat mm(Ctx cx, Mat a, Mat b, List(Lane8) bias) {
-    assert(a.cols == b.cols, "matmul: inner dimensions differ");
-    Int n = b.rows;
+Mat mm(Ctx cx, Mat a, WSrc b, List(Lane8) bias) {
+    assert(a.cols == ws_cols(b), "matmul: inner dimensions differ");
+    Int n = ws_rows(b);
     Int rbo = t_blocks(n);
     Int m = a.rows;
     // Rows per thread: whole row pairs, and at least 16 rows a region (a
@@ -289,7 +353,7 @@ Mat mm(Ctx cx, Mat a, Mat b, List(Lane8) bias) {
 
 // Chunks c .. nc of the product's rows, each in its own region; chunk c's
 // region runs while the rest are started.
-List(List(Lane8)) mm_par(Mat a, Mat b, List(Lane8) bias, Int c, Int nc, Int per) {
+List(List(Lane8)) mm_par(Mat a, WSrc b, List(Lane8) bias, Int c, Int nc, Int per) {
     List(List(Lane8)) none = [];
     if (c >= nc) { return none; }
     Int r0 = c * per;
@@ -316,8 +380,8 @@ List(Lane8) join_parts(List(List(Lane8)) ps, Int i, ListBuf(Lane8) b) {
 // rows of b each) sized so a panel of b stays in a core's L2 cache (about
 // 256 KB) while every row of a passes over it; each panel's tile is
 // row-major, and the rows are put together from the tiles at the end.
-List(Lane8) mm_rows(Mat a, Mat b, List(Lane8) bias, Int r0, Int r1, ListBuf(Lane8) out) {
-    Int ng = t_blocks(b.rows);
+List(Lane8) mm_rows(Mat a, WSrc b, List(Lane8) bias, Int r0, Int r1, ListBuf(Lane8) out) {
+    Int ng = t_blocks(ws_rows(b));
     Int kb = t_blocks(a.cols);
     Int gc0 = 262144 / (8 * 72 * (if (kb < 1) { 1 } else { kb }));
     Int gc = if (gc0 < 1) { 1 } else { gc0 };
@@ -326,11 +390,14 @@ List(Lane8) mm_rows(Mat a, Mat b, List(Lane8) bias, Int r0, Int r1, ListBuf(Lane
     return mm_assemble(tiles, gc, ng, 0, r1 - r0, out);
 }
 
-List(List(Lane8)) mm_panels(Mat a, Mat b, List(Lane8) bias, Int r0, Int r1, Int gc, Int ng, Int p, Int np, ListBuf(List(Lane8)) acc) {
+List(List(Lane8)) mm_panels(Mat a, WSrc b, List(Lane8) bias, Int r0, Int r1, Int gc, Int ng, Int p, Int np, ListBuf(List(Lane8)) acc) {
     if (p >= np) { return acc.finish(); }
     Int g0 = p * gc;
     Int g1 = if (g0 + gc > ng) { ng } else { g0 + gc };
-    return mm_panels(a, b, bias, r0, r1, gc, ng, p + 1, np, acc.push(mm_tile(a, b, bias, r0, r1, g0, g1, ListBuf())));
+    // The panel's rows as a view from its first row, and its bias blocks.
+    Mat bp = ws_panel(b, g0, g1);
+    List(Lane8) bb = if (bias.len() >= g1) { bias[g0 .. g1] } else { bias };
+    return mm_panels(a, b, bias, r0, r1, gc, ng, p + 1, np, acc.push(mm_tile(a, bp, bb, r0, r1, 0, g1 - g0, ListBuf())));
 }
 
 // Rows [r, r1) by groups [g0, g1): two rows at a time, row-major.

@@ -59,6 +59,7 @@ Tensor run(Case c) {
     List(Tensor) x = c.ins;
     List(Int) p = c.ps;
     if (op == "linear") { return t_linear(cx_of(p), x[0], x[1], x[2]); }
+    if (op == "linear_q8") { return t_linear_q8(cx_of(p), x[0], t_quantize_q8(x[1]), x[2]); }
     if (op == "linear_nobias") { return t_linear(cx_of(p), x[0], x[1], t_none()); }
     if (op == "matmul") { return t_matmul(cx_of(p), x[0], x[1]); }
     if (op == "matmul_pv") { return t_matmul_pv(x[0], t_mat(x[1])); }
