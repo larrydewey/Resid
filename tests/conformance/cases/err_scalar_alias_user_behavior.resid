@@ -1,0 +1,8 @@
+// A program's own behavior cannot be given for an alias of a scalar either
+// (E0266): `label(p)` on a Pin parameter dispatched to Label(Int)'s
+// instance, as Pin is compiled as Int.
+type Pin = Int;
+behavior Label(T) { Str label(T x); }
+Str lab_pin(Pin p) { return "pin"; }
+Label(Pin) = lab_pin;
+Int main() { return 0; }

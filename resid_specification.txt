@@ -865,9 +865,9 @@ An alias of a scalar (type Pin = Int; type Temp = Float;
 an alias of one, or a constraint type over one) is the
 scalar where it is compiled: its values are the scalar's,
 and a container of it is a container of the scalar
-(List(Pin) is a List(Int)). Eq, Ord, Hash, Show and
-Serialize instances cannot be given for such a type, or
-for a type that holds one (Show(Pin), Show(List(Pin)),
+(List(Pin) is a List(Int)). No behavior instance (Eq, Ord, Hash, Show, Serialize or
+a program's own) can be given for such a type, or for a
+type that holds one (Show(Pin), Show(List(Pin)),
 Eq(Option(Pin))): they are refused (E0266), since one
 could not hold everywhere its values go. A list of such
 values sorts by its scalar's order (sort(ps), or

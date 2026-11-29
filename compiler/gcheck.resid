@@ -847,7 +847,9 @@ Str gm_inst_err(GK k, Int i, List(Int) nls, Str smap, Int prel, List(Str) pk) {
     // so an instance of it would hold in some places and not in others (a
     // redacting Show(Pin) printed the number from a parameter). Refused,
     // as a scalar's own Show is; a record gives the type its own.
-    Str sae = if (gm_builtin_behavior(b)) { gm_scalar_alias_in(k, ts, 0) } else { "" };
+    // Every behavior: a program's own one is dispatched by the erased type
+    // too (`label(p)` on a `Pin` parameter took Label(Int)'s instance).
+    Str sae = gm_scalar_alias_in(k, ts, 0);
     if (sae != "") { return "E0266: " + inst + ": " + sae + " is or holds an alias of a scalar, compiled as the scalar itself, so " + b + " cannot be given for it; make the alias a record (type Name = { ... };) to give it its own " + b; }
     Bool scalar = b == "Show" && ts.len() == 1 && (is_num(ts[0]) || ts[0] == "Bool" || ts[0] == "Str");
     if (scalar && lev == 3) { return "behavior Show(" + ts[0] + "): numbers, Bool and Str have a fixed display; wrap the value in a record to give it its own format"; }
