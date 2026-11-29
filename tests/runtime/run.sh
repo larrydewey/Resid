@@ -595,6 +595,16 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_loops.resid -o "$W/spawn_l
 else
     fail=$((fail + 1)); echo "FAIL loops whose body spawns: $(tail -1 "$W/spawn_loops.out" "$W/spawn_loops.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# What a running job captured is never written in place by ownership
+# (own.resid, ow_spawn_names; P1, 0.5.0 to 0.15.0): records, lists, maps and
+# strings, in tail loops and in plain functions, read or not.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_inplace.resid -o "$W/spawn_inplace") > "$W/spawn_inplace.log" 2>&1 \
+    && timeout 120 "$W/spawn_inplace" > "$W/spawn_inplace.out" 2>&1 \
+    && [ "$(tr '\n' '|' < "$W/spawn_inplace.out")" = "200 201 0 0|11 11 6 6|9 2 6 9 100 100|" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL in-place writes under a running job: $(grep -c BAD "$W/spawn_inplace.out" 2>/dev/null) BAD $(grep -m1 BAD "$W/spawn_inplace.out" 2>/dev/null)"
+fi
 # Tail loops carrying a Str that changes (RB-32, lower.resid lr_evac_tys):
 # 300k steps of 16 KB garbage each, in three shapes, in a spawn too, and an
 # in-place accumulator (which keeps no region). Measured: 9 MB; before,
