@@ -1,0 +1,4 @@
+with over main's File: failed: capability not granted: filesystem (write), open true
+with over its own File: ok 3
+own, read-only directly: ok 3
+with over main's File, granted: ok 3, open false

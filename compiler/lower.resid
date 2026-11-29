@@ -5208,7 +5208,18 @@ ST lw_with_binds(LW w, Int id, Int i, List(Str) outer, List(Str) env, Bool in_ma
     GT v = lw_expr(w, lw_kid(w, b, w.g.ns[b].nk - 1), env, gt_of_st(g));
     if (v.err != "") { return st_err(v.err, g); }
     List(Str) env2 = env_add(env_add(env, lw_text(w, b) + ":" + v.val + ":" + ty), "__with:" + v.val + ":" + ty);
-    ST g2 = ST {.pos = 0, .dead = false, .err = "", .env = env2, .glines = v.glines, .hlines = g.hlines, .lines = v.lines, .tmp = v.tmp, .lbl = v.lbl, .rety = g.rety};
+    // A File the header did not open is ended by the block's end only
+    // under a grant that may close it (gk_with_facts; spec §20): the
+    // force-time guard asks for `filesystem!` before the body runs.
+    // (A local named `filesystem` makes the header a user call, as lowering
+    // reads it: then it is not an open.)
+    Bool wopen = with_opens(w.g, lw_kid(w, b, w.g.ns[b].nk - 1)) && env_lookup(env, "filesystem") == "";
+    Bool wcheck = ct_base_of(w.fs.ctn, w.fs.ctb, ty) == "File" && !wopen;
+    Int wt = v.tmp + 1;
+    Str wg = f"@.wcap{wt}";
+    List(Str) wgl = if (wcheck) { v.glines.concat([wg + " = private unnamed_addr constant [12 x i8] c\"filesystem!\\00\""]) } else { v.glines };
+    List(Str) wl = if (wcheck) { v.lines.concat(["call void @resid_cap_check(ptr " + wg + ")"]) } else { v.lines };
+    ST g2 = ST {.pos = 0, .dead = false, .err = "", .env = env2, .glines = wgl, .hlines = g.hlines, .lines = wl, .tmp = if (wcheck) { wt } else { v.tmp }, .lbl = v.lbl, .rety = g.rety};
     return lw_with_binds(w, id, i + 1, outer, env2, in_main, g2);
 }
 

@@ -1294,10 +1294,11 @@ only where `main` (or a `test` block) declares it:
 
 @requires entries take the same modes as sandboxes; a
 read-only grant does not cover a write (filesystem write
-verbs, close among them, process.run, clock.sleep_ns,
-terminal raw mode, binding a listener to an address other
-than loopback, a device descriptor whose `write` is true). Every use of
-`process` is a write: process(readonly) covers none of its
+verbs, close among them, a `with` that binds a File it
+did not open in its own header, process.run,
+clock.sleep_ns, terminal raw mode, binding a listener to
+an address other than loopback, a device descriptor whose
+`write` is true). Every use of `process` is a write: process(readonly) covers none of its
 verbs or builtins (the debugger, the pty, confinement).
 The run-time guard of a sandbox or spawn frame classes
 each call as the compile-time check does.
@@ -2027,8 +2028,13 @@ created when missing), sync (write; fsync of a file or a directory),
 truncate (write; a file cut or zero-extended to a length), open,
 read_handle, close (write: it ends the open file for every copy
 of the File, so code under a read-only grant cannot close one,
-not even a File it opened itself; the end of a `with` still
-closes the File it opened, under any grant).
+not even a File it opened itself). The end of a `with` closes
+each File it binds. Under a read-only grant a `with` may bind
+only a File it opens in its own header (`with (File f =
+filesystem.open(p))`, or create, create_new, open_rw): binding
+any other File (a parameter, a captured or outer variable, a
+call's result) is a write, like close, at compile time and in
+the run-time guard.
 
 Files in pieces, through one File handle: create (write; created,
 or an existing file truncated) and create_new (write; refuses

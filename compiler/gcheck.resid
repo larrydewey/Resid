@@ -4679,7 +4679,33 @@ GKF gk_facts(GK k, Int id, GKF f) {
     Str fam = gk_prov_family(k, id);
     GKF f2 = if (fam == "") { f1 } else { gf_add(f1, "p", fam) };
     GKF f3 = if (fam != "" && (is_write_verb(fam, k.g.ns[id].text) || (fam == "device" && dv_writes(k, id)))) { gf_add(f2, "w", fam + "." + k.g.ns[id].text) } else { f2 };
-    return gk_facts_kids(k, id, 0, f3);
+    GKF f4 = if (k.g.ns[id].kind == "with") { gk_with_facts(k, id, 0, f3) } else { f3 };
+    return gk_facts_kids(k, id, 0, f4);
+}
+
+// The end of a `with` closes each File it binds (resid_handle_release).
+// That is a write, like close, unless the File was opened in the `with`
+// header itself (with_opens): only then is the block sure to end nothing
+// but what it opened. A File passed in, captured or bound outside may
+// have copies elsewhere, so binding one needs `filesystem` with its write
+// mode (spec §20). lw_with_binds adds the same check at run time.
+GKF gk_with_facts(GK k, Int id, Int i, GKF f) {
+    if (i >= k.g.ns[id].nk - 1) { return f; }
+    Int b = kg_kid(k.g, id, i);
+    Bool file = ct_base_of(k.fs.ctn, k.fs.ctb, k.g.ns[kg_kid(k.g, b, 0)].text) == "File";
+    Int e = kg_kid(k.g, b, k.g.ns[b].nk - 1);
+    Bool own = with_opens(k.g, e) && gk_is_provider(k, kg_kid(k.g, e, 0));
+    GKF f2 = if (file && !own) { gf_add(gf_add(f, "p", "filesystem"), "w", "filesystem.close (the end of a `with` over a File it did not open)") } else { f };
+    return gk_with_facts(k, id, i + 1, f2);
+}
+
+// Whether a `with` binding's expression opens its File there: a call of
+// a filesystem verb that opens one, written in the header itself.
+pub Bool with_opens(Kg g, Int e) {
+    if (g.ns[e].kind != "mcall" || g.ns[e].nk < 1) { return false; }
+    Int r = kg_kid(g, e, 0);
+    Str v = g.ns[e].text;
+    return g.ns[r].kind == "ref" && g.ns[r].text == "filesystem" && (v == "open" || v == "create" || v == "create_new" || v == "open_rw");
 }
 
 GKF gk_facts_kids(GK k, Int id, Int i, GKF f) {
