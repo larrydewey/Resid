@@ -64033,7 +64033,7 @@ LSJ28458:
 %t28462 = phi i1 [ false, %LSL28458 ], [ %t28461, %LSR28458 ]
 ret i1 %t28462
 }
-define internal i64 @mv_alloc(i64 %p0, i64 %p1) "target-features"="+aes,+neon" "probe-stack"="inline-asm" {
+define internal i64 @mv_alloc(i64 %p0, i64 %p1) alwaysinline "target-features"="+aes,+neon" "probe-stack"="inline-asm" {
 entry:
 %t28463 = add i64 %p0, 16
 %t28464 = call i64 @ld64(i64 %t28463)
