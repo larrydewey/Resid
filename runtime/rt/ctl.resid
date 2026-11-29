@@ -70,7 +70,10 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // kind (0 none, 1 Ok of a scalar, 2 no Result), 440 its type word, 448 its
 // payload, 456 whether the job runs in a region of its own, 464..976 the
 // message buffer, 976 the Result's cell (sp_cell: a box and a record,
-// made at the start so a join allocates nothing).
+// made at the start so a join allocates nothing), 984 its serial on the
+// spawning thread (sp_serial: a function's mark, resid_spawn_mark), 992
+// and 1000 a loop job's home region id and flags (Loop jobs, below), 1008
+// unused.
 //
 // The block lives in the parent's current region (the heap at depth 0), as
 // any value made at the spawn does. The worker runs in a region of its own,
@@ -98,7 +101,7 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // its block: a pop or a loop's compaction first joins every running region
 // whose block lies in what it frees (spawn_join_from), so an abort that
 // unwinds past a spawn, or a scope left without a join, waits for it.
-Int sp_size() { return 984; }
+Int sp_size() { return 1016; }
 
 pub Int spawn_run(Int a) { return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0)); }
 
@@ -224,9 +227,24 @@ pub Int rt_spawn_c(Int worker, Int staged, Int n) { return rt_spawn_release(sp_s
 // block lives (spawn_finish's rule above).
 Int spawn_finish(Int a) {
     _ = sp_unlist(a);
-    Int t = rec_of(region_of(a));
+    Bool lm = sp_lm(a);
+    Int t = rec_of(if (lm) { ld64(a + 992) } else { region_of(a) });
     Int c = a + 352;
     Int msg = ld64(a + 416);
+    Int cell = ld64(a + 976);
+    // A loop job its step let go of (rt_spawn_leave): nothing can read its
+    // Result, whose cell may lie in a region a compaction has freed since,
+    // so none is made and its result region (with the captures it was
+    // given) is freed.
+    if (lm && cell == 0) {
+        _ = if (msg != 0 && msg != a + 464) { c_free(msg) } else { 0 };
+        _ = st64(a + 416, 0) + st64(a + 16, 0) + st64(a + 432, 2);
+        return sp_drop_region(c);
+    }
+    // A loop job's block is on the heap and freed by its release: an Err's
+    // message in its buffer is copied into the cell's room for it.
+    _ = if (lm && msg != 0) { sp_drop_region(c) } else { 0 };
+    Int msg2 = if (lm && msg == a + 464) { cstr_copy_chars(cell + sp_cell_size(), a + 464, 512) * 0 + cell + sp_cell_size() } else { msg };
     // The Result is made in the cell the start allocated (sp_cell), so a
     // join allocates nothing and cannot be refused (it runs outside any
     // catch: in main a refused allocation here aborted the program).
@@ -234,15 +252,17 @@ Int spawn_finish(Int a) {
         // The message stays where the job put it: the block's buffer or
         // the heap copy. A block on the heap is then kept (release frees
         // it otherwise), as the Err's text lives in it.
-        _ = if (msg == a + 464 && !rg_in_range(a)) { st64(a + 456, 0) } else { 0 };
-        return st64(a + 16, sp_cell_set(ld64(a + 976), 2, resid_raw_addr("Result"), msg)) + st64(a + 416, 0);
+        _ = if (!lm && msg == a + 464 && !rg_in_range(a)) { st64(a + 456, 0) } else { 0 };
+        return st64(a + 16, sp_cell_set(cell, 2, resid_raw_addr("Result"), msg2)) + st64(a + 416, 0);
     }
     Int kind = ld64(a + 432);
     // A payload moved into the job's own region (+352, empty otherwise)
     // lives in t from here, with the box.
-    if (kind == 1) { return st64(a + 16, sp_cell_set(ld64(a + 976), 1, ld64(a + 440), ld64(a + 448))) + (if (t != 0) { region_adopt_detached(c, t) } else { 0 }); }
-    if (kind == 3) { return st64(a + 16, sp_cell_set(ld64(a + 976), 1, ld64(a + 440), ld64(a + 448))) + sp_drop_region(c); }
-    if (kind == 2) { return 0; }
+    // (A loop job read in its step is joined while its home region lives:
+    // were it gone, the result region is left to the program, never freed.)
+    if (kind == 1) { return st64(a + 16, sp_cell_set(cell, 1, ld64(a + 440), ld64(a + 448))) + (if (t != 0) { region_adopt_detached(c, t) } else { if (lm) { region_abandon(c) } else { 0 } }); }
+    if (kind == 3) { return st64(a + 16, sp_cell_set(cell, 1, ld64(a + 440), ld64(a + 448))) + sp_drop_region(c); }
+    if (kind == 2) { return if (lm) { sp_drop_region(c) } else { 0 }; }
     return if (t != 0) { region_adopt_detached(c, t) } else { region_abandon(c) };
 }
 
@@ -297,12 +317,19 @@ Int sp_list(Int a) {
     // pushed later and popped, joining its spawns, sooner), which lets a
     // join scan stop early; a block out of that order turns the stop off
     // until the table empties.
-    _ = if (n > 0 && region_of(a) < region_of(ld64(ld64(t) + (n - 1) * 8))) { st64(sp_unsorted(), 1) } else { 0 };
+    _ = if (n > 0 && sp_key(a) < sp_key(ld64(ld64(t) + (n - 1) * 8))) { st64(sp_unsorted(), 1) } else { 0 };
     _ = st64(ld64(t) + n * 8, a) + st64(a + 424, n + 1);
     return spawn_pending_set(n + 1);
 }
 
 Int sp_unsorted() { return resid_raw_tls("rt_spawn_unsorted", 8); }
+
+// A block's place in the table's order: the id of its region, or for a
+// loop job (on the heap) that of its home region, the one current at the
+// spawn, as for a block made there.
+Int sp_key(Int a) { return if (sp_lm(a)) { ld64(a + 992) } else { region_of(a) }; }
+
+Bool sp_lm(Int a) { return ld64(a + 1000) != 0; }
 
 // A joined block leaves a hole; holes at the end are dropped.
 Int sp_unlist(Int a) {
@@ -328,7 +355,7 @@ Int spawn_discard_from(Int d) {
 Int sp_discard_scan(Int i, Int lo) {
     if (i < 0) { return 0; }
     Int a = ld64(ld64(sp_tab()) + i * 8);
-    Int id = if (a != 0) { region_of(a) } else { 0 };
+    Int id = if (a != 0) { sp_key(a) } else { 0 };
     if (a != 0 && id < lo && ld64(sp_unsorted()) == 0) { return 0; }
     _ = if (a != 0 && id >= lo) { sp_discard(a) } else { 0 };
     return sp_discard_scan(min(i - 1, spawn_pending() - 1), lo);
@@ -341,6 +368,9 @@ Int sp_discard(Int a) {
     Int msg = ld64(a + 416);
     _ = if (msg != 0 && msg != a + 464) { c_free(msg) } else { 0 };
     _ = st64(a + 416, 0) + st64(a + 432, 2) + st64(a + 16, 0);
+    // A loop job: its result region (the captures it was given) and its
+    // block and captures array on the heap are freed.
+    if (sp_lm(a)) { return sp_drop_region(a + 352) + sp_lm_free(a); }
     Int t = rec_of(region_of(a));
     return if (t != 0) { region_adopt_detached(a + 352, t) } else { region_abandon(a + 352) };
 }
@@ -348,19 +378,29 @@ Int sp_discard(Int a) {
 // Join every running region whose block lies in a region at stack depth
 // index d or deeper on this thread (about to be freed): those whose id is
 // at least that region's, as ids grow with depth.
+// A pop: loop jobs whose home region it frees too (their Result cells lie
+// there, and what they captured without a move lies below it).
 pub Int spawn_join_from(Int d) {
     if (spawn_pending() == 0) { return 0; }
-    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)));
+    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), true);
 }
 
-Int sp_join_scan(Int i, Int lo) {
+// A loop's compaction: only blocks that lie in what it frees. A loop job
+// (Loop jobs, below) reads nothing a compaction frees, and one its step
+// let go of runs on: joining it here held the loop until it ended.
+pub Int spawn_join_compact(Int d) {
+    if (spawn_pending() == 0) { return 0; }
+    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), false);
+}
+
+Int sp_join_scan(Int i, Int lo, Bool lm_too) {
     if (i < 0) { return 0; }
     Int a = ld64(ld64(sp_tab()) + i * 8);
-    Int id = if (a != 0) { region_of(a) } else { 0 };
+    Int id = if (a != 0) { sp_key(a) } else { 0 };
     if (a != 0 && id < lo && ld64(sp_unsorted()) == 0) { return 0; }
-    _ = if (a != 0 && id >= lo) { rt_spawn_wait(a) } else { 0 };
+    _ = if (a != 0 && id >= lo && (lm_too || !sp_lm(a))) { rt_spawn_wait(a) } else { 0 };
     // A join may drop holes at the end: the scan goes on below i.
-    return sp_join_scan(min(i - 1, spawn_pending() - 1), lo);
+    return sp_join_scan(min(i - 1, spawn_pending() - 1), lo, lm_too);
 }
 
 // ─── Worker pool ───────────────────────────────────────────────────────
@@ -407,7 +447,10 @@ Int run_job(Int a) {
     _ = str_fast_load(a + 40);
     // The starting thread's sandbox frames, under the spawn's own frame.
     _ = cap_install(ld64(a + 24));
-    _ = sp_snap_free(a);
+    // A loop job's copy is freed by its release on the spawning thread (a
+    // free here put it on this worker's free lists: a loop of spawns kept
+    // taking heap memory).
+    _ = if (sp_lm(a)) { 0 } else { sp_snap_free(a) };
     _ = spawn_entry(a);
     return str_index_reset();
 }
@@ -500,17 +543,27 @@ pub Int sp_start_in(Int h) {
     _ = sp_room(spawn_pending() + 1);
     _ = rt_fault(1);
     Bool inr = ag_scope_depth() > 0;
-    Int a = if (inr) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
+    // A loop job (resid_spawn_caps made the region its captures moved
+    // into): its block and captures array go on the heap, its Result's
+    // cell (with room for an Err's message) in the current region.
+    Int pc = sp_caps_rec();
+    Bool lm = ld64(pc + 64) != 0 && inr;
+    Int a = if (inr && !lm) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
     _ = st64(a, ld64(h)) + st64(a + 8, 0) + st64(a + 16, 0) + st64(a + 24, 0) + st64(a + 32, 0);
     _ = st64(a + 416, 0) + st64(a + 424, 0) + rec_init(a + 352, 0) + st64(a + 976, 0);
+    _ = st64(a + 984, sp_serial_next()) + st64(a + 992, 0) + st64(a + 1000, 0) + st64(a + 1008, 0);
     _ = st64(a + 456, if (cur_arena() == 0 && bulk_depth() == 0) { 1 } else { 0 });
     _ = st64(h + 16, a);
+    // The captures' region is the block's +352 from here (sp_start_undo
+    // frees it there); a capture with no move marks the job pinned (3).
+    _ = if (lm) { mcopy(a + 352, pc, 64) + st64(pc + 64, 0) + st64(a + 992, ld64(rec_at(ag_scope_depth() - 1))) + st64(a + 1000, if (mv_failed()) { 3 } else { 1 }) } else { 0 };
     // The Result's cell, with the block (sp_cell_set fills it at the join).
-    _ = st64(a + 976, if (inr) { ralloc(sp_cell_size()) } else { xmalloc(sp_cell_size()) });
+    _ = st64(a + 976, if (inr) { ralloc(sp_cell_size() + (if (lm) { 512 } else { 0 })) } else { xmalloc(sp_cell_size()) });
     // The captures, copied from the caller's frame (gmalloc: the block's
-    // region, or the heap at depth 0, where the release frees them).
+    // region, or the heap at depth 0, where the release frees them; a
+    // loop job's on the heap).
     Int n = ld64(h + 40);
-    Int cap = if (n < 0) { ld64(h + 8) } else { rt_gmalloc(n) };
+    Int cap = if (n < 0) { ld64(h + 8) } else { if (lm) { xmalloc(n) } else { rt_gmalloc(n) } };
     _ = if (n > 0) { mcopy(cap, ld64(h + 8), n) } else { 0 };
     _ = st64(a + 8, cap);
     // A block in a region: the job's result region (+352) is made here,
@@ -523,11 +576,15 @@ pub Int sp_start_in(Int h) {
     // compaction: an madvise per spawn). The 8 bytes it takes are unused.
     // region_grow links the page before charging it: a refused charge
     // leaves it in +352, which sp_start_undo frees.
-    _ = if (inr && ld64(a + 456) != 0) { rec_init(a + 352, new_region_id()) + region_grow(a + 352, 8) * 0 } else { 0 };
+    _ = if (inr && ld64(a + 456) != 0 && !lm) { rec_init(a + 352, new_region_id()) + region_grow(a + 352, 8) * 0 } else { 0 };
+    // A loop job's +352 is the captures' region (its id older than the
+    // job's region): it takes a page only when a capture moved into it (a
+    // live job holding a page it does not use kept that page's memory out
+    // of the loop's reach: 1000 running jobs, 0.5 GB).
     _ = str_fast_save(a + 40);
     // A pooled worker starts with no frames; it runs the region under a
     // copy of this thread's, so a spawn inside a sandbox stays inside it.
-    _ = st64(a + 24, sp_snapshot(h, inr));
+    _ = st64(a + 24, sp_snapshot(h, inr && !lm, lm));
     Int idle = pool_pop();
     if (idle != 0) {
         _ = sp_list(a) + st64(h + 32, idle);
@@ -552,8 +609,11 @@ pub Int sp_start_in(Int h) {
 // (about 50 bytes a spawn, 16 KB for each job a budget aborted mid-way).
 // The heap copy is held in h (word 48) until it is freed or in the block,
 // so a refused ralloc leaves it for sp_start_undo to free.
-Int sp_snapshot(Int h, Bool inr) {
+Int sp_snapshot(Int h, Bool inr, Bool lm) {
     Int s = cap_snapshot();
+    // A loop job's stays on the heap (its release frees it), past the
+    // same refusal point.
+    if (s != 0 && lm) { return st64(h + 48, s) * 0 + rt_fault(2) * 0 + st64(h + 48, 0) * 0 + s; }
     if (s == 0 || !inr) { return s; }
     _ = st64(h + 48, s);
     _ = rt_fault(2);
@@ -580,6 +640,9 @@ Int sp_snap_size(Int s, Int i, Int d, Int acc) {
 // itself when it was malloc'd (at depth 0; in a region it is the
 // region's to free).
 Int sp_start_undo(Int h) {
+    // Captures moved for a start refused before its block took them.
+    Int pc = sp_caps_rec();
+    _ = if (ld64(pc + 64) != 0) { sp_drop_region(pc) + st64(pc + 64, 0) } else { 0 };
     Int a = ld64(h + 16);
     _ = c_free(ld64(h + 24)) + st64(h + 24, 0) + c_free(ld64(h + 48)) + st64(h + 48, 0);
     if (a == 0) { return 0; }
@@ -597,7 +660,7 @@ Int sp_start_undo(Int h) {
 // its bump just past them, no large run.
 Bool sp_region_unused(Int c) {
     Int pg = ld64(c + 8);
-    return pg != 0 && ld64(pg) == 0 && ld64(c + 16) == pg + 24 && ld64(c + 56) == 0;
+    return (pg == 0 && ld64(c + 56) == 0) || (pg != 0 && ld64(pg) == 0 && ld64(c + 16) == pg + 24 && ld64(c + 56) == 0);
 }
 
 // A detached region record's pages and large runs given back, and the
@@ -691,12 +754,174 @@ pub Int rt_spawn_wait(Int a) {
 @export("resid_spawn_release", "ptr(ptr)")
 pub Int rt_spawn_release(Int a) {
     Int r = rt_spawn_wait(a);
+    if (sp_lm(a)) { return sp_lm_free(a) * 0 + r; }
     // Made at depth 0 with no arena active (word 456: the job had a region
     // of its own), both were xmalloc'd; a spawn under an arena keeps both.
     if (rg_in_range(a) || ld64(a + 456) == 0) { return r; }
     Int cap = ld64(a + 8);
     _ = if (cap != 0 && !rg_in_range(cap)) { c_free(cap) } else { 0 };
     return c_free(a) * 0 + r;
+}
+
+// A tail loop's step letting go of the running regions it started, at a
+// self call that is a jump (the compiler's lw_ret): a tail call is a
+// nested call, so the scope that started them has not ended, and they
+// run on while the loop goes on, as they did when the call was a real
+// recursion (base 73faa5d5: one stack frame a step). One already done is
+// released here (joined, a heap block freed); one still running stays
+// listed and is released when the function returns
+// (resid_spawn_join_since, before every `ret` of a function that lets
+// go of one). Such a job is a loop job (below): it reads nothing in the
+// regions the function pushed, so the loop's compactions free them
+// without joining it. Before (03a98d6e) the step joined them here, and a
+// compaction joined what was left: an unread spawn in a tail loop ran
+// alone, and a loop starting servers ran only the first.
+@export("resid_spawn_leave", "ptr(ptr)")
+pub Int rt_spawn_leave(Int a) {
+    if (ld32(a + 32) != 0) { return rt_spawn_release(a); }
+    // A loop job runs on with what it was given; its Result is unreachable
+    // from here (its cell may be freed by the loop's next compaction). One
+    // whose captures could not all move (pinned) is joined, as before.
+    if (sp_lm(a) && ld64(a + 1000) == 3) { return rt_spawn_release(a); }
+    if (!sp_lm(a)) { return 0; }
+    _ = st64(a + 976, 0);
+    // Jobs let go of that have ended are released from time to time (when
+    // the leaves since the last sweep outnumber what it left running), so
+    // a loop of short jobs holds only those still running: amortized, a
+    // few table slots a leave.
+    Int w = sp_lv_w();
+    _ = st64(w, ld64(w) + 1);
+    if (ld64(w) <= ld64(w + 8) + 16) { return 0; }
+    return st64(w + 8, sp_lv_sweep(spawn_pending() - 1, 0)) + st64(w, 0);
+}
+
+// Leaves since the last sweep, and what that sweep left running.
+Int sp_lv_w() { return resid_raw_tls("rt_spawn_lv", 16); }
+
+// Every loop job let go of (its cell word cleared) that has ended is
+// released; the count of those still running.
+Int sp_lv_sweep(Int i, Int n) {
+    if (i < 0) { return n; }
+    Int a = ld64(ld64(sp_tab()) + i * 8);
+    Bool lv = a != 0 && sp_lm(a) && ld64(a + 976) == 0;
+    Bool runs = lv && ld32(a + 32) == 0;
+    _ = if (lv && !runs) { rt_spawn_release(a) } else { 0 };
+    return sp_lv_sweep(min(i - 1, spawn_pending() - 1), if (runs) { n + 1 } else { n });
+}
+
+// ─── Loop jobs ──────────────────────────────────────────────────────────
+// A spawn in a function whose tail self calls let its jobs run on
+// (rt_spawn_leave) may outlive the step that started it while the loop
+// goes on: the loop's compactions free the regions a step made (L, and O
+// in a full one), and the function's own pops at its return come before
+// the joins there. So such a job must read nothing in a region the
+// function pushed. The compiler (lw_spawn_mode, tco_spawn_joins) has it
+// move its captures, by their types' moves, out of every region at or
+// above the function's entry depth (resid_spawn_caps) into a detached
+// region that becomes the block's +352, the job's own result region; what
+// lies below (the caller's regions, the heap, static data) is freed only
+// after the function returns, when the job has been joined. The block
+// and captures array go on the heap and the frames copy too, so nothing
+// the job reads lies in L or O: a compaction frees them without joining
+// it (spawn_join_compact), and nothing is retired or pinned. Its Result's
+// cell lies in the current region, where a step that reads the job joins
+// it; a step that lets it run on clears the cell word (rt_spawn_leave) and
+// the eventual join makes no Result (spawn_finish). A pop that frees its
+// home region joins it (its key is the home region's id: spawn_join_from),
+// as does the function's return (resid_spawn_join_since), and an abort's
+// unwinding pops.
+// Before (03a98d6e to 0.15.0) a compaction joined every job whose block
+// lay in what it freed, so a loop's servers held its next compaction.
+
+// The region a loop job's captures move into, made by resid_spawn_caps
+// and taken by the start: a region record, then 64 the pending word.
+Int sp_caps_rec() { return resid_raw_tls("rt_spawn_caps", 72); }
+
+// The move context for a spawn's captures in a function entered at depth
+// d0 (-1: not a loop job): null when nothing need move (no region pushed
+// since the entry: the loop runs in its caller's region), else the
+// context moving every region at index d0 or deeper into a fresh detached
+// region, without adoption (rg_compact stays 0: the sources stay as they
+// are, the step still reads them).
+@export("resid_spawn_caps", "ptr(i64)")
+pub Int rt_spawn_caps(Int d0) {
+    if (d0 < 0 || ag_scope_depth() <= d0) { return 0; }
+    Int pc = sp_caps_rec();
+    _ = if (ld64(pc + 64) != 0) { sp_drop_region(pc) } else { 0 };
+    _ = rec_init(pc, new_region_id()) + st64(pc + 64, 1);
+    _ = st64(resid_raw_tls("rg_compact", 8), 0) + fwd_reset() + st64(mv_fail_word(), 0);
+    return mv_ctx(resid_raw_tls("rg_mv_caps", 24), ld64(rec_at(d0)), 9223372036854775807, pc);
+}
+
+// A captured value with no move: the job is pinned (joined at its step).
+@export("resid_spawn_caps_fail", "void()")
+pub Int rt_spawn_caps_fail() { return st64(mv_fail_word(), 1); }
+
+// The depth a function is entered at (tco_spawn_joins).
+@export("resid_spawn_depth", "i64()")
+pub Int rt_spawn_depth() { return ag_scope_depth(); }
+
+// A loop job's heap block, captures array and frames copy.
+Int sp_lm_free(Int a) {
+    Int cap = ld64(a + 8);
+    _ = if (cap != 0 && !rg_in_range(cap)) { c_free(cap) } else { 0 };
+    Int sn = ld64(a + 24);
+    _ = if (sn != 0 && !rg_in_range(sn)) { c_free(sn) } else { 0 };
+    return c_free(a);
+}
+
+// Before a tail call to another function (a musttail call) in a function
+// that lets jobs run on: those it started since its mark that are done
+// are released; whether one still runs (the call is then made a plain
+// call, and joined after: a tail call is a nested call).
+@export("resid_spawn_busy_since", "i1(i64)")
+pub Bool rt_spawn_busy_since(Int mark) {
+    if (spawn_pending() == 0) { return false; }
+    return sp_busy_scan(spawn_pending() - 1, mark, false);
+}
+
+Bool sp_busy_scan(Int i, Int mark, Bool busy) {
+    if (i < 0) { return busy; }
+    Int a = ld64(ld64(sp_tab()) + i * 8);
+    if (a != 0 && ld64(a + 984) < mark) { return busy; }
+    Bool runs = a != 0 && ld32(a + 32) == 0;
+    _ = if (a != 0 && !runs) { rt_spawn_release(a) } else { 0 };
+    return sp_busy_scan(min(i - 1, spawn_pending() - 1), mark, busy || runs);
+}
+
+// This thread's spawn serial: each start takes the next (word 984).
+Int sp_serial_w() { return resid_raw_tls("rt_spawn_serial", 8); }
+
+Int sp_serial_next() {
+    Int n = ld64(sp_serial_w()) + 1;
+    return st64(sp_serial_w(), n) * 0 + n;
+}
+
+// A function's mark, at its entry: every spawn it starts has a serial
+// past it.
+@export("resid_spawn_mark", "i64()")
+pub Int rt_spawn_mark() { return ld64(sp_serial_w()) + 1; }
+
+// At a return of a function that let regions run on (rt_spawn_leave):
+// every region this thread started since the function's mark and has not
+// joined is released (waited for, a heap block freed). Those its callees
+// started are joined already (a callee's scope has ended), so what is
+// left is this function's. Allocates nothing. The table lists blocks in
+// the order they started (sp_list appends, a join leaves a hole), so
+// serials grow with the index and the scan stops at the first block
+// older than the mark.
+@export("resid_spawn_join_since", "void(i64)")
+pub Int rt_spawn_join_since(Int mark) {
+    if (spawn_pending() == 0) { return 0; }
+    return sp_since_scan(spawn_pending() - 1, mark);
+}
+
+Int sp_since_scan(Int i, Int mark) {
+    if (i < 0) { return 0; }
+    Int a = ld64(ld64(sp_tab()) + i * 8);
+    if (a != 0 && ld64(a + 984) < mark) { return 0; }
+    _ = if (a != 0) { rt_spawn_release(a) } else { 0 };
+    return sp_since_scan(min(i - 1, spawn_pending() - 1), mark);
 }
 
 // Ok(payload) as a Result box (tag 1).

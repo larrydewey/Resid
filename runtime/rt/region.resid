@@ -689,7 +689,7 @@ pub Int rt_loop_move(Int l, Int step) {
     if (step == 1) {
         // A spawned region whose block lies in the loop's regions is joined
         // before they are freed (ctl.resid, Structured spawn).
-        _ = spawn_join_from(l);
+        _ = spawn_join_compact(l);
     }
     Int r = rec_at(l);
     if (step == 1) {
@@ -715,7 +715,7 @@ Int gen_move(Int l, Int step) {
     Int y = rec_at(d - 1);
     Bool has_old = d == l + 2;
     if (step == 1) {
-        _ = spawn_join_from(l);
+        _ = spawn_join_compact(l);
         _ = rec_save(y);
         // The carried values move now (list_move adopts transient lists).
         _ = st64(resid_raw_tls("rg_compact", 8), 1) + fwd_reset();
