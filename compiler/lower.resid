@@ -417,8 +417,16 @@ Bool lw_all_scalar_at(LW w, Str fields, Int i) {
 }
 
 // Keys adopt the wanted key type only for fixed-capacity parts: a key
-// widened past its lookups' type would hash apart from them.
-Str lw_map_key_want(Str want) { return if (lw_mentions_fixed(want)) { lw_want_arg(want, "Map", 0) } else { "" }; }
+// widened past its lookups' type would hash apart from them. And for a
+// wide integer key (lw_wide_key): its lookups are boxes of that type, and
+// a literal's bare integer key stored as an Int was never found.
+Str lw_map_key_want(Str want) { return if (lw_mentions_fixed(want) || lw_wide_key(lw_want_arg(want, "Map", 0))) { lw_want_arg(want, "Map", 0) } else { "" }; }
+
+Bool lw_wide_key(Str t) { return t != "" && is_wide_box(num_norm_cg(t)); }
+
+// A map key or set element of a wide integer type, made of that type: a
+// literal `5` in `m.get(5)` or `{5, 7}` is an Int until then.
+GT lw_key_as(GT v, Str kt) { return if (lw_wide_key(kt)) { lw_adopt(v, kt) } else { v }; }
 
 // cg_map_or_set_lit (map form) and cg_map_lit_rest.
 GT lw_map_lit(LW w, Int id, List(Str) env, GT c) {
@@ -464,7 +472,8 @@ GT lw_map_rest(LW w, Int id, Int i, Str kt, Str vt, List(Str) env, GT m) {
 
 // cg_map_or_set_lit (set forms) and cg_set_lit_rest.
 GT lw_set_lit(LW w, Int id, List(Str) env, GT c) {
-    Str we = lw_want_arg(w.want, "Set", 0);
+    Str we0 = lw_want_arg(w.want, "Set", 0);
+    Str we = if (lw_mentions_fixed(we0) || lw_wide_key(we0)) { we0 } else { "" };
     GT first0 = lw_part(w, lw_kid(w, id, 0), we, env, c);
     if (first0.err != "") { return first0; }
     GT first = lw_adopt(first0, we);
@@ -662,7 +671,7 @@ GT lw_orelse(LW w, Int id, List(Str) env, GT c, Bool start_ok) {
 // lin_get_else.
 GT lw_get_else(LW w, GT base, GT ka, Str kt, Str vt, Int fb, List(Str) env) {
     Int kk = lin_key_kind(kt);
-    GT kw = lin_word("", ka, kk, env, w.fs);
+    GT kw = lin_word("", lw_key_as(ka, kt), kk, env, w.fs);
     Int t1 = kw.tmp + 1;
     Str fr = f"%t{t1}";
     Str fnd = f"%t{t1 + 1}";
@@ -2071,7 +2080,7 @@ GT lw_expr_as(LW w, Int id, Str want, List(Str) env, GT c) {
     if (parts && lw_mentions_fixed(want)) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A container literal takes the wanted type's parts: raw slots are read
     // as the declared element type, so the literal must store that.
-    Bool lit_want = (bk == "list" && ty_is(want, "List(")) || (bk == "map" && ty_is(want, "Map("));
+    Bool lit_want = (bk == "list" && ty_is(want, "List(")) || (bk == "map" && ty_is(want, "Map(")) || (bk == "set" && ty_is(want, "Set("));
     if (lit_want && !is_fixed_type(want)) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A fresh ListBuf() takes its slots' kind from the wanted element type.
     Bool lb_new = bk == "call" && lw_text(w, id) == "ListBuf" && w.g.ns[id].nk == 0 && ty_is(want, "ListBuf(");
@@ -2797,8 +2806,9 @@ GT lw_map_method(LW w, Int id, GT base, Str m, List(Str) env) {
     if (m == "len") { return lw_rt1(base, "i64", "@resid_map_len(ptr " + base.val + ")", "Int"); }
     if (m == "keys") { return lw_rawify(lw_rt1(base, "ptr", "@resid_map_keys(ptr " + base.val + ")", "List(" + kt + ")"), kt); }
     if (m == "values") { return lw_inline(fs, lw_rawify(lw_rt1(base, "ptr", "@resid_map_values(ptr " + base.val + ")", "List(" + vt + ")"), vt), vt); }
-    GT arg = lw_marg_as(w, id, 0, kt, env, base);
-    if (arg.err != "") { return arg; }
+    GT arg0 = lw_marg_as(w, id, 0, kt, env, base);
+    if (arg0.err != "") { return arg0; }
+    GT arg = lw_key_as(arg0, kt);
     Bool m_owned = lo_is(w, id, 1);
     if (m == "get") { return lw_map_get(base, arg, kt, vt, env, fs); }
     Int fv = if (m == "insert") { lw_kid(w, id, 2) } else { -1 };
@@ -2855,8 +2865,9 @@ GT lw_set_method(LW w, Int id, GT base, Str m, List(Str) env) {
     Str set_et = lin_set_elem(base.ty);
     Bool s_owned = lo_is(w, id, 1);
     Bool whole = m == "union" || m == "difference" || m == "intersection";
-    GT arg = lw_marg_as(w, id, 0, if (whole) { base.ty } else { et }, env, base);
-    if (arg.err != "") { return arg; }
+    GT arg0 = lw_marg_as(w, id, 0, if (whole) { base.ty } else { et }, env, base);
+    if (arg0.err != "") { return arg0; }
+    GT arg = if (whole) { arg0 } else { lw_key_as(arg0, et) };
     if (m == "contains" && lin_typed_key(set_et)) { return lw_map_has(base, arg, set_et, env, fs); }
     if ((m == "insert" || m == "remove") && (s_owned || lin_typed_key(set_et))) {
         Int sk = if (m == "insert") { lin_key_kind(set_et) } else { lin_key_kind(set_et) };
@@ -2935,7 +2946,7 @@ GT lw_index(LW w, Int id, List(Str) env, GT c) {
         Str vt = map_val_type_cg(base.ty);
         GT ix = lw_expr(w, ixn, env, base);
         if (ix.err != "") { return ix; }
-        return lw_map_get(base, ix, map_key_type_cg(base.ty), vt, env, w.fs);
+        return lw_map_get(base, lw_key_as(ix, map_key_type_cg(base.ty)), map_key_type_cg(base.ty), vt, env, w.fs);
     }
     if (str_find_char(base.ty, 40, 0) < 0) { return gt_err("indexing non-list " + base.ty, base); }
     Str ety = elem_type(base.ty);
