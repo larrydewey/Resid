@@ -11,12 +11,8 @@ Int main() {
     Int closure(Int) rd = lambda(v) { filesystem.read_some(d, 4).len() + v };
     Int closure(Int) ask = lambda(v) { if (filesystem.read_failed(d)) { 1 } else { 0 } };
     Int r = rt 0;
-    println(report("ask before", spawn (filesystem) { return run_ro(ask, r); }));
-    println(report("failing read", spawn (filesystem) { return run_ro(rd, r); }));
-    println(report("ask after", spawn (filesystem) { return run_ro(ask, r); }) + f", open {filesystem.is_open(d)}");
+    println(f"ask before: {run_ro(ask, r)}");
+    println(f"failing read: {run_ro(rd, r)}");
+    println(f"ask after: {run_ro(ask, r)}, open {filesystem.is_open(d)}");
     return 0;
-}
-
-Str report(Str what, Result(Int, RegionError) r) {
-    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
 }

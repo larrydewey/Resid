@@ -1,0 +1,13 @@
+// A value whose type reaches a File, captured by a spawn, is moved into it
+// (spec §19: mutable handles are moved): the spawning code may not use it,
+// or a closure carrying it, after the spawn.
+
+type Holder = { File f; };
+@requires(filesystem)
+Int main() {
+    Holder h = Holder {.f = filesystem.open("@TMP@/in.txt")};
+    Result(Int, RegionError) r = spawn (filesystem) { return str_len(filesystem.read_handle(h.f)); };
+    Bool c = filesystem.close(h.f);
+    println(f"{c}");
+    return 0;
+}

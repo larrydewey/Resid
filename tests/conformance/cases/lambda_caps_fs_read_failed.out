@@ -1,3 +1,3 @@
-ask before: ok 0
-failing read: ok 0
-ask after: ok 1, open true
+ask before: 0
+failing read: 0
+ask after: 1, open true

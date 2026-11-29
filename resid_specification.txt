@@ -1265,6 +1265,17 @@ Rules:
     result's closures unknown, and is refused. Close the
     file inside the region and return what was read.
   - Mutable handles moved; immutable views shareable.
+    A variable the region captures whose type reaches
+    File (a File, or a record, sum, Option, Result,
+    List, Map or generic holding one, through aliases)
+    is moved into it, and so is a closure that carries
+    one (one of its lambdas, or a function its value
+    calls that can return a closure, captures a value
+    reaching File, or another such closure) together
+    with what it captures: the spawning code may not
+    use any of them after the spawn. A closure whose
+    value is not written where it is bound (a
+    parameter, a pattern) counts as carrying one.
   - Child failure → Err(RegionError) to parent.
   - Nested spawn permitted.
   - Scheduler implementation-defined.

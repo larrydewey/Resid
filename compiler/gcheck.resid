@@ -1287,8 +1287,12 @@ GKT gk_expr0(GK k, Int id, Str exp) {
         Bool clo = gk_reach_path(k.fs, "closure", [vt], [vt], 0, []) != "";
         Int oc = if (clo) { gk_out_clo(b.k, id, gk_kid(k, id, 0)) } else { -1 };
         if (oc >= 0) { return gterr(b.k, "a spawn region returns values, not open files (spec §19): its result type " + vt + " can hold a closure, and " + k.g.ns[oc].text + " brings one in from outside the region, whose captures cannot be known here; build the closure inside the region", oc); }
-        GK ks = gk_scope(k, b.k);
-        return gt(if (clo) { gk_fc_add(ks, f"S|{id}|" + vt) } else { ks }, exp, id);
+        GK ks0 = gk_scope(k, b.k);
+        GK ks1 = if (clo) { gk_fc_add(ks0, f"S|{id}|" + vt) } else { ks0 };
+        // The variables from outside the region it captures that hold a
+        // File (M) or a closure (C): moved into it (gk_moved_more).
+        GK ks = gk_fc_all(ks1, gk_cap_facts(b.k, id, gk_kid(k, id, 0), "M", "C", false, []), 0);
+        return gt(ks, exp, id);
     }
     if (kind == "named") { return gterr(k, "undefined variable " + t, id); }
     return gterr(k, "unexpected expression " + kind, id);
@@ -2525,7 +2529,10 @@ GKT gk_lambda(GK k, Int id, Str exp) {
     if (vc >= 0) { return gterr(body.k, "E0411: a lambda cannot capture the vector " + k.g.ns[vc].text + " (spec §46)", vc); }
     Str fwhy = gk_lam_file(body.k, id, id);
     GK kb0 = gk_scope(k, body.k);
-    GK kb = if (fwhy == "") { kb0 } else { gk_fc_add(kb0, f"L|{id}|" + fwhy) };
+    GK kb1 = if (fwhy == "") { kb0 } else { gk_fc_add(kb0, f"L|{id}|" + fwhy) };
+    // What it captures that holds a File (K) or a closure (Q), for the
+    // moved-handle check of a spawn that captures this closure (gk_moved_more).
+    GK kb = gk_fc_all(kb1, gk_cap_facts(body.k, id, id, "K", "Q", true, []), 0);
     // An open result type (a generic call's parameter) is the body's.
     Str ret0 = str_trim(fn_ret(exp));
     Bool open = gm_is_var(ret0) && !is_fn_type(body.ty);
@@ -3775,10 +3782,11 @@ Int gk_moved_by_kids(GK k, Int root, Int s, Int id, Int i, Int n) {
     return if (r >= 0) { r } else { gk_moved_by_kids(k, root, s, id, i + 1, n) };
 }
 
-// A reference to d starting after position `after`, or -1.
+// A reference to d (or a call of the closure d names) starting after
+// position `after`, or -1.
 Int gk_use_after(GK k, Int id, Int d, Int after) {
     KN n = k.g.ns[id];
-    if (n.kind == "ref" && n.sp > after && kg_def(k.rs, id) == d) { return id; }
+    if ((n.kind == "ref" || n.kind == "call") && n.sp > after && kg_def(k.rs, id) == d) { return id; }
     return gk_use_after_kids(k, id, d, after, 0, n.nk);
 }
 
@@ -5103,7 +5111,7 @@ Int gk_finish(GK k0, List(Int) fnode, Str src, Str smap, Str smap0) {
     Bool err6 = gk_internals_at(k, 0, k.nls, smap, gm_prelude_pos(src), false);
     Bool err7 = sec_wide_scan(k, k.tl.keys, k.tl.tys, 0, src, smap);
     Bool err10 = key_scan(k, k.tl.keys, k.tl.tys, 0, src, smap);
-    Bool err11 = gk_spawn_clos(k, k.tl.fc, 0, src, smap);
+    Bool err11 = gk_spawn_clos(k, k.tl.fc, 0, src, smap) || gk_moved_more(k, k.tl.fc, 0, src, smap);
     Map(Int, Int) dvgen = {};
     Bool err8 = dv_scan(k, 0, k.nls, src, smap, dv_std_dir(gm_pk(smap0), 0), dv_gen_nodes(k.g, 0, dvgen), false) || dv_raw_sessions(k, src, smap);
     Bool err9 = op_scan(k, 0, k.nls, src, smap, op_std_root(gm_pk(smap0), 0), false);
@@ -6360,7 +6368,116 @@ Str gk_lam_file_kids(GK k, Int root, Int id, Int i) {
     return gk_lam_file_kids(k, root, id, i + 1);
 }
 
-// A variable from outside spawn `root` that the region body `id` uses
+GK gk_fc_all(GK k, List(Str) es, Int i) {
+    if (i >= es.len()) { return k; }
+    return gk_fc_all(if (k.tl.fc.contains(es[i])) { k } else { gk_fc_add(k, es[i]) }, es, i + 1);
+}
+
+// "tag|root|d" facts for each variable d from outside node `root` that
+// node `id` uses (a binder typed in k): tf when its type reaches a File
+// (or, with vars, is or holds a type parameter), else tc when it can hold
+// a closure.
+List(Str) gk_cap_facts(GK k, Int root, Int id, Str tf, Str tc, Bool vars, List(Str) acc) {
+    KN n = k.g.ns[id];
+    // A variable named (a ref) or a closure variable called by its name.
+    Int d = if (n.kind == "ref" || n.kind == "call") { kg_def(k.rs, id) } else { -1 };
+    Bool outside = d >= 0 && (k.g.ns[d].sp < k.g.ns[root].sp || k.g.ns[d].sp >= k.g.ns[root].ep);
+    Str ty = if (outside) { k.tys.get(d) else { "" } } else { "" };
+    Bool file = ty != "" && (gk_file_path(k.fs, [ty], [ty], 0, []) != "" || (vars && gm_has_var(ty)));
+    Bool clo = ty != "" && !file && gk_reach_path(k.fs, "closure", [ty], [ty], 0, []) != "";
+    Str e = if (file) { tf + f"|{root}|{d}" } else if (clo) { tc + f"|{root}|{d}" } else { "" };
+    List(Str) a2 = if (e != "" && !acc.contains(e)) { acc.concat([e]) } else { acc };
+    return gk_cap_facts_kids(k, root, id, tf, tc, vars, 0, a2);
+}
+
+List(Str) gk_cap_facts_kids(GK k, Int root, Int id, Str tf, Str tc, Bool vars, Int i, List(Str) acc) {
+    if (i >= k.g.ns[id].nk) { return acc; }
+    return gk_cap_facts_kids(k, root, id, tf, tc, vars, i + 1, gk_cap_facts(k, root, kg_kid(k.g, id, i), tf, tc, vars, acc));
+}
+
+// Spec §19, mutable handles are moved: a variable a spawn captures whose
+// type reaches a File (fc "M|s|d": a record, sum, Option, list, map or
+// generic holding one, through aliases), or a closure that carries one
+// (fc "C|s|d", gk_clo_carries), may not be used by the spawning code
+// after the spawn; nor may what such a closure captures that holds a
+// File. (A bare File is gk_moved_use's, at the function's check.)
+Bool gk_moved_more(GK k, List(Str) fc, Int i, Str src, Str smap) {
+    if (i >= fc.len()) { return false; }
+    List(Str) f = str_split(fc[i], "|");
+    Bool mine = (f[0] == "M" || f[0] == "C") && f.len() == 3;
+    if (!mine) { return gk_moved_more(k, fc, i + 1, src, smap); }
+    Int s = str_parse_int(f[1]);
+    Int d = str_parse_int(f[2]);
+    List(Int) ds = if (f[0] == "M") { [d] } else { gk_clo_moved(k, fc, d, 0) };
+    Int fnn = gk_fn_of(k, s, 0);
+    Int later = if (fnn < 0 || ds.len() == 0) { -1 } else { gk_uses_after(k, fnn, ds, 0, k.g.ns[s].ep) };
+    if (later >= 0) {
+        Str how = if (f[0] == "M") { "its value holds a File" } else { "the closure " + k.g.ns[d].text + " it captured carries a File" };
+        gk_diag("E0001", "type error: handle " + k.g.ns[later].text + " was moved into a spawn region and cannot be used after it (spec §19: mutable handles are moved; " + how + ")", k.g, later, src, smap);
+        return true;
+    }
+    return gk_moved_more(k, fc, i + 1, src, smap);
+}
+
+// The variables a closure variable d moves with it when a spawn captures
+// it: d and what its lambdas capture that holds a File, when the closure
+// may carry a File (a lambda in its value, or in a function that value
+// calls and that can return a closure, captures one: gk_sc_walk; or it
+// captures another closure that does); [] when it carries none. A closure
+// whose value is not written where it is bound (a parameter, a pattern)
+// may carry anything, so it fails closed: [d].
+List(Int) gk_clo_moved(GK k, List(Str) fc, Int d, Int depth) {
+    KN b = k.g.ns[d];
+    Bool init = (b.kind == "bind" || b.kind == "rbind") && b.nk >= 2;
+    if (!init || depth > 16) { return [d]; }
+    Int e = kg_kid(k.g, d, b.nk - 1);
+    Str why = gk_sc_walk(k, fc, [e], 0, [], []);
+    List(Int) ks = gk_lam_caps_in(k, fc, e, "K", []);
+    List(Int) sub = gk_clo_moved_all(k, fc, gk_lam_caps_in(k, fc, e, "Q", []), 0, depth + 1, []);
+    Bool carries = why != "" || ks.len() > 0 || sub.len() > 0;
+    List(Int) one = [d];
+    return if (carries) { one.concat(ks).concat(sub) } else { [] };
+}
+
+List(Int) gk_clo_moved_all(GK k, List(Str) fc, List(Int) qs, Int i, Int depth, List(Int) acc) {
+    if (i >= qs.len()) { return acc; }
+    return gk_clo_moved_all(k, fc, qs, i + 1, depth, acc.concat(gk_clo_moved(k, fc, qs[i], depth)));
+}
+
+// The variables the lambdas under `id` capture with fact `tag` (K: one
+// holding a File; Q: one holding a closure).
+List(Int) gk_lam_caps_in(GK k, List(Str) fc, Int id, Str tag, List(Int) acc) {
+    List(Int) a2 = if (k.g.ns[id].kind == "lambda") { gk_fc_defs(fc, tag + f"|{id}|", 0, acc) } else { acc };
+    return gk_lam_caps_kids(k, fc, id, tag, 0, a2);
+}
+
+List(Int) gk_lam_caps_kids(GK k, List(Str) fc, Int id, Str tag, Int i, List(Int) acc) {
+    if (i >= k.g.ns[id].nk) { return acc; }
+    return gk_lam_caps_kids(k, fc, id, tag, i + 1, gk_lam_caps_in(k, fc, kg_kid(k.g, id, i), tag, acc));
+}
+
+List(Int) gk_fc_defs(List(Str) fc, Str pre, Int i, List(Int) acc) {
+    if (i >= fc.len()) { return acc; }
+    Bool hit = str_starts_with(fc[i], pre);
+    Int d = if (hit) { str_parse_int(str_slice(fc[i], str_len(pre), str_len(fc[i]))) } else { -1 };
+    return gk_fc_defs(fc, pre, i + 1, if (hit && !acc.contains(d)) { acc.concat([d]) } else { acc });
+}
+
+// The function declaration holding node s, or -1.
+Int gk_fn_of(GK k, Int s, Int i) {
+    if (i >= k.fnode.len()) { return -1; }
+    Int f = k.fnode[i];
+    if (k.g.ns[f].sp <= k.g.ns[s].sp && k.g.ns[s].ep <= k.g.ns[f].ep) { return f; }
+    return gk_fn_of(k, s, i + 1);
+}
+
+// The first use, under `root` and after `after`, of any of ds, or -1.
+Int gk_uses_after(GK k, Int root, List(Int) ds, Int i, Int after) {
+    if (i >= ds.len()) { return -1; }
+    Int u = gk_use_after(k, root, ds[i], after);
+    return if (u >= 0) { u } else { gk_uses_after(k, root, ds, i + 1, after) };
+}
+
 // and whose type can hold a closure, or -1.
 Int gk_out_clo(GK k, Int root, Int id) {
     KN n = k.g.ns[id];
