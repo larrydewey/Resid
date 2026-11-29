@@ -1,0 +1,26 @@
+// A list grown in a spawn's region, which a child spawn appends to while
+// the memory budget refuses the child (the review's a4b_charge). The
+// child's append copies the list (an append to a shared tip never grows
+// the buffer in place: list.resid buf_extend), and the budget refuses it;
+// then the parent grows its list by as much again, which the budget must
+// refuse too: run.sh runs it under RESID_MEM_LIMIT=40, with an argument.
+// Before, the child claimed the buffer's capacity and was refused only
+// when the pages were charged, so the parent filled the whole run
+// uncharged (64 MB under a 40 MB budget).
+Str work(Int n, Int more) {
+    List(Int) e = [];
+    List(Int) xs = e.grow(n, 1);
+    Result(Int, RegionError) r = spawn () { List(Int) ys = xs.concat([5]); return ys.len(); };
+    Str rs = match (r) { Ok(k) => f"child ok {k}", Err(_) => "child region error" };
+    List(Int) g = xs.grow(more, 2);
+    return f"{rs}; parent {g.len()} {g[n + more - 1]}";
+}
+
+@requires(args)
+Int main() {
+    Int n = 4200000;
+    Int more = if (args.count() > 1) { 4180000 } else { 0 };
+    Result(Str, RegionError) r = spawn () { return work(n, more); };
+    println(match (r) { Ok(s) => s, Err(_) => "outer region error" });
+    return 0;
+}

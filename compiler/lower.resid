@@ -5461,7 +5461,8 @@ GT lw_list_with(LW w, Int id, GT base, List(Str) env) {
 // xs.fill(from, n, x) and xs.grow(n, x) (spec §17): one value stored n
 // times by resid_list_fill(_w) / resid_list_grow(_w), the value's slot
 // word for raw slots (W1), else its boxed word. A fill is in place when
-// the update is owned (as lw_list_with); a grow always makes a new buffer.
+// the update is owned (as lw_list_with); so is a grow on a transient, and
+// an owned grow of any other list makes one (as an owned concat does).
 // gk_list_run admits only element types the runtime can move.
 GT lw_list_run(LW w, Int id, GT base, Str m, List(Str) env) {
     Str ety = elem_type(strip_owned_cg(base.ty));
@@ -5480,9 +5481,14 @@ GT lw_list_run(LW w, Int id, GT base, Str m, List(Str) env) {
     List(Str) vl = if (rk > 0) { if (w64) { [] } else { lst_word_lines(ety, xv.val, tb) } } else { lst_box_lines(ety, xv.val, tb) };
     Str wv = if (rk > 0) { if (w64) { "i64 " + xv.val } else { f"i64 %t{tb}w" } } else { "ptr " + (if (vl.len() > 0) { f"%t{tb}" } else { xv.val }) };
     Str sfx = if (rk > 0) { "_w" } else { "" };
-    Str own = if (lo_is(w, id, 1) && lw_list_keepable(ety)) { "1" } else { "0" };
+    // A grow that roots an anonymous chain (lo_anon) hands its result on
+    // as the chain's only reference, though its receiver lives on: 2.
+    Str own = if (lo_is(w, id, 1) && lw_list_keepable(ety)) { "1" } else { if (!fill && lo_is(w, id, 32) && lw_list_keepable(ety)) { "2" } else { "0" } };
     Str fc = "@resid_list_fill" + sfx + "(ptr " + base.val + ", i8 " + own + ", i64 " + a.val + ", i64 " + b.val + ", " + wv + ")";
-    Str gc = "@resid_list_grow" + sfx + "(ptr " + base.val + ", i64 " + a.val + ", " + wv + f", i64 {lst_kind(ety)})";
+    // An owned grow appends in place to a transient (resid_list_grow_o, 1),
+    // a root's makes a transient of an empty receiver (2); any other keeps
+    // the shared buffer's tip (resid_list_grow).
+    Str gc = if (own != "0") { "@resid_list_grow_o" + sfx + "(ptr " + base.val + ", i8 " + own + ", i64 " + a.val + ", " + wv + f", i64 {lst_kind(ety)})" } else { "@resid_list_grow" + sfx + "(ptr " + base.val + ", i64 " + a.val + ", " + wv + f", i64 {lst_kind(ety)})" };
     Str call = if (fill) { fc } else { gc };
     List(Str) ls = xv.lines.concat(vl).concat([reg + " = call ptr " + call]);
     return GT {.pos = 0, .val = reg, .ty = base.ty, .cnt = 0, .err = "", .glines = xv.glines, .lines = ls, .tmp = t2, .lbl = xv.lbl, .tail = false};
@@ -6402,7 +6408,7 @@ Bool lr_call_allocs(LW w, Str f, Str l) {
     // An owned list update writes in place (its first copy is moved out of
     // the region at the back edge like any carried list); a freeze writes
     // nothing.
-    if (f == "resid_list_with" || f == "resid_list_with_f" || f == "resid_list_with_fh" || f == "resid_list_with_fb" || f == "resid_list_with_i64" || f == "resid_list_with_bool" || f == "resid_list_with_f64" || f == "resid_list_set_w" || f == "resid_bl_set" || f == "resid_list_fill" || f == "resid_list_fill_w" || f == "resid_list_concat_own" || f == "resid_list_concat_own_f" || f == "resid_list_concat_own_fh") { return !str_contains(l, ", i8 1,"); }
+    if (f == "resid_list_with" || f == "resid_list_with_f" || f == "resid_list_with_fh" || f == "resid_list_with_fb" || f == "resid_list_with_i64" || f == "resid_list_with_bool" || f == "resid_list_with_f64" || f == "resid_list_set_w" || f == "resid_bl_set" || f == "resid_list_fill" || f == "resid_list_fill_w" || f == "resid_list_grow_o" || f == "resid_list_grow_o_w" || f == "resid_list_concat_own" || f == "resid_list_concat_own_f" || f == "resid_list_concat_own_fh") { return !str_contains(l, ", i8 1,"); }
     if (f == "resid_list_freeze") { return false; }
     // Appending a scalar to a list builds what the loop carries on (moved
     // out at the back edge anyway), not garbage.
@@ -9420,6 +9426,12 @@ LOC lo_anon(Kg g, Int id, LOP lop) {
     Str t = g.ns[u].text;
     if (k == "mcall" && lo_step(t) && g.ns[u].nk > 0) {
         LOC b = lo_anon(g, kg_kid(g, u, 0), lop);
+        // A grow of any other list roots one: its result is a new list
+        // when the receiver is empty, which nothing else refers to. Its
+        // receiver may still be read, so the grow is flagged a root
+        // (lo_flag, bit 32), not an owned step, and the runtime never
+        // writes the receiver or hands it back transient.
+        if (!b.ok && t == "grow") { return LOC {.ok = true, .mut = false, .ce = [lo_root_mark(u)], .bare = false}; }
         if (!b.ok) { return b; }
         return LOC {.ok = true, .mut = true, .ce = b.ce.concat(lo_with_val_ce(g, u, lop)).concat([u]), .bare = false};
     }
@@ -10916,9 +10928,16 @@ type LOF = { Map(Int, Int) fl; Map(Int, Str) ro; };
 
 Map(Int, Int) lo_flag(Map(Int, Int) fl, List(Int) ns, Int i, Int bit) {
     if (i >= ns.len()) { return fl; }
-    Int old = fl.get(ns[i]) else { 0 };
-    return lo_flag(fl.insert(ns[i], old | bit), ns, i + 1, bit);
+    // A grow rooting an anonymous chain (lo_anon) is marked in the chain's
+    // nodes; it takes bit 32 (lw_list_run), never the chain's bit.
+    Bool root = ns[i] < 0 - lo_root_off() / 2;
+    Int n = if (root) { ns[i] + lo_root_off() } else { ns[i] };
+    Int old = fl.get(n) else { 0 };
+    return lo_flag(fl.insert(n, old | (if (root) { 32 } else { bit })), ns, i + 1, bit);
 }
+
+Int lo_root_off() { return 4611686018427387904; }
+Int lo_root_mark(Int u) { return u - lo_root_off(); }
 
 LOW lo_params(Kg g, Int d, Int i, Int np, Str rl, LOP lop, Funcs fs, LOW acc) {
     if (i >= np) { return acc; }

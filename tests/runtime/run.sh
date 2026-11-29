@@ -635,6 +635,62 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/anon_chain.resid -o "$W/anon_cha
 else
     fail=$((fail + 1)); echo "FAIL anonymous chains not frozen: $(tail -1 "$W/anon_chain.out" "$W/anon_chain.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A list made by grow and then written in place by owned updates: the
+# grow hands its result on as the only reference, so it is a transient the
+# updates write (map.resid list_grow_own, lower.resid lo_anon). Measured:
+# 48 MB; before, the first update copied each list whole (96 MB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_owned.resid -o "$W/grow_owned") > "$W/grow_owned.log" 2>&1 \
+    && python3 -I -c '
+import resource, subprocess, sys, os
+r = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=120, env=dict(os.environ, RESID_MEM_LIMIT="200"))
+peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+print(r.stdout.strip(), "peak", peak, "MB")
+sys.exit(0 if r.returncode == 0 and r.stdout.strip() == "35 271 5999997" and peak <= 64 else 1)
+' "$W/grow_owned" > "$W/grow_owned.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a grown list written in place: $(tail -1 "$W/grow_owned.out" "$W/grow_owned.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# A grow that copies its list out takes exactly the new length
+# (map.resid grow_cap); only one extending a full buffer doubles it. Two
+# 64 MB grows of empty lists under RESID_MEM_LIMIT=200: 128 MB charged;
+# before, each copy was doubled and the second was refused (256 MB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_exact.resid -o "$W/grow_exact") > "$W/grow_exact.log" 2>&1 \
+    && RESID_MEM_LIMIT=200 timeout 120 "$W/grow_exact" > "$W/grow_exact.out" 2>&1 \
+    && [ "$(cat "$W/grow_exact.out")" = "3 5 0" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a copying grow takes its exact length: $(tail -1 "$W/grow_exact.out" "$W/grow_exact.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# A list grown to its exact length, then appended to by its owner: the
+# buffer grows where it lies (list.resid buf_extend, heap_regrow), outside
+# every region and in a spawn's, words and bytes. Each under
+# RESID_MEM_LIMIT=140 (64 MB lists); before, each took 192 MB.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_append.resid -o "$W/grow_append") > "$W/grow_append.log" 2>&1; then
+    ga=""
+    for m in own ownb s-own s-ownb; do
+        ga="$ga$(RESID_MEM_LIMIT=140 timeout 120 "$W/grow_append" "$m" 2>&1 | tail -1)|"
+    done
+    if [ "$ga" = "own 8000010 0|ownb 64000010 0|own 8000010 0|ownb 64000010 0|" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL a grown list appended to: $ga"
+    fi
+else
+    fail=$((fail + 1)); echo "FAIL a grown list appended to: $(tail -1 "$W/grow_append.log")"
+fi
+# A growth the memory budget refuses leaves the buffer as it was
+# (list.resid buf_extend charges before it claims the capacity, and a
+# shared tip never grows in place): the parent's 64 MB list is refused
+# under RESID_MEM_LIMIT=40. Before, a child's refused append left the
+# capacity claimed and the parent filled the pages uncharged.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/grow_charge.resid -o "$W/grow_charge") > "$W/grow_charge.log" 2>&1 \
+    && [ "$(RESID_MEM_LIMIT=40 timeout 120 "$W/grow_charge" more 2>&1 | tail -1)" = "outer region error" ] \
+    && [ "$(RESID_MEM_LIMIT=40 timeout 120 "$W/grow_charge" 2>&1 | tail -1)" = "child region error; parent 4200000 1" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a refused growth stays refused: $(RESID_MEM_LIMIT=40 timeout 120 "$W/grow_charge" more 2>&1 | tail -1) $(tail -1 "$W/grow_charge.log")"
+fi
 # RESID_MEM_LIMIT charges memory as it is handed out (malloc.resid,
 # mem_charge): 1-1.2 GB allocations (str_repeat, str_replace, grow) are
 # refused before they are touched, as Err(RegionError) in a spawn and by

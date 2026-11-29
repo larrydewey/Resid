@@ -1,0 +1,18 @@
+// A grow that copies its list out (an empty, transient or trie list, or
+// one an owned grow takes from a frozen list) makes a buffer of exactly
+// the new length (runtime/rt/map.resid grow_cap); only a grow that
+// extends a full buffer doubles it, so a run of grows stays amortized.
+// Before, every copy was doubled: `[].grow(n)` took 2n of the memory
+// budget, charged as it is handed out, though only n was ever touched.
+// Here two 64 MB grows of empty lists, each read once (no list is kept):
+// 128 MB charged now, 256 MB before. run.sh sets RESID_MEM_LIMIT=200.
+@requires(args)
+Int main() {
+    Int n = 64000000 * args.count();
+    List(UInt(8)) z = [];
+    Int a = (Int) z.grow(n, (UInt(8)) 3)[n - 1];
+    List(Int) e = [];
+    Int b = e.grow(n / 8, 5)[n / 8 - 1];
+    println(f"{a} {b} {z.len() + e.len()}");
+    return 0;
+}

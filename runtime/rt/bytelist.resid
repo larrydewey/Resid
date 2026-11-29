@@ -196,9 +196,15 @@ pub Int bl_fresh(Int l0, Int extra) {
     return bl_hdr(n, 0 - 2, f, bl_kind(l0));
 }
 
-// A larger buffer for transient t, in t's region.
+// A larger buffer for transient t, in t's region: f0 itself when it can
+// grow where it lies (buf_extend, list.resid), else a copy with twice the
+// room.
 pub Int bl_grow(Int t, Int f0, Int n, Int need) {
+    Bool heap = n >= 4096 && no_arena();
     _ = region_use(t);
+    if (n >= 4096 && buf_extend(f0, 1, need, max(need, n * 2))) { return region_done() * 0 + f0; }
+    Int q = heap_regrow(t, f0, 1, max(need, n * 2), heap);
+    if (q != 0) { return region_done() * 0 + q; }
     Int f = bl_flat_new(max(need, n * 2));
     _ = region_done();
     _ = if (n > 0 && f0 != 0) { mcopy(f + 24, f0 + 24, n) } else { 0 };
@@ -325,29 +331,53 @@ pub Int bl_fill(Int l0, Int owned, Int from, Int n, Int w) {
     if (from < 0 || from > c) { return rt_index_abort(from, c, 0); }
     if (n < 0 || n > c - from) { return rt_index_abort(from + n, c, 0); }
     Int l = bl_norm(l0);
-    if (n == 0) { return l; }
+    if (n == 0) { return if (owned == 0) { frozen_or_self(l) } else { l }; }
     Int t = if (owned != 0 && ltransient(l)) { l } else { bl_fresh(l, 0) };
     // Not owned: the copy is frozen (fill_target in map.resid).
     _ = if (owned == 0) { st32(t + 8, 0 - 1) } else { 0 };
     return resid_raw_fill(bl_data(t) + from, w & 255, n) * 0 + t;
 }
 
-// xs.grow(n, w) on a byte list: a new transient list.
+// xs.grow(n, w) on a byte list: a tip shares its buffer, anything else is
+// copied (bl_grow_tip); never transient (frozen_or_self for n == 0).
 @noinline
 pub Int bl_grow_list(Int l0, Int n, Int w) {
     Int c = lcount(l0);
     if (n < 0) { return rt_index_abort(n, c, 0); }
     if (n > 4611686018427387904 - c) { return rt_index_abort(n, c, 0); }
     Int l = bl_norm(l0);
-    if (n == 0) { return l; }
+    if (n == 0) { return frozen_or_self(l); }
     // A tip shares its buffer, as an append does (map.resid, list_grow).
     return bl_grow_tip(l, c, n, w, bl_kind(l0));
+}
+
+// The same, owned (map.resid, list_grow_own): bl_concat_own with n copies
+// of w. A transient grows in place; any other list is copied once into a
+// fresh transient with room for the run, written in place from then on.
+// A root's grow (owned == 2) makes a transient only of an empty receiver.
+@noinline
+pub Int bl_grow_own(Int l0, Int owned, Int n, Int w) {
+    Int c = lcount(l0);
+    if (n < 0) { return rt_index_abort(n, c, 0); }
+    if (n > 4611686018427387904 - c) { return rt_index_abort(n, c, 0); }
+    if (owned == 0 || (owned == 2 && (c > 0 || n == 0))) { return bl_grow_list(l0, n, w); }
+    Int l = bl_norm(l0);
+    if (n == 0) { return l; }
+    if (no_thaw(l)) { return mark_frozen(bl_grow_tip(l, c, n, w, bl_kind(l0))); }
+    // A root's (2) receiver is empty here and is never written: its
+    // transient is a fresh one.
+    Int t = if (owned == 1 && ltransient(l) && lroot(l) != 0) { l } else { bl_fresh(l0, n) };
+    Int f0 = lroot(t);
+    Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { bl_grow(t, f0, c, c + n) };
+    _ = resid_raw_fill(f + 24 + c, w & 255, n);
+    _ = st64(f, c + n) + st64(f + 16, c + n);
+    return st64(t, c + n) * 0 + t;
 }
 
 Int bl_grow_tip(Int l, Int c, Int n, Int w, Int k) {
     Int f = if (c > 0) { lroot(l) } else { 0 };
     Bool tip = f != 0 && !ltransient(l) && c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n);
-    Int dst = if (tip) { f } else { bl_flat_new((c + n) * 2) };
+    Int dst = if (tip) { f } else { bl_flat_new(grow_cap(if (f != 0 && !ltransient(l)) { c } else { 0 }, c + n)) };
     _ = if (!tip) { (if (c > 0) { mcopy(dst + 24, f + 24, c) } else { 0 }) + st64(dst, c + n) } else { 0 };
     _ = resid_raw_fill(dst + 24 + c, w & 255, n);
     return bl_hdr(c + n, 0 - 1, dst, k);
