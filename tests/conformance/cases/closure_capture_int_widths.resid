@@ -1,0 +1,18 @@
+// A closure captures an integer of any width: under 64 bits widened into
+// its slot and cut back, wider ones copied to a block of their own (a
+// capture of any of them was dropped: "undefined variable").
+Int main() {
+    Int(8) a = (Int(8)) (0 - 5);
+    UInt(16) b = (UInt(16)) 65000;
+    Int(32) c = (Int(32)) (0 - 70000);
+    UInt(8) d = (UInt(8)) 250;
+    Int(72) e = ((Int(72)) 1 << 70) + (Int(72)) 3;
+    Int(128) f = (Int(128)) 0 - ((Int(128)) 1 << 100);
+    Int(200) g = (Int(200)) 1 << 150;
+    UInt(256) h = ((UInt(256)) 1 << 255) + (UInt(256)) 9;
+    Int(512) i = (Int(512)) 0 - ((Int(512)) 1 << 500);
+    Int closure(Int) k = lambda(x) { x + (Int) a + (Int) b + (Int) c + (Int) d };
+    Int closure(Int) w = lambda(x) { x + (if (e >> 70 == (Int(72)) 1) { 1 } else { 0 }) + (if (f < (Int(128)) 0) { 10 } else { 0 }) + (if (g >> 150 == (Int(200)) 1) { 100 } else { 0 }) + (if (h % (UInt(256)) 10 == (UInt(256)) 9) { 1000 } else { 0 }) + (if (i < (Int(512)) 0) { 10000 } else { 0 }) };
+    println(f"{k(1)} {w(0)} {e} {g}");
+    return 0;
+}

@@ -2037,8 +2037,14 @@ Bool cap_is_i64_int(Str ty) {
     return int_fam(ty) && ll_ty(ty) == "i64";
 }
 
+// An integer of another width: one under 64 bits is widened into its slot
+// and cut back; a wider one is copied to a block of its own whose address
+// the slot holds (a capture of any of them was dropped: "undefined
+// variable" where the closure read it).
+Bool cap_int(Str ty) { return int_fam(ty) && !cap_is_i64_int(ty) && ll_ty(ty) != "ptr" && str_starts_with(ll_ty(ty), "i"); }
+
 Bool can_i64_store(Str ty) {
-    if (cap_is_i64_int(ty)) { return true; }
+    if (cap_is_i64_int(ty) || cap_int(ty)) { return true; }
     if (ty == "Int") { return true; }
     if (ty == "Bool") { return true; }
     if (ty == "Float") { return true; }
@@ -3370,7 +3376,9 @@ CapPrel cap_prelude(List(Str) ids, List(Str) tys, Int n, Int idx, CapPrel acc) {
     Str l1 = g1 + f" = getelementptr i64, ptr %envbase, i64 {idx + 1}";
     Str l2 = g2 + " = load i64, ptr " + g1;
     Str reg = if (cap_is_i64_int(ty)) { g2 } else { g3 };
-    List(Str) cu = if (cap_is_i64_int(ty)) { nil_list() } else if (ty == "Bool") { [g3 + " = trunc i64 " + g2 + " to i1"] } else if (ty == "Float" || ty == "Float(64)") { [g3 + " = bitcast i64 " + g2 + " to double"] } else { [g3 + " = inttoptr i64 " + g2 + " to ptr"] };
+    Str lt = ll_ty(ty);
+    List(Str) ci = if (cap_int(ty) && ll_width_of(ty) < 64) { [g3 + " = trunc i64 " + g2 + " to " + lt] } else { [g3 + "p = inttoptr i64 " + g2 + " to ptr", g3 + " = load " + lt + ", ptr " + g3 + "p, align 8"] };
+    List(Str) cu = if (cap_is_i64_int(ty)) { nil_list() } else if (cap_int(ty)) { ci } else if (ty == "Bool") { [g3 + " = trunc i64 " + g2 + " to i1"] } else if (ty == "Float" || ty == "Float(64)") { [g3 + " = bitcast i64 " + g2 + " to double"] } else { [g3 + " = inttoptr i64 " + g2 + " to ptr"] };
     List(Str) ls1 = acc.lines.concat([l1]);
     List(Str) ls2 = ls1.concat([l2]);
     List(Str) ls3 = ls2.concat(cu);
@@ -3390,7 +3398,11 @@ List(Str) clos_store_lines(List(Str) vals, List(Str) tys, Int n, Int idx, Str sl
     // A captured fixed value is copied for the closure (it may outlive
     // this frame).
     Str fxc = g1 + ".fx";
-    List(Str) conv = if (is_fixed_type(ty)) { fx_copy_lines(fxc, val, ty).concat([g1 + " = ptrtoint ptr " + fxc + " to i64"]) } else if (cap_is_i64_int(ty)) { nil_list() } else if (ty == "Bool") { [g1 + " = zext i1 " + val + " to i64"] } else if (ty == "Float" || ty == "Float(64)") { [g1 + " = bitcast double " + val + " to i64"] } else { [g1 + " = ptrtoint ptr " + val + " to i64"] };
+    Int cw = if (cap_int(ty)) { ll_width_of(ty) } else { 0 };
+    Str lt = ll_ty(ty);
+    Str ext = if (cap_int(ty) && ll_is_signed(num_norm_cg(ty))) { "sext" } else { "zext" };
+    List(Str) ci = if (cw < 64) { [g1 + " = " + ext + " " + lt + " " + val + " to i64"] } else { [g1 + f"p = call ptr @resid_gmalloc(i64 {((cw + 63) / 64) * 8})", "store " + lt + " " + val + ", ptr " + g1 + "p, align 8", g1 + " = ptrtoint ptr " + g1 + "p to i64"] };
+    List(Str) conv = if (is_fixed_type(ty)) { fx_copy_lines(fxc, val, ty).concat([g1 + " = ptrtoint ptr " + fxc + " to i64"]) } else if (cap_is_i64_int(ty)) { nil_list() } else if (cap_int(ty)) { ci } else if (ty == "Bool") { [g1 + " = zext i1 " + val + " to i64"] } else if (ty == "Float" || ty == "Float(64)") { [g1 + " = bitcast double " + val + " to i64"] } else { [g1 + " = ptrtoint ptr " + val + " to i64"] };
     Str g2 = f"%t{tbase + 1}";
     Str offl = g2 + " = getelementptr i64, ptr " + sla + f", i64 {idx + 1}";
     Str stl = "store i64 " + storeval + ", ptr " + g2;
