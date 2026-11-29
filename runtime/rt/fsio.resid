@@ -144,7 +144,11 @@ Int read_piece(Int h, Int at, Int n) {
     Int f = bl_flat_new(want);
     Int r = read_upto(fd, f + 24, 0, want, at);
     Int got = if (r < 0) { 0 - r - 1 } else { r };
-    _ = if (r < 0) { fio_fail(h) } else { 0 };
+    // A regular file that ends before the size it had (on a file system
+    // whose sizes are its contents, and not because it shrank: fs_short_ok)
+    // has failed too: the bytes read, and the File marked.
+    Bool cut = r >= 0 && reg && sz > 0 && got < want && !fs_short_ok(fd, pos + got);
+    _ = if (r < 0 || cut) { fio_fail(h) } else { 0 };
     _ = st64(h + 16, fd);
     if (got <= 0) { return fio_empty(); }
     _ = st64(f, got) + st64(f + 16, got);

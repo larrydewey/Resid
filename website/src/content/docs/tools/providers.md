@@ -70,7 +70,9 @@ hash). A regular file that ends before the size it reported has failed
 too, unless it really shrank, on file systems whose sizes are their
 contents: the disk and network file systems (ext4, xfs, btrfs, zfs,
 tmpfs, overlay, nfs, smb, ...) and FUSE outside `/proc` and `/sys`. On any
-other (`/proc`, sysfs, mqueue, selinuxfs, ...) the end is the end. A device that never
+other (`/proc`, sysfs, mqueue, selinuxfs, ...) the end is the end.
+`read_range` and `read_range_u8` follow the same rule: a range that
+reaches past such a short end gives nothing. A device that never
 ends (`/dev/zero`) is read until the memory budget stops the program.
 
 `filesystem(readonly)` grants the read verbs only. `close` is a write:
@@ -107,7 +109,10 @@ not close (`close` is a write). It sets the `File`'s flag instead:
 failed (EIO, a directory, a `File` open for writing only) and stays
 `true`, so a loop that reads until an empty piece asks it once at the
 end: an empty piece with `read_failed` false is the end of the file.
-`read_failed` is a read, so read-only code may ask it. `n <= 0` or a negative offset reads nothing and leaves the
+A regular file that ends before its reported size (on a file system
+whose sizes are its contents, and not because it shrank; see the
+whole-file reads below) sets it too. `read_failed` is a read, so
+read-only code may ask it. `n <= 0` or a negative offset reads nothing and leaves the
 handle as it was. Writes through a handle opened by `open`, and reads
 through one opened by `create`, fail (the handle stays open).
 `create` follows a symbolic link at the path as `write_bytes` does;

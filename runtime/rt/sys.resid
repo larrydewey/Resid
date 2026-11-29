@@ -101,9 +101,16 @@ pub Int rt_fs_read_range(Int path, Int off, Int n) {
     if (!path_ok(path) || off < 0 || n <= 0) { return empty_bytes(); }
     Int fd = sys_open(path, o_rdonly(), 0);
     if (fd < 0) { return empty_bytes(); }
+    Int b = stat_buf();
+    Bool reg = sc(5, fd, b, 0) == 0 && mode_reg(ld32(b + st_mode_at()));
+    Int sz = if (reg) { ld64(b + 48) } else { 0 };
     Int buf = xmalloc(n);
-    // A read that fails gives nothing, never the part read before it.
-    Int got = max(pread_n(fd, buf, off, 0, n), 0);
+    // A read that fails gives nothing, never the part read before it; and
+    // so does a regular file that ends inside the range before the size it
+    // had (fs_short_ok: it did not shrink, on a file system whose sizes are
+    // its contents), as a whole-file read does.
+    Int got0 = max(pread_n(fd, buf, off, 0, n), 0);
+    Int got = if (reg && got0 < n && off + got0 < sz && !fs_short_ok(fd, off + got0)) { 0 } else { got0 };
     _ = sys_close(fd);
     Int out = bytes_list(buf, got);
     return c_free(buf) * 0 + out;

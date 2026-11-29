@@ -2073,7 +2073,9 @@ squashfs, and FUSE outside /proc and /sys (lxcfs emulates those).
 There a short end is a device or a server cutting the file off.
 On any other (proc, sysfs, mqueue, selinuxfs, binfmt_misc,
 hugetlbfs, nfsd, ...) a file's size need not be its content, and
-the end is its end. read_range gives nothing when a read fails. A device that never ends
+the end is its end. read_range gives nothing when a read fails,
+or when its range reaches past where such a file ended short of
+the size it had. A device that never ends
 (/dev/zero) is read until the memory budget stops the program.
 
 Files in pieces, through one File handle: create (write; created,
@@ -2097,8 +2099,13 @@ read-failed flag instead: read_failed(f) is true once any read
 through any copy of f has failed, and stays true (a later read
 that works, and a close, keep it), so a loop that reads until an
 empty piece asks it once at the end to tell a failure from the
-end of the file. read_failed is a read. A closed or never opened
-File reads nothing and sets no flag (is_open tells those apart).
+end of the file. A read through a File of a regular file that
+ends before the size it had (the read found its end short of
+it), on a file system whose sizes are its contents (see the
+whole-file reads above), and not because it shrank (its size now
+says so), has failed too: it gives what it read and sets the
+flag. read_failed is a read. A closed or never opened File
+reads nothing and sets no flag (is_open tells those apart).
 Copies of a File name the same open file; close or the end of
 a `with` closes it.
 Closing a File frees its descriptor at once, but the small box

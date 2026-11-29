@@ -188,10 +188,32 @@ if command -v python3 > /dev/null; then
         fail=$((fail + 1)); echo "FAIL inherited display socket: $(grep -m1 -i error "$W/dinh.log") $(diff "$W/dinh.out" display_inherit.out 2>/dev/null | head -4 | tr '\n' ' ')"
     fi
 fi
-# Files that end before the size they report (short_end.resid): an
-# mqueue file (80 bytes reported, 60 held), on a file system whose sizes
-# are not its contents. Skipped without mounting mqueue.
+# Files that end before the size they report (short_end.resid): a FUSE
+# file (short_fs.py) cut off at 1 MiB of 2,000,000 bytes, by an empty read
+# ("eof") or EIO, one read in full, and one whose reads fail with EINTR
+# once (made again); and an mqueue file (80 bytes reported, 60 held), on a
+# file system whose sizes are not its contents. Skipped without FUSE
+# (fusepy, /dev/fuse) or without mounting mqueue.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/short_end.resid -o "$W/short") > "$W/short.log" 2>&1; then
+    if python3 -c "import fusepy" 2> /dev/null && [ -w /dev/fuse ] && command -v fusermount > /dev/null; then
+        mkdir -p "$W/fmnt"
+        : > "$W/short_fuse.out"
+        for m in "eof 1048576" "eio 1048576" "eof 3000000" "eintr 1048576"; do
+            set -- $m
+            python3 short_fs.py "$W/fmnt" 2000000 "$2" "$1" > "$W/fuse.log" 2>&1 &
+            for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$W/fmnt/f.bin" ] && break; sleep 0.3; done
+            echo "== $1 $2" >> "$W/short_fuse.out"
+            "$W/short" "$W/fmnt/f.bin" 2>&1 | sed "s#$W#W#g" >> "$W/short_fuse.out"
+            fusermount -u "$W/fmnt"; wait
+        done
+        if cmp -s "$W/short_fuse.out" short_end_fuse.out; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1)); echo "FAIL short ends on FUSE: $(diff "$W/short_fuse.out" short_end_fuse.out | head -6 | tr '\n' ' ')"
+        fi
+    else
+        echo "skip short ends on FUSE: no fusepy or /dev/fuse"
+    fi
     mkdir -p "$W/mq"
     if mount -t mqueue none "$W/mq" 2> /dev/null; then
         : > "$W/mq/short_end_q"
