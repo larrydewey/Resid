@@ -424,6 +424,23 @@ Str lw_map_key_want(Str want) { return if (lw_mentions_fixed(want) || lw_wide_ke
 
 Bool lw_wide_key(Str t) { return t != "" && is_wide_box(num_norm_cg(t)); }
 
+// Whether a type holds, at any depth of its arguments, a Map or Set keyed
+// by a wide integer: a literal of it must reach its wanted type through
+// Some/Ok/Err, a branch or an arm (lw_expr_as), or it stores Int keys
+// that the map's own lookups, keys() and moves read as wide boxes.
+Bool lw_wide_keyed(Str t0) {
+    Str t = str_trim(t0);
+    if (t == "") { return false; }
+    if (ty_is(t, "Map(") && lw_wide_key(lw_want_arg(t, "Map", 0))) { return true; }
+    if (ty_is(t, "Set(") && lw_wide_key(lw_want_arg(t, "Set", 0))) { return true; }
+    return lw_any_wide_keyed(ty_args_cg(t), 0);
+}
+
+Bool lw_any_wide_keyed(List(Str) ts, Int i) {
+    if (i >= ts.len()) { return false; }
+    return lw_wide_keyed(ts[i]) || lw_any_wide_keyed(ts, i + 1);
+}
+
 // A map key or set element of a wide integer type, made of that type: a
 // literal `5` in `m.get(5)` or `{5, 7}` is an Int until then.
 GT lw_key_as(GT v, Str kt) { return if (lw_wide_key(kt)) { lw_adopt(v, kt) } else { v }; }
@@ -2066,8 +2083,8 @@ GT lw_expr_as(LW w, Int id, Str want, List(Str) env, GT c) {
     // to its branches (a literal there gets its own storage).
     Str bk = lw_kind(w, id);
     Bool branches = bk == "ifx" || bk == "match" || bk == "tern" || bk == "bexpr" || bk == "paren";
-    Bool cwant = ty_is(want, "List(") || ty_is(want, "Map(");
-    if (branches && (lw_mentions_fixed(want) || lw_fixed_bkind(want) || cwant)) { return lw_expr(lw_wanting(w, want), id, env, c); }
+    Bool cwant = ty_is(want, "List(") || ty_is(want, "Map(") || ty_is(want, "Set(");
+    if (branches && (lw_mentions_fixed(want) || lw_fixed_bkind(want) || cwant || lw_wide_keyed(want))) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A fresh builder where a fixed-capacity one is expected: no storage
     // yet (fb_block allocates it on first use).
     if (lw_fixed_bkind(want) && lw_kind(w, id) == "call" && w.g.ns[id].nk == 0 && fn_index(w.fs, lw_text(w, id)) < 0) {
@@ -2077,7 +2094,7 @@ GT lw_expr_as(LW w, Int id, Str want, List(Str) env, GT c) {
     // A container literal or constructor whose parts are fixed-capacity
     // values gives each part its type.
     Bool parts = (bk == "list" && !is_fixed_type(want)) || bk == "map" || bk == "set" || bk == "call";
-    if (parts && lw_mentions_fixed(want)) { return lw_expr(lw_wanting(w, want), id, env, c); }
+    if (parts && (lw_mentions_fixed(want) || lw_wide_keyed(want))) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A container literal takes the wanted type's parts: raw slots are read
     // as the declared element type, so the literal must store that.
     Bool lit_want = (bk == "list" && ty_is(want, "List(")) || (bk == "map" && ty_is(want, "Map(")) || (bk == "set" && ty_is(want, "Set("));

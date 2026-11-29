@@ -1,0 +1,28 @@
+// Wide-integer Map and Set literals with bare integer keys reached
+// indirectly: through Some, Ok and Err payloads, if/else branches, match
+// arms, nested Options, a returned value, an argument, a list element and
+// a record field in a list. Each literal
+// must store its keys as the key type (a box), as the map's lookups,
+// keys() and shows read them.
+type Box1 = { Set(Int(128)) s; };
+Set(Int(128)) ret() { return {5}; }
+Bool has(Set(Int(128)) s, Int r) { return s.contains((Int(128)) r); }
+Bool hasm(Map(Int(128), Str) m, Int r) { return m.get((Int(128)) r) else { "" } != ""; }
+Int main() {
+    Int r = rt 5;
+    Option(Set(Int(128))) a = Some({5});
+    Result(Map(Int(128), Str), Str) b = Ok({5: "x"});
+    Result(Str, Set(UInt(128))) e = Err({5, 9});
+    Option(Option(Map(Int(256), Int))) oo = Some(Some({5: 1}));
+    List(Set(Int(128))) l = [{5}];
+    List(Box1) lb = [Box1 {.s = {5}}];
+    Set(Int(128)) c = if (r > 0) { {5} } else { {7} };
+    Set(Int(128)) d = match (a) { Some(x) => {5}, None => {7} };
+    println(f"some {match (a) { Some(s) => has(s, r), None => false }}");
+    println(f"ok {match (b) { Ok(m) => hasm(m, r), Err(x) => false }}");
+    println(f"err {match (e) { Ok(x) => false, Err(s) => s.contains((UInt(128)) r) && s.contains((UInt(128)) 9) }}");
+    println(f"nested {match (oo) { Some(o) => match (o) { Some(m) => m.get((Int(256)) r) else { 0 }, None => -1 }, None => -2 }}");
+    println(f"ret {has(ret(), r)} arg {has({5}, r)} argm {hasm({5: "y"}, r)} list {has(l[0], r)} lrec {has(lb[0].s, r)} if {has(c, r)} match {has(d, r)}");
+    println(f"shown {c} {d} {b} {e}");
+    return 0;
+}

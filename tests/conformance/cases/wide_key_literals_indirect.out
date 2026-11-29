@@ -1,0 +1,6 @@
+some true
+ok true
+err true
+nested 1
+ret true arg true argm true list true lrec true if true match true
+shown {5} {5} Ok({5: "x"}) Err({5, 9})
