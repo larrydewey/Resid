@@ -8031,8 +8031,9 @@ Bool lr_word_ty(Str t) { return lin_kk(t) == 1 || lin_vk(t) != 0 || t == "Str" |
 // in a region, that every copy of the File shares (closing one closes
 // them all, spec §16). It moves as a word: the pointer is kept, so the
 // copies still name one open file. Asked as a word by every mover (a
-// field, a payload, a capture, a list element, a map value); with no move
-// a loop carrying one kept every step's garbage (RB-52).
+// field, a payload, a capture, a list element); with no move a loop
+// carrying one kept every step's garbage (RB-52). Not as a map value
+// (lr_reach_new).
 Bool lr_handle_ty(Str t) { return t == "File"; }
 
 // A wide integer (128 bits and up) as a list element, map key or set
@@ -8086,9 +8087,7 @@ Int lr_kkind(Str t) { return if (t == "Str") { 4 } else { if (lr_list_word(t)) {
 // The call that moves a carried value of type `ty` to the heap, or "".
 Str lr_evac_fn(Str ty) {
     if (lr_wraps(ty, "Set(") && lr_key_ty(set_elem_type_cg(ty))) { return f"@resid_mv_map(ptr %V, i8 {lr_kkind(set_elem_type_cg(ty))}, i8 0, ptr %C)"; }
-    // A handle value is kind 0, a word with nothing to move.
-    Str mvt = map_val_type_cg(ty);
-    if (lr_wraps(ty, "Map(") && lr_key_ty(map_key_type_cg(ty)) && (lr_word_ty(mvt) || lr_list_word(mvt) || lr_handle_ty(mvt))) {
+    if (lr_wraps(ty, "Map(") && lr_key_ty(map_key_type_cg(ty)) && (lr_word_ty(map_val_type_cg(ty)) || lr_list_word(map_val_type_cg(ty)))) {
         return f"@resid_mv_map(ptr %V, i8 {lr_kkind(map_key_type_cg(ty))}, i8 {lr_kind(map_val_type_cg(ty))}, ptr %C)";
     }
     if (lr_list_word(ty)) { return "@resid_mv_list(ptr %V, ptr %C)"; }
@@ -8172,7 +8171,11 @@ pub Str lr_move(Funcs fs, Str t, List(Str) seen) {
     // they had until that is understood.
     if (lr_wraps(t, "Map(") && lr_key_ty(map_key_type_cg(t)) && !resid_internals()) {
         Str vt = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(map_val_type_cg(t)));
-        Str vm = if (ll_ty(vt) == "ptr" && !lr_word_ty(vt)) { lr_move(fs, vt, seen.concat([t])) } else { "" };
+        // Not for values that reach a File or a Bytes (lr_reach_new): a
+        // map that grows at each step is walked whole by every compaction
+        // (map_move), and such a loop had no region before, so it would
+        // run slower than it did by far.
+        Str vm = if (ll_ty(vt) == "ptr" && !lr_word_ty(vt) && !lr_reach_new(fs, [vt], 0, [])) { lr_move(fs, vt, seen.concat([t])) } else { "" };
         if (vm != "" && vm != "-") { return f"@resid_mv_map_f(ptr %V, i8 {lr_kkind(map_key_type_cg(t))}, ptr @" + lr_mv_fn(vt) + ", ptr %C)"; }
     }
     if (lr_wraps(t, "List(") && !is_list_fixed(t)) {
@@ -8589,6 +8592,19 @@ Bool lr_gen_ok(Funcs fs, List(Str) tyl, Int i) {
 List(Str) lr_bases(Funcs fs, List(Str) tyl, Int i, List(Str) acc) {
     if (i >= tyl.len()) { return acc; }
     return lr_bases(fs, tyl, i + 1, acc.concat([ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(tyl[i]))]));
+}
+
+// Whether a type reaches a File or a Bytes, through the records, sums and
+// aliases it names (as lr_reach_buf).
+Bool lr_reach_new(Funcs fs, List(Str) ws, Int i, List(Str) seen) {
+    if (i >= ws.len()) { return false; }
+    List(Str) toks = lr_idents(ws[i], 0, 0, []);
+    if (toks.contains("File") || toks.contains("Bytes")) { return true; }
+    List(Str) n1 = lr_named_in(fs.stn, toks, seen, 0, []);
+    List(Str) n2 = lr_named_in(fs.sun, toks, seen.concat(n1), 0, []);
+    List(Str) n3 = lr_named_in(fs.ctn, toks, seen.concat(n1).concat(n2), 0, []);
+    List(Str) more = lr_texts(fs, n1, true, 0, lr_texts(fs, n2, false, 0, lr_alias_texts(fs, n3, 0, [])));
+    return lr_reach_new(fs, ws.concat(more), i + 1, seen.concat(n1).concat(n2).concat(n3));
 }
 
 // ws: type texts still to look at, from i; seen: names already queued.

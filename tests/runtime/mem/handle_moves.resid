@@ -1,10 +1,10 @@
 // Loops carrying handles and other values whose movers were missing
 // (lower.resid lr_move, RB-52): a File, a heap Bytes, a list of wide
-// integers, a map and a set keyed by wide integers, a map of Files and a
-// map of Bytes. Each is carried in a record, a record inside a record, a
-// list, an Option and a Result through loops that make garbage at every
-// step, a fresh copy made at each step so the movers meet values in the
-// region, and read back at the end. With a move each loop's region is
+// integers, and a map and a set keyed by wide integers. Each is carried
+// in a record, a record inside a record, a list, an Option and a Result
+// through loops that make garbage at every step, a fresh copy made at
+// each step so the movers meet values in the region, and read back at the
+// end. With a move each loop's region is
 // reclaimed as it goes (run.sh sets RESID_MEM_LIMIT); without one a loop
 // kept every step's garbage until it returned.
 // The File moves as the handle it is: after the loops the copies carried
@@ -115,47 +115,6 @@ Str wkset_all(File f, Int n) {
     return f"wkset {wkset_check(a.v, n)} {a.n} {wkset_check(b.r.v, n)} {b.r.n} {wkset_check(c[0], n)} {d} {e}";
 }
 
-type RFmap = { Map(Str, File) v; Int n; };
-type NFmap = { RFmap r; Str tag; };
-@requires(filesystem)
-Int fmap_check(Map(Str, File) x, Int n) { return match (x.get("k2")) { Some(g) => filesystem.size(g) + x.len(), None => x.len() }; }
-Map(Str, File) fmap_fresh(Map(Str, File) x, Int i) { return match (x.get("a")) { Some(g) => x.insert(f"k{i % 3}", g), None => x }; }
-RFmap fmap_rec(RFmap a, Int i) { if (i >= steps()) { return a; } return fmap_rec(RFmap {.v = fmap_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
-NFmap fmap_nest(NFmap a, Int i) { if (i >= steps()) { return a; } return fmap_nest(NFmap {.r = RFmap {.v = fmap_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
-List(Map(Str, File)) fmap_list(List(Map(Str, File)) a, Int i) { if (i >= steps()) { return a; } return fmap_list([fmap_fresh(a[0 + junk(i)], i)], i + 1); }
-Option(Map(Str, File)) fmap_opt(Option(Map(Str, File)) a, Int i) { if (i >= steps()) { return a; } return fmap_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(fmap_fresh(x, i)) } else { None }, None => None }, i + 1); }
-Result(Map(Str, File), Str) fmap_res(Result(Map(Str, File), Str) a, Int i) { if (i >= steps()) { return a; } return fmap_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(fmap_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
-@requires(filesystem)
-Str fmap_all(File f, Int n) {
-    Map(Str, File) v = {"a": f};
-    RFmap a = fmap_rec(RFmap {.v = v, .n = 0}, 0);
-    NFmap b = fmap_nest(NFmap {.r = RFmap {.v = v, .n = 0}, .tag = "t"}, 0);
-    List(Map(Str, File)) c = fmap_list([v], 0);
-    Int d = match (fmap_opt(Some(v), 0)) { Some(x) => fmap_check(x, n), None => -1 };
-    Int e = match (fmap_res(Ok(v), 0)) { Ok(x) => fmap_check(x, n), Err(m) => -1 };
-    return f"fmap {fmap_check(a.v, n)} {a.n} {fmap_check(b.r.v, n)} {b.r.n} {fmap_check(c[0], n)} {d} {e}";
-}
-
-type RBmap = { Map(Int, Bytes) v; Int n; };
-type NBmap = { RBmap r; Str tag; };
-Int bmap_check(Map(Int, Bytes) x, Int n) { return (x.get(1) else { b"" }).len(); }
-Map(Int, Bytes) bmap_fresh(Map(Int, Bytes) x, Int i) { return x.insert(1, (Bytes) ((Bytes(8)) f"bm{i % 10}")); }
-RBmap bmap_rec(RBmap a, Int i) { if (i >= steps()) { return a; } return bmap_rec(RBmap {.v = bmap_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
-NBmap bmap_nest(NBmap a, Int i) { if (i >= steps()) { return a; } return bmap_nest(NBmap {.r = RBmap {.v = bmap_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
-List(Map(Int, Bytes)) bmap_list(List(Map(Int, Bytes)) a, Int i) { if (i >= steps()) { return a; } return bmap_list([bmap_fresh(a[0 + junk(i)], i)], i + 1); }
-Option(Map(Int, Bytes)) bmap_opt(Option(Map(Int, Bytes)) a, Int i) { if (i >= steps()) { return a; } return bmap_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(bmap_fresh(x, i)) } else { None }, None => None }, i + 1); }
-Result(Map(Int, Bytes), Str) bmap_res(Result(Map(Int, Bytes), Str) a, Int i) { if (i >= steps()) { return a; } return bmap_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(bmap_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
-@requires(filesystem)
-Str bmap_all(File f, Int n) {
-    Map(Int, Bytes) v = {1: (Bytes) ((Bytes(8)) f"bm{n}")};
-    RBmap a = bmap_rec(RBmap {.v = v, .n = 0}, 0);
-    NBmap b = bmap_nest(NBmap {.r = RBmap {.v = v, .n = 0}, .tag = "t"}, 0);
-    List(Map(Int, Bytes)) c = bmap_list([v], 0);
-    Int d = match (bmap_opt(Some(v), 0)) { Some(x) => bmap_check(x, n), None => -1 };
-    Int e = match (bmap_res(Ok(v), 0)) { Ok(x) => bmap_check(x, n), Err(m) => -1 };
-    return f"bmap {bmap_check(a.v, n)} {a.n} {bmap_check(b.r.v, n)} {b.r.n} {bmap_check(c[0], n)} {d} {e}";
-}
-
 @requires(filesystem)
 Int main() {
     Bool w = filesystem.write_all("handle_moves.txt", "seven b");
@@ -166,8 +125,6 @@ Int main() {
     println(wlist_all(f, n));
     println(wkmap_all(f, n));
     println(wkset_all(f, n));
-    println(fmap_all(f, n));
-    println(bmap_all(f, n));
     // The carried copies name the file f names: closed through f, the
     // copy a loop returned is closed too.
     RFile kept = file_rec(RFile {.v = f, .n = 0}, 0);

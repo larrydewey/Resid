@@ -458,15 +458,14 @@ else
 fi
 # Loops carrying a File and the other values whose moves were missing
 # (lower.resid, lr_handle_ty and lr_move; RB-52): a File, a heap Bytes, a
-# list of wide integers, a map and a set keyed by them, a map of Files and
-# one of Bytes, each in a record, a nested record, a list, an Option and a
-# Result. The File moves as the handle it is, so closing the original
-# closes the copy a loop returned. Measured: 11 MB with the moves (passes
-# at 12, aborts at 8); the compiler without them kept each loop's garbage
-# (3.4 GB).
+# list of wide integers, and a map and a set keyed by them, each in a
+# record, a nested record, a list, an Option and a Result. The File moves
+# as the handle it is, so closing the original closes the copy a loop
+# returned. Measured: 11 MB with the moves (passes at 12, aborts at 8);
+# the compiler without them kept each loop's garbage (2.4 GB).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/handle_moves.resid -o "$W/handle_moves") > "$W/handle_moves.log" 2>&1 \
     && mkdir -p "$W/hm" && (cd "$W/hm" && RESID_MEM_LIMIT=32 timeout 120 "$W/handle_moves") > "$W/handle_moves.out" 2>&1 \
-    && [ "$(tr '\n' '|' < "$W/handle_moves.out")" = "file 7 250000 7 250000 7 7 7|bytes 3 250000 3 250000 3 3 3|wlist 7 250000 7 250000 7 7 7|wkmap 6 250000 6 250000 6 6 6|wkset 4 250000 4 250000 4 4 4|fmap 11 250000 11 250000 11 11 11|bmap 3 250000 3 250000 3 3 3|true false true|" ]; then
+    && [ "$(tr '\n' '|' < "$W/handle_moves.out")" = "file 7 250000 7 250000 7 7 7|bytes 3 250000 3 250000 3 3 3|wlist 7 250000 7 250000 7 7 7|wkmap 6 250000 6 250000 6 6 6|wkset 4 250000 4 250000 4 4 4|true false true|" ]; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL loops carrying handles: $(tail -1 "$W/handle_moves.out" "$W/handle_moves.log" 2>/dev/null | tr '\n' ' ')"
