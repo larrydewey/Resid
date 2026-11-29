@@ -326,6 +326,14 @@ LbE lb_call(LbC c, Int id, LbV pc, LbT t) {
     KN n = c.g.ns[id];
     Int d = lb_def(c, id);
     if (d == -2) {
+        // A behavior instance named as a value (`Ord(List(UInt(8)))`)
+        // computes nothing, and its argument is a type, spelled as calls
+        // of type constructors (`List`, `Map`, a record's name) that are
+        // no builtins to label (RB-53). Known by its whole name when the
+        // program declares it, else (a built-in or generic instance) by
+        // every call in its argument naming a type; any other call there
+        // is labelled below, so no builtin escapes the table.
+        if (c.bnames.contains(n.text) && n.nk > 0 && (c.bnames.contains(lb_inst(c.g, id)) || lb_type_args(c, id, 0))) { return lb_at(c, id, lv_in(), t); }
         // A behavior named as a value (an instance) computes nothing.
         Int b = if (c.bnames.contains(n.text)) { 1 } else { lb_builtin(n.text) };
         if (b == 0) {
@@ -608,13 +616,42 @@ LbT lb_rounds(LbC c, Map(Int, List(Int)) cs, LbT t, Int round) {
     return lb_rounds(c, cs, lb_some(c, sort(work.keys()), 0, t0), round + 1);
 }
 
-// Names of the behaviors a program declares.
+// Names of the behaviors a program declares, and the whole name of each
+// instance it declares (`Ord(List(UInt(8)))`, as lb_inst spells a use).
 Map(Str, Bool) lb_behaviors(Kg g, Int id, Int i, Map(Str, Bool) acc) {
     if (i >= g.ns[id].nk) { return acc; }
     Int d = kg_kid(g, id, i);
     Str k = g.ns[d].kind;
-    Map(Str, Bool) a2 = if (k == "sandbox") { lb_behaviors(g, d, 0, acc) } else if (k == "bdecl" || k == "behavior") { acc.insert(g.ns[d].text, true) } else { acc };
+    Str nm = g.ns[d].text;
+    Map(Str, Bool) a1 = if (k == "behavior" && kg_part(g.ns[d].aux, 1) != "") { acc.insert(nm + "(" + kg_part(g.ns[d].aux, 1) + ")", true) } else { acc };
+    Map(Str, Bool) a2 = if (k == "sandbox") { lb_behaviors(g, d, 0, a1) } else if (k == "bdecl" || k == "behavior") { a1.insert(nm, true) } else { a1 };
     return lb_behaviors(g, id, i + 1, a2);
+}
+
+// An instance named as a value, by its whole name: `Ord(List(UInt(8)))`
+// (the checker's gk_inst).
+Str lb_inst(Kg g, Int id) {
+    if (g.ns[id].kind != "call") { return g.ns[id].text; }
+    return g.ns[id].text + "(" + lb_inst_args(g, id, 0, "") + ")";
+}
+
+Str lb_inst_args(Kg g, Int id, Int i, Str acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    Str a = lb_inst(g, kg_kid(g, id, i));
+    return lb_inst_args(g, id, i + 1, if (acc == "") { a } else { acc + ", " + a });
+}
+
+// Whether call id's arguments, from i, are a type: names, literals (the 8
+// of UInt(8)) and calls of a built-in type's or a declared type's name
+// whose own arguments are a type.
+Bool lb_type_args(LbC c, Int id, Int i) {
+    if (i >= c.g.ns[id].nk) { return true; }
+    Int k = kg_kid(c.g, id, i);
+    KN n = c.g.ns[k];
+    Int d = lb_def(c, k);
+    Bool decl = d >= 0 && (c.g.ns[d].kind == "struct_t" || c.g.ns[d].kind == "sum_t");
+    Bool ty = n.kind == "ref" || n.kind == "lit" || (n.kind == "call" && (decl || (d == -2 && gm_builtin_type(n.text))) && lb_type_args(c, k, 0));
+    return ty && lb_type_args(c, id, i + 1);
 }
 
 Str lb_text(LbT t, List(Int) ks, Int i, StrBuf acc) {

@@ -5162,7 +5162,7 @@ Bool ty_names_at(Str t, Str w, Int i) {
 // A type name is built in, declared, or a type parameter (one letter);
 // anything else is a mistake, never an implicit parameter.
 
-Bool gm_builtin_type(Str w) {
+pub Bool gm_builtin_type(Str w) {
     return w == "Int" || w == "UInt" || w == "Float" || w == "Dec" || w == "Bool" || w == "Str" || w == "Bytes" || w == "List" || w == "Map" || w == "Set" || w == "Option" || w == "Result" || w == "ListBuf" || w == "StrBuf" || w == "BytesBuf" || w == "Void" || w == "File" || w == "Range" || w == "Expect" || w == "ISize" || w == "USize" || w == "closure" || w == "rt" || w == "Unknown" || w == "Slice" || w == "Provider" || w == "Vec" || w == "Secret";
 }
 
