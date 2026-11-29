@@ -248,8 +248,8 @@ pub type TcHello = {
     Bool retried;
 };
 
-// The shares a hello carries and the ML-KEM decapsulation key behind the
-// hybrid one.
+/// The shares a hello carries and the ML-KEM decapsulation key behind the
+/// hybrid one.
 type TcShares = { List(KeyShare) entries; List(Int) groups; List(Secret(UInt(8))) dk; };
 
 @requires(declassify)

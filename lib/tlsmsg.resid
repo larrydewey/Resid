@@ -705,15 +705,15 @@ Bool ts_u16_in(List(Int) v, Int i, Int want) {
     return ts_u16_in(v, ni, want);
 }
 
-// key_share (0x0033): every entry, group and bytes, in the order sent.
-// openssl leads with an X25519MLKEM768 hybrid and follows with x25519;
-// the server picks among them by its own preference, so the parser keeps
-// them all and judges none by its group. The entries are behind their own
-// vector length, and that length is the client's claim: the walk is
-// bounded by both it and the extension. An entry that overruns the list,
-// bytes left over after the last, or a group sent twice (RFC 8446 §4.2.8)
-// make the extension malformed (`ok` false). No extension, or an empty
-// list (a client that waits for a HelloRetryRequest), is no entries.
+/// key_share (0x0033): every entry, group and bytes, in the order sent.
+/// openssl leads with an X25519MLKEM768 hybrid and follows with x25519;
+/// the server picks among them by its own preference, so the parser keeps
+/// them all and judges none by its group. The entries are behind their own
+/// vector length, and that length is the client's claim: the walk is
+/// bounded by both it and the extension. An entry that overruns the list,
+/// bytes left over after the last, or a group sent twice (RFC 8446 §4.2.8)
+/// make the extension malformed (`ok` false). No extension, or an empty
+/// list (a client that waits for a HelloRetryRequest), is no entries.
 type TsShares = { List(Int) groups; List(List(Int)) keys; Bool ok; };
 
 TsShares ts_hello_shares(List(Int) b, Int at, Int end) {

@@ -304,8 +304,8 @@ Bool ts_group_known(Int g) {
     return g == ts_group_x25519mlkem768() || g == ts_group_x25519();
 }
 
-// The server's choice: a group to use the client's share of, a group to
-// ask for with a HelloRetryRequest (`retry`), or `err`.
+/// The server's choice: a group to use the client's share of, a group to
+/// ask for with a HelloRetryRequest (`retry`), or `err`.
 type TsGroup = { Int group; Bool retry; Int err; };
 
 // The first of `groups` (the server's order) the client can do. After a
