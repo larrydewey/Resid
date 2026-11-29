@@ -36,7 +36,7 @@ runs in a scope of its own (a test that may spawn at depth 0, as before).
 Scalar aliases (`type Pin = Int`, constraint types, aliases of them) are now
 their scalars everywhere they are compiled: calls returning one were
 emitted returning a pointer, and a hole or list slot read the value as an
-address. Language change (pending the owner's approval): behavior instances
+address. Language change (approved by the owner, 2026-11-29): behavior instances
 (Eq, Ord, Hash, Show, Serialize, a program's own) of such an alias, or of a type holding one
 (`List(Pin)`), are refused with E0266; make the alias a record (`type Pin =
 { Int v; }`) to give it its own. A list of aliases sorts by its scalar's
