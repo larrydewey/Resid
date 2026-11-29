@@ -38,11 +38,11 @@ them with:
 
 Each advisory is in `docs/advisories/`. Update to the patched version. 0.15.0 also has a known concurrency regression (a spawn started in a self-recursive function or loop and never read now finishes before the next step); it is not a security issue and is fixed in the next release.
 
-| Advisory | Summary | Affected | Patched | Severity |
-|---|---|---|---|---|
-| [RESID-2026-001](docs/advisories/RESID-2026-001.md) | Use after free when a loop region settles a list holding a sum value or closure (FWD-1). | 0.7.0 to 0.14.0 | 0.15.0 | High (7.7) |
-| [RESID-2026-002](docs/advisories/RESID-2026-002.md) | The fused map-of-lists push used the wrong binding when a pattern rebound a name, so a record could be read as a list header (FUSE-1). | 0.1.0 to 0.14.0 | 0.15.0 | High (8.6) |
-| [RESID-2026-003](docs/advisories/RESID-2026-003.md) | The type checker recognised built-in types by a prefix of their name, so one type could pass for another (NAMES-1). | 0.1.0 to 0.14.0 | 0.15.0 | High (8.6) |
+| Advisory | GitHub | Summary | Affected | Patched | Severity |
+|---|---|---|---|---|---|
+| [RESID-2026-001](docs/advisories/RESID-2026-001.md) | [GHSA-q793-8qqr-c2hv](https://github.com/larrydewey/Resid/security/advisories/GHSA-q793-8qqr-c2hv) | Use after free when a loop region settles a list holding a sum value or closure (FWD-1). | 0.7.0 to 0.14.0 | 0.15.0 | High (7.7) |
+| [RESID-2026-002](docs/advisories/RESID-2026-002.md) | [GHSA-rcrp-6wxc-fcjw](https://github.com/larrydewey/Resid/security/advisories/GHSA-rcrp-6wxc-fcjw) | The fused map-of-lists push used the wrong binding when a pattern rebound a name, so a record could be read as a list header (FUSE-1). | 0.1.0 to 0.14.0 | 0.15.0 | High (8.6) |
+| [RESID-2026-003](docs/advisories/RESID-2026-003.md) | [GHSA-8683-mrf7-m2wp](https://github.com/larrydewey/Resid/security/advisories/GHSA-8683-mrf7-m2wp) | The type checker recognised built-in types by a prefix of their name, so one type could pass for another (NAMES-1). | 0.1.0 to 0.14.0 | 0.15.0 | High (8.6) |
 
 ## Capabilities (spec §19–21)
 
