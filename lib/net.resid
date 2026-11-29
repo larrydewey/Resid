@@ -28,8 +28,10 @@
 /// `ResolveBadName`: the host is neither an address literal nor a name
 /// (empty, or a character no host name has). `ResolveNotFound`: a
 /// nameserver answered that the name does not exist or has no address.
-/// `ResolveNoAnswer`: no nameserver answered (none is configured, or none
-/// could be reached); trying again later may help.
+/// `ResolveNoAnswer`: the lookup could not finish: no nameserver
+/// answered (none is configured, or none could be reached), the 30 s a
+/// lookup may take ran out, or /etc/hosts is over 16 MiB; trying again
+/// later may help.
 type ResolveError = ResolveBadName | ResolveNotFound | ResolveNoAnswer;
 
 /// Returns a short English description of a lookup error.
@@ -37,18 +39,22 @@ pub Str resolve_error_text(ResolveError e) {
     return match e {
         ResolveBadName => "the host is neither an address nor a name",
         ResolveNotFound => "the name has no address",
-        ResolveNoAnswer => "no nameserver answered"
+        ResolveNoAnswer => "the lookup could not finish: no nameserver answered in time"
     };
 }
 Show(ResolveError) = resolve_error_text;
 
 /// Every address `host` resolves to, by the lookup resid_tcp_connect makes:
-/// an IPv4 or IPv6 literal (brackets allowed) is itself and is never
-/// looked up; `localhost` is 127.0.0.1; otherwise every /etc/hosts line
-/// naming it, else AAAA and A queries to the nameservers of
-/// /etc/resolv.conf. Each address is its bytes: 4 for IPv4 (an
-/// IPv4-mapped IPv6 address included), 16 for IPv6; IPv6 ones first, at
-/// most 16 of each family, each once. Ok is never empty.
+/// an IPv4 (strict dotted quad) or IPv6 literal (brackets allowed) is
+/// itself and is never looked up, and a host that looks like a literal but
+/// is none (127.1, 0x7f.1, 010.0.0.1, [::1) is ResolveBadName;
+/// `localhost` and names under it are 127.0.0.1; otherwise every
+/// /etc/hosts line naming it, else AAAA and A queries to the first three
+/// nameservers of /etc/resolv.conf, within 30 s. Each address is its
+/// bytes: 4 for IPv4 (an IPv4-mapped IPv6 address included), 16 for IPv6;
+/// IPv6 ones first, at most 16 of each family, each once. Ok is never
+/// empty. Check each with net_addr_is_public (or a policy of your own)
+/// before dialling it with net_connect_addr.
 @requires(network(readonly))
 pub Result(List(List(Int)), ResolveError) net_resolve(Str host) {
     List(Int) r = resid_tcp_resolve(host);

@@ -167,27 +167,22 @@ else
     echo "skip RESID_RESOLV_CONF lookup: no user and network namespace"
 fi
 # Every address of a name (resolve_hosts.resid: resid_tcp_resolve,
-# lib/net.resid, and resid_tcp_connect dialling the same list), with
-# resolve_hosts.txt bound over /etc/hosts and dns_many.py on port 53, in a
-# user, mount and network namespace of its own (skipped without one).
-# Literals and /etc/hosts names never reach the nameserver; a name with no
-# address and a nameserver that does not answer are told apart.
+# lib/net.resid, and resid_tcp_connect dialling the same list), in a user,
+# mount and network namespace of its own (resolve_hosts.sh: /etc/hosts
+# bound over, dns_many.py on port 53; skipped without one). Literals and
+# /etc/hosts names never reach the nameserver; a name with no address and
+# a nameserver that does not answer are told apart; at most three
+# nameservers and six search domains are asked; lookup and connect end
+# within one 30 s budget.
 if unshare -rmn true 2> /dev/null; then
     if (cd "$ROOT" && "$COMPILER" tests/runtime/resolve_hosts.resid -o "$W/resolve_hosts") > "$W/rh.log" 2>&1 \
-        && unshare -rmn sh -c '
-            mount --bind "$4" /etc/hosts || exit 1
-            ip link set lo up 2> /dev/null || python3 -I "$3" || exit 1
-            python3 -I "$1" 20 > "$2/rh_q.log" 2>&1 & p=$!
-            n=0; until grep -q ready "$2/rh_q.log" || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
-            RESID_RESOLV_CONF="nameserver 127.0.0.1" timeout 60 "$2/resolve_hosts"
-            r=$?
-            RESID_RESOLV_CONF="nameserver 127.0.0.2" timeout 30 "$2/resolve_hosts" dead || r=1
-            kill $p 2> /dev/null; exit $r' _ "$PWD/dns_many.py" "$W" "$PWD/lo_up.py" "$PWD/resolve_hosts.txt" > "$W/rh.out" 2>&1 \
+        && unshare -rmn sh "$PWD/resolve_hosts.sh" "$W" "$W/resolve_hosts" > "$W/rh.out" 2>&1 \
         && cmp -s "$W/rh.out" resolve_hosts.out \
-        && ! grep -q "hosts.test\|alias.test\|big.test\|1.2.3.4\|127.0.0.1\|localhost" "$W/rh_q.log"; then
+        && ! grep -q "hosts.test\|alias.test\|big.test\|nul.test\|far.test\|1.2.3.4\|127.0.0.1\|127.1\|localhost" "$W/rh_q.log" \
+        && [ "$(grep -c '^lone' "$W/rh_q.log")" = 42 ] && ! grep -q '^lone.d7' "$W/rh_q.log"; then
         pass=$((pass + 1))
     else
-        fail=$((fail + 1)); echo "FAIL every address of a name: $(grep -m1 -i error "$W/rh.log") $(diff "$W/rh.out" resolve_hosts.out 2>/dev/null | head -4 | tr '\n' ' ')"
+        fail=$((fail + 1)); echo "FAIL every address of a name: $(grep -m1 -i error "$W/rh.log") $(diff "$W/rh.out" resolve_hosts.out 2>/dev/null | head -6 | tr '\n' ' ') $(grep -c '^lone' "$W/rh_q.log" 2>/dev/null)"
     fi
 else
     echo "skip every address of a name: no user, mount and network namespace"

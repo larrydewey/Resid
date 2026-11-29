@@ -3,10 +3,13 @@
 [0, 16, 32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]
 [0, 4, 10, 1, 2, 3] [0, 4, 127, 0, 0, 1] [0, 4, 127, 0, 0, 1]
 [1] [1] [1] [1]
+literal-looking: all
+[0, 4, 127, 0, 0, 1] [0, 4, 10, 0, 0, 7] [0, 4, 0, 0, 0, 0]
+[0, 4, 127, 0, 0, 1] [0, 4, 127, 0, 0, 1] [0, 4, 127, 0, 0, 1]
 ok [[127, 0, 0, 1]]
 ok [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]]
 err the host is neither an address nor a name
-the name has no address; no nameserver answered
+the name has no address; the lookup could not finish: no nameserver answered in time
 127.0.0.1 2001:db8:0:0:0:0:0:1ff
 [] [] [] []
 true

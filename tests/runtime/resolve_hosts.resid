@@ -1,35 +1,66 @@
 // Name lookup with every address kept (resid_tcp_resolve, lib/net.resid,
 // and resid_tcp_connect, which dials the same list), run by run.sh in a
 // user, mount and network namespace of its own: /etc/hosts is
-// resolve_hosts.txt bound over it, and dns_many.py answers on
-// 127.0.0.1:53 (RESID_RESOLV_CONF). With the argument "dead" the
-// nameserver is one nothing answers on.
+// resolve_hosts.txt (with a NUL, blanks before an address and a name past
+// 64 KiB added) bound over it, and dns_many.py answers on 127.0.0.1:53
+// (RESID_RESOLV_CONF). Other modes, by the first argument: "dead", a
+// nameserver nothing answers on; "big", an /etc/hosts over 16 MiB; "hang
+// PORT", 16 addresses whose connects hang; "slow", nameservers that never
+// answer; "caps", many nameservers and search domains.
 import "net.resid";
 
-@requires(network, args)
+@requires(network, args, clock(readonly))
 Int main() {
-    if (args.get(1) == "dead") {
+    Str mode = if (args.count() > 1) { args.get(1) } else { "" };
+    if (mode == "dead") {
         println(f"{resid_tcp_resolve("none.test")} {resid_tcp_resolve("hosts.test").len() > 1}");
+        return 0;
+    }
+    if (mode == "big") {
+        println(f"big hosts {resid_tcp_resolve("far.test")} {resid_tcp_connect("far.test", 9)}");
+        return 0;
+    }
+    if (mode == "slow" || mode == "caps") {
+        Int t0 = clock.monotonic_ns();
+        List(Int) r = resid_tcp_resolve("lone");
+        Int ms = (clock.monotonic_ns() - t0) / 1000000;
+        println(f"{mode} {r} within the budget {ms < 32000}");
+        return 0;
+    }
+    if (mode == "hang") {
+        Int t0 = clock.monotonic_ns();
+        Int fd = resid_tcp_connect("hang.test", str_parse_int(args.get(2)));
+        Int ms = (clock.monotonic_ns() - t0) / 1000000;
+        println(f"hang {fd} within the budget {ms > 25000 && ms < 32000}");
         return 0;
     }
     Int lis = resid_tcp_listen(0);
     Int port = resid_tcp_bound_port(lis);
     // /etc/hosts: every line naming the host, IPv6 first, each address
-    // once; at most 16 of a family; a comment line is not read.
+    // once; at most 16 of a family; a comment line is not read; blanks
+    // may come before the address; a NUL ends a line, not the file; the
+    // whole file is read.
     println(f"hosts {resid_tcp_resolve("hosts.test")}");
     println(f"alias {resid_tcp_resolve("ALIAS.test")}");
     List(Int) big = resid_tcp_resolve("big.test");
     println(f"big {big.len()} {big[1..6]} {big[76..81]}");
+    println(f"nul {resid_tcp_resolve("nul.test")} far {resid_tcp_resolve("far.test")}");
     // A literal is itself: never looked up, though /etc/hosts names it.
     println(f"literal {resid_tcp_resolve("1.2.3.4")} {resid_tcp_resolve("127.0.0.1")}");
     Int lit = resid_tcp_connect("127.0.0.1", port);
     Int la = resid_tcp_accept(lis);
     println(f"literal connect {lit >= 0 && la >= 0}");
+    // ... and one that is no literal is refused, not looked up.
+    println(f"odd {resid_tcp_resolve("127.1")} {resid_tcp_connect("127.1", port)} {resid_tcp_resolve("0177.0.0.1")}");
     // DNS: every AAAA answer, then every A answer; 16 of each at most.
     Str many = rshow(net_resolve("many.test"));
     println(f"many {str_len(many) > 0} {many}");
     println(f"dup {resid_tcp_resolve("dup.test")} cname {resid_tcp_resolve("cname.test")}");
     println(f"none {resid_tcp_resolve("none.test")} {rshow(net_resolve("none.test"))}");
+    // Only replies to the query count, and only the answers it asked for.
+    println(f"wrongid {resid_tcp_resolve("wrongid.test")} caseq {resid_tcp_resolve("caseq.test")}");
+    println(f"wrongq {resid_tcp_resolve("wrongq.test")} tc {resid_tcp_resolve("tc.test")}");
+    println(f"chain {resid_tcp_resolve("chain.test")} extra {resid_tcp_resolve("extra.test")}");
     // connect dials the same list: the listener third is reached, 17th not.
     Int c3 = resid_tcp_connect("third.test", port);
     Int a3 = resid_tcp_accept(lis);
@@ -40,7 +71,7 @@ Int main() {
     List(Int) pick = xs[2];
     Int c = net_connect_addr(pick, port);
     Int a = resid_tcp_accept(lis);
-    println(f"checked {xs} {c >= 0 && a >= 0} {same(net_peer_addr(c), pick)}");
+    println(f"checked {xs} {c >= 0 && a >= 0} {same(net_peer_addr(c), pick)} public {net_addr_is_public(pick)}");
     return 0;
 }
 

@@ -26,3 +26,4 @@ fd00::1 hosts.test
 10.1.0.18 big.test
 10.1.0.19 big.test
 10.1.0.20 big.test
+ 	10.0.0.4 hosts.test

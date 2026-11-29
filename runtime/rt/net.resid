@@ -137,24 +137,29 @@ Bool host_ok(Int p) {
 // A connected stream socket (IPv6 or IPv4, 30 s receive timeout), or -1.
 // host is an address literal (IPv6 with or without brackets), dialled as
 // it is with no lookup of any kind, or a name, whose addresses (resolve:
-// at most 16 IPv6 then 16 IPv4) are tried in turn, IPv6 first.
+// at most 16 IPv6 then 16 IPv4) are tried in turn, IPv6 first. The lookup
+// and every attempt share one 30 s budget (ra_start).
 @export("resid_tcp_connect", "i64(ptr,i64)")
 pub Int rt_tcp_connect(Int host, Int port) {
     if (host == 0 || ld8(host) == 0 || !host_ok(host)) { return 0 - 1; }
     if (port <= 0 || port > 65535) { return 0 - 1; }
+    _ = ra_start();
     Int n = resolve(host, port);
     if (n == 0) { return 0 - 1; }
     return connect_any(ra_list(), 0, n);
 }
 
-// The addresses from i on, in turn. Every attempt but the last gives up
-// after 5 s, so a route that swallows packets (an IPv6 one, typically)
-// costs that and not the whole timeout.
+// The addresses from i on, in turn, while the budget lasts. Every attempt
+// but the last gives up after 5 s (or what is left), so a route that
+// swallows packets (an IPv6 one, typically) costs that and not the whole
+// budget; the last takes what is left.
 Int connect_any(Int l, Int i, Int n) {
     if (i >= n) { return 0 - 1; }
+    Int left = ra_left_ms();
+    if (left == 0) { return 0 - 1; }
     Int sa = l + 28 * i;
     Int fd = resid_raw_syscall(41, ld8(sa), 1 | 524288, 0, 0, 0, 0);   // SOCK_STREAM | SOCK_CLOEXEC
-    Bool ok = fd >= 0 && connect_within(fd, sa, if (i + 1 < n) { 5000 } else { 30000 });
+    Bool ok = fd >= 0 && connect_within(fd, sa, if (i + 1 < n && left > 5000) { 5000 } else { left });
     if (!ok) { return (if (fd >= 0) { sys_close(fd) } else { 0 }) * 0 + connect_any(l, i + 1, n); }
     _ = base_timeouts(fd);
     _ = no_delay(fd);
@@ -665,29 +670,81 @@ pub Int rt_tcp_send_some_at(Int fd, Int l, Int from, Int n0) {
 // The addresses go into a per-thread list of socket address slots with
 // `port` (ra_list): at most ra_fam_max() IPv6 ones, then at most as many
 // IPv4 ones, each kept once; the count comes back, 0 when the name has
-// none. A literal is the one address it spells: nothing is looked up for
-// it, in /etc/hosts or DNS. resid_tcp_connect dials this list and
-// resid_tcp_resolve reports it, so a program that checks what a name
-// resolves to and then dials a literal it checked sees what a connect to
-// the name would have tried.
+// none (ra_state says why). A literal is the one address it spells:
+// nothing is looked up for it, in /etc/hosts or DNS, and a host that looks
+// like a literal but is none (127.1, 0x7f.1, 0177.0.0.1, 2130706433,
+// [::1, 1::2::3) is refused rather than looked up. resid_tcp_connect dials
+// this list and resid_tcp_resolve reports it, so a program that checks
+// what a name resolves to and then dials a literal it checked sees what a
+// connect to the name would have tried.
+//
+// A lookup and the connect after it share one budget (ra_start, 30 s):
+// every DNS query waits at most 3 s and never past it, at most
+// ra_max_ns() nameservers and ra_max_search() search domains are asked,
+// and every connect attempt but the last takes at most 5 s, the last
+// what is left.
 
 Int ra_fam_max() { return 16; }
+Int ra_max_ns() { return 3; }          // glibc's MAXNS
+Int ra_max_search() { return 6; }      // glibc's MAXDNSRCH
 Int ra_list() { return resid_raw_tls("ra_list", 896); }      // 2 * ra_fam_max() slots of 28 bytes
 // 1 once a nameserver has answered (an answer or NXDOMAIN) during the
 // current lookup: tells "no such name" from "no nameserver answered".
 Int ra_heard() { return resid_raw_tls("ra_heard", 8); }
+// Why the last lookup found nothing: 1 the host is no name, 0 otherwise.
+Int ra_bad() { return resid_raw_tls("ra_bad", 8); }
+Int ra_until() { return resid_raw_tls("ra_until", 8); }
+Int ra_doms() { return resid_raw_tls("ra_doms", 8); }
+
+Int ra_start() { return st64(ra_until(), rt_clock_monotonic_ns() + 30000000000); }
+
+// Milliseconds left of the budget, 0 when it is spent.
+Int ra_left_ms() {
+    Int left = ld64(ra_until()) - rt_clock_monotonic_ns();
+    return if (left <= 0) { 0 } else { left / 1000000 };
+}
 
 Int resolve(Int host, Int port) {
     Int l = ra_list();
-    _ = st64(ra_heard(), 0);
+    _ = st64(ra_heard(), 0) + st64(ra_bad(), 0);
     Int lit = parse_ip4(host);
     if (lit >= 0) { return sa_put4(l, lit, port) * 0 + 1; }
     Int a6 = resid_raw_tls("ra_a6", 16);
     if (parse_ip6(host, a6)) { return ra_put6(l, a6, port) * 0 + 1; }
-    if (lower_eq(host, resid_raw_addr("localhost"))) { return sa_put4(l, loopback_v4(), port) * 0 + 1; }
+    if (looks_literal(host)) { return st64(ra_bad(), 1) * 0; }
+    if (is_localhost(host)) { return sa_put4(l, loopback_v4(), port) * 0 + 1; }
     Int h = hosts_lookup(host, port, l);
     if (h > 0) { return h; }
+    if (h < 0) { return 0; }                         // /etc/hosts could not be read whole
     return dns_lookup(host, port, l);
+}
+
+// A host that a reader of addresses would take for one: it holds ':', '['
+// or ']', or its last label (a final '.' aside) is all decimal digits or
+// 0x and hex digits, as WHATWG's "ends in a number" and inet_aton read
+// it. Such a host that is no strict literal is refused, never looked up:
+// what it means differs between parsers.
+Bool looks_literal(Int h) {
+    Int e = h + c_strlen(h);
+    if (has_byte(h, e, 58) || has_byte(h, e, 91) || has_byte(h, e, 93)) { return true; }
+    Int e2 = if (e > h && ld8(e - 1) == 46) { e - 1 } else { e };
+    Int s = label_start(h, e2);
+    if (s >= e2) { return false; }
+    Bool hex = e2 - s >= 2 && ld8(s) == 48 && (ld8(s + 1) == 120 || ld8(s + 1) == 88);
+    return if (hex) { all_hex(s + 2, e2) } else { all_dec(s, e2) };
+}
+
+Int label_start(Int h, Int p) { return if (p > h && ld8(p - 1) != 46) { label_start(h, p - 1) } else { p }; }
+Bool all_dec(Int p, Int e) { return p >= e || (ld8(p) >= 48 && ld8(p) <= 57 && all_dec(p + 1, e)); }
+Bool all_hex(Int p, Int e) { return p >= e || (hexv(ld8(p)) >= 0 && all_hex(p + 1, e)); }
+
+// localhost, and every name under it, with or without a final '.' (RFC
+// 6761 6.3: never asked of a nameserver).
+Bool is_localhost(Int h) {
+    Int n = c_strlen(h);
+    Int m = if (n > 0 && ld8(h + n - 1) == 46) { n - 1 } else { n };
+    if (m < 9 || !prefix_ci(h + m - 9, resid_raw_addr("localhost"), 9)) { return false; }
+    return m == 9 || ld8(h + m - 10) == 46;
 }
 
 // An IPv6 address into the slot at sa; an IPv4-mapped one
@@ -714,19 +771,23 @@ Bool bytes_same(Int a, Int b, Int n) {
 }
 
 // Every address host resolves to, by the lookup resid_tcp_connect makes
-// (resolve: the same literal, localhost, /etc/hosts, DNS path and limits):
-// [status, then for each address n, address (n bytes)], each address as
-// resid_tcp_peer reports a peer's (n 4 for IPv4, an IPv4-mapped IPv6
-// address included, 16 for IPv6), in the order connect tries them.
-// status 0: found, at least one address follows; 1: host is no address
-// literal or name; 2: not found (a nameserver answered without an
-// address); 3: no nameserver answered.
+// (resolve: the same literal, localhost, /etc/hosts, DNS path, limits and
+// 30 s budget): [status, then for each address n, address (n bytes)], each
+// address as resid_tcp_peer reports a peer's (n 4 for IPv4, an
+// IPv4-mapped IPv6 address included, 16 for IPv6), in the order connect
+// tries them. status 0: found, at least one address follows; 1: host is
+// no address literal or name (a malformed literal included); 2: not found
+// (a nameserver answered without an address); 3: the lookup could not
+// finish (no nameserver answered, the budget ran out, or /etc/hosts is
+// over 16 MiB).
 @export("resid_tcp_resolve", "ptr(ptr)")
 pub Int rt_tcp_resolve(Int host) {
     Int out = resid_raw_tls("rs_out", 552);                 // 1 + 32 * 17
     if (host == 0 || ld8(host) == 0 || !host_ok(host)) { return st8(out, 1) * 0 + bl_from_bytes(1, out); }
+    _ = ra_start();
     Int n = resolve(host, 0);
-    if (n == 0) { return st8(out, if (ld8(ra_heard()) == 1) { 2 } else { 3 }) * 0 + bl_from_bytes(1, out); }
+    Int st = if (ld64(ra_bad()) == 1) { 1 } else { if (ld8(ra_heard()) == 1) { 2 } else { 3 } };
+    if (n == 0) { return st8(out, st) * 0 + bl_from_bytes(1, out); }
     _ = st8(out, 0);
     return bl_from_bytes(rs_put(ra_list(), 0, n, out, 1), out);
 }
@@ -740,19 +801,59 @@ Int rs_put(Int l, Int i, Int n, Int out, Int k) {
     return rs_put(l, i + 1, n, out, k + h - 2);
 }
 
-// a.b.c.d with each part 0..255.
-pub Int parse_ip4(Int p) { return ip4_part(p, 0, 0, 0); }
+// A system file whole, NUL-terminated, every NUL byte in it read as a line
+// end (so a NUL cannot hide the rest of a line or file): the buffer, 0
+// when it cannot be opened, 1 when it is over `cap` bytes (refused, never
+// cut short: a name past the cut would go to DNS instead).
+Int nf_read(Int path, Int cap) {
+    Int fd = sys_open(path, o_rdonly(), 0);
+    if (fd < 0) { return 0; }
+    Int r = nf_grow(fd, xmalloc(65536), 0, 65536, cap);
+    _ = sys_close(fd);
+    return r;
+}
 
-Int ip4_part(Int p, Int k, Int acc, Int shift) {
+Int nf_grow(Int fd, Int buf, Int n, Int size, Int cap) {
+    Int got = nf_fill(fd, buf, n, size);
+    if (got > cap) { return c_free(buf) * 0 + 1; }
+    if (got < size - 1) { return nf_nuls(buf, 0, got) * 0 + st8(buf + got, 0) * 0 + buf; }
+    Int big = xmalloc(size * 2);
+    _ = mcopy(big, buf, got) + c_free(buf);
+    return nf_grow(fd, big, got, size * 2, cap);
+}
+
+// Read into buf from n until EOF, an error or size - 1 bytes: the count.
+Int nf_fill(Int fd, Int buf, Int n, Int size) {
+    if (n >= size - 1) { return n; }
+    Int r = sc(0, fd, buf + n, size - 1 - n);
+    if (r == 0 - 4) { return nf_fill(fd, buf, n, size); }
+    if (r <= 0) { return n; }
+    return nf_fill(fd, buf, n + r, size);
+}
+
+Int nf_nuls(Int b, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = if (ld8(b + i) == 0) { st8(b + i, 10) } else { 0 };
+    return nf_nuls(b, i + 1, n);
+}
+
+// a.b.c.d with each part 0..255 in decimal, without leading zeros (a
+// strict dotted quad: inet_aton and WHATWG read 010 as octal), ending at
+// the string's end or a space.
+pub Int parse_ip4(Int p) { return ip4_part(p, 0, 0, 0, false); }
+
+// `bracket`: a ']' may end it too (the IPv4 tail of a bracketed IPv6).
+Int ip4_part(Int p, Int k, Int acc, Int shift, Bool bracket) {
     Int e = digits_end(p);
     if (e == p || e - p > 3) { return 0 - 1; }
+    if (e - p > 1 && ld8(p) == 48) { return 0 - 1; }
     Int v = dec_value(p, e, 0);
     if (v > 255) { return 0 - 1; }
     Int acc2 = acc | (v << shift);
     Int c = ld8(e);
-    if (k == 3) { return if (c == 0 || is_space(c)) { acc2 } else { 0 - 1 }; }
+    if (k == 3) { return if (c == 0 || is_space(c) || (bracket && c == 93)) { acc2 } else { 0 - 1 }; }
     if (c != 46) { return 0 - 1; }
-    return ip4_part(e + 1, k + 1, acc2, shift + 8);
+    return ip4_part(e + 1, k + 1, acc2, shift + 8, bracket);
 }
 
 Int digits_end(Int p) { return if (ld8(p) >= 48 && ld8(p) <= 57) { digits_end(p + 1) } else { p }; }
@@ -766,7 +867,7 @@ pub Bool parse_ip6(Int p0, Int out) {
     Int p = if (br) { p0 + 1 } else { p0 };
     Int te = tok_end(p0);
     // Brackets: both or neither, and the closing one last.
-    Bool shape = if (br) { te - p0 >= 4 && ld8(te - 1) == 93 && !has_byte(p0, te - 1, 93) } else { !has_byte(p0, te, 93) };
+    Bool shape = if (br) { te - p0 >= 4 && ld8(te - 1) == 93 && !has_byte(p0, te - 1, 93) && !has_byte(p, te, 91) } else { !has_byte(p0, te, 93) && !has_byte(p0, te, 91) };
     if (!shape) { return false; }
     Int tmp = resid_raw_tls("ip6_tmp", 16);
     _ = resid_raw_fill(tmp, 0, 16);
@@ -790,7 +891,7 @@ Int ip6_at(Int p, Int tmp, Int k, Int gap) {
     Int e = hex_end(p);
     Int c = ld8(e);
     if (c == 46) {                                     // a dotted IPv4 tail
-        Int v4 = parse_ip4(p);
+        Int v4 = ip4_part(p, 0, 0, 0, true);
         if (v4 < 0 || k > 6) { return 0 - 1; }
         return st32(tmp + 2 * k, v4) * 0 + k + 2 + 16 * (gap + 1);
     }
@@ -821,11 +922,14 @@ Bool lower_eq(Int a, Int b) {
     return lower_eq(a + 1, b + 1);
 }
 
-// /etc/hosts: "address name alias..." lines; every IPv6 line naming host,
-// then every IPv4 one, in file order, into l (at most ra_fam_max() each).
+// /etc/hosts: "address name alias..." lines (blanks before the address
+// allowed); every IPv6 line naming host, then every IPv4 one, in file
+// order, into l (at most ra_fam_max() each). The whole file is read: -1
+// when it is over 16 MiB (the lookup fails rather than miss a line).
 Int hosts_lookup(Int host, Int port, Int l) {
-    Int blk = read_file_all(resid_raw_addr("/etc/hosts"));
+    Int blk = nf_read(resid_raw_addr("/etc/hosts"), 16777216);
     if (blk == 0) { return 0; }
+    if (blk == 1) { return 0 - 1; }
     Int n6 = hosts_scan(blk, host, port, l, 0, ra_fam_max(), true);
     Int n = hosts_scan(blk, host, port, l, n6, n6 + ra_fam_max(), false);
     return c_free(blk) * 0 + n;
@@ -833,10 +937,11 @@ Int hosts_lookup(Int host, Int port, Int l) {
 
 // The lines from p that name host and hold an address of the family (v6
 // or not) into slots n.. of l, below lim: the count.
-Int hosts_scan(Int p, Int host, Int port, Int l, Int n, Int lim, Bool v6) {
-    if (ld8(p) == 0 || n >= lim) { return n; }
-    Int e = line_end(p);
-    Bool named = ld8(p) != 35 && line_has_name(skip_word(p, e), e, host);
+Int hosts_scan(Int p0, Int host, Int port, Int l, Int n, Int lim, Bool v6) {
+    if (ld8(p0) == 0 || n >= lim) { return n; }
+    Int e = line_end(p0);
+    Int p = skip_blank(p0, e);
+    Bool named = p < e && ld8(p) != 35 && line_has_name(skip_word(p, e), e, host);
     Int a6 = resid_raw_tls("hosts_a6", 16);
     Int ip = if (named && !v6) { parse_ip4(p) } else { 0 - 1 };
     Bool got6 = named && v6 && parse_ip6(p, a6);
@@ -863,18 +968,19 @@ Bool prefix_ci(Int a, Int b, Int n) {
     return lower(ld8(a)) == lower(ld8(b)) && prefix_ci(a + 1, b + 1, n - 1);
 }
 
-// DNS: AAAA and A queries to each "nameserver" line (IPv4 or IPv6) of
-// /etc/resolv.conf in turn (3 s each), until one has an address; answers
-// are read from the reply (CNAMEs are followed by the server's own answer
-// records). RESID_RESOLV_CONF, when set, is that file's text in its place:
-// for a system without the file (Android), whose launcher knows the
-// network's servers. A name without a dot is tried under each "search" or
-// "domain" name first, then as given (glibc's ndots:1).
+// DNS: AAAA and A queries to the first ra_max_ns() "nameserver" lines
+// (IPv4 or IPv6) of /etc/resolv.conf in turn, until one has an address.
+// RESID_RESOLV_CONF, when set, is that file's text in its place: for a
+// system without the file (Android), whose launcher knows the network's
+// servers. A name without a dot is tried under the first ra_max_search()
+// "search" or "domain" names first, then as given (glibc's ndots:1).
 Int dns_lookup(Int host, Int port, Int l) {
     Int srv = resid_raw_tls("dns_srv", 28);
+    _ = st64(ra_doms(), 0);
     Int env = c_getenv(resid_raw_addr("RESID_RESOLV_CONF"));
     if (env != 0) { return dns_search(env, host, port, l, srv); }
-    Int blk = read_file_all(resid_raw_addr("/etc/resolv.conf"));
+    Int blk = nf_read(resid_raw_addr("/etc/resolv.conf"), 16777216);
+    if (blk == 1) { return 0; }
     if (blk == 0) { return sa_put4(srv, 16777343, 53) * 0 + dns_both(srv, host, port, l); }
     Int r = dns_search(blk, host, port, l, srv);
     return c_free(blk) * 0 + r;
@@ -884,11 +990,11 @@ Int dns_search(Int conf, Int host, Int port, Int l, Int srv) {
     Bool dotted = has_byte(host, host + c_strlen(host), 46);
     Int r = if (dotted) { 0 } else { search_lines(conf, host, port, l, srv, conf) };
     if (r > 0) { return r; }
-    return ns_lines(conf, host, port, l, srv);
+    return ns_lines(conf, host, port, l, srv, 0);
 }
 
 Int search_lines(Int p, Int host, Int port, Int l, Int srv, Int conf) {
-    if (ld8(p) == 0) { return 0; }
+    if (ld8(p) == 0 || ra_left_ms() == 0) { return 0; }
     Int e = line_end(p);
     Bool kw = (prefix_ci(p, resid_raw_addr("search"), 6) || prefix_ci(p, resid_raw_addr("domain"), 6)) && p + 6 < e && is_space(ld8(p + 6));
     Int r = if (kw) { search_words(skip_blank(p + 6, e), e, host, port, l, srv, conf) } else { 0 };
@@ -897,8 +1003,9 @@ Int search_lines(Int p, Int host, Int port, Int l, Int srv, Int conf) {
 }
 
 Int search_words(Int p, Int e, Int host, Int port, Int l, Int srv, Int conf) {
-    if (p >= e || ld8(p) == 35) { return 0; }
+    if (p >= e || ld8(p) == 35 || ld64(ra_doms()) >= ra_max_search()) { return 0; }
     Int w = skip_word(p, e);
+    _ = st64(ra_doms(), ld64(ra_doms()) + 1);
     Int r = under_domain(host, p, w - p, port, l, srv, conf);
     if (r > 0) { return r; }
     return search_words(skip_blank(w, e), e, host, port, l, srv, conf);
@@ -910,12 +1017,13 @@ Int under_domain(Int host, Int d, Int n, Int port, Int l, Int srv, Int conf) {
     if (n == 0 || hn + n > 252) { return 0; }
     Int name = xmalloc(hn + n + 2);
     _ = mcopy(name, host, hn) + st8(name + hn, 46) + mcopy(name + hn + 1, d, n) + st8(name + hn + 1 + n, 0);
-    Int r = ns_lines(conf, name, port, l, srv);
+    Int r = ns_lines(conf, name, port, l, srv, 0);
     return c_free(name) * 0 + r;
 }
 
-Int ns_lines(Int p, Int host, Int port, Int l, Int srv) {
-    if (ld8(p) == 0) { return 0; }
+// The nameserver lines from p, k of them asked already.
+Int ns_lines(Int p, Int host, Int port, Int l, Int srv, Int k) {
+    if (ld8(p) == 0 || k >= ra_max_ns() || ra_left_ms() == 0) { return 0; }
     Int e = line_end(p);
     Bool ns = prefix_ci(p, resid_raw_addr("nameserver"), 10) && is_space(ld8(p + 10));
     Int a = if (ns) { skip_blank(p + 10, e) } else { p };
@@ -925,7 +1033,7 @@ Int ns_lines(Int p, Int host, Int port, Int l, Int srv) {
     Int at = if (ip >= 0) { sa_put4(srv, ip, 53) * 0 + 1 } else { if (v6) { sa_put6(srv, a6, 53) * 0 + 1 } else { 0 } };
     Int r = if (at == 1) { dns_both(srv, host, port, l) } else { 0 };
     if (r > 0) { return r; }
-    return ns_lines(if (ld8(e) == 0) { e } else { e + 1 }, host, port, l, srv);
+    return ns_lines(if (ld8(e) == 0) { e } else { e + 1 }, host, port, l, srv, k + at);
 }
 
 // Every AAAA answer, then every A answer (at most ra_fam_max() of each).
@@ -936,28 +1044,58 @@ Int dns_both(Int srv, Int host, Int port, Int l) {
 
 // One query of type qtype (1: A, 28: AAAA): the answer's addresses of that
 // type into slots n.. of l, below lim; the count (n when the server
-// answered without one or did not answer). A reply that is an answer or
-// NXDOMAIN marks ra_heard.
+// answered without one or did not answer). It waits at most 3 s, never
+// past the budget. A reply that is an answer or NXDOMAIN marks ra_heard;
+// a truncated one (TC) is no answer.
 Int dns_ask(Int srv, Int host, Int qtype, Int port, Int l, Int n, Int lim) {
+    Int left = ra_left_ms();
+    if (left == 0) { return n; }
     Int q = xmalloc(600);
     Int qn = dns_query(q, host, qtype);
     if (qn < 0) { return c_free(q) * 0 + n; }
     Int fd = resid_raw_syscall(41, ld8(srv), 2 | 524288, 0, 0, 0, 0);    // SOCK_DGRAM, the server's family
     if (fd < 0) { return c_free(q) * 0 + n; }
-    _ = set_timeout(fd, 3);
     // Connected: the kernel drops replies from any other address.
     Int cn = resid_raw_syscall(42, fd, srv, sa_len(srv), 0, 0, 0);
     Int sent = if (cn == 0) { resid_raw_syscall(44, fd, q, qn, 16384, 0, 0) } else { 0 - 1 };
     Int resp = xmalloc(1500);
-    Int got = if (sent == qn) { resid_raw_syscall(45, fd, resp, 1500, 0, 0, 0) } else { 0 - 1 };
+    Int end = rt_clock_monotonic_ns() + 1000000 * (if (left < 3000) { left } else { 3000 });
+    Int got = if (sent == qn) { dns_wait(fd, q, qn, resp, end) } else { 0 - 1 };
     _ = sys_close(fd);
-    // A reply: our id, with QR set. rcode 0 (an answer) or 3 (NXDOMAIN)
-    // means the server knows the name's state; anything else is no answer.
-    Bool reply = got >= 12 && ld8(resp) == ld8(q) && ld8(resp + 1) == ld8(q + 1) && (ld8(resp + 2) & 128) != 0;
-    Int rc = if (reply) { ld8(resp + 3) & 15 } else { 0 - 1 };
-    _ = if (rc == 0 || rc == 3) { st8(ra_heard(), 1) } else { 0 };
-    Int r = if (rc == 0) { dns_answer(resp, got, qtype, port, l, n, lim) } else { n };
+    Int rc = if (got > 0) { ld8(resp + 3) & 15 } else { 0 - 1 };
+    Bool tc = got > 0 && (ld8(resp + 2) & 2) != 0;
+    _ = if (!tc && (rc == 0 || rc == 3)) { st8(ra_heard(), 1) } else { 0 };
+    Int r = if (!tc && rc == 0) { dns_answer(resp, got, qn, qtype, port, l, n, lim) } else { n };
     return c_free(q) * 0 + c_free(resp) * 0 + r;
+}
+
+// The first reply to query q (qn bytes) on fd before `end` (monotonic
+// ns): its length, or -1. A datagram that is no reply to q (another id,
+// QR clear, another opcode, or not exactly q's question) is dropped and
+// the wait goes on.
+Int dns_wait(Int fd, Int q, Int qn, Int resp, Int end) {
+    Int left = (end - rt_clock_monotonic_ns()) / 1000000;
+    if (left <= 0) { return 0 - 1; }
+    Int ev = poll_one(fd, 1, left);
+    if ((ev & (1 | 8 | 16)) == 0) { return 0 - 1; }
+    Int got = resid_raw_syscall(45, fd, resp, 1500, 64, 0, 0);            // MSG_DONTWAIT
+    if (got == 0 - 11 || got == 0 - 4) { return dns_wait(fd, q, qn, resp, end); }
+    if (got < 0) { return 0 - 1; }
+    if (dns_reply_to(resp, got, q, qn)) { return got; }
+    return dns_wait(fd, q, qn, resp, end);
+}
+
+Bool dns_reply_to(Int r, Int n, Int q, Int qn) {
+    if (n < qn) { return false; }
+    Bool head = ld8(r) == ld8(q) && ld8(r + 1) == ld8(q + 1) && (ld8(r + 2) & 128) != 0 && (ld8(r + 2) & 120) == 0 && be16(r + 4) == 1;
+    return head && same_ci(r + 12, q + 12, qn - 12);
+}
+
+// n bytes equal, ASCII letters in either case.
+Bool same_ci(Int a, Int b, Int n) {
+    if (n <= 0) { return true; }
+    if (lower(ld8(a)) != lower(ld8(b))) { return false; }
+    return same_ci(a + 1, b + 1, n - 1);
 }
 
 // A standard query for host's qtype record: its length, or -1.
@@ -987,23 +1125,74 @@ Int label_end(Int p) { return if (ld8(p) == 0 || ld8(p) == 46) { p } else { labe
 
 Int be16(Int p) { return (ld8(p) << 8) | ld8(p + 1); }
 
-// Every qtype record among the answers of reply r (n bytes) into slots
-// c.. of l, below lim: the count. CNAMEs are skipped; the server's own
-// records for the name they lead to are among the answers.
-Int dns_answer(Int r, Int n, Int qtype, Int port, Int l, Int c, Int lim) {
-    Int qd = be16(r + 4);
+// The qtype records of reply r (n bytes; its question, the query's, ends
+// at qn) owned by the name the query asked for, or by the end of its CNAME
+// chain (at most 8 links), into slots c.. of l, below lim: the count.
+// Only the ANCOUNT answer records are read: the authority and additional
+// sections are not answers.
+Int dns_answer(Int r, Int n, Int qn, Int qtype, Int port, Int l, Int c, Int lim) {
     Int an = be16(r + 6);
-    Int p = skip_questions(r, n, 12, qd);
-    return answers(r, n, p, an, qtype, port, l, c, lim);
+    Int cur = resid_raw_tls("dns_cur", 256);
+    Int cl = dn_read(r, n, 12, cur);
+    if (cl < 0) { return c; }
+    Int fl = dn_chase(r, n, qn, an, cur, cl, 0);
+    return answers(r, n, qn, an, qtype, port, l, c, lim, cur, fl);
 }
 
-Int skip_questions(Int r, Int n, Int p, Int k) {
-    if (k == 0 || p < 0) { return p; }
+// The name at offset p of r (compression followed, at most 32 pointers)
+// into out as lower-case labels ending in a 0: its length, or -1.
+Int dn_read(Int r, Int n, Int p, Int out) { return dn_at(r, n, p, out, 0, 0); }
+
+Int dn_at(Int r, Int n, Int p, Int out, Int k, Int jumps) {
+    if (p < 0 || p >= n || jumps > 32) { return 0 - 1; }
+    Int c = ld8(r + p);
+    if (c == 0) { return st8(out + k, 0) * 0 + k + 1; }
+    if ((c & 192) == 192) {
+        if (p + 1 >= n) { return 0 - 1; }
+        return dn_at(r, n, ((c & 63) << 8) | ld8(r + p + 1), out, k, jumps + 1);
+    }
+    if ((c & 192) != 0 || p + 1 + c > n || k + 1 + c >= 255) { return 0 - 1; }
+    _ = st8(out + k, c) + lower_copy(out + k + 1, r + p + 1, c);
+    return dn_at(r, n, p + 1 + c, out, k + 1 + c, jumps);
+}
+
+Int lower_copy(Int d, Int s, Int n) {
+    if (n <= 0) { return 0; }
+    _ = st8(d, lower(ld8(s)));
+    return lower_copy(d + 1, s + 1, n - 1);
+}
+
+// cur (cl bytes) moved along the CNAME chain the answers hold: the length
+// of the name at its end.
+Int dn_chase(Int r, Int n, Int p, Int an, Int cur, Int cl, Int hops) {
+    if (hops >= 8) { return cl; }
+    Int tgt = resid_raw_tls("dns_tgt", 256);
+    Int t = cname_of(r, n, p, an, cur, cl, tgt);
+    if (t <= 0) { return cl; }
+    _ = mcopy(cur, tgt, t);
+    return dn_chase(r, n, p, an, cur, t, hops + 1);
+}
+
+// The target of the CNAME record among the k records from p owned by cur:
+// its length at tgt, or 0 when there is none.
+Int cname_of(Int r, Int n, Int p, Int k, Int cur, Int cl, Int tgt) {
+    if (k == 0 || p < 0) { return 0; }
     Int e = skip_name(r, n, p);
-    return skip_questions(r, n, if (e < 0) { e } else { e + 4 }, k - 1);
+    if (e < 0 || e + 10 > n) { return 0; }
+    Int len = be16(r + e + 8);
+    if (e + 10 + len > n) { return 0; }
+    Bool hit = be16(r + e) == 5 && be16(r + e + 2) == 1 && owned_by(r, n, p, cur, cl);
+    Int t = if (hit) { dn_read(r, n, e + 10, tgt) } else { 0 - 1 };
+    if (t > 0) { return t; }
+    return cname_of(r, n, e + 10 + len, k - 1, cur, cl, tgt);
 }
 
-// Past a (possibly compressed) name at offset p, or -1.
+Bool owned_by(Int r, Int n, Int p, Int cur, Int cl) {
+    Int own = resid_raw_tls("dns_own", 256);
+    Int ol = dn_read(r, n, p, own);
+    return ol == cl && bytes_same(own, cur, cl);
+}
+
 Int skip_name(Int r, Int n, Int p) {
     if (p >= n) { return 0 - 1; }
     Int c = ld8(r + p);
@@ -1012,20 +1201,21 @@ Int skip_name(Int r, Int n, Int p) {
     return skip_name(r, n, p + 1 + c);
 }
 
-Int answers(Int r, Int n, Int p, Int k, Int qtype, Int port, Int l, Int c, Int lim) {
+Int answers(Int r, Int n, Int p, Int k, Int qtype, Int port, Int l, Int c, Int lim, Int cur, Int cl) {
     if (k == 0 || p < 0 || c >= lim) { return c; }
     Int e = skip_name(r, n, p);
     if (e < 0 || e + 10 > n) { return c; }
     Int ty = be16(r + e);
     Int len = be16(r + e + 8);
     Int want = if (qtype == 28) { 16 } else { 4 };
-    Bool hit = ty == qtype && len == want && e + 10 + len <= n;
+    Bool hit = ty == qtype && be16(r + e + 2) == 1 && len == want && e + 10 + len <= n && owned_by(r, n, p, cur, cl);
     Int a = resid_raw_tls("dns_rr", 16);
     Int sa = l + 28 * c;
     Int put = if (hit) { mcopy(a, r + e + 10, len) * 0 + (if (qtype == 28) { ra_put6(sa, a, port) } else { sa_put4(sa, ld32(a), port) }) * 0 + 1 } else { 0 };
     Int c2 = if (put == 1) { ra_keep(l, c) } else { c };
-    return answers(r, n, e + 10 + len, k - 1, qtype, port, l, c2, lim);
+    return answers(r, n, e + 10 + len, k - 1, qtype, port, l, c2, lim, cur, cl);
 }
+
 // Write all n bytes at p (MSG_NOSIGNAL); false on error.
 Bool send_all(Int fd, Int p, Int n) {
     if (n <= 0) { return true; }

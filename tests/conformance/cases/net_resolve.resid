@@ -16,6 +16,14 @@ Int main() {
     println(f"{resid_tcp_resolve("[2001:db8::7]")}");
     println(f"{resid_tcp_resolve("::ffff:10.1.2.3")} {resid_tcp_resolve("localhost")} {resid_tcp_resolve("LocalHost")}");
     println(f"{resid_tcp_resolve("")} {resid_tcp_resolve("a b")} {resid_tcp_resolve("x/y")} {resid_tcp_resolve("x\ny")}");
+    // Hosts that look like literals but are none are refused, never looked
+    // up: what they mean differs between parsers (inet_aton, WHATWG).
+    List(Str) odd = ["127.1", "0x7f.1", "0177.0.0.1", "010.0.0.1", "127.00.0.1", "2130706433", "0", "127.0.0.1.",
+        "[127.0.0.1]", "[::1", "::1]", "[[::1]]", "1::2::3", "1:2:3:4:5:6:7:8:9", "00000::1", "::ffff:256.1.1.1",
+        "a.0x10", "host.123", "[::1]x", "::1::"];
+    println(f"literal-looking: {refused(odd, 0)}");
+    println(f"{resid_tcp_resolve("[::ffff:127.0.0.1]")} {resid_tcp_resolve("[::ffff:10.0.0.7]")} {resid_tcp_resolve("0.0.0.0")}");
+    println(f"{resid_tcp_resolve("localhost.")} {resid_tcp_resolve("a.LOCALHOST")} {resid_tcp_resolve("x.localhost.")}");
     println(rshow(net_resolve("127.0.0.1")));
     println(rshow(net_resolve("[::1]")));
     println(rshow(net_resolve("")));

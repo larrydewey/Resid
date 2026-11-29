@@ -280,14 +280,17 @@ address needs `network`'s write (`resid_tcp_listen_at`). See
 | `resid_udp_send_to(fd, addr, port, bytes)` | `Bool`: one datagram to `addr` (4 or 16 bytes) | read |
 | `resid_udp_recv_from(fd, max)` | `List(Int)`: one waiting datagram as `[n, address (n bytes), port_hi, port_lo, data...]` (an IPv4 sender is 4 bytes, also on an IPv6 socket), empty when none is waiting | read |
 
-Sockets have a 30 s timeout on any one receive or blocked send, and a
-connect gives up after 30 s (5 s for an address of a name when another
-is left to try). An address literal is never looked up. `localhost` is
-127.0.0.1; other names are looked up in `/etc/hosts` (every line naming
-them), then with AAAA and A queries to the nameservers of
-`/etc/resolv.conf` (IPv4 or IPv6); at most 16 IPv6 and 16 IPv4
-addresses are kept, each once, IPv6 first, and an IPv4-mapped IPv6
-address counts as its IPv4 address. `network(readonly)` grants every row
+Sockets have a 30 s timeout on any one receive or blocked send. A
+connect, its name lookup included, gives up after 30 s; each address of
+a name but the last gets at most 5 s. An address literal is never looked
+up: an IPv4 one is a strict dotted quad (no leading zeros), and a host
+that looks like a literal but is none (`127.1`, `0x7f.1`, `[::1`) is
+refused. `localhost` and names under it are 127.0.0.1; other names are
+looked up in `/etc/hosts` (every line naming them), then with AAAA and A
+queries (3 s each) to the first three nameservers of `/etc/resolv.conf`
+(IPv4 or IPv6), a dotless name under the first six search domains first;
+at most 16 IPv6 and 16 IPv4 addresses are kept, each once, IPv6 first,
+and an IPv4-mapped IPv6 address counts as its IPv4 address. `network(readonly)` grants every row
 marked read: exposing a port to other machines is the only write; a
 lookup is a read, like the connect that makes it.
 
@@ -305,13 +308,9 @@ on that socket against the name:
 import "net.resid";
 import "tlsclient.resid";
 
-// Public unicast IPv4 only, as an example; a real policy covers IPv6 too.
-Bool allowed(List(Int) a) {
-    if (a.len() != 4) { return false; }
-    Bool blocked = a[0] == 0 || a[0] == 10 || a[0] == 127 || (a[0] == 169 && a[1] == 254)
-        || (a[0] == 172 && a[1] >= 16 && a[1] < 32) || (a[0] == 192 && a[1] == 168) || a[0] >= 224;
-    return !blocked;
-}
+// The policy: the public Internet only (RFC 6890's special-purpose
+// ranges excluded, and IPv6 forms that carry IPv4 judged by it).
+Bool allowed(List(Int) a) { return net_addr_is_public(a); }
 
 // A socket to the first address of `name` that `allowed` accepts, or -1.
 @requires(network(readonly))
@@ -341,10 +340,19 @@ Str fetch_hello(Str name, TrustStore store) {
 ```
 
 `net_resolve` returns `Err(ResolveNotFound)` when a nameserver says the
-name has no address, `Err(ResolveNoAnswer)` when none answered, and
-`Err(ResolveBadName)` for a host no name could be; `Ok` always holds at
-least one address. `net_peer_addr(fd)` gives a connected socket's peer in
-the same form, to compare with what was checked.
+name has no address, `Err(ResolveNoAnswer)` when the lookup could not
+finish (no nameserver answered within the 30 s), and
+`Err(ResolveBadName)` for a host no name could be (a malformed literal
+included); `Ok` always holds at least one address. `net_connect_addr`
+refuses an unspecified address (0.0.0.0, ::) and an IPv4-mapped one.
+`net_addr_is_public(a)` is false for 0/8, 10/8, 100.64/10, 127/8,
+169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16,
+198.18/15, 198.51.100/24, 203.0.113/24, 224/4 and 240/4; for ::, ::1,
+everything outside 2000::/3 (fc00::/7, fe80::/10, ff00::/8, ...),
+2001::/23, 2001:db8::/32 and 3fff::/20; and it judges ::a.b.c.d,
+::ffff:a.b.c.d, ::ffff:0:a.b.c.d, 64:ff9b::/96, 2002::/16 and Teredo by
+the IPv4 address inside. `net_peer_addr(fd)` gives a connected socket's
+peer in the same form, to compare with what was checked.
 `lib/http.resid`, `lib/httpserv.resid` and `lib/tls.resid` are built on
 these builtins.
 
