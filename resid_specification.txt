@@ -2041,6 +2041,10 @@ open file. A failed open gives a File that is not open; a failed
 read closes the File, so an empty piece from an open File is the
 end of the file. Copies of a File name the same open file; close
 or the end of a `with` closes it.
+Closing a File frees its descriptor at once, but the small box
+the File's copies share (about 48 bytes) stays allocated until the
+process ends, so a copy kept after close still reads as closed
+and never as some later file (SECURITY.md, Memory safety).
 
 create(path, mode) and create_new(path, mode) (write) are create
 and create_new with the file's permission bits exactly mode,

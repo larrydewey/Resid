@@ -464,6 +464,22 @@ performs in-place updates of values it proves unshared (ownership
 analysis, loop regions). Both are checked by review, the conformance and
 runtime suites and the self-compile, not by a proof.
 
+Not guaranteed: memory for opened files is not given back before the
+process ends. Each `File` is a 24-byte box on the heap (`rt_fs_open` in
+`runtime/rt/sys.resid`, which every opener in `fsio.resid` goes through), about
+48 bytes with the allocator's header and size class, and it stays
+allocated until exit; `close` frees the descriptor (and a lock it held)
+at once, so descriptors do not leak, only the box. The box is kept on
+purpose: copies of a `File` (a record field, a list element, a closure's
+capture, a loop's carried value) all point at the one box, so freeing it
+on close would leave every other copy pointing at freed memory, which a
+later allocation could reuse as another file's box. A closed box keeps
+fd -1 instead, so a stale copy reads as closed. A program that opens a
+million files leaks about 48 MB. If a real program needs to open files
+in a hot loop, the planned fix is a slab of reusable boxes with a
+generation count in each `File` value, so a stale copy is told apart
+from the box's next owner.
+
 ## Packages (spec §28)
 
 A package archive (`RESIDPKG1`) holds every `.resid`, `.toml` and `.ll` (native module) file of
