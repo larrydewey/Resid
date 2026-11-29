@@ -1,0 +1,25 @@
+// Argon2id over 64 MiB (lib/argon2g.resid, one lane, one pass), once in a
+// statement of main and three times in one expression (RB-46), within
+// RESID_MEM_LIMIT=320 (run.sh). One call holds about 260 MB at its peak:
+// the memory is a list of 32-bit words in 8-byte slots (128 MB), and the
+// fill's first owned write copies the frozen list the builder made once
+// more. Before, main's statement ran at depth 0 and kept its call's memory
+// on the heap, and the three calls of the expression kept each other's:
+// 1.2 GB.
+
+import "../../../lib/argon2g.resid";
+import "../../../lib/word.resid";
+import "../../../lib/crypto.resid";
+
+Str tag_of(Int i) {
+    List(Int) tag = argon2id([112, 97, 115, 115, i], [115, 97, 108, 116, 115, 97, 108, 116, 115, 97, 108, 116, 115, 97, 108, 116], [], [], 1, rt 65536, 1, 32);
+    return hex_encode(tag);
+}
+
+Int tag_len(Int i) { return str_len(tag_of(i)); }
+
+Int main() {
+    println(tag_of(1));
+    println(f"{tag_len(2) + tag_len(3) + tag_len(4)}");
+    return 0;
+}

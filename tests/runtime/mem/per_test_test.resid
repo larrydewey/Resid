@@ -1,0 +1,23 @@
+// `residc test` frees what each test made before the next one runs
+// (RB-46, ctl.resid's rt_test_run: a scope a test). Each test holds a
+// 16 MB list to its end; the runner that ran tests at depth 0 kept every
+// one (and its doublings) for the whole run: six tests took over 190 MB.
+// run.sh runs the built tests under RESID_MEM_LIMIT=64.
+
+List(Int) mk(Int i, Int n, ListBuf(Int) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mk(i + 1, n, acc.push(i));
+}
+
+Int work(Int n) {
+    List(Int) xs = mk(0, n, ListBuf());
+    return xs.len() + xs[n - 1] - 2 * n + 2;
+}
+
+test "a" { List(Int) xs = mk(0, 2097152, ListBuf()); expect(xs.len()).toEqual(2097152); }
+test "b" { List(Int) xs = mk(0, 2097152, ListBuf()); expect(xs[7]).toEqual(7); }
+test "c" { List(Int) xs = mk(0, 2097152, ListBuf()); expect(xs.len()).toEqual(2097152); }
+test "d" { List(Int) xs = mk(0, 2097152, ListBuf()); expect(xs[2097151]).toEqual(2097151); }
+test "e" { expect(work(2097152) + work(2097152) + work(2097152)).toEqual(3); }
+test "f" { expect(work(2097152)).toEqual(1); expect(work(2097152)).toEqual(1); expect(work(2097152)).toEqual(1); }
+test "g" { List(Int) xs = mk(0, 2097152, ListBuf()); expect(xs.len()).toEqual(2097152); }

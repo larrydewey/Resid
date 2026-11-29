@@ -1,0 +1,46 @@
+// Calls that return a scalar inside one expression or statement free what
+// they allocate when they return (RB-46, lower.resid's lw_call_scoped and
+// the expression statement's scope in lw_stmt): an operand, an argument, a
+// list element, an f-string hole, a method argument, a `return a + f(..)`
+// recursion and an expression statement each. `work` holds a 16 MB list
+// while it runs; eight calls in one expression held 8 times that (and,
+// at depth 0, the list's doublings too) until the statement ended: over
+// 250 MB. run.sh runs every shape under RESID_MEM_LIMIT=64.
+//
+// Usage: expr_calls SHAPE; prints the shape's value.
+
+List(Int) mk(Int i, Int n, ListBuf(Int) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mk(i + 1, n, acc.push(i));
+}
+
+Int work(Int n) {
+    List(Int) xs = mk(0, n, ListBuf());
+    return xs.len() + xs[n - 1] - 2 * n + 2;
+}
+
+Int add4(Int a, Int b, Int c, Int d) { return a + b + c + d; }
+
+// Not a tail call: each level's call runs in its own scope.
+Int deep(Int k, Int n) {
+    if (k <= 0) { return 0; }
+    return work(n) + deep(k - 1, n);
+}
+
+@requires(args)
+Int main() {
+    Int n = 2097152;
+    Str s = args.get(1);
+    if (s == "sum") { println(f"{work(n) + work(n) + work(n) + work(n) + work(n) + work(n) + work(n) + work(n)}"); }
+    if (s == "args") { println(f"{add4(work(n), work(n), work(n), work(n)) + add4(work(n), work(n), work(n), work(n))}"); }
+    if (s == "list") { println(f"{[work(n), work(n), work(n), work(n), work(n), work(n), work(n), work(n)].len()}"); }
+    if (s == "fstr") { println(f"{work(n)} {work(n)} {work(n)} {work(n)} {work(n)} {work(n)} {work(n)} {work(n)}"); }
+    if (s == "cmp") { println(f"{work(n) == work(n) && work(n) == work(n) && work(n) < work(n) + work(n) + work(n)}"); }
+    if (s == "deep") { println(f"{deep(8, n)}"); }
+    if (s == "stmts") {
+        _ = work(n); _ = work(n); _ = work(n); _ = work(n);
+        _ = work(n); _ = work(n); _ = work(n); _ = work(n);
+        println("8");
+    }
+    return 0;
+}

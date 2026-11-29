@@ -611,9 +611,15 @@ pub Int rt_test_run(Int body, Int name0) {
     Int prev_msg = ld64(catch_msg());
     Float t0 = now_ms();
     Int fnp = if (body != 0) { body } else { cfn };
+    // Each test runs in a scope of its own, popped once its failure text
+    // is copied out: what one test made is freed before the next one runs
+    // (RB-46; at depth 0 it went to the heap and stayed for the whole run).
+    // A test's value is dropped, so nothing it made is reachable after it.
+    Int sd = rt_scope_push();
     Bool failed = fnp != 0 && under_catch(fnp, if (body != 0) { 0 } else { cenv });
     Int m = ld64(catch_msg());
     _ = if (failed && ld8(fail_buf()) == 0) { cstr_copy_cap(fail_buf(), if (m != 0) { m } else { resid_raw_addr("aborted") }, 1024) } else { 0 };
+    _ = rt_scope_pop(sd);
     _ = st64(catch_msg(), prev_msg);
     _ = tset(0, 0);
     _ = tset(11, 0);
