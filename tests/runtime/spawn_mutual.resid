@@ -1,0 +1,25 @@
+// Red-team F3 (fix-r5 review): a tail loop that spawns (a leave) and tail
+// calls a second function calling it back. Its musttail calls stay tail
+// calls while no job of its runs (resid_spawn_busy_since): 10M steps in
+// a bounded stack. Also a growable-parameter loop whose self call stays
+// a musttail call.
+Int work(Int n) { return n * 2; }
+Int a(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    if (i % 1000 == 0) {
+        Result(Int, RegionError) r = spawn () { return work(i); };
+        return a(i + 1, n, acc + 1);
+    }
+    return b(i + 1, n, acc + 1);
+}
+Int b(Int i, Int n, Int acc) { return a(i, n, acc); }
+
+List(Int) fill(Int i, Int n, List(Int) acc) {
+    if (i >= n) { return acc; }
+    if (i % 1000 == 0) {
+        Result(Int, RegionError) r = spawn () { return work(i); };
+        return fill(i + 1, n, acc.concat([i & 7]));
+    }
+    return fill(i + 1, n, acc.concat([i & 7]));
+}
+@requires(args) Int main() { Int n = str_parse_int(args.get(1)); println(f"{a(0, n, 0)} {fill(0, n / 10, []).len()}"); return 0; }

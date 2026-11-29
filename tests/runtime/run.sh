@@ -595,6 +595,70 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_loops.resid -o "$W/spawn_l
 else
     fail=$((fail + 1)); echo "FAIL loops whose body spawns: $(tail -1 "$W/spawn_loops.out" "$W/spawn_loops.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Which spawns overlap, by loop form (tests/runtime/spawn_overlap.resid):
+# a tail loop's unread spawns run on past their step and are joined when
+# the function returns (a tail call is a nested call); a for or while
+# body's spawns are joined at the body's end; a spawn read in its step is
+# joined there. Timed: four 400 ms jobs, and a server whose first client
+# is slow. From 03a98d6e to 0.15.0 a tail loop joined each step's spawns.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_overlap.resid -o "$W/spawn_overlap") > "$W/spawn_overlap.log" 2>&1 \
+    && timeout 60 "$W/spawn_overlap" > "$W/spawn_overlap.out" 2>&1 \
+    && [ "$(tr '\n' '|' < "$W/spawn_overlap.out")" = "tail loop, unread: overlapped|tail loop, half read: two rounds|tail loop, read in the step: one at a time|for loop, unread: one at a time|for loop, read in the step: one at a time|tail loop server: every client accepted at once, joined at its return|while loop server: the slow client held it|" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL spawns overlapping by loop form: $(grep -m1 -i error "$W/spawn_overlap.log") $(tr '\n' '|' < "$W/spawn_overlap.out" 2>/dev/null)"
+fi
+# A tail loop starting two servers that never end (Symbolon's run_all):
+# within 4 s both have run and main has printed its line.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_tail_servers.resid -o "$W/spawn_tail_servers") > "$W/spawn_tail_servers.log" 2>&1; then
+    timeout 4 "$W/spawn_tail_servers" > "$W/spawn_tail_servers.out" 2>&1
+fi
+# Tail loops whose spawns no step reads (tests/runtime/mem/spawn_unread.resid;
+# ctl.resid, Loop jobs: captures moved into the job's own region, so the
+# loop compacts without joining): 4000 steps dropping 160 KB and one job
+# running through 4000 steps of garbage under a budget, and 300k steps.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_unread.resid -o "$W/spawn_unread") > "$W/spawn_unread.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" mem > "$W/spawn_unread.out" 2>&1 \
+    && timeout 120 "$W/spawn_unread" many >> "$W/spawn_unread.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/spawn_unread.out")" = "3999 3999 300000 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL unread spawns in tail loops: $(tail -1 "$W/spawn_unread.out" "$W/spawn_unread.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# A job reading values the loop's old generation held when it started
+# (red team F0: the first fix freed them under it), a List(Int) and a
+# List(Str).
+for t in spawn_oldgen spawn_oldgen_str; do
+    want=$([ $t = spawn_oldgen ] && echo 300076 || echo 503)
+    if (cd "$ROOT" && "$COMPILER" tests/runtime/$t.resid -o "$W/$t") > "$W/$t.log" 2>&1 \
+        && timeout 120 "$W/$t" 300000 3000 > "$W/$t.out" 2>&1 \
+        && [ "$(cat "$W/$t.out")" = "$want" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL a job reading the old generation ($t): $(sort "$W/$t.out" 2>/dev/null | uniq -c | head -3 | tr '\n' ' ') $(grep -m1 -i error "$W/$t.log" 2>/dev/null)"
+    fi
+done
+# A tail loop with unread jobs, called 100 times under a budget (F1), and
+# one whose phase after it needs 64 MB of 72 (F2): nothing stays charged.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_leak.resid -o "$W/spawn_leak") > "$W/spawn_leak.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 300 "$W/spawn_leak" 100 > "$W/spawn_leak.out" 2>&1 \
+    && [ "$(tail -1 "$W/spawn_leak.out")" = "89700" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stale.resid -o "$W/spawn_stale") > "$W/spawn_stale.log" 2>&1 \
+    && RESID_MEM_LIMIT=72 timeout 120 "$W/spawn_stale" 100 > "$W/spawn_stale.out" 2>&1 \
+    && [ "$(tail -1 "$W/spawn_stale.out")" = "done 7" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL unread jobs leaving memory behind: $(tail -1 "$W/spawn_leak.out" "$W/spawn_stale.out" 2>/dev/null | tr '\n' ' ')"
+fi
+# Tail calls to another function, and a growable parameter's musttail self
+# call, in functions that let jobs run on (F3): 10M steps.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_mutual.resid -o "$W/spawn_mutual") > "$W/spawn_mutual.log" 2>&1 \
+    && timeout 120 "$W/spawn_mutual" 10000000 > "$W/spawn_mutual.out" 2>&1 \
+    && [ "$(cat "$W/spawn_mutual.out")" = "10000000 1000000" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL mutual tail calls with running jobs: $(tail -1 "$W/spawn_mutual.out" 2>/dev/null)"
+fi
 # What a running job captured is never written in place by ownership
 # (own.resid, ow_spawn_names; P1, 0.5.0 to 0.15.0): records, lists, maps and
 # strings, in tail loops and in plain functions, read or not.
@@ -604,6 +668,21 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_inplace.resid -o "$W/spawn_inp
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL in-place writes under a running job: $(grep -c BAD "$W/spawn_inplace.out" 2>/dev/null) BAD $(grep -m1 BAD "$W/spawn_inplace.out" 2>/dev/null)"
+fi
+# A server's tail loop with 1000 live connections and 1.6 GB of garbage
+# made while they run (F4): the connections hold their jobs, not the
+# garbage (base: 3.9 GB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_pin.resid -o "$W/spawn_pin") > "$W/spawn_pin.log" 2>&1 \
+    && RESID_MEM_LIMIT=160 timeout 120 "$W/spawn_pin" 100000 100 16 > "$W/spawn_pin.out" 2>&1 \
+    && grep -q "^live connections 1000: " "$W/spawn_pin.out" && [ "$(tail -1 "$W/spawn_pin.out")" = "99999" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL live connections pinning garbage: $(tr '\n' ' ' < "$W/spawn_pin.out" 2>/dev/null)"
+fi
+if grep -q "^task 0 running$" "$W/spawn_tail_servers.out" 2>/dev/null && grep -q "^task 1 running$" "$W/spawn_tail_servers.out" && grep -q "^main done$" "$W/spawn_tail_servers.out"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a tail loop starting servers: $(grep -m1 -i error "$W/spawn_tail_servers.log" 2>/dev/null) $(sort "$W/spawn_tail_servers.out" 2>/dev/null | uniq -c | tr '\n' ' ')"
 fi
 # Tail loops carrying a Str that changes (RB-32, lower.resid lr_evac_tys):
 # 300k steps of 16 KB garbage each, in three shapes, in a spawn too, and an

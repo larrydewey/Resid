@@ -1,0 +1,30 @@
+// Red-team F0 (fix-r5 review): a job captures `keep`, made at step 1000
+// and carried unchanged, so compactions moved it into the loop's old
+// generation O; a later full compaction frees O while the job reads it.
+// The job's captures move into its own region at the spawn (ctl.resid,
+// Loop jobs). run.sh: `spawn_oldgen 300000 3000` prints no BAD line.
+import "clock.resid";
+Int sum(List(Int) xs, Int i, Int acc) { if (i >= xs.len()) { return acc; } return sum(xs, i + 1, acc + xs[i]); }
+@requires(clock) Int chk_loop(List(Int) keep, Int i, Int k, Int bad) {
+    if (k == 0) { return bad; }
+    _ = clock_sleep_ms(25);
+    Bool ok = keep.len() == 5000 && sum(keep, 0, 0) == 5000 * 77;
+    _ = if (!ok) { println(f"BAD job {i}: keep.len={keep.len()} keep[0]={keep[0]} keep[4999]={keep[4999]}") } else { true };
+    return chk_loop(keep, i, k - 1, if (ok) { bad } else { bad + 1 });
+}
+@requires(clock) Int lp(Int i, Int n, Int at, List(Int) keep, List(Int) cur) {
+    if (i >= n) { return cur[0] + keep[0]; }
+    List(Int) z = [];
+    List(Int) next = z.grow(2000, i);
+    if (i == 1000) { return lp(i + 1, n, at, z.grow(5000, 77), next); }
+    if (i == at) {
+        Result(Int, RegionError) r = spawn (clock) { return chk_loop(keep, i, 80, 0); };
+        return lp(i + 1, n, at, keep, next);
+    }
+    return lp(i + 1, n, at, keep, next);
+}
+@requires(clock, args) Int main() {
+    List(Int) z = [];
+    println(f"{lp(0, str_parse_int(args.get(1)), str_parse_int(args.get(2)), [], z.grow(2000, 0 - 1))}");
+    return 0;
+}

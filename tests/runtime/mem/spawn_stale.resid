@@ -1,0 +1,30 @@
+// Red-team F2 (fix-r5 review): after a tail loop returns having joined its
+// unread jobs, nothing it made stays charged: phase 2 needs about 64 MB
+// of a 72 MB budget (run.sh).
+import "clock.resid";
+@requires(filesystem(readonly))
+Int rss_mb() { List(Str) f = str_split(str_trim(filesystem.read_all("/proc/self/statm")), " "); return if (f.len() >= 2 && str_is_int(f[1])) { str_parse_int(f[1]) * 4 / 1024 } else { 0 }; }
+@requires(clock) Int held(Int i, Int n, Int acc, Int at) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(20000, i);
+    if (i % at == 0) {
+        Result(Int, RegionError) r = spawn (clock) { _ = clock_sleep_ms(300); return g[3]; };
+        return held(i + 1, n, acc + g[i % 20000] % 3, at);
+    }
+    return held(i + 1, n, acc + g[i % 20000] % 3, at);
+}
+@requires(filesystem) Int phase2() {
+    List(Int) z = [];
+    List(Int) big = z.grow(8000000, 7);
+    println(f"phase 2 holds {big.len()} ints: rss {rss_mb()} MB");
+    return big[12345];
+}
+@requires(clock, filesystem, args) Int main() {
+    Int at = str_parse_int(args.get(1));
+    Int v = held(1, 3000, 0, at);
+    println(f"after return: rss {rss_mb()} MB ({v})");
+    Int w = phase2();
+    println(f"done {w}");
+    return 0;
+}
