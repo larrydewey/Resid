@@ -1,0 +1,177 @@
+// Loops carrying handles and other values whose movers were missing
+// (lower.resid lr_move, RB-52): a File, a heap Bytes, a list of wide
+// integers, a map and a set keyed by wide integers, a map of Files and a
+// map of Bytes. Each is carried in a record, a record inside a record, a
+// list, an Option and a Result through loops that make garbage at every
+// step, a fresh copy made at each step so the movers meet values in the
+// region, and read back at the end. With a move each loop's region is
+// reclaimed as it goes (run.sh sets RESID_MEM_LIMIT); without one a loop
+// kept every step's garbage until it returned.
+// The File moves as the handle it is: after the loops the copies carried
+// through them still name the file the program opened, so closing the
+// original closes them too.
+
+Int steps() { return 250000; }
+Int junk(Int i) { List(Str) j = [f"x{i}", f"y{i}"]; return j[0].len() - j[1].len(); }
+
+type RFile = { File v; Int n; };
+type NFile = { RFile r; Str tag; };
+@requires(filesystem)
+Int file_check(File x, Int n) { return filesystem.size(x); }
+File file_fresh(File x, Int i) { return x; }
+RFile file_rec(RFile a, Int i) { if (i >= steps()) { return a; } return file_rec(RFile {.v = file_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NFile file_nest(NFile a, Int i) { if (i >= steps()) { return a; } return file_nest(NFile {.r = RFile {.v = file_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(File) file_list(List(File) a, Int i) { if (i >= steps()) { return a; } return file_list([file_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(File) file_opt(Option(File) a, Int i) { if (i >= steps()) { return a; } return file_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(file_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(File, Str) file_res(Result(File, Str) a, Int i) { if (i >= steps()) { return a; } return file_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(file_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str file_all(File f, Int n) {
+    File v = f;
+    RFile a = file_rec(RFile {.v = v, .n = 0}, 0);
+    NFile b = file_nest(NFile {.r = RFile {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(File) c = file_list([v], 0);
+    Int d = match (file_opt(Some(v), 0)) { Some(x) => file_check(x, n), None => -1 };
+    Int e = match (file_res(Ok(v), 0)) { Ok(x) => file_check(x, n), Err(m) => -1 };
+    return f"file {file_check(a.v, n)} {a.n} {file_check(b.r.v, n)} {b.r.n} {file_check(c[0], n)} {d} {e}";
+}
+
+type RBytes = { Bytes v; Int n; };
+type NBytes = { RBytes r; Str tag; };
+Int bytes_check(Bytes x, Int n) { return x.len(); }
+Bytes bytes_fresh(Bytes x, Int i) { return (Bytes) ((Bytes(8)) f"by{i % 10}"); }
+RBytes bytes_rec(RBytes a, Int i) { if (i >= steps()) { return a; } return bytes_rec(RBytes {.v = bytes_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NBytes bytes_nest(NBytes a, Int i) { if (i >= steps()) { return a; } return bytes_nest(NBytes {.r = RBytes {.v = bytes_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(Bytes) bytes_list(List(Bytes) a, Int i) { if (i >= steps()) { return a; } return bytes_list([bytes_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(Bytes) bytes_opt(Option(Bytes) a, Int i) { if (i >= steps()) { return a; } return bytes_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(bytes_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(Bytes, Str) bytes_res(Result(Bytes, Str) a, Int i) { if (i >= steps()) { return a; } return bytes_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(bytes_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str bytes_all(File f, Int n) {
+    Bytes v = (Bytes) ((Bytes(8)) f"by{n}");
+    RBytes a = bytes_rec(RBytes {.v = v, .n = 0}, 0);
+    NBytes b = bytes_nest(NBytes {.r = RBytes {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(Bytes) c = bytes_list([v], 0);
+    Int d = match (bytes_opt(Some(v), 0)) { Some(x) => bytes_check(x, n), None => -1 };
+    Int e = match (bytes_res(Ok(v), 0)) { Ok(x) => bytes_check(x, n), Err(m) => -1 };
+    return f"bytes {bytes_check(a.v, n)} {a.n} {bytes_check(b.r.v, n)} {b.r.n} {bytes_check(c[0], n)} {d} {e}";
+}
+
+type RWlist = { List(Int(128)) v; Int n; };
+type NWlist = { RWlist r; Str tag; };
+Int wlist_check(List(Int(128)) x, Int n) { return (Int) ((x[0] >> 98) + x[1]); }
+List(Int(128)) wlist_fresh(List(Int(128)) x, Int i) { return [x[0] + (Int(128)) junk(i), x[1]]; }
+RWlist wlist_rec(RWlist a, Int i) { if (i >= steps()) { return a; } return wlist_rec(RWlist {.v = wlist_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NWlist wlist_nest(NWlist a, Int i) { if (i >= steps()) { return a; } return wlist_nest(NWlist {.r = RWlist {.v = wlist_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(List(Int(128))) wlist_list(List(List(Int(128))) a, Int i) { if (i >= steps()) { return a; } return wlist_list([wlist_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(List(Int(128))) wlist_opt(Option(List(Int(128))) a, Int i) { if (i >= steps()) { return a; } return wlist_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(wlist_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(List(Int(128)), Str) wlist_res(Result(List(Int(128)), Str) a, Int i) { if (i >= steps()) { return a; } return wlist_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(wlist_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str wlist_all(File f, Int n) {
+    List(Int(128)) v = [(Int(128)) 1 << 100, (Int(128)) n];
+    RWlist a = wlist_rec(RWlist {.v = v, .n = 0}, 0);
+    NWlist b = wlist_nest(NWlist {.r = RWlist {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(List(Int(128))) c = wlist_list([v], 0);
+    Int d = match (wlist_opt(Some(v), 0)) { Some(x) => wlist_check(x, n), None => -1 };
+    Int e = match (wlist_res(Ok(v), 0)) { Ok(x) => wlist_check(x, n), Err(m) => -1 };
+    return f"wlist {wlist_check(a.v, n)} {a.n} {wlist_check(b.r.v, n)} {b.r.n} {wlist_check(c[0], n)} {d} {e}";
+}
+
+type RWkmap = { Map(Int(128), Str) v; Int n; };
+type NWkmap = { RWkmap r; Str tag; };
+Int wkmap_check(Map(Int(128), Str) x, Int n) { return str_len(x.get((Int(128)) 1 << 100) else { "" }) + x.len(); }
+Map(Int(128), Str) wkmap_fresh(Map(Int(128), Str) x, Int i) { return x.insert((Int(128)) (i % 4) << 100, f"v{i % 10}"); }
+RWkmap wkmap_rec(RWkmap a, Int i) { if (i >= steps()) { return a; } return wkmap_rec(RWkmap {.v = wkmap_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NWkmap wkmap_nest(NWkmap a, Int i) { if (i >= steps()) { return a; } return wkmap_nest(NWkmap {.r = RWkmap {.v = wkmap_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(Map(Int(128), Str)) wkmap_list(List(Map(Int(128), Str)) a, Int i) { if (i >= steps()) { return a; } return wkmap_list([wkmap_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(Map(Int(128), Str)) wkmap_opt(Option(Map(Int(128), Str)) a, Int i) { if (i >= steps()) { return a; } return wkmap_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(wkmap_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(Map(Int(128), Str), Str) wkmap_res(Result(Map(Int(128), Str), Str) a, Int i) { if (i >= steps()) { return a; } return wkmap_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(wkmap_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str wkmap_all(File f, Int n) {
+    Map(Int(128), Str) v = {(Int(128)) 1 << 100: "a"};
+    RWkmap a = wkmap_rec(RWkmap {.v = v, .n = 0}, 0);
+    NWkmap b = wkmap_nest(NWkmap {.r = RWkmap {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(Map(Int(128), Str)) c = wkmap_list([v], 0);
+    Int d = match (wkmap_opt(Some(v), 0)) { Some(x) => wkmap_check(x, n), None => -1 };
+    Int e = match (wkmap_res(Ok(v), 0)) { Ok(x) => wkmap_check(x, n), Err(m) => -1 };
+    return f"wkmap {wkmap_check(a.v, n)} {a.n} {wkmap_check(b.r.v, n)} {b.r.n} {wkmap_check(c[0], n)} {d} {e}";
+}
+
+type RWkset = { Set(Int(128)) v; Int n; };
+type NWkset = { RWkset r; Str tag; };
+Int wkset_check(Set(Int(128)) x, Int n) { return if (x.contains((Int(128)) 1 << 100)) { x.len() } else { 0 }; }
+Set(Int(128)) wkset_fresh(Set(Int(128)) x, Int i) { return x.insert((Int(128)) (i % 4) << 100); }
+RWkset wkset_rec(RWkset a, Int i) { if (i >= steps()) { return a; } return wkset_rec(RWkset {.v = wkset_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NWkset wkset_nest(NWkset a, Int i) { if (i >= steps()) { return a; } return wkset_nest(NWkset {.r = RWkset {.v = wkset_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(Set(Int(128))) wkset_list(List(Set(Int(128))) a, Int i) { if (i >= steps()) { return a; } return wkset_list([wkset_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(Set(Int(128))) wkset_opt(Option(Set(Int(128))) a, Int i) { if (i >= steps()) { return a; } return wkset_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(wkset_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(Set(Int(128)), Str) wkset_res(Result(Set(Int(128)), Str) a, Int i) { if (i >= steps()) { return a; } return wkset_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(wkset_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str wkset_all(File f, Int n) {
+    Set(Int(128)) v = {(Int(128)) 1 << 100};
+    RWkset a = wkset_rec(RWkset {.v = v, .n = 0}, 0);
+    NWkset b = wkset_nest(NWkset {.r = RWkset {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(Set(Int(128))) c = wkset_list([v], 0);
+    Int d = match (wkset_opt(Some(v), 0)) { Some(x) => wkset_check(x, n), None => -1 };
+    Int e = match (wkset_res(Ok(v), 0)) { Ok(x) => wkset_check(x, n), Err(m) => -1 };
+    return f"wkset {wkset_check(a.v, n)} {a.n} {wkset_check(b.r.v, n)} {b.r.n} {wkset_check(c[0], n)} {d} {e}";
+}
+
+type RFmap = { Map(Str, File) v; Int n; };
+type NFmap = { RFmap r; Str tag; };
+@requires(filesystem)
+Int fmap_check(Map(Str, File) x, Int n) { return match (x.get("k2")) { Some(g) => filesystem.size(g) + x.len(), None => x.len() }; }
+Map(Str, File) fmap_fresh(Map(Str, File) x, Int i) { return match (x.get("a")) { Some(g) => x.insert(f"k{i % 3}", g), None => x }; }
+RFmap fmap_rec(RFmap a, Int i) { if (i >= steps()) { return a; } return fmap_rec(RFmap {.v = fmap_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NFmap fmap_nest(NFmap a, Int i) { if (i >= steps()) { return a; } return fmap_nest(NFmap {.r = RFmap {.v = fmap_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(Map(Str, File)) fmap_list(List(Map(Str, File)) a, Int i) { if (i >= steps()) { return a; } return fmap_list([fmap_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(Map(Str, File)) fmap_opt(Option(Map(Str, File)) a, Int i) { if (i >= steps()) { return a; } return fmap_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(fmap_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(Map(Str, File), Str) fmap_res(Result(Map(Str, File), Str) a, Int i) { if (i >= steps()) { return a; } return fmap_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(fmap_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str fmap_all(File f, Int n) {
+    Map(Str, File) v = {"a": f};
+    RFmap a = fmap_rec(RFmap {.v = v, .n = 0}, 0);
+    NFmap b = fmap_nest(NFmap {.r = RFmap {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(Map(Str, File)) c = fmap_list([v], 0);
+    Int d = match (fmap_opt(Some(v), 0)) { Some(x) => fmap_check(x, n), None => -1 };
+    Int e = match (fmap_res(Ok(v), 0)) { Ok(x) => fmap_check(x, n), Err(m) => -1 };
+    return f"fmap {fmap_check(a.v, n)} {a.n} {fmap_check(b.r.v, n)} {b.r.n} {fmap_check(c[0], n)} {d} {e}";
+}
+
+type RBmap = { Map(Int, Bytes) v; Int n; };
+type NBmap = { RBmap r; Str tag; };
+Int bmap_check(Map(Int, Bytes) x, Int n) { return (x.get(1) else { b"" }).len(); }
+Map(Int, Bytes) bmap_fresh(Map(Int, Bytes) x, Int i) { return x.insert(1, (Bytes) ((Bytes(8)) f"bm{i % 10}")); }
+RBmap bmap_rec(RBmap a, Int i) { if (i >= steps()) { return a; } return bmap_rec(RBmap {.v = bmap_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NBmap bmap_nest(NBmap a, Int i) { if (i >= steps()) { return a; } return bmap_nest(NBmap {.r = RBmap {.v = bmap_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(Map(Int, Bytes)) bmap_list(List(Map(Int, Bytes)) a, Int i) { if (i >= steps()) { return a; } return bmap_list([bmap_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(Map(Int, Bytes)) bmap_opt(Option(Map(Int, Bytes)) a, Int i) { if (i >= steps()) { return a; } return bmap_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(bmap_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(Map(Int, Bytes), Str) bmap_res(Result(Map(Int, Bytes), Str) a, Int i) { if (i >= steps()) { return a; } return bmap_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(bmap_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str bmap_all(File f, Int n) {
+    Map(Int, Bytes) v = {1: (Bytes) ((Bytes(8)) f"bm{n}")};
+    RBmap a = bmap_rec(RBmap {.v = v, .n = 0}, 0);
+    NBmap b = bmap_nest(NBmap {.r = RBmap {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(Map(Int, Bytes)) c = bmap_list([v], 0);
+    Int d = match (bmap_opt(Some(v), 0)) { Some(x) => bmap_check(x, n), None => -1 };
+    Int e = match (bmap_res(Ok(v), 0)) { Ok(x) => bmap_check(x, n), Err(m) => -1 };
+    return f"bmap {bmap_check(a.v, n)} {a.n} {bmap_check(b.r.v, n)} {b.r.n} {bmap_check(c[0], n)} {d} {e}";
+}
+
+@requires(filesystem)
+Int main() {
+    Bool w = filesystem.write_all("handle_moves.txt", "seven b");
+    File f = filesystem.open("handle_moves.txt");
+    Int n = rt 3;
+    println(file_all(f, n));
+    println(bytes_all(f, n));
+    println(wlist_all(f, n));
+    println(wkmap_all(f, n));
+    println(wkset_all(f, n));
+    println(fmap_all(f, n));
+    println(bmap_all(f, n));
+    // The carried copies name the file f names: closed through f, the
+    // copy a loop returned is closed too.
+    RFile kept = file_rec(RFile {.v = f, .n = 0}, 0);
+    Bool closed = filesystem.close(f);
+    println(f"{w} {filesystem.is_open(kept.v)} {closed}");
+    return 0;
+}

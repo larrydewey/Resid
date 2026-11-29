@@ -8027,6 +8027,24 @@ Bool lr_same_in(List(Str) parts, Int k, Str reg) {
 
 Bool lr_word_ty(Str t) { return lin_kk(t) == 1 || lin_vk(t) != 0 || t == "Str" || lr_sized_int(t); }
 
+// A File is a handle: a box from the runtime's malloc (rt_fs_open), never
+// in a region, that every copy of the File shares (closing one closes
+// them all, spec §16). It moves as a word: the pointer is kept, so the
+// copies still name one open file. Asked as a word by every mover (a
+// field, a payload, a capture, a list element, a map value); with no move
+// a loop carrying one kept every step's garbage (RB-52).
+Bool lr_handle_ty(Str t) { return t == "File"; }
+
+// A wide integer (128 bits and up) as a list element, map key or set
+// element is a scalar box, which elem_move copies with its limbs (kind 8).
+// Not as a map value, which the map stores in a form of its own. Not in
+// the compiler's own build, which keeps the regions it had (see lr_move).
+Bool lr_box_ty(Str t) { return is_wide_box(t) && !resid_internals(); }
+
+// A map key or set element a map move carries: a word (lr_kkind 0, 4 or
+// 8) or a wide integer's box (8).
+Bool lr_key_ty(Str t) { return lr_word_ty(t) || lr_box_ty(t); }
+
 // UInt(N), Int(N) for N up to 32 and their Secret(...) copies: list
 // elements are immediate tagged words, and a move reads only the tag bits
 // (elem_move), so a secret value never steers it (tests/ct). Wider ones are
@@ -8067,8 +8085,10 @@ Int lr_kkind(Str t) { return if (t == "Str") { 4 } else { if (lr_list_word(t)) {
 
 // The call that moves a carried value of type `ty` to the heap, or "".
 Str lr_evac_fn(Str ty) {
-    if (lr_wraps(ty, "Set(") && lr_word_ty(set_elem_type_cg(ty))) { return f"@resid_mv_map(ptr %V, i8 {lr_kkind(set_elem_type_cg(ty))}, i8 0, ptr %C)"; }
-    if (lr_wraps(ty, "Map(") && lr_word_ty(map_key_type_cg(ty)) && (lr_word_ty(map_val_type_cg(ty)) || lr_list_word(map_val_type_cg(ty)))) {
+    if (lr_wraps(ty, "Set(") && lr_key_ty(set_elem_type_cg(ty))) { return f"@resid_mv_map(ptr %V, i8 {lr_kkind(set_elem_type_cg(ty))}, i8 0, ptr %C)"; }
+    // A handle value is kind 0, a word with nothing to move.
+    Str mvt = map_val_type_cg(ty);
+    if (lr_wraps(ty, "Map(") && lr_key_ty(map_key_type_cg(ty)) && (lr_word_ty(mvt) || lr_list_word(mvt) || lr_handle_ty(mvt))) {
         return f"@resid_mv_map(ptr %V, i8 {lr_kkind(map_key_type_cg(ty))}, i8 {lr_kind(map_val_type_cg(ty))}, ptr %C)";
     }
     if (lr_list_word(ty)) { return "@resid_mv_list(ptr %V, ptr %C)"; }
@@ -8129,8 +8149,11 @@ pub Str lr_move(Funcs fs, Str t, List(Str) seen) {
     // A fixed-capacity value is in a frame (a loop parameter's own slot):
     // nothing to move unless it holds pointers.
     if (lw_fx_size(t) > 0) { return if (lr_fx_flat(t)) { "-" } else { "" }; }
-    if (ll_ty(t) != "ptr") { return "-"; }
-    if (t == "Str") { return "@resid_mv_str(ptr %V, ptr %C)"; }
+    if (ll_ty(t) != "ptr" || lr_handle_ty(t)) { return "-"; }
+    // A heap Bytes is a string's buffer, ending at its first zero byte
+    // (spec §14), moved as one. Never as a list element is (elem_move): a
+    // first byte 255 reads as a box's header.
+    if (t == "Str" || t == "Bytes") { return "@resid_mv_str(ptr %V, ptr %C)"; }
     Str base = lr_evac_fn(t);
     if (base != "") { return base; }
     if (lr_list_wide(t)) { return "@resid_mv_list(ptr %V, ptr %C)"; }
@@ -8147,7 +8170,7 @@ pub Str lr_move(Funcs fs, Str t, List(Str) seen) {
     // regions with bulk arenas, and a region on one of them (own.resid's
     // ow_sweep_scc, under spawn) corrupted a map; they keep the regions
     // they had until that is understood.
-    if (lr_wraps(t, "Map(") && lr_word_ty(map_key_type_cg(t)) && !resid_internals()) {
+    if (lr_wraps(t, "Map(") && lr_key_ty(map_key_type_cg(t)) && !resid_internals()) {
         Str vt = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(map_val_type_cg(t)));
         Str vm = if (ll_ty(vt) == "ptr" && !lr_word_ty(vt)) { lr_move(fs, vt, seen.concat([t])) } else { "" };
         if (vm != "" && vm != "-") { return f"@resid_mv_map_f(ptr %V, i8 {lr_kkind(map_key_type_cg(t))}, ptr @" + lr_mv_fn(vt) + ", ptr %C)"; }
@@ -8173,6 +8196,10 @@ pub Str lr_move(Funcs fs, Str t, List(Str) seen) {
             Str em = lr_move(fs, et, seen.concat([et]));
             if (em != "" && em != "-") { return "@resid_mv_list_f(ptr %V, ptr @" + lr_sum_fn(et) + ", ptr %C)"; }
         }
+        // A list of handles or wide integers: each element as a list's
+        // word (elem_move), which leaves a handle where it is and copies a
+        // wide integer's box.
+        if (lr_handle_ty(et) || lr_box_ty(et)) { return "@resid_mv_list(ptr %V, ptr %C)"; }
         // A list of closures or maps: each element by its compiled
         // `resid.mv.E` (outside the compiler's own build, as for maps above).
         Str em2 = if (!resid_internals() && ll_ty(et) == "ptr" && !lr_word_ty(et) && et != "Str" && !lr_wraps(et, "List(")) { lr_move(fs, et, seen.concat([t])) } else { "" };
