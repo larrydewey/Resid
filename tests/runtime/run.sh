@@ -571,6 +571,18 @@ if command -v strace > /dev/null 2>&1 && [ -x "$W/spawn_depth0" ]; then
         fail=$((fail + 1)); echo "FAIL spawn result pages from the spawning thread's cache: ${nmad:-no count} madvise calls"
     fi
 fi
+# Refusals forced at each point of a spawn's start and of a job's region
+# push (ctl.resid, rt_fault: RESID_FAULT=k, every RESID_FAULT_EVERY-th
+# reach): half the spawns refused, as Err, the rest run. At point 2 (the
+# start's heap copy of the frames made, its region copy refused), the
+# copy is given back: before, 500,000 lost copies ran the budget out and
+# about 36,000 more starts were refused.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_faults.resid -o "$W/spawn_faults") > "$W/spawn_faults.log" 2>&1 \
+    && [ "$(for k in 1 2 3; do RESID_FAULT=$k RESID_FAULT_EVERY=2 RESID_MEM_LIMIT=32 timeout 120 "$W/spawn_faults" 1000000; done | tr '\n' ' ')" = "job ran true refused 500000 main refused 500 job ran true refused 500000 main refused 0 job ran true refused 500000 main refused 500 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL forced refusals in spawn starts: $(tail -1 "$W/spawn_faults.log" 2>/dev/null)"
+fi
 # Tail loops returning a sum with only scalars carried, and a non-tail
 # fold returning one (RB-42, lower.resid lr_region_ok and lw_con): 200
 # steps that each call a function making a 4 MB list. Measured: 12 MB;
