@@ -1,0 +1,169 @@
+// pqprobe.resid — the X25519MLKEM768 hybrid key exchange
+// (draft-ietf-tls-ecdhe-mlkem) and HelloRetryRequest, both ends in one
+// process with no socket.
+//
+//   pqprobe            (run from the repository root)
+//
+// Each case prints one line, `CASE <name> <result>`, and tests/tls/run.sh
+// checks them. A whole handshake runs this repository's client
+// (tc_hello, tls_client_answer) against its server (ts_server_start_groups,
+// ts_server_finish), through a HelloRetryRequest when the server asks for
+// one, and ends with an application record each way; the result names the
+// group both ends settled on. The refusals feed the server shares that
+// cannot be used (the wrong size, an encapsulation key that fails FIPS
+// 203's check, a low-order X25519 half, a group sent twice, a second hello
+// without the share asked for) and the client ServerHellos and
+// HelloRetryRequests it must not accept.
+
+import "../../lib/tls.resid";
+import "../../lib/tlsmsg.resid";
+import "../../lib/tlskey.resid";
+import "../../lib/tlsserver.resid";
+import "../../lib/tlsclient.resid";
+import "../../lib/chain.resid";
+import "../../lib/clock.resid";
+import "../../lib/crypto.resid";
+import "../../lib/word.resid";
+import "../../lib/random.resid";
+
+type Fx = { ServerKey key; List(List(Int)) chain; TlsClientCfg cfg; Instant now; };
+
+TsIn buf_in(List(Int) b) { return TsIn { .fd = -1, .buf = b, .eof = false }; }
+
+// A plaintext handshake record around `msg`.
+List(Int) rec(List(Int) msg) {
+    Int n = msg.len();
+    return [22, 3, 3, n / 256, n % 256].concat(msg);
+}
+
+Str alert_of(List(Int) out) {
+    if (out.len() == 7 && out[0] == 21) { return f"alert={out[6]}"; }
+    return f"out={out.len()}";
+}
+
+// The client's Finished read by the server, and a record each way.
+@requires(network(readonly), declassify)
+Str finish(Fx fx, TsStart st, TcDone cd, Bool retried) {
+    if (cd.err != "") { return "client-err " + cd.err; }
+    TsProt fin = ts_read_prot(buf_in(cd.finished), st.pend.c_key, st.pend.c_iv, 0, [], 8);
+    if (!fin.ok) { return "server-did-not-read-finished"; }
+    TsDone sd = ts_server_finish(st.pend, fin.msg, fin.in.buf);
+    if (sd.err != 0) { return f"server-finish-err={sd.err}"; }
+    List(Int) req = tls_keys_protect(cd.keys, bytes_of("GET / HTTP/1.1"), 23);
+    List(Int) got = tls_keys_open(sd.keys, req[0..5], req[5..req.len()]);
+    List(Int) reply = tls_keys_protect(sd.keys, bytes_of("HTTP/1.1 200 OK"), 23);
+    List(Int) back = tls_keys_open(cd.keys, reply[0..5], reply[5..reply.len()]);
+    // An opened record ends with its inner content type (23).
+    Bool app = hex_encode(got) == hex_encode(bytes_of("GET / HTTP/1.1").concat([23])) && hex_encode(back) == hex_encode(bytes_of("HTTP/1.1 200 OK").concat([23]));
+    return "ok group=" + ts_group_name(cd.keys.group) + " server=" + ts_group_name(sd.keys.group) + f" hrr={retried} app={app}";
+}
+
+// A whole handshake: `ccfg` on the client, `groups` on the server.
+@requires(network(readonly), declassify)
+Str handshake(Fx fx, TlsClientCfg ccfg, List(Int) groups) {
+    TcHello h = tc_hello(ccfg, random_bytes(32), tc_secrets_draw(ccfg.shares));
+    TsStart st = ts_server_start_groups(h.ch, ts_retry_none(), fx.key, fx.chain, ["http/1.1"], groups);
+    if (st.err != 0) { return f"server-refused err={st.err} " + alert_of(st.out); }
+    TcDone d0 = tls_client_answer(h, ccfg, fx.now, buf_in(st.out));
+    if (!st.retry) { return finish(fx, st, d0, false); }
+    if (d0.err != "") { return "client-err " + d0.err; }
+    if (d0.retry == 0) { return "client-missed-the-retry"; }
+    TcHello h2 = tc_hello_retry(h, ccfg, d0, tc_secrets_draw([d0.retry]));
+    TsStart st2 = ts_server_start_groups(h2.ch, st.hrr, fx.key, fx.chain, ["http/1.1"], groups);
+    if (st2.err != 0) { return f"server-refused-second err={st2.err} " + alert_of(st2.out); }
+    if (st2.retry) { return "server-retried-twice"; }
+    TcDone cd = tls_client_answer(h2, ccfg, fx.now, buf_in(d0.in.buf.concat(st2.out)));
+    return finish(fx, st2, cd, true);
+}
+
+// The server's answer to a hello carrying `shares` (and offering `groups`).
+@requires(declassify)
+Str server_on(Fx fx, List(Int) groups, List(KeyShare) shares) {
+    List(Int) ch = tlsmsg_client_hello_groups("localhost", ["http/1.1"], random_bytes(32), groups, shares, []);
+    TsStart st = ts_server_start(ch, fx.key, fx.chain, ["http/1.1"]);
+    if (st.retry) { return "retry"; }
+    return f"err={st.err} " + alert_of(st.out);
+}
+
+List(Int) ls_put(List(Int) b, Int at, List(Int) v) {
+    return b[0..at].concat(v).concat(b[(at + v.len())..b.len()]);
+}
+
+List(Int) zeros(Int n) { return zeros_at(n, ListBuf()); }
+List(Int) zeros_at(Int n, ListBuf(Int) acc) {
+    if (n <= 0) { return acc.finish(); }
+    return zeros_at(n - 1, acc.push(0));
+}
+
+// The client's answer to the server's first message `msg` after hello `h`.
+@requires(network(readonly), declassify)
+Str client_on(Fx fx, TcHello h, List(Int) msg) {
+    TcDone d = tls_client_answer(h, fx.cfg, fx.now, buf_in(rec(msg)));
+    if (d.err != "") { return "refused " + d.err; }
+    if (d.retry != 0) { return "retry " + ts_group_name(d.retry); }
+    return "accepted";
+}
+
+@requires(filesystem(readonly), network(readonly), clock(readonly), declassify, provision)
+Int main() {
+    Option(ServerKey) mk = tls_key_load("tests/tls/fixtures/srv.key");
+    ServerKey key = mk else { EdKey([]) };
+    TrustStore store = trust_store_load("tests/tls/fixtures/srvca.pem");
+    TlsClientCfg cfg = tls_client_cfg("localhost", store, ["http/1.1"]);
+    Fx fx = Fx { .key = key, .chain = tls_chain_load("tests/tls/fixtures/srv.pem"), .cfg = cfg, .now = clock_now() };
+    Int hy = ts_group_x25519mlkem768();
+    Int x = ts_group_x25519();
+    Int p = ts_group_secp256r1();
+    List(Int) dflt = ts_groups_default();
+
+    // Whole handshakes.
+    println("CASE default " + handshake(fx, cfg, dflt));
+    println("CASE x25519-only-client " + handshake(fx, tls_client_cfg_groups(cfg, [x], [x]), dflt));
+    println("CASE x25519-only-server " + handshake(fx, cfg, [x]));
+    println("CASE hrr-to-hybrid " + handshake(fx, tls_client_cfg_groups(cfg, [hy, x], [x]), dflt));
+    println("CASE hrr-to-x25519 " + handshake(fx, tls_client_cfg_groups(cfg, [hy, x], [hy]), [x]));
+    println("CASE hrr-no-shares " + handshake(fx, tls_client_cfg_groups(cfg, [hy, x], []), dflt));
+    println("CASE pq-only-server-x25519-client " + handshake(fx, tls_client_cfg_groups(cfg, [x], [x]), [hy]));
+    println("CASE p256-only-client " + handshake(fx, tls_client_cfg_groups(cfg, [p], [p]), dflt));
+
+    // Server refusals of shares it cannot use.
+    TcHello good = tc_hello(cfg, random_bytes(32), tc_secrets_draw([hy]));
+    List(Int) hshare = ts_share_for(ts_client_hello(good.ch), hy);
+    println(f"CASE hybrid-share-len {hshare.len()}");
+    println("CASE hybrid-share-short " + server_on(fx, [hy], [KeyShare { .group = hy, .key = hshare[0..1215] }]));
+    println("CASE hybrid-share-long " + server_on(fx, [hy], [KeyShare { .group = hy, .key = hshare.concat([0]) }]));
+    // A coefficient of 0xfff (at or above q = 3329) fails the encapsulation
+    // key check (FIPS 203 §7.2).
+    println("CASE hybrid-bad-ek " + server_on(fx, [hy], [KeyShare { .group = hy, .key = ls_put(hshare, 0, [255, 15]) }]));
+    // An X25519 half of u = 0 gives the all-zero secret.
+    println("CASE hybrid-low-order-x25519 " + server_on(fx, [hy], [KeyShare { .group = hy, .key = ls_put(hshare, 1184, zeros(32)) }]));
+    println("CASE x25519-share-short " + server_on(fx, [x], [KeyShare { .group = x, .key = zeros(31) }]));
+    println("CASE duplicate-group " + server_on(fx, [hy, x], [KeyShare { .group = hy, .key = hshare }, KeyShare { .group = hy, .key = hshare }]));
+    println("CASE no-group-in-common " + server_on(fx, [p], [KeyShare { .group = p, .key = zeros(65) }]));
+    // After a HelloRetryRequest for the hybrid, a second hello with only
+    // an x25519 share is not the hello asked for.
+    TcHello first = tc_hello(tls_client_cfg_groups(cfg, [hy, x], [x]), random_bytes(32), tc_secrets_draw([x]));
+    TsStart hrr = ts_server_start(first.ch, fx.key, fx.chain, ["http/1.1"]);
+    TsStart again = ts_server_start_groups(first.ch, hrr.hrr, fx.key, fx.chain, ["http/1.1"], dflt);
+    println(f"CASE second-hello-without-share retry={hrr.retry} err={again.err} " + alert_of(again.out));
+
+    // Client refusals of ServerHellos and HelloRetryRequests.
+    TcHello h = tc_hello(cfg, random_bytes(32), tc_secrets_draw(tls_client_groups_default()));
+    List(Int) sid = [];
+    List(Int) srand = random_bytes(32);
+    println("CASE client-hybrid-share-short " + client_on(fx, h, ts_server_hello_group(sid, srand, hy, zeros(1119))));
+    println("CASE client-hybrid-share-long " + client_on(fx, h, ts_server_hello_group(sid, srand, hy, zeros(1121))));
+    println("CASE client-hybrid-low-order " + client_on(fx, h, ts_server_hello_group(sid, srand, hy, zeros(1120))));
+    println("CASE client-unoffered-group " + client_on(fx, h, ts_server_hello_group(sid, srand, 24, zeros(97))));
+    println("CASE client-hrr-shared-group " + client_on(fx, h, ts_hello_retry_request(sid, hy)));
+    println("CASE client-hrr-unoffered-group " + client_on(fx, h, ts_hello_retry_request(sid, 24)));
+    TcHello hx = tc_hello(tls_client_cfg_groups(cfg, [hy, x], [x]), random_bytes(32), tc_secrets_draw([x]));
+    println("CASE client-hrr-accepted " + client_on(fx, hx, ts_hello_retry_request(sid, hy)));
+    println("CASE client-shareless-group " + client_on(fx, hx, ts_server_hello_group(sid, srand, hy, zeros(1120))));
+    TcDone d = tls_client_answer(hx, cfg, fx.now, buf_in(rec(ts_hello_retry_request(sid, hy))));
+    TcHello hx2 = tc_hello_retry(hx, tls_client_cfg_groups(cfg, [hy, x], [x]), d, tc_secrets_draw([hy]));
+    ClientHello ch2 = ts_client_hello(hx2.ch);
+    println(f"CASE second-hello shares={ch2.share_groups.len()} hybrid={ts_has_share(ch2, hy)} same-random={hex_encode(ch2.random32) == hex_encode(ts_client_hello(hx.ch).random32)}");
+    println("CASE client-second-hrr " + client_on(fx, hx2, ts_hello_retry_request(sid, x)));
+    return 0;
+}

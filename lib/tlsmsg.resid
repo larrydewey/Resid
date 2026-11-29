@@ -220,10 +220,57 @@ pub List(Int) tlsmsg_client_hello(Str sni, List(Str) alpn, List(Int) random32, L
 /// uncompressed secp256r1 point (none when empty), for servers that offer
 /// only that group (PostgreSQL 17 among them).
 pub List(Int) tlsmsg_client_hello_shares(Str sni, List(Str) alpn, List(Int) random32, List(Int) share32, List(Int) share65) {
-    List(Int) exts = tls_client_exts(sni, alpn, share32, share65);
+    List(KeyShare) p256 = if (share65.len() == 65) { [KeyShare {.group = ts_group_secp256r1(), .key = share65}] } else { [] };
+    List(KeyShare) shares = [KeyShare {.group = ts_group_x25519(), .key = share32}].concat(p256);
+    return tlsmsg_client_hello_groups(sni, alpn, random32, [29, 23, 24, 25], shares, []);
+}
+
+// ─── Key-exchange groups ──────────────────────────────────────────────
+
+/// The X25519MLKEM768 hybrid group (IANA 0x11EC, draft-ietf-tls-ecdhe-mlkem).
+/// A client share is an ML-KEM-768 encapsulation key followed by an X25519
+/// public key (1184 + 32 bytes), a server share the ML-KEM ciphertext
+/// followed by the server's X25519 public key (1088 + 32), and the shared
+/// secret the ML-KEM secret followed by the X25519 one (32 + 32).
+pub Int ts_group_x25519mlkem768() { return 4588; }
+/// The x25519 group (29, RFC 8446 §4.2.7).
+pub Int ts_group_x25519() { return 29; }
+/// The secp256r1 group (23).
+pub Int ts_group_secp256r1() { return 23; }
+/// The size of an X25519MLKEM768 client key share: 1184 + 32 bytes.
+pub Int ts_mlkem768_client_share_len() { return 1216; }
+/// The size of an X25519MLKEM768 server key share: 1088 + 32 bytes.
+pub Int ts_mlkem768_server_share_len() { return 1120; }
+
+/// The name of key-exchange group `g` as IANA lists it, or its number.
+pub Str ts_group_name(Int g) {
+    if (g == ts_group_x25519mlkem768()) { return "X25519MLKEM768"; }
+    if (g == ts_group_x25519()) { return "x25519"; }
+    if (g == ts_group_secp256r1()) { return "secp256r1"; }
+    if (g == 0) { return "none"; }
+    return f"group {g}";
+}
+
+/// One key share as a ClientHello carries it: the group and its
+/// key_exchange bytes.
+pub type KeyShare = { Int group; List(Int) key; };
+
+/// A TLS 1.3 ClientHello naming `groups` in supported_groups, in the
+/// client's order of preference, and carrying `shares` in key_share, in
+/// the same order. `cookie`, when not empty, is echoed from a
+/// HelloRetryRequest (RFC 8446 §4.2.2). Otherwise as tlsmsg_client_hello.
+pub List(Int) tlsmsg_client_hello_groups(Str sni, List(Str) alpn, List(Int) random32, List(Int) groups, List(KeyShare) shares, List(Int) cookie) {
+    List(Int) exts = tls_client_exts(sni, alpn, groups, shares, cookie);
     List(Int) sid = [0];
     List(Int) body = [3, 3].concat(random32).concat(sid).concat(ts_u16(2)).concat(ts_u16(ts_suite_aes128gcm())).concat([1, 0]).concat(ts_u16(exts.len()));
     return ts_message(1, body.concat(exts));
+}
+
+// The key_share entries, each group, a u16 length and the key.
+List(Int) ts_share_entries(List(KeyShare) shares, Int i, List(Int) acc) {
+    if (i >= shares.len()) { return acc; }
+    KeyShare k = shares[i];
+    return ts_share_entries(shares, i + 1, acc.concat(ts_u16(k.group)).concat(ts_u16(k.key.len())).concat(k.key));
 }
 
 // The extension set a client sends, built rather than fixed: only the
@@ -235,22 +282,24 @@ pub List(Int) tlsmsg_client_hello_shares(Str sni, List(Str) alpn, List(Int) rand
 //                         virtual-hosted server answers with the wrong
 //                         certificate or none at all
 //   renegotiation_info    a middlebox may insist (RFC 8446 §D.4)
-//   supported_groups      x25519, which is the only group below signs
+//   supported_groups      the groups the caller names, X25519MLKEM768
+//                         first in lib/tlsclient.resid's default
 //   session_ticket        empty: this client resumes nothing
-//   key_share             the x25519 share, the one thing that must be here, and a
-//                         secp256r1 share when the caller gives one
+//   key_share             a share for each group the caller gives one for,
+//                         in the same order
+//   cookie                echoed from a HelloRetryRequest, when it sent one
 //   alpn                  the protocols this client offers, or nothing
 //   supported_versions    TLS 1.3, or the server answers TLS 1.2 at most
 //   signature_algorithms  what a server may sign with
 //   psk_key_exchange_modes  psk_dhe_ke, so a resumption would be possible
-List(Int) tls_client_exts(Str sni, List(Str) alpn, List(Int) share32, List(Int) share65) {
+List(Int) tls_client_exts(Str sni, List(Str) alpn, List(Int) groups, List(KeyShare) shares, List(Int) cookie) {
     List(Int) e = tls_ext_server_name(sni);
     List(Int) e2 = ts_ext_bytes(e, 21, [1, 0]);
-    List(Int) e3 = ts_ext_bytes(e2, 10, ts_u16(8).concat(ts_u16(29)).concat(ts_u16(23)).concat(ts_u16(24)).concat(ts_u16(25)));
+    List(Int) glist = ts_u16_list(groups, 0, []);
+    List(Int) e3 = ts_ext_bytes(e2, 10, ts_u16(glist.len()).concat(glist));
     List(Int) e4 = ts_ext_bytes(e3, 35, [0]);
-    List(Int) p256 = if (share65.len() == 65) { ts_u16(23).concat(ts_u16(65)).concat(share65) } else { [] };
-    List(Int) share = ts_u16(36 + p256.len()).concat(ts_u16(29)).concat(ts_u16(32)).concat(share32).concat(p256);
-    List(Int) e5 = ts_ext_bytes(e4, 51, share);
+    List(Int) entries = ts_share_entries(shares, 0, []);
+    List(Int) e5 = ts_ext_bytes(e4, 51, ts_u16(entries.len()).concat(entries));
     // ALPN is what this client offers, in preference order, and it cannot
     // be a constant: an offer that never reaches the wire leaves the server
     // with nothing to choose from, and a client that then reports its own
@@ -259,7 +308,7 @@ List(Int) tls_client_exts(Str sni, List(Str) alpn, List(Int) share32, List(Int) 
     List(Int) e7 = ts_ext_bytes(e6, 43, [2, 3, 4]);
     List(Int) e8 = ts_ext_bytes(e7, 13, ts_u16(tls_client_sigalgs().len()).concat(tls_client_sigalgs()));
     List(Int) e9 = ts_ext_bytes(e8, 45, [1, 1]);
-    return e9;
+    return if (cookie.len() == 0) { e9 } else { ts_ext_bytes(e9, 44, ts_u16(cookie.len()).concat(cookie)) };
 }
 
 // server_name with one name of type host_name (0).
@@ -465,8 +514,12 @@ pub Int tm_ff_back(List(Int) payload, Int pos) {
 
 /// What the server needs out of a ClientHello.
 /// `raw` is the message as received, header included, for the transcript;
-/// `share` is the client's x25519 key share; `err` is 0 when the hello is
-/// usable and one of the `ts_err_*` codes when it is not.
+/// `share` is the client's x25519 key share (empty unless 32 bytes);
+/// `groups` its supported_groups in its order; `share_groups` and
+/// `shares` every key_share entry, group and bytes, in the order sent;
+/// `err` is 0 when the hello is usable and one of the `ts_err_*` codes
+/// when it is not. Which group to use is the server's choice
+/// (lib/tlsserver.resid), not the parser's.
 type ClientHello = {
     List(Int) raw;
     List(Int) random32;
@@ -475,6 +528,9 @@ type ClientHello = {
     List(Int) sigalgs;
     List(Str) alpn;
     List(Int) share;      // the client's x25519 key share, 32 bytes
+    List(Int) groups;
+    List(Int) share_groups;
+    List(List(Int)) shares;
     Bool tls13;
     Int err;
 };
@@ -491,12 +547,18 @@ pub Int ts_err_short() { return 1; }
 pub Int ts_err_legacy_version() { return 2; }
 /// ClientHello error code 3: no cipher suite in common.
 pub Int ts_err_no_suite() { return 3; }
-/// ClientHello error code 4: no usable 32-byte x25519 key share.
+/// ClientHello error code 4: no usable key share for the group chosen.
 pub Int ts_err_no_share() { return 4; }
 /// ClientHello error code 5: supported_versions does not offer TLS 1.3.
 pub Int ts_err_not_tls13() { return 5; }
 /// ClientHello error code 6: no signature_algorithms offered.
 pub Int ts_err_no_sigalg() { return 6; }
+/// ClientHello error code 7: a malformed key_share: an entry that
+/// overruns the list, a group sent twice (RFC 8446 §4.2.8), or a share of
+/// the wrong size for its group.
+pub Int ts_err_bad_share() { return 7; }
+/// ClientHello error code 8: no key-exchange group in common.
+pub Int ts_err_no_group() { return 8; }
 
 /// A short English description of ClientHello error code `e`.
 pub Str ts_err_text(Int e) {
@@ -504,7 +566,9 @@ pub Str ts_err_text(Int e) {
     if (e == ts_err_short()) { return "client hello truncated"; }
     if (e == ts_err_legacy_version()) { return "unsupported legacy_version"; }
     if (e == ts_err_no_suite()) { return "no cipher suite in common"; }
-    if (e == ts_err_no_share()) { return "no x25519 key share"; }
+    if (e == ts_err_no_share()) { return "no usable key share"; }
+    if (e == ts_err_bad_share()) { return "malformed key share"; }
+    if (e == ts_err_no_group()) { return "no key exchange group in common"; }
     if (e == ts_err_not_tls13()) { return "client does not offer TLS 1.3"; }
     if (e == ts_err_no_sigalg()) { return "no signature algorithm in common"; }
     return "unknown handshake error";
@@ -583,20 +647,24 @@ pub ClientHello ts_client_hello(List(Int) msg) {
     // The extensions are length-prefixed, so the first one starts after
     // that length, not at it.
     Int first_ext = exts_at + 2;
-    List(Int) share = ts_hello_share(msg, first_ext, exts_end);
+    TsShares ks = ts_hello_shares(msg, first_ext, exts_end);
+    List(Int) share = ts_share_of(ks.groups, ks.keys, ts_group_x25519(), 0);
+    List(Int) x25519 = if (share.len() == 32) { share } else { [] };
     Bool tls13 = ts_hello_tls13(msg, first_ext, exts_end);
     List(Int) sigalgs = ts_hello_sigalgs(msg, first_ext, exts_end);
     List(Str) alpn = ts_hello_alpn(msg, first_ext, exts_end);
-    Int err = ts_hello_err(tls13, share, sigalgs);
-    return ClientHello { .raw = msg, .random32 = slice_seed(msg, 6, 32, []), .session_id = sid, .suites = suites, .sigalgs = sigalgs, .alpn = alpn, .share = share, .tls13 = tls13, .err = err };
+    Int err = ts_hello_err(tls13, ks.ok, sigalgs);
+    return ClientHello { .raw = msg, .random32 = slice_seed(msg, 6, 32, []), .session_id = sid, .suites = suites, .sigalgs = sigalgs, .alpn = alpn, .share = x25519, .groups = ts_hello_groups(msg, first_ext, exts_end), .share_groups = ks.groups, .shares = ks.keys, .tls13 = tls13, .err = err };
 }
 
 // The first thing wrong with a hello, in the order a client would fix
-// it: a version it cannot speak, then a share this server cannot use,
-// then a signature this server cannot produce.
-Int ts_hello_err(Bool tls13, List(Int) share, List(Int) sigalgs) {
+// it: a version it cannot speak, then a key_share that is not one, then
+// a signature this server cannot produce. Whether a group is in common
+// is the server's question (lib/tlsserver.resid), since it may answer
+// with a HelloRetryRequest.
+Int ts_hello_err(Bool tls13, Bool shares_ok, List(Int) sigalgs) {
     if (!tls13) { return ts_err_not_tls13(); }
-    if (share.len() != 32) { return ts_err_no_share(); }
+    if (!shares_ok) { return ts_err_bad_share(); }
     if (sigalgs.len() == 0) { return ts_err_no_sigalg(); }
     return ts_err_ok();
 }
@@ -604,7 +672,8 @@ Int ts_hello_err(Bool tls13, List(Int) share, List(Int) sigalgs) {
 ClientHello ts_ch_bad(List(Int) msg, Int err) {
     List(Int) none = [];
     List(Str) none_str = [];
-    return ClientHello { .raw = msg, .random32 = none, .session_id = none, .suites = none, .sigalgs = none, .alpn = none_str, .share = none, .tls13 = false, .err = err };
+    List(List(Int)) none_keys = [];
+    return ClientHello { .raw = msg, .random32 = none, .session_id = none, .suites = none, .sigalgs = none, .alpn = none_str, .share = none, .groups = none, .share_groups = none, .shares = none_keys, .tls13 = false, .err = err };
 }
 
 Bool ts_comps_null(List(Int) b, Int at, Int len) {
@@ -636,38 +705,82 @@ Bool ts_u16_in(List(Int) v, Int i, Int want) {
     return ts_u16_in(v, ni, want);
 }
 
-// key_share (0x0033): the x25519 (0x001d) entry of exactly 32 bytes.
-// The first entry this server can use is taken, so a client offering
-// several groups is not refused for having offered one it could not read
-// -- openssl leads with an X25519MLKEM768 hybrid, which a server without
-// ML-KEM skips rather than fails on. The entries are behind their own
+// key_share (0x0033): every entry, group and bytes, in the order sent.
+// openssl leads with an X25519MLKEM768 hybrid and follows with x25519;
+// the server picks among them by its own preference, so the parser keeps
+// them all and judges none by its group. The entries are behind their own
 // vector length, and that length is the client's claim: the walk is
-// bounded by both it and the extension.
-List(Int) ts_hello_share(List(Int) b, Int at, Int end) {
+// bounded by both it and the extension. An entry that overruns the list,
+// bytes left over after the last, or a group sent twice (RFC 8446 §4.2.8)
+// make the extension malformed (`ok` false). No extension, or an empty
+// list (a client that waits for a HelloRetryRequest), is no entries.
+type TsShares = { List(Int) groups; List(List(Int)) keys; Bool ok; };
+
+TsShares ts_hello_shares(List(Int) b, Int at, Int end) {
+    List(Int) none = [];
+    List(List(Int)) none_keys = [];
+    TsShares empty = TsShares {.groups = none, .keys = none_keys, .ok = true};
     Ext e = ts_ext_find(b, at, end, 51);
-    if (e.type < 0 || e.len < 2) {
-        List(Int) none = [];
-        return none;
-    }
+    if (e.type < 0) { return empty; }
+    if (e.len < 2) { return TsShares {.groups = none, .keys = none_keys, .ok = false}; }
     Int list_len = ts_u16_at(b, e.start);
-    Int stop = e.start + e.len;
-    if (list_len < 1 || e.start + 2 + list_len > stop) {
-        List(Int) none = [];
-        return none;
-    }
-    List(Int) empty = [];
+    if (e.start + 2 + list_len != e.start + e.len) { return TsShares {.groups = none, .keys = none_keys, .ok = false}; }
     return ts_share_scan(b, e.start + 2, e.start + 2 + list_len, empty);
 }
 
-List(Int) ts_share_scan(List(Int) b, Int at, Int end, List(Int) acc) {
-    if (at + 4 > end) { return acc; }
+TsShares ts_share_scan(List(Int) b, Int at, Int end, TsShares acc) {
+    if (at == end) { return acc; }
+    if (at + 4 > end) { return TsShares {.groups = acc.groups, .keys = acc.keys, .ok = false}; }
     Int group = ts_u16_at(b, at);
     Int klen = ts_u16_at(b, at + 2);
     Int start = at + 4;
-    if (start + klen > end) { return acc; }
-    Bool is_x25519 = group == 29;
-    List(Int) next = if (is_x25519 && acc.len() == 0 && klen == 32) { slice_seed(b, start, klen, []) } else { acc };
+    if (start + klen > end || ts_int_in(acc.groups, 0, group)) { return TsShares {.groups = acc.groups, .keys = acc.keys, .ok = false}; }
+    TsShares next = TsShares {.groups = acc.groups.concat([group]), .keys = acc.keys.concat([slice_seed(b, start, klen, [])]), .ok = true};
     return ts_share_scan(b, start + klen, end, next);
+}
+
+Bool ts_int_in(List(Int) xs, Int i, Int x) {
+    if (i >= xs.len()) { return false; }
+    if (xs[i] == x) { return true; }
+    return ts_int_in(xs, i + 1, x);
+}
+
+// The key of the first entry of `group`, or empty.
+List(Int) ts_share_of(List(Int) groups, List(List(Int)) keys, Int group, Int i) {
+    if (i >= groups.len() || i >= keys.len()) { return []; }
+    if (groups[i] == group) { return keys[i]; }
+    return ts_share_of(groups, keys, group, i + 1);
+}
+
+// supported_groups (0x000a) as a list of group codes, in the client's
+// order; empty when absent or malformed.
+List(Int) ts_hello_groups(List(Int) b, Int at, Int end) {
+    Ext e = ts_ext_find(b, at, end, 10);
+    List(Int) none = [];
+    if (e.type < 0 || e.len < 2) { return none; }
+    Int list_len = ts_u16_at(b, e.start);
+    if (list_len % 2 != 0 || e.start + 2 + list_len > e.start + e.len) { return none; }
+    return ts_u16_codes(b, e.start + 2, e.start + 2 + list_len, ListBuf());
+}
+
+List(Int) ts_u16_codes(List(Int) b, Int at, Int end, ListBuf(Int) acc) {
+    if (at + 2 > end) { return acc.finish(); }
+    return ts_u16_codes(b, at + 2, end, acc.push(ts_u16_at(b, at)));
+}
+
+/// Did the client send a key share for `group`?
+pub Bool ts_has_share(ClientHello ch, Int group) {
+    return ts_int_in(ch.share_groups, 0, group);
+}
+
+/// The client's key share for `group`, or empty when it sent none.
+pub List(Int) ts_share_for(ClientHello ch, Int group) {
+    return ts_share_of(ch.share_groups, ch.shares, group, 0);
+}
+
+/// Does the client name `group` in supported_groups?
+pub Bool ts_offers_group(ClientHello ch, Int group) {
+    return ts_int_in(ch.groups, 0, group);
 }
 
 // signature_algorithms (0x000d) as one list of 2-byte codes.
@@ -790,13 +903,43 @@ pub List(Int) ts_message(Int mtype, List(Int) body) {
 /// supported_versions (TLS 1.3) and key_share with `share` as the server's
 /// x25519 public key.
 pub List(Int) ts_server_hello(List(Int) session_id, List(Int) random32, List(Int) share) {
+    return ts_server_hello_group(session_id, random32, ts_group_x25519(), share);
+}
+
+/// A ServerHello whose key_share is `share` in `group`: for
+/// X25519MLKEM768, the ML-KEM ciphertext followed by the server's X25519
+/// public key.
+pub List(Int) ts_server_hello_group(List(Int) session_id, List(Int) random32, Int group, List(Int) share) {
+    List(Int) share_value = ts_u16(group).concat(ts_u16(share.len())).concat(share);
+    return ts_server_hello_exts(session_id, random32, ts_ext_bytes([], 51, share_value));
+}
+
+/// The fixed random a HelloRetryRequest carries in place of one:
+/// SHA-256("HelloRetryRequest") (RFC 8446 §4.1.3).
+pub List(Int) ts_hrr_random() {
+    return [207, 33, 173, 116, 229, 154, 97, 17, 190, 29, 140, 2, 30, 101, 184, 145, 194, 162, 17, 22, 122, 187, 140, 94, 7, 158, 9, 226, 200, 168, 51, 156];
+}
+
+/// A HelloRetryRequest asking for a key share in `group` (RFC 8446
+/// §4.1.4): a ServerHello with the fixed random and a key_share that is
+/// only the group.
+pub List(Int) ts_hello_retry_request(List(Int) session_id, Int group) {
+    return ts_server_hello_exts(session_id, ts_hrr_random(), ts_ext_bytes([], 51, ts_u16(group)));
+}
+
+List(Int) ts_server_hello_exts(List(Int) session_id, List(Int) random32, List(Int) key_share) {
     List(Int) versions = ts_ext_bytes([], 43, ts_u16(772));
-    List(Int) share_value = ts_u16(29).concat(ts_u16(32)).concat(share);
-    List(Int) key_share = ts_ext_bytes([], 51, share_value);
     List(Int) all = versions.concat(key_share);
     List(Int) sid = [session_id.len()].concat(session_id);
     List(Int) body = [3, 3].concat(random32).concat(sid).concat(ts_u16(ts_suite_aes128gcm())).concat([0]);
     return ts_message(2, body.concat(ts_u16(all.len())).concat(all));
+}
+
+/// What stands for the first ClientHello `ch1` in the transcript after a
+/// HelloRetryRequest (RFC 8446 §4.4.1): a message_hash message (type 254)
+/// whose body is the hash of `ch1`, header included.
+pub List(Int) ts_message_hash(List(Int) ch1) {
+    return [254, 0, 0, 32].concat(slice_seed(sha256_bytes(ch1), 0, 32, []));
 }
 
 // One extension as it appears on the wire: type || u16 length || value.

@@ -35,14 +35,23 @@ type TlsConn = { Int fd; TlsKeys keys; Bool eof; List(Int) buf; };
 pub ChannelExporter tlsserver_exporter(TlsConn c) { return ChannelExporter {.x = c.keys.exp}; }
 
 /// What a TLS server is started with: the key it signs with, the chain it
-/// presents (leaf first), and the protocols it speaks, most preferred
-/// first. No capability lives in here: loading the files did.
-type TlsCfg = { ServerKey key; List(List(Int)) chain; List(Str) alpn; };
+/// presents (leaf first), the protocols it speaks and the key-exchange
+/// groups it accepts, each most preferred first. No capability lives in
+/// here: loading the files did.
+type TlsCfg = { ServerKey key; List(List(Int)) chain; List(Str) alpn; List(Int) groups; };
 
 /// A server configuration from `key`, its certificate `chain` (DER, leaf
-/// first) and the ALPN protocols in `alpn`, most preferred first.
+/// first) and the ALPN protocols in `alpn`, most preferred first. It
+/// accepts X25519MLKEM768 and then x25519 (`ts_groups_default`).
 pub TlsCfg tls_cfg(ServerKey key, List(List(Int)) chain, List(Str) alpn) {
-    return TlsCfg { .key = key, .chain = chain, .alpn = alpn };
+    return TlsCfg { .key = key, .chain = chain, .alpn = alpn, .groups = ts_groups_default() };
+}
+
+/// The configuration `c` accepting only the key-exchange `groups`, most
+/// preferred first: `[ts_group_x25519mlkem768()]` refuses every client
+/// that cannot do the post-quantum hybrid (with handshake_failure).
+pub TlsCfg tls_cfg_groups(TlsCfg c, List(Int) groups) {
+    return TlsCfg { .key = c.key, .chain = c.chain, .alpn = c.alpn, .groups = groups };
 }
 
 // ─── Reading ──────────────────────────────────────────────────────────
@@ -148,7 +157,7 @@ Bool tls_close(TlsConn c) {
 // refusals it was.
 @requires(network(readonly), declassify)
 Accepted(TlsConn) tls_accept(TlsCfg conf, Int fd) {
-    TlsResult r = tls_server_handshake(fd, conf.key, conf.chain, conf.alpn);
+    TlsResult r = tls_server_handshake_groups(fd, conf.key, conf.chain, conf.alpn, conf.groups);
     Bool ok = r.err == 0;
     TlsConn c = TlsConn { .fd = fd, .keys = r.keys, .eof = false, .buf = r.keys.pending };
     return Accepted { .conn = c, .ok = ok };
@@ -168,14 +177,16 @@ Accept(TlsConn, TlsCfg) = tls_accept;
 // one, so a client that sends its hello a byte at a time costs a header
 // walk per byte, not a parse.
 
-/// An event-loop TLS session's state. `phase` 0 waits for the ClientHello,
-/// 1 for the client's Finished, 2 carries application data, 3 is over.
+/// An event-loop TLS session's state. `phase` 0 waits for the ClientHello
+/// (the second one after a HelloRetryRequest, when `hrr` holds what that
+/// request left), 1 for the client's Finished, 2 carries application
+/// data, 3 is over.
 /// `raw` is what arrived and is not consumed yet; `seen` the complete
 /// records in it at the last attempt.
-type TlsSess = { Int phase; List(Int) raw; Int seen; TsPending pend; TlsKeys keys; };
+type TlsSess = { Int phase; List(Int) raw; Int seen; TsPending pend; TlsKeys keys; TsRetry hrr; };
 
 TlsSess tls_sess_open(TlsCfg conf) {
-    return TlsSess { .phase = 0, .raw = [], .seen = 0, .pend = ts_pending_none(), .keys = tls_keys_none() };
+    return TlsSess { .phase = 0, .raw = [], .seen = 0, .pend = ts_pending_none(), .keys = tls_keys_none(), .hrr = ts_retry_none() };
 }
 
 // Complete records at the front of `b`.
@@ -187,7 +198,7 @@ Int tls_records_in(List(Int) b, Int at, Int n) {
 }
 
 TlsSess tls_sess_with(TlsSess s, Int phase, List(Int) raw, Int seen) {
-    return TlsSess { .phase = phase, .raw = raw, .seen = seen, .pend = s.pend, .keys = s.keys };
+    return TlsSess { .phase = phase, .raw = raw, .seen = seen, .pend = s.pend, .keys = s.keys, .hrr = s.hrr };
 }
 
 SessIn(TlsSess) tls_sess_end(TlsSess s, List(Int) out) {
@@ -210,7 +221,7 @@ SessIn(TlsSess) tls_sess_input(TlsCfg conf, TlsSess s, List(UInt(8)) raw) {
 SessIn(TlsSess) tls_sess_step(TlsCfg conf, TlsSess s, List(Int) plain, List(Int) out) {
     if (s.phase == 2) {
         TlsOpened o = tls_open_ready(s.keys, s.raw, 0, plain);
-        TlsSess next = TlsSess { .phase = if (o.status == 0) { 2 } else { 3 }, .raw = o.raw, .seen = 0, .pend = s.pend, .keys = o.keys };
+        TlsSess next = TlsSess { .phase = if (o.status == 0) { 2 } else { 3 }, .raw = o.raw, .seen = 0, .pend = s.pend, .keys = o.keys, .hrr = s.hrr };
         return SessIn { .sess = next, .plain = bytes_u8(o.plain), .out = bytes_u8(out), .status = o.status };
     }
     Int count = tls_records_in(s.raw, 0, 0);
@@ -233,9 +244,9 @@ SessIn(TlsSess) tls_sess_step(TlsCfg conf, TlsSess s, List(Int) plain, List(Int)
             List(Int) refuse = if (hello.alert >= 0) { [] } else { ts_plain_alert_record(ts_alert_internal_error()) };
             return tls_sess_end(s, out.concat(refuse));
         }
-        TsStart st = ts_server_start(hello.msg, conf.key, conf.chain, conf.alpn);
+        TsStart st = ts_server_start_groups(hello.msg, s.hrr, conf.key, conf.chain, conf.alpn, conf.groups);
         if (st.err != 0) { return tls_sess_end(s, out.concat(st.out)); }
-        TlsSess next = TlsSess { .phase = 1, .raw = hello.in.buf, .seen = 0, .pend = st.pend, .keys = s.keys };
+        TlsSess next = TlsSess { .phase = if (st.retry) { 0 } else { 1 }, .raw = hello.in.buf, .seen = 0, .pend = st.pend, .keys = s.keys, .hrr = st.hrr };
         return tls_sess_step(conf, next, plain, out.concat(st.out));
     }
     TsProt done = ts_read_prot(in, s.pend.c_key, s.pend.c_iv, 0, [], 8);
@@ -244,7 +255,7 @@ SessIn(TlsSess) tls_sess_step(TlsCfg conf, TlsSess s, List(Int) plain, List(Int)
     }
     TsDone d = if (done.ok) { ts_server_finish(s.pend, done.msg, done.in.buf) } else { ts_finish_failed(s.pend, done) };
     if (d.err != 0) { return tls_sess_end(s, out.concat(d.out)); }
-    TlsSess app = TlsSess { .phase = 2, .raw = d.keys.pending, .seen = 0, .pend = ts_pending_none(), .keys = d.keys };
+    TlsSess app = TlsSess { .phase = 2, .raw = d.keys.pending, .seen = 0, .pend = ts_pending_none(), .keys = d.keys, .hrr = ts_retry_none() };
     return tls_sess_step(conf, app, plain, out);
 }
 
@@ -299,7 +310,7 @@ TlsSealed tls_seal_all(TlsKeys k, List(Int) b, Int at, List(Int) acc) {
 SessOut(TlsSess) tls_sess_output(TlsSess s, List(UInt(8)) plain) {
     if (s.phase != 2) { return SessOut { .sess = s, .out = [] }; }
     TlsSealed sealed = tls_seal_all(s.keys, bytes_int(plain), 0, []);
-    TlsSess next = TlsSess { .phase = 2, .raw = s.raw, .seen = 0, .pend = s.pend, .keys = sealed.keys };
+    TlsSess next = TlsSess { .phase = 2, .raw = s.raw, .seen = 0, .pend = s.pend, .keys = sealed.keys, .hrr = s.hrr };
     return SessOut { .sess = next, .out = bytes_u8(sealed.bytes) };
 }
 

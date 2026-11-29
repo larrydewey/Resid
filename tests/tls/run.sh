@@ -592,6 +592,127 @@ else
     echo "note: openssl not installed, skipping the s_client cases"
 fi
 
+# ── X25519MLKEM768: the post-quantum hybrid group ───────────────────────
+# draft-ietf-tls-ecdhe-mlkem, both ends in one process (tests/tls/pqprobe.resid):
+# whole handshakes in each group, through a HelloRetryRequest either way,
+# and the refusals -- a share of the wrong size, an encapsulation key that
+# fails FIPS 203's check, a low-order X25519 half, a group sent twice and a
+# second hello without the share asked for are illegal_parameter (47); no
+# group in common is handshake_failure (40); the client refuses a server
+# share of the wrong size, a group it sent no share for, and a
+# HelloRetryRequest that would not change its hello or comes twice.
+(cd "$ROOT" && "$COMPILER" tests/tls/pqprobe.resid -o "$W/pqprobe") > "$W/build.log" 2>&1 || {
+    echo "FAIL build tests/tls/pqprobe.resid"; grep -i error "$W/build.log" | head -3; exit 1; }
+PQ="$(cd "$ROOT" && timeout 120 "$W/pqprobe" 2>&1)"
+pqwant() {   # <case> <expected result>
+    local got
+    got="$(printf '%s\n' "$PQ" | sed -n "s/^CASE $1 //p")"
+    if [ "$got" = "$2" ]; then ok; else bad "pq $1: got '$got' want '$2'"; fi
+}
+pqwant default "ok group=X25519MLKEM768 server=X25519MLKEM768 hrr=false app=true"
+pqwant x25519-only-client "ok group=x25519 server=x25519 hrr=false app=true"
+pqwant x25519-only-server "ok group=x25519 server=x25519 hrr=false app=true"
+pqwant hrr-to-hybrid "ok group=X25519MLKEM768 server=X25519MLKEM768 hrr=true app=true"
+pqwant hrr-to-x25519 "ok group=x25519 server=x25519 hrr=true app=true"
+pqwant hrr-no-shares "ok group=X25519MLKEM768 server=X25519MLKEM768 hrr=true app=true"
+pqwant pq-only-server-x25519-client "server-refused err=8 alert=40"
+pqwant p256-only-client "server-refused err=8 alert=40"
+pqwant hybrid-share-len 1216
+pqwant hybrid-share-short "err=7 alert=47"
+pqwant hybrid-share-long "err=7 alert=47"
+pqwant hybrid-bad-ek "err=7 alert=47"
+pqwant hybrid-low-order-x25519 "err=7 alert=47"
+pqwant x25519-share-short "err=7 alert=47"
+pqwant duplicate-group "err=7 alert=47"
+pqwant no-group-in-common "err=8 alert=40"
+pqwant second-hello-without-share "retry=true err=4 alert=47"
+pqwant client-hybrid-share-short "refused the server's X25519MLKEM768 key share is not usable"
+pqwant client-hybrid-share-long "refused the server's X25519MLKEM768 key share is not usable"
+pqwant client-hybrid-low-order "refused the server's X25519MLKEM768 key share is not usable"
+pqwant client-unoffered-group "refused the server chose group 24, which this hello carries no share for"
+pqwant client-hrr-shared-group "refused the server's HelloRetryRequest asks for X25519MLKEM768, which this client cannot send"
+pqwant client-hrr-unoffered-group "refused the server's HelloRetryRequest asks for group 24, which this client cannot send"
+pqwant client-hrr-accepted "retry X25519MLKEM768"
+pqwant client-shareless-group "refused the server chose X25519MLKEM768, which this hello carries no share for"
+pqwant second-hello "shares=1 hybrid=true same-random=true"
+pqwant client-second-hrr "refused the server sent a second HelloRetryRequest"
+
+# The same over loopback sockets (tests/tls/pqsock.resid), against both
+# servers: the blocking one and the event loop each ask an x25519-first
+# client for the hybrid and serve it, and a PQ-only configuration
+# (tls_cfg_groups) refuses an x25519-only client with handshake_failure.
+(cd "$ROOT" && "$COMPILER" tests/tls/pqsock.resid -o "$W/pqsock") > "$W/build.log" 2>&1 || {
+    echo "FAIL build tests/tls/pqsock.resid"; grep -i error "$W/build.log" | head -3; exit 1; }
+pqsock() {   # <mode> <expected output, lines joined by |>
+    local got
+    got="$(cd "$ROOT" && timeout 60 "$W/pqsock" "$1" 2>&1 | tr '\n' '|')"
+    if [ "$got" = "$2|" ]; then ok; else bad "pqsock $1: got '$got' want '$2|'"; fi
+}
+pqsock blocking-hrr "CLIENT X25519MLKEM768 served=true|SERVER X25519MLKEM768"
+pqsock loop-hrr "CLIENT X25519MLKEM768 served=true"
+pqsock blocking-pq-only "CLIENT the server refused the hello with alert 40|SERVER -1"
+pqsock loop-pq-only "CLIENT the server refused the hello with alert 40"
+
+# Against openssl, when it is installed and knows the group (3.5 and
+# later): this repository's client against `openssl s_server`, and
+# `openssl s_client` against this repository's server, each with the
+# hybrid negotiated, with x25519 when the other end has only that, and
+# through a HelloRetryRequest either way. A HelloRetryRequest shows as a
+# second ClientHello in openssl's trace.
+if command -v openssl > /dev/null && openssl list -kem-algorithms 2>/dev/null | grep -qi mlkem768; then
+    (cd "$ROOT" && "$COMPILER" tests/tls/pqclient.resid -o "$W/pqclient") > "$W/build.log" 2>&1 || {
+        echo "FAIL build tests/tls/pqclient.resid"; grep -i error "$W/build.log" | head -3; exit 1; }
+    # ossl_srv <name> <server groups> <client groups> <client shares> <group> <hellos>
+    ossl_srv() {
+        local name="$1" sg="$2" cg="$3" cs="$4" want="$5" hellos="$6" port="" out
+        openssl s_server -accept 0 -naccept 1 -cert "$F/srv.pem" -key "$F/srv.key" -tls1_3 \
+            -groups "$sg" -www -trace > "$W/osrv.$name" 2>&1 &
+        local pid=$!
+        for _ in $(seq 1 200); do
+            port="$(grep -oE 'ACCEPT .*:[0-9]+' "$W/osrv.$name" 2>/dev/null | grep -oE '[0-9]+$' | head -1)"
+            [ -n "$port" ] && break; sleep 0.05
+        done
+        if [ -z "$port" ]; then bad "openssl s_server ($name) did not start"; kill "$pid" 2>/dev/null; return; fi
+        out="$(cd "$ROOT" && timeout 60 "$W/pqclient" "$port" "$cg" "$cs" 2>&1)"
+        wait "$pid" 2>/dev/null
+        local n; n="$(grep -c 'ClientHello,' "$W/osrv.$name")"
+        if printf '%s\n' "$out" | grep -q "^DIAL-OK group=$want$" && printf '%s\n' "$out" | grep -q '^REPLY HTTP/1.0 200' \
+            && [ "$n" = "$hellos" ]; then ok
+        else bad "resid client vs openssl s_server ($name): hellos=$n $(printf '%s' "$out" | tr '\n' ' ')"; fi
+    }
+    ossl_srv hybrid X25519MLKEM768 X25519MLKEM768,x25519,secp256r1 X25519MLKEM768,x25519,secp256r1 X25519MLKEM768 1
+    ossl_srv fallback x25519 X25519MLKEM768,x25519,secp256r1 X25519MLKEM768,x25519,secp256r1 x25519 1
+    ossl_srv hrr-to-x25519 x25519 X25519MLKEM768,x25519 X25519MLKEM768 x25519 2
+    ossl_srv hrr-to-hybrid X25519MLKEM768 X25519MLKEM768,x25519 x25519 X25519MLKEM768 2
+
+    # ossl_cli <name> <s_client groups> <expected regex> <hellos>
+    serve 6 "$W/pq_srv.log" "$F/srv.pem" "$F/srv.key"
+    if [ -n "$SRVPORT" ]; then
+        ossl_cli() {
+            local name="$1" g="$2" want="$3" hellos="$4" n
+            printf 'GET /files/note.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' \
+                | timeout 60 openssl s_client -connect 127.0.0.1:"$SRVPORT" -CAfile "$F/srvca.pem" \
+                    -servername localhost -groups "$g" -msg -ign_eof > "$W/ocli.$name" 2>&1
+            n="$(grep -c 'ClientHello' "$W/ocli.$name")"
+            if grep -q "served over tls" "$W/ocli.$name" && grep -qE "$want" "$W/ocli.$name" && [ "$n" = "$hellos" ]; then ok
+            else bad "openssl s_client vs resid server ($name): hellos=$n $(grep -E 'group|Temp Key|alert' "$W/ocli.$name" | tr '\n' ' ')"; fi
+        }
+        ossl_cli hybrid X25519MLKEM768 "Negotiated TLS1.3 group: X25519MLKEM768" 1
+        ossl_cli default "X25519MLKEM768:X25519:secp256r1" "Negotiated TLS1.3 group: X25519MLKEM768" 1
+        ossl_cli fallback x25519 "Peer Temp Key: X25519" 1
+        ossl_cli hrr-to-hybrid "x25519:X25519MLKEM768" "Negotiated TLS1.3 group: X25519MLKEM768" 2
+        ossl_cli hrr-to-x25519 "secp256r1:x25519" "Peer Temp Key: X25519" 2
+        # No group in common: refused with handshake_failure, never served.
+        timeout 60 openssl s_client -connect 127.0.0.1:"$SRVPORT" -CAfile "$F/srvca.pem" \
+            -servername localhost -groups secp256r1 </dev/null > "$W/ocli.nogroup" 2>&1
+        grep -q "handshake failure" "$W/ocli.nogroup" && ! grep -q "served over tls" "$W/ocli.nogroup" && ok \
+            || bad "no group in common should be handshake_failure: $(grep -i alert "$W/ocli.nogroup" | tr '\n' ' ')"
+    else bad "https server did not report a port (pq)"; fi
+    unserve
+else
+    echo "note: openssl with X25519MLKEM768 not installed, skipping the hybrid interop cases"
+fi
+
 # ── the client against our own server, in one process ──────────────────
 # The other direction of the same code: a handshake both ends implement,
 # one request, and the reply decrypted. `tests/tls/client.resid` starts a
