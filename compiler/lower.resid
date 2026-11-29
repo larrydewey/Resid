@@ -671,7 +671,7 @@ GT lw_orelse(LW w, Int id, List(Str) env, GT c, Bool start_ok) {
     GT fv0 = GT {.pos = 0, .val = "", .ty = "", .cnt = 0, .err = "", .glines = lhs.glines, .lines = q5, .tmp = lhs.tmp + 3, .lbl = l3, .tail = false};
     // The fallback is for the payload's type (a fixed-capacity literal
     // gets its own storage).
-    GT fv = lw_arm(lw_wanting(w, if (is_fixed_type(ety)) { ety } else { "" }), fb, env, fv0);
+    GT fv = lw_arm(lw_wanting(w, if (is_fixed_type(ety) || lw_wide_keyed(ety)) { ety } else { "" }), fb, env, fv0);
     if (fv.err != "") { return fv; }
     List(Str) x2 = fv.lines.concat(["br label %" + labm, labp + ":"]);
     GT c1 = GT {.pos = 0, .val = "", .ty = "", .cnt = 0, .err = "", .glines = fv.glines, .lines = x2, .tmp = fv.tmp, .lbl = max(fv.lbl, l3), .tail = false};
@@ -702,7 +702,7 @@ GT lw_get_else(LW w, GT base, GT ka, Str kt, Str vt, Int fb, List(Str) env) {
     Str labm = f"L{l0 + 4}";
     List(Str) q = kw.lines.concat(lin_kk_reg(kt)).concat([fr + " = call i128 @resid_map_find(ptr " + base.val + ", i8 " + lin_kk_txt(kt) + ", i64 " + kw.val + f", i8 {lin_vk(vt)})", fr + "h = lshr i128 " + fr + ", 64", fnd + " = trunc i128 " + fr + "h to i64", ok + " = icmp ne i64 " + fnd + ", 0", wv + " = trunc i128 " + fr + " to i64", lin_from_word(pv, wv, vt), "br i1 " + ok + ", label %" + labp + ", label %" + labf, labf + ":"]);
     GT fv0 = GT {.pos = 0, .val = "", .ty = "", .cnt = 0, .err = "", .glines = kw.glines, .lines = q, .tmp = t1 + 4, .lbl = l0 + 4, .tail = false};
-    GT fv = lw_arm(w, fb, env, fv0);
+    GT fv = lw_arm(if (lw_wide_keyed(vt)) { lw_wanting(w, vt) } else { w }, fb, env, fv0);
     if (fv.err != "") { return fv; }
     Int tr = fv.tmp + 1;
     Str res = f"%t{tr}";
@@ -1759,8 +1759,8 @@ GT lw_marg(LW w, Int id, Int i, List(Str) env, GT c) {
 GT lw_marg_as(LW w, Int id, Int i, Str want, List(Str) env, GT c) {
     if (i + 1 >= w.g.ns[id].nk) { return lw_gerr("method arity", c); }
     Str ak = lw_kind(w, lw_kid(w, id, i + 1));
-    Bool lit = ak == "list" || ak == "map";
-    if (!lit && !is_fixed_type(want) && !lw_mentions_fixed(want)) { return lw_expr(w, lw_kid(w, id, i + 1), env, c); }
+    Bool lit = ak == "list" || ak == "map" || ak == "set";
+    if (!lit && !is_fixed_type(want) && !lw_mentions_fixed(want) && !lw_wide_keyed(want)) { return lw_expr(w, lw_kid(w, id, i + 1), env, c); }
     return lw_expr_as(w, lw_kid(w, id, i + 1), want, env, c);
 }
 
@@ -2095,6 +2095,8 @@ GT lw_expr_as(LW w, Int id, Str want, List(Str) env, GT c) {
     // values gives each part its type.
     Bool parts = (bk == "list" && !is_fixed_type(want)) || bk == "map" || bk == "set" || bk == "call";
     if (parts && (lw_mentions_fixed(want) || lw_wide_keyed(want))) { return lw_expr(lw_wanting(w, want), id, env, c); }
+    // A spawn's returns are lowered for its value type (lw_spawn_mode).
+    if (bk == "spawn" && lw_wide_keyed(want)) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A container literal takes the wanted type's parts: raw slots are read
     // as the declared element type, so the literal must store that.
     Bool lit_want = (bk == "list" && ty_is(want, "List(")) || (bk == "map" && ty_is(want, "Map(")) || (bk == "set" && ty_is(want, "Set("));
@@ -4671,7 +4673,7 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
     // `R r = spawn (...) { ... };`: the region runs while the function goes
     // on; `r` names the running region until its first use waits for it.
     if (vk == "spawn") {
-        GT sp = lw_spawn_mode(w, ve, env, gt_of_st(g), true);
+        GT sp = lw_spawn_mode(lw_wanting(w, dtyb), ve, env, gt_of_st(g), true);
         if (sp.err != "") { return st_err(sp.err, g); }
         return ST {.pos = 0, .dead = g.dead, .err = "", .env = env_add(env, "__fut_" + name + ":" + sp.val + ":" + dtyb), .glines = sp.glines, .hlines = g.hlines, .lines = sp.lines, .tmp = sp.tmp, .lbl = sp.lbl, .rety = g.rety};
     }
@@ -4740,7 +4742,10 @@ ST lw_ret(LW w, Int id, List(Str) env, Bool in_main, ST g) {
     Int rfx = lw_fx_size(g.rety);
     List(Str) renv = if (rfx > 0) { env.concat([f"#fxdst{rv}:%fx.ret:Marker"]) } else { env };
     // A returned lambda takes the function's closure return type.
-    GT v = if (lw_kind(w, rv) == "lambda" && is_fn_type(g.rety)) { lw_lambda(w, rv, g.rety, renv, gt_of_st(g)) } else { lw_expr_as(w, rv, g.rety, renv, gt_of_st(g)) };
+    // A spawn body's return: for the region's value type when it is known.
+    Str sty = if (g.rety == "__spawn") { cg_env_ty(env_lookup(env, "__spawnty")) } else { "" };
+    Str swant = if (sty != "") { sty } else { g.rety };
+    GT v = if (lw_kind(w, rv) == "lambda" && is_fn_type(g.rety)) { lw_lambda(w, rv, g.rety, renv, gt_of_st(g)) } else { lw_expr_as(w, rv, swant, renv, gt_of_st(g)) };
     if (v.err != "") { return st_err(v.err, g); }
     if (g.rety == "__spawn") {
         GT hb = box_heap_("", v, env, w.fs);
@@ -5755,8 +5760,12 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     Int ncap = cap0.n;
     Str fnm = f"@spw{w.g.ns[id].sp + 5 - w.base}";
     CapPrel pr0 = cap_prelude(cap0.ids, cap0.tys, ncap, 0, CapPrel {.lines = ["%env = ptrtoint ptr %envp to i64", "%envbase = inttoptr i64 %env to ptr"], .benv = nil_list(), .idx = 0});
-    ST g0 = ST {.pos = 0, .dead = false, .err = "", .env = pr0.benv, .glines = c.glines, .hlines = nil_list(), .lines = nil_list(), .tmp = c.tmp, .lbl = c.lbl, .rety = "__spawn"};
-    ST body = lw_block(w, lw_kid(w, id, 0), pr0.benv, false, g0);
+    // The region's value type, when its literals need it (lw_wide_keyed):
+    // its returns are lowered for it (lw_ret, `__spawnty`).
+    Str swant = lw_want_arg(w.want, "Result", 0);
+    List(Str) benv = if (lw_wide_keyed(swant)) { pr0.benv.concat(["__spawnty:x:" + swant]) } else { pr0.benv };
+    ST g0 = ST {.pos = 0, .dead = false, .err = "", .env = benv, .glines = c.glines, .hlines = nil_list(), .lines = nil_list(), .tmp = c.tmp, .lbl = c.lbl, .rety = "__spawn"};
+    ST body = lw_block(lw_wanting(w, ""), lw_kid(w, id, 0), benv, false, g0);
     if (body.err != "") { return gt_err(body.err, c); }
     List(Str) b1 = if (body.dead) { body.lines } else { body.lines.concat(["ret ptr null"]) };
     // The child runs in its own capability frame: only the spawn's list
