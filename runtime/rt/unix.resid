@@ -627,13 +627,18 @@ Int disp_bytes_of(Int l, Int buf, Int i, Int n) {
 // List(Int) of its real length: empty at EOF, on an error, or on a
 // timeout. Descriptors that arrived with it are queued, in order, for
 // `resid_disp_recv_fd`.
+// An empty byte list: what a receive or read that gets nothing answers.
+// Not xempty(), a 1-byte C string: read as a list header it was a count
+// taken from whatever followed it (RB-46: in a region, a huge one).
+Int disp_none() { return bl_from_bytes(0, 0); }
+
 @export("resid_disp_recv", "ptr(i64,i64)")
 pub Int rt_disp_recv(Int fd, Int max0) {
-    if (!disp_sock_ok(fd)) { return xempty(); }
+    if (!disp_sock_ok(fd)) { return disp_none(); }
     // A receive of no room is answered without a system call: a zero-length
     // recvmsg on a blocking socket waits for a peer that may never come.
     Int max = clamp(max0, 0, 1048576);
-    if (max <= 0) { return xempty(); }
+    if (max <= 0) { return disp_none(); }
     Int buf = xmalloc(max);
     Int ctl = xmalloc(64);
     _ = resid_raw_fill(ctl, 0, 64);
@@ -707,9 +712,9 @@ Bool rx_claim(Int fd) {
 // `max` 0 only closes it.
 @export("resid_disp_fd_read", "ptr(i64,i64)")
 pub Int rt_disp_fd_read(Int fd, Int max0) {
-    if (!rx_claim(fd)) { return xempty(); }
+    if (!rx_claim(fd)) { return disp_none(); }
     Int max = clamp(max0, 0, 16777216);
-    if (max <= 0) { return xempty() + sys_close(fd) * 0; }
+    if (max <= 0) { return disp_none() + sys_close(fd) * 0; }
     Int buf = xmalloc(max);
     Int n = pread_all(fd, buf, 0, max);
     _ = sys_close(fd);
@@ -743,12 +748,12 @@ Int disp_bytes_list(Int buf, Int n) {
 @export("resid_disp_x11_auth", "ptr()")
 pub Int rt_disp_x11_auth() {
     Int dpy = c_getenv(resid_raw_addr("DISPLAY"));
-    if (dpy == 0 || ld8(dpy) == 0) { return xempty(); }
+    if (dpy == 0 || ld8(dpy) == 0) { return disp_none(); }
     Int path = xauth_path();
-    if (path == 0) { return xempty(); }
+    if (path == 0) { return disp_none(); }
     Int fd = sys_open(path, o_rdonly() | 2048, 0);   // O_NONBLOCK: opening a FIFO does not wait
-    if (fd < 0) { return xempty(); }
-    if (!xauth_file_ok(fd)) { return xempty() + sys_close(fd) * 0; }
+    if (fd < 0) { return disp_none(); }
+    if (!xauth_file_ok(fd)) { return disp_none() + sys_close(fd) * 0; }
     Int cap = 65536;
     Int buf = xmalloc(cap);
     Int n = pread_all(fd, buf, 0, cap);
@@ -756,7 +761,7 @@ pub Int rt_disp_x11_auth() {
     Int host = xauth_host();
     Int num = xauth_number(dpy);
     Int at = xauth_find(buf, n, 0, host, num);
-    Int out = if (at >= 0) { disp_bytes_list(buf + at + 2, xa_u16(buf + at)) } else { xempty() };
+    Int out = if (at >= 0) { disp_bytes_list(buf + at + 2, xa_u16(buf + at)) } else { disp_none() };
     _ = c_free(buf);
     return out;
 }
