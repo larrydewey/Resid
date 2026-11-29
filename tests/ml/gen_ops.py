@@ -105,6 +105,10 @@ for (m, kk, n) in [(1, 1, 1), (1, 8, 8), (2, 7, 9), (3, 13, 17), (5, 64, 33), (1
     for th in (1, 3):
         case(f"linear_{m}x{kk}x{n}_t{th}", "linear", [("threads", th)], [x, w, b], x @ w.T + b)
     case(f"linear_nobias_{m}x{kk}x{n}", "linear_nobias", [("threads", 2)], [x, w], x @ w.T)
+for (m, kk, n, th) in [(1, 40, 300, 3), (3, 17, 777, 4), (15, 8, 200, 2)]:
+    # Few rows, many columns: the product splits the columns.
+    x, w, b = R(m, kk), R(n, kk), R(n)
+    case(f"linear_cols_{m}x{kk}x{n}_t{th}", "linear", [("threads", th)], [x, w, b], x @ w.T + b)
 x3 = R(2, 3, 13)
 w3 = R(11, 13)
 case("linear_3d_input", "linear_nobias", [("threads", 1)], [x3, w3], x3 @ w3.T)

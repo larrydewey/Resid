@@ -349,8 +349,38 @@ Mat mm(Ctx cx, Mat a, WSrc b, List(Lane8) bias) {
     Int per1 = if (per0 < 16) { 16 } else { per0 };
     Int per = per1 + per1 % 2;
     Int chunks = if (m == 0) { 0 } else { (m + per - 1) / per };
-    List(Lane8) d = if (chunks <= 1) { mm_rows(a, b, bias, 0, m, ListBuf()) } else { join_parts(mm_par(a, b, bias, 0, chunks, per), 0, ListBuf()) };
+    // Few rows (a decoder step) but many columns: split the columns
+    // instead, each region taking whole groups of eight weight rows.
+    Bool by_cols = chunks <= 1 && want > 1 && m > 0 && m < 16 && rbo >= 4 * want;
+    List(Lane8) d = if (by_cols) { mm_cols(a, b, bias, want, rbo) } else { if (chunks <= 1) { mm_rows(a, b, bias, 0, m, ListBuf()) } else { join_parts(mm_par(a, b, bias, 0, chunks, per), 0, ListBuf()) } };
     return Mat {.data = d, .off = 0, .rs = rbo, .rows = m, .cols = n};
+}
+
+// The product split by output groups: `parts` regions, each the rows
+// against a slice of the weight rows (a view or packed rows), then each
+// output row put together from the slices.
+List(Lane8) mm_cols(Mat a, WSrc b, List(Lane8) bias, Int parts, Int ng) {
+    Int gp = (ng + parts - 1) / parts;
+    List(List(Lane8)) tiles = mm_par_cols(a, b, bias, 0, (ng + gp - 1) / gp, gp, ng);
+    return mm_assemble(tiles, gp, ng, 0, a.rows, ListBuf());
+}
+
+List(List(Lane8)) mm_par_cols(Mat a, WSrc b, List(Lane8) bias, Int c, Int nc, Int gp, Int ng) {
+    List(List(Lane8)) none = [];
+    if (c >= nc) { return none; }
+    Int g0 = c * gp;
+    Int g1 = if (g0 + gp > ng) { ng } else { g0 + gp };
+    Result(List(Lane8), RegionError) mine = spawn () { return mm_slice(a, b, bias, g0, g1); };
+    List(List(Lane8)) rest = mm_par_cols(a, b, bias, c + 1, nc, gp, ng);
+    List(Lane8) got = match mine { Ok(v) => v, Err(e) => region_failed(e) };
+    return [got].concat(rest);
+}
+
+// Every row against weight groups [g0, g1): row-major, g1 - g0 blocks a row.
+List(Lane8) mm_slice(Mat a, WSrc b, List(Lane8) bias, Int g0, Int g1) {
+    Mat bp = ws_panel(b, g0, g1);
+    List(Lane8) bb = if (bias.len() >= g1) { bias[g0 .. g1] } else { bias };
+    return mm_tile(a, bp, bb, 0, a.rows, 0, g1 - g0, ListBuf());
 }
 
 // Chunks c .. nc of the product's rows, each in its own region; chunk c's
