@@ -187,3 +187,17 @@ def gguf_read(path):
         a = np.frombuffer(b, dtype=dt, count=n, offset=ds + off).astype(np.float64)
         T[name] = a.reshape(tuple(reversed(dims)))
     return meta, T
+
+
+def wav_read(path):
+    """The samples of a PCM 16-bit mono WAV file as float64 in [-1, 1)."""
+    import struct
+    b = open(path, "rb").read()
+    assert b[:4] == b"RIFF" and b[8:12] == b"WAVE"
+    p = 12
+    while p + 8 <= len(b):
+        cid, n = b[p:p + 4], struct.unpack("<I", b[p + 4:p + 8])[0]
+        if cid == b"data":
+            return np.frombuffer(b[p + 8:p + 8 + n], dtype="<i2").astype(np.float64) / 32768.0
+        p += 8 + n + n % 2
+    raise ValueError("no data chunk")

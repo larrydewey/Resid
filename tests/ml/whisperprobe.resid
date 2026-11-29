@@ -1,0 +1,105 @@
+// lib/whisper.resid against the float64 numpy reference (gen_whisper.py):
+// a random-weight model's mel spectrogram, encoder output, first-step
+// logits and greedy tokens, and the mel filterbank. PASS/FAIL lines and a
+// SUMMARY.
+//
+//     whisperprobe tests/ml/vectors/whisper
+import "../../lib/whisper.resid";
+import "../../lib/gguf.resid";
+import "../../lib/tensor.resid";
+import "../../lib/fmath.resid";
+
+type Tally = { Int pass; Int fail; };
+
+List(Float) floats(List(Str) ws, Int i, ListBuf(Float) b) {
+    if (i >= ws.len()) { return b.finish(); }
+    return floats(ws, i + 1, b.push(str_parse_float(ws[i])));
+}
+
+List(Int) ints(List(Str) ws, Int i, ListBuf(Int) b) {
+    if (i >= ws.len()) { return b.finish(); }
+    return if (ws[i] == "") { ints(ws, i + 1, b) } else { ints(ws, i + 1, b.push(str_parse_int(ws[i]))) };
+}
+
+// The reference line starting with key, as words after the key.
+List(Str) ref_line(List(Str) ls, Str key, Int i) {
+    if (i >= ls.len()) { List(Str) none = []; return none; }
+    List(Str) w = str_split(ls[i], " ");
+    if (w[0] == key) { return w[1 .. w.len()]; }
+    return ref_line(ls, key, i + 1);
+}
+
+// Index of the first value off by more than rtol relative to the largest
+// reference magnitude (the values' scale), or -1.
+Int first_off(List(Float) g, List(Float) w, Float tol, Int i) {
+    if (i >= w.len()) { return -1; }
+    if (!(fm_abs(g[i] - w[i]) <= tol)) { return i; }
+    return first_off(g, w, tol, i + 1);
+}
+
+Float max_abs(List(Float) xs, Int i, Float acc) {
+    if (i >= xs.len()) { return acc; }
+    return max_abs(xs, i + 1, if (fm_abs(xs[i]) > acc) { fm_abs(xs[i]) } else { acc });
+}
+
+Tally cmp_vals(Str what, List(Float) got, List(Float) want, Float rtol, Tally t) {
+    if (got.len() != want.len()) {
+        println(f"FAIL {what}: {got.len()} values, want {want.len()}");
+        return Tally {.pass = t.pass, .fail = t.fail + 1};
+    }
+    Float tol = rtol * (1.0 + max_abs(want, 0, 0.0));
+    Int bad = first_off(got, want, tol, 0);
+    if (bad >= 0) {
+        println(f"FAIL {what}: value {bad} is {got[bad]}, want {want[bad]}");
+        return Tally {.pass = t.pass, .fail = t.fail + 1};
+    }
+    println(f"PASS {what} ({got.len()} values)");
+    return Tally {.pass = t.pass + 1, .fail = t.fail};
+}
+
+@requires(filesystem(readonly))
+Int run(Whisper m, Str dir, List(Str) ls) {
+    Ctx cx = t_ctx(3);
+    List(Float) audio = whisper_wav(filesystem.read_bytes_u8(dir + "/chirp.wav")) else { [] };
+    Int n = 2 * m.hp.n_audio_ctx * 160;
+    Tensor mel = whisper_log_mel(cx, audio, m.mel_filters, n);
+    Tally t0 = Tally {.pass = 0, .fail = 0};
+    Tally t1 = cmp_vals("mel", t_floats(mel), floats(ref_line(ls, "mel", 0), 0, ListBuf()), 0.000000001, t0);
+    Tensor xa = whisper_encode(cx, m, mel);
+    Tally t2 = cmp_vals("encoder", t_floats(xa), floats(ref_line(ls, "enc", 0), 0, ListBuf()), 0.000000001, t1);
+    WStep s = whisper_decode(cx, m, [61, 62], 0, whisper_caches(cx, m, xa));
+    Tally t3 = cmp_vals("logits0", t_floats(s.logits), floats(ref_line(ls, "logits0", 0), 0, ListBuf()), 0.000000001, t2);
+    // A single thread gives the same tokens (results do not depend on it).
+    WTokens tk = WTokens {.eot = 60, .sot = 61, .en = -1, .transcribe = -1, .no_timestamps = 62, .n_text = 61, .blank = 5};
+    List(Int) toks = whisper_greedy_with(t_ctx(1), m, mel, [61, 62], tk, 10);
+    List(Int) want = ints(ref_line(ls, "tokens", 0), 0, ListBuf());
+    Bool same = toks.len() == want.len() && same_ints(toks, want, 0);
+    _ = if (same) { println(f"PASS greedy tokens {toks}") } else { println(f"FAIL greedy tokens {toks}, want {want}") };
+    Tally t4 = if (same) { Tally {.pass = t3.pass + 1, .fail = t3.fail} } else { Tally {.pass = t3.pass, .fail = t3.fail + 1} };
+    Tally t5 = cmp_vals("mel filters 80", t_floats(whisper_mel_filters(16000, 400, 80)), floats(ref_line(ls, "filters80", 0), 0, ListBuf()), 0.000000000001, t4);
+    Tally t6 = cmp_vals("mel filters 16", t_floats(whisper_mel_filters(16000, 400, 16)), floats(ref_line(ls, "filters16", 0), 0, ListBuf()), 0.000000000001, t5);
+    // The text of the tokens, through the vocabulary's bytes.
+    Str text = whisper_text(m, [0, 1, 2, 26, 60, 63]);
+    Bool tok_ok = text == "abbcccaaa";
+    _ = if (tok_ok) { println("PASS token text") } else { println(f"FAIL token text {text}") };
+    Tally t7 = if (tok_ok) { Tally {.pass = t6.pass + 1, .fail = t6.fail} } else { Tally {.pass = t6.pass, .fail = t6.fail + 1} };
+    println(f"SUMMARY pass={t7.pass} fail={t7.fail}");
+    return if (t7.fail == 0) { 0 } else { 1 };
+}
+
+Bool same_ints(List(Int) a, List(Int) b, Int i) {
+    if (i >= a.len()) { return true; }
+    return a[i] == b[i] && same_ints(a, b, i + 1);
+}
+
+Int fail(Str e) { println("FAIL load: " + e); println("SUMMARY pass=0 fail=1"); return 1; }
+
+@requires(filesystem(readonly), args)
+Int main() {
+    Str dir = args.get(1);
+    List(Str) ls = str_split(filesystem.read_all(dir + "/reference.txt"), "\n");
+    return match gguf_parse(filesystem.read_bytes_u8(dir + "/tiny_random.gguf")) {
+        Ok(g) => match whisper_load(g) { Ok(m) => run(m, dir, ls), Err(e) => fail(e) },
+        Err(e) => fail(e)
+    };
+}

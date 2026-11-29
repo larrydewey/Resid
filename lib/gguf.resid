@@ -99,7 +99,7 @@ Result(GgAt(GgKv), Str) gg_kvs(List(UInt(8)) b, Int at, Int i, Int n, ListBuf(St
 Result(Int, Str) gg_alignment(Map(Str, GgufValue) m) {
     if (Some(v) = m.get("general.alignment")) {
         return match v {
-            GInt(t, a) => if (t == 4 && a > 0 && (a & (a - 1)) == 0) { Ok(a) } else { Err(f"gguf: general.alignment {a} is not a power-of-two u32") },
+            GInt(t, a) => if (t != 4) { Err("gguf: general.alignment is not a u32") } else { if (a > 0 && (a & (a - 1)) == 0) { Ok(a) } else { Err(f"gguf: general.alignment {a} is not a power of two") } },
             _ => Err("gguf: general.alignment is not a u32")
         };
     }
@@ -351,7 +351,12 @@ Result(GgAt(GgufTensor), Str) gg_info(List(UInt(8)) b, Int at, Int align, Int ex
     Int off = gg_u64(b, p + nd * 8 + 4);
     if (off < 0) { return Err(f"{nm.v}: offset does not fit in 63 bits"); }
     if (off != expect) { return Err(f"{nm.v}: data at offset {off}, expected {expect} (tensors must follow each other, aligned to {align})"); }
-    Int nb = (numel / ts[0]) * ts[1];
+    // The data must fit in the file: checked here, before any sum of sizes
+    // could overflow.
+    Int nblk = numel / ts[0];
+    if (nblk > b.len() / ts[1]) { return Err(f"{nm.v}: {numel} elements of {ggml_type_name(ty)} do not fit in the file"); }
+    Int nb = nblk * ts[1];
+    if (off > b.len() - nb) { return Err(f"{nm.v}: data at offset {off} runs past the end of the file"); }
     return Ok(GgAt {.v = GgufTensor {.name = nm.v, .dims = dims, .ggml_type = ty, .offset = off, .nbytes = nb}, .at = p + nd * 8 + 12});
 }
 

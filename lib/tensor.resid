@@ -942,13 +942,14 @@ List(Float) f16_tab(Int u, ListBuf(Float) b) {
 /// (an f16 value, held exactly).
 type Q8Block = { Float d; List(Int) qs; };
 
-/// q8_0 quantization of 32 values (zero past the end of xs[i ..]): scale
-/// d = max |x| / 127 rounded to f16, q = round(x / d) (ggml's rule).
+/// q8_0 quantization of 32 values (zero past the end of xs[i ..]),
+/// ggml's rule computed in binary64: d = max |x| / 127, q = round(x / d)
+/// (halves away from zero), and d stored rounded to f16.
 pub Q8Block q8_quantize(List(Float) xs, Int i) {
     Float amax = q8_amax(xs, i, 0, 0.0);
-    Float d = f16_round(amax / 127.0);
+    Float d = amax / 127.0;
     Float id = if (d == 0.0) { 0.0 } else { 1.0 / d };
-    return Q8Block {.d = d, .qs = q8_q(xs, i, id, 0, ListBuf())};
+    return Q8Block {.d = f16_round(d), .qs = q8_q(xs, i, id, 0, ListBuf())};
 }
 
 Float q8_amax(List(Float) xs, Int i, Int j, Float acc) {

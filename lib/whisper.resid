@@ -411,15 +411,28 @@ Tensor head_failed(RegionError e) {
 
 // ─── decoding ───────────────────────────────────────────────────────
 
-/// Token ids of an English-only (".en") model's specials; a multilingual
-/// model's are one higher from end-of-text's successor on.
-type WTokens = { Int eot; Int sot; Int no_timestamps; Int n_text; Int blank; };
+/// The special token ids decoding needs.
+/// `n_text` is the count of tokens greedy decoding may pick (the text
+/// tokens and end-of-text, which is the last of them); `en` the English
+/// language token (multilingual models only, else -1).
+type WTokens = { Int eot; Int sot; Int en; Int transcribe; Int no_timestamps; Int n_text; Int blank; };
 
-/// The special tokens for a model (multilingual when n_vocab >= 51865).
+/// The special tokens of an OpenAI Whisper model, by vocabulary size:
+/// 51864 English-only, 51865 multilingual (99 languages), 51866
+/// multilingual large-v3 (100 languages), as whisper.cpp numbers them.
 pub WTokens whisper_tokens(Whisper m) {
     Bool multi = m.hp.n_vocab >= 51865;
     Int d = if (multi) { 1 } else { 0 };
-    return WTokens {.eot = 50256 + d, .sot = 50257 + d, .no_timestamps = 50362 + d, .n_text = 50257 + d, .blank = 220};
+    Int extra = if (m.hp.n_vocab >= 51866) { m.hp.n_vocab - 51865 } else { 0 };
+    return WTokens {.eot = 50256 + d, .sot = 50257 + d, .en = if (multi) { 50259 } else { -1 }, .transcribe = 50358 + d + extra, .no_timestamps = 50362 + d + extra, .n_text = 50257 + d, .blank = 220};
+}
+
+/// The decoder prompt for transcribing English without timestamps:
+/// start-of-transcript, then (multilingual models) English and
+/// transcribe, then no-timestamps.
+pub List(Int) whisper_prompt(Whisper m) {
+    WTokens tk = whisper_tokens(m);
+    return if (tk.en < 0) { [tk.sot, tk.no_timestamps] } else { [tk.sot, tk.en, tk.transcribe, tk.no_timestamps] };
 }
 
 /// Greedy transcription of a log-mel spectrogram: the text tokens (no
@@ -427,14 +440,22 @@ pub WTokens whisper_tokens(Whisper m) {
 /// (for an English-only model: sot, no_timestamps; a multilingual model
 /// also takes a language and a task token after sot).
 pub List(Int) whisper_greedy(Ctx cx, Whisper m, Tensor mel, List(Int) prompt, Int max_tokens) {
+    return whisper_greedy_with(cx, m, mel, prompt, whisper_tokens(m), max_tokens);
+}
+
+/// whisper_greedy with the special tokens given (for models whose ids
+/// differ from OpenAI's, such as test models with a small vocabulary).
+pub List(Int) whisper_greedy_with(Ctx cx, Whisper m, Tensor mel, List(Int) prompt, WTokens tk, Int max_tokens) {
     Tensor xa = whisper_encode(cx, m, mel);
-    WTokens tk = whisper_tokens(m);
     List(WCache) cs = whisper_caches(cx, m, xa);
     WStep s = whisper_decode(cx, m, prompt, 0, cs);
     return greedy_go(cx, m, tk, s, prompt.len(), max_tokens, ListBuf());
 }
 
-List(Int) greedy_go(Ctx cx, Whisper m, WTokens tk, WStep s, Int pos, Int max_tokens, ListBuf(Int) out) {
+/// Greedy decoding from a decoder step at position `pos` (the prompt's
+/// length after its step): the tokens chosen up to end-of-text, at most
+/// `max_tokens`, appended to `out`.
+pub List(Int) greedy_go(Ctx cx, Whisper m, WTokens tk, WStep s, Int pos, Int max_tokens, ListBuf(Int) out) {
     List(Int) sofar = out.finish();
     Int t = greedy_pick(s.logits, tk, sofar.len() == 0);
     if (t == tk.eot || sofar.len() >= max_tokens || pos >= m.hp.n_text_ctx) { return sofar; }
