@@ -1,0 +1,12 @@
+// A closure capturing a record that holds a File, returned in a record
+// (spec §19).
+type Held = { File f; Int n; };
+type Out = { Str name; Int closure(Int) size; };
+@requires(filesystem)
+Int main() {
+    Result(Out, RegionError) r = spawn (filesystem) {
+        Held h = Held {.f = filesystem.open("@TMP@/in.txt"), .n = 1};
+        return Out {.name = "x", .size = lambda(k) { filesystem.size(h.f) + k }};
+    };
+    return 0;
+}

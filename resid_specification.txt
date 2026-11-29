@@ -1254,8 +1254,16 @@ Rules:
     argument or an alias. The checker refuses one and
     names the path to the File (Held -> Held.f: File).
     A generic type counts as holding its arguments
-    whether or not it uses them. Close the file inside
-    the region and return what was read.
+    whether or not it uses them. A closure the region
+    may return (its result type can hold one) may not
+    capture anything that reaches File either: every
+    lambda in the region and in each function it calls
+    or names, transitively, is checked by the types of
+    what it captures (a type parameter counts as a
+    possible File). A closure brought in from outside
+    the region, or a call of a behavior verb, makes the
+    result's closures unknown, and is refused. Close the
+    file inside the region and return what was read.
   - Mutable handles moved; immutable views shareable.
   - Child failure → Err(RegionError) to parent.
   - Nested spawn permitted.

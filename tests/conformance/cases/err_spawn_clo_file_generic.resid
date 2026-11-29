@@ -1,0 +1,11 @@
+// A generic function's closure, instantiated with a File (spec §19): its
+// copy at File captures a List(File).
+Int closure(Int) keep(T x) { List(T) l = [x]; return lambda(k) { l.len() + k }; }
+
+@requires(filesystem)
+Int main() {
+    Result(Int closure(Int), RegionError) r = spawn (filesystem) {
+        return keep(filesystem.open("@TMP@/in.txt"));
+    };
+    return 0;
+}
