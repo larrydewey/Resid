@@ -1,0 +1,986 @@
+import "tensor.resid";
+import "fmath.resid";
+
+// --- lib/hnsw.resid - approximate nearest neighbours by cosine ---------
+// A hierarchical navigable small world graph (Malkov and Yashunin, 2016)
+// over unit vectors, scored by cosine similarity (their dot product):
+// insert, delete, search with a beam width `ef`, exact search for
+// comparison, and a deterministic CBOR encoding with a total decoder.
+// Pure functions, no capability.
+//
+// Vectors. Each vector is rounded to binary32 as it goes in (so the
+// encoding, which stores binary32, gives back exactly the index that was
+// saved) and must have length 1 within 0.001 (the scores are then
+// cosines). They are kept as Lane8 rows (lib/tensor.resid), so a dot
+// product is a vector multiply-add a block.
+//
+// Storage. What the index holds per node is in a few flat lists (a
+// block of link lists per node in one List(Int), per-slot Ints) and the
+// vectors in chunks of over half a megabyte, never a list per node: a
+// loop that carries the index (a build) compacts its region now and then
+// and moves every small object it holds, but adopts a large one without
+// copying it (AGENTS.md, Large objects). With a list a node, a build of
+// 100,000 vectors spent most of its time moving them (6.9 ms an insert
+// against 0.67 at 10,000). Updates are written so the compiler makes them
+// in place (see "updates" below); a list of Lane8 records is never
+// updated in place, so changing a stored vector copies its chunk only.
+//
+// Graph. A node's level is drawn from its id and the index's seed alone
+// (geometric, mean 1 / ln M), so it does not depend on the order of
+// insertion. Layer 0 keeps up to `m0` links a node, the layers above up
+// to `m`. A new node searches each of its layers with a beam of `ef_c`
+// and links to up to m of the nodes found (m0 at layer 0, as faiss
+// does: hnswlib's m there measured 0.94 against 0.97 recall@10 on random
+// 64-dimensional data), chosen with the paper's heuristic (a candidate is
+// kept unless it is closer to a neighbour already kept than to the
+// node); a neighbour
+// whose list overflows is re-pruned the same way. Ties in a score go to
+// the lower slot, so every operation is deterministic. A search marks
+// the nodes it visits in a bitmap of its own (a Set measured 16 times
+// slower).
+//
+// Deletion removes every trace of the vector from the index: its slot's
+// id, level, vector and links are cleared and the slot freed for reuse,
+// every node linking to it is relinked (its other links plus the deleted
+// node's, re-pruned), and the entry point moves if it was the one. The
+// encoding holds only live nodes, renumbered densely, so a deleted id or
+// vector cannot be read back from it. The graph's shape still reflects
+// what was inserted before (links chosen while the node existed);
+// `hnsw_rebuild` makes the index anew from the live vectors in id order,
+// which depends on nothing but them and the parameters: it is the index
+// that would have been built had the deleted vectors never been there.
+// The deleted vector's blocks and links are overwritten with zeros and
+// -1 in the index's lists; the index is a value, so an older copy the
+// caller still holds keeps them (and the chunk a vector was copied out
+// of, when the index was shared, is released, not overwritten).
+//
+// Encoding (RFC 8949, deterministic: shortest heads, definite lengths):
+//
+//     ["resid-hnsw", 1, dim, m, m0, ef_c, seed, entry, top, [node...]]
+//     node = [id, level, h'binary32 big-endian x dim', [[link...] x (level + 1)]]
+//
+// with nodes in slot order, links as node positions in that list, entry
+// a position (or -1 when empty) and top its level. `hnsw_decode` is total:
+// it refuses anything but this exact form (non-shortest heads, trailing
+// bytes, counts beyond what the bytes could hold, out-of-range
+// parameters, a vector not finite or not of length 1, a link out of range,
+// to itself, twice in a list, too many, or to a node without that layer,
+// ids twice, an entry that is not a highest node), so a decoded index
+// re-encodes to the same bytes and no search over it can fail.
+
+/// A candidate: score `s`, slot `n`.
+type HCand = { Float s; Int n; };
+
+/// A binary heap of candidates: `n` in use at the front of `d`.
+type HHeap = { List(HCand) d; Int n; };
+
+/// A search result: the vector's id and its cosine to the query.
+type HnswHit = { Int id; Float score; };
+
+/// An HNSW index.
+/// Slot s's vector is blocks [(s % vc) rb, (s % vc + 1) rb) of chunk
+/// `vecs[s / vc]` (zeros when free; `vc` vectors a chunk, enough for over
+/// half a region page, so a loop's compaction adopts a chunk instead of
+/// copying it, and changing a vector copies one chunk: a list of Lane8
+/// records is never updated in place); `ids`
+/// and `levels` are -1 for a free slot. Its link lists start at
+/// `lbase[s]` in `links`, room for layers 0 .. `lcap[s]`: layer 0's list
+/// takes m0 + 1 Ints, each layer above m + 1, a count then the slots, -1
+/// past the count. `slots` maps ids to slots, `free` lists free slots,
+/// `entry` and `top` are the entry slot and its level (-1 when empty).
+type Hnsw = { Int dim; Int rb; Int vc; Int m; Int m0; Int ef_c; Int seed; List(List(Lane8)) vecs; List(Int) ids; List(Int) levels; List(Int) links; List(Int) lbase; List(Int) lcap; Map(Int, Int) slots; List(Int) free; Int entry; Int top; Int count; };
+
+/// The deepest level a node can have.
+pub Int hnsw_max_level() { return 31; }
+
+// ─── construction ───────────────────────────────────────────────────
+
+/// An empty index for vectors of `dim` values: `m` links a node above
+/// layer 0 (2 m at layer 0), a construction beam of `ef_c`, levels drawn
+/// with `seed`. Parameters out of range are an error (dim 1..65536, m
+/// 2..1024, ef_c 1..1000000).
+pub Result(Hnsw, Str) hnsw_with(Int dim, Int m, Int ef_c, Int seed) { return hn_new(dim, m, 2 * m, ef_c, seed); }
+
+/// An empty index for `dim`-value vectors with the usual parameters: m 16,
+/// ef_c 128, seed 0.
+pub Hnsw hnsw_new(Int dim) {
+    Result(Hnsw, Str) r = hnsw_with(dim, 16, 128, 0);
+    if (Err(e) = r) { assert(false, "hnsw_new: " + e); }
+    return r else { hn_empty(1, 16, 32, 128, 0) };
+}
+
+Result(Hnsw, Str) hn_new(Int dim, Int m, Int m0, Int ef_c, Int seed) {
+    if (dim < 1 || dim > 65536) { return Err(f"hnsw: dimension {dim} is not in 1..65536"); }
+    if (m < 2 || m > 1024) { return Err(f"hnsw: m {m} is not in 2..1024"); }
+    if (m0 < m || m0 > 2048) { return Err(f"hnsw: m0 {m0} is not in m..2048"); }
+    if (ef_c < 1 || ef_c > 1000000) { return Err(f"hnsw: ef_c {ef_c} is not in 1..1000000"); }
+    return Ok(hn_empty(dim, m, m0, ef_c, seed));
+}
+
+// Vectors a chunk: at least 589,824 bytes of Lane8 rows (nine words a
+// block), over half a 1 MB region page.
+Int hn_vc(Int rb) {
+    Int bytes = rb * 72;
+    return (589824 + bytes - 1) / bytes;
+}
+
+Hnsw hn_empty(Int dim, Int m, Int m0, Int ef_c, Int seed) {
+    List(List(Lane8)) vs = [];
+    List(Int) none = [];
+    return Hnsw {.dim = dim, .rb = t_blocks(dim), .vc = hn_vc(t_blocks(dim)), .m = m, .m0 = m0, .ef_c = ef_c, .seed = seed, .vecs = vs, .ids = none, .levels = none, .links = none, .lbase = none, .lcap = none, .slots = {}, .free = none, .entry = -1, .top = -1, .count = 0};
+}
+
+/// The number of vectors in the index.
+pub Int hnsw_len(Hnsw h) { return h.count; }
+
+/// Whether `id` is in the index.
+pub Bool hnsw_contains(Hnsw h, Int id) { return h.slots.contains(id); }
+
+/// The vector stored under `id` (binary32 values), or None.
+pub Option(List(Float)) hnsw_get(Hnsw h, Int id) {
+    if (Some(s) = h.slots.get(id)) { return Some(hn_floats(h.vecs[s / h.vc], (s % h.vc) * h.rb, h.dim)); }
+    return None;
+}
+
+/// The ids in the index, ascending.
+pub List(Int) hnsw_ids(Hnsw h) { return sort(h.slots.keys()); }
+
+// The level of id: -ln(u) / ln(m) floored, u uniform in (0, 1) from a
+// hash of the seed and the id, at most hnsw_max_level().
+Int hn_level(Int seed, Int id, Int m) {
+    Int x = hn_mix(hn_mix(seed ^ 6148914691236517205) ^ id);
+    Float u = ((Float)((x >> 11) & 9007199254740991) + 0.5) / 9007199254740992.0;
+    Float l = fm_floor(0.0 - fm_log(u) / fm_log((Float)m));
+    Int k = (Int)l;
+    return if (k > hnsw_max_level()) { hnsw_max_level() } else { k };
+}
+
+// SplitMix64's finalizer on Int bits (shifts are logical: masked).
+Int hn_mix(Int z0) {
+    Int z1 = wrapping_add(z0, -7046029254386353131);
+    Int z2 = wrapping_mul(z1 ^ ((z1 >> 30) & 17179869183), -4658895280553007687);
+    Int z3 = wrapping_mul(z2 ^ ((z2 >> 27) & 137438953471), -7723592293110705685);
+    return z3 ^ ((z3 >> 31) & 8589934591);
+}
+
+// A vector rounded to binary32 as Lane8 blocks.
+List(Lane8) hn_blocks(List(Float) v, Int rb) { return hb_go(v, 0, rb, ListBuf()); }
+
+List(Lane8) hb_go(List(Float) v, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b.finish(); }
+    Int i = j * 8;
+    Int n = v.len();
+    return hb_go(v, j + 1, rb, b.push(Lane8 {.a = hn_r32(v, i, n), .b = hn_r32(v, i + 1, n), .c = hn_r32(v, i + 2, n), .d = hn_r32(v, i + 3, n), .e = hn_r32(v, i + 4, n), .f = hn_r32(v, i + 5, n), .g = hn_r32(v, i + 6, n), .h = hn_r32(v, i + 7, n)}));
+}
+
+Float hn_r32(List(Float) v, Int i, Int n) {
+    if (i >= n) { return 0.0; }
+    Float(32) x = (Float(32))v[i];
+    return (Float)x;
+}
+
+List(Float) hn_floats(List(Lane8) bs, Int at, Int dim) { return hf_go(bs, at, 0, dim, ListBuf()); }
+
+List(Float) hf_go(List(Lane8) bs, Int at, Int i, Int dim, ListBuf(Float) b) {
+    if (i >= dim) { return b.finish(); }
+    return hf_go(bs, at, i + 1, dim, b.push(lane8_get(bs[at + i / 8], i % 8)));
+}
+
+/// The dot product of `n` Lane8 blocks of `a` from block `ao` and of `b`
+/// from `bo`. One accumulator: four (to hide the add's latency) measured
+/// slower, the extra loads' copies not optimized away.
+pub Float hn_dot(List(Lane8) a, Int ao, List(Lane8) b, Int bo, Int n) {
+    Vec(Float, 8) z = splat(0.0);
+    return hd_go(a, b, bo - ao, ao, ao + n, z).sum();
+}
+
+// Blocks j .. n of a against blocks j + d of b (one offset kept live).
+Vec(Float, 8) hd_go(List(Lane8) a, List(Lane8) b, Int d, Int j, Int n, Vec(Float, 8) acc) {
+    if (j >= n) { return acc; }
+    Lane8 x = a[j];
+    Lane8 y = b[j + d];
+    Vec(Float, 8) vx = [x.a, x.b, x.c, x.d, x.e, x.f, x.g, x.h];
+    Vec(Float, 8) vy = [y.a, y.b, y.c, y.d, y.e, y.f, y.g, y.h];
+    return hd_go(a, b, d, j + 1, n, acc + vx * vy);
+}
+
+// The query's score against slot s, and two slots' against each other.
+Float hn_qs(Hnsw h, List(Lane8) q, Int s) { return hn_dot(q, 0, h.vecs[s / h.vc], (s % h.vc) * h.rb, h.rb); }
+
+Float hn_ss(Hnsw h, Int a, Int b) { return hn_dot(h.vecs[a / h.vc], (a % h.vc) * h.rb, h.vecs[b / h.vc], (b % h.vc) * h.rb, h.rb); }
+
+// Slot s's vector blocks (a copy).
+List(Lane8) hn_vec(Hnsw h, Int s) {
+    Int o = (s % h.vc) * h.rb;
+    return h.vecs[s / h.vc][o .. o + h.rb];
+}
+
+// Whether a vector is finite and of length 1 within 0.001.
+Bool hn_unit(List(Float) v) {
+    Float s = hu_sq(v, 0, 0.0);
+    return fm_is_finite(s) && s >= 0.998001 && s <= 1.002001;
+}
+
+Float hu_sq(List(Float) v, Int i, Float acc) {
+    if (i >= v.len()) { return acc; }
+    return hu_sq(v, i + 1, acc + v[i] * v[i]);
+}
+
+// ─── heaps ──────────────────────────────────────────────────────────
+
+// Whether a goes above b: in a max-heap the higher score (on a tie the
+// lower slot), in a min-heap the lower score (on a tie the higher slot).
+Bool hp_above(HCand a, HCand b, Bool maxh) {
+    if (maxh) { return a.s > b.s || (a.s == b.s && a.n < b.n); }
+    return a.s < b.s || (a.s == b.s && a.n > b.n);
+}
+
+HHeap hp_empty() { List(HCand) d = []; return HHeap {.d = d, .n = 0}; }
+
+HHeap hp_push(HHeap h, HCand c, Bool maxh) {
+    List(HCand) d = if (h.n < h.d.len()) { h.d.with(h.n, c) } else { h.d.concat([c]) };
+    return HHeap {.d = hp_up(d, h.n, maxh), .n = h.n + 1};
+}
+
+List(HCand) hp_up(List(HCand) d, Int i, Bool maxh) {
+    if (i == 0) { return d; }
+    Int p = (i - 1) / 2;
+    HCand a = d[i];
+    HCand b = d[p];
+    if (!hp_above(a, b, maxh)) { return d; }
+    return hp_up(d.with(i, b).with(p, a), p, maxh);
+}
+
+// The heap without its top.
+HHeap hp_pop(HHeap h, Bool maxh) {
+    Int n = h.n - 1;
+    HCand last = h.d[n];
+    return HHeap {.d = hp_down(h.d.with(0, last), 0, n, maxh), .n = n};
+}
+
+List(HCand) hp_down(List(HCand) d, Int i, Int n, Bool maxh) {
+    Int l = 2 * i + 1;
+    if (l >= n) { return d; }
+    Int r = l + 1;
+    Int c = if (r < n && hp_above(d[r], d[l], maxh)) { r } else { l };
+    HCand a = d[i];
+    HCand b = d[c];
+    if (!hp_above(b, a, maxh)) { return d; }
+    return hp_down(d.with(i, b).with(c, a), c, n, maxh);
+}
+
+// A heap's candidates, best first (by popping a max-heap, or a min-heap
+// reversed).
+List(HCand) hp_drain(HHeap h, Bool maxh) {
+    List(HCand) xs = hd_drain(h, maxh, ListBuf());
+    return if (maxh) { xs } else { xs.reverse() };
+}
+
+List(HCand) hd_drain(HHeap h, Bool maxh, ListBuf(HCand) b) {
+    if (h.n == 0) { return b.finish(); }
+    HCand t = h.d[0];
+    return hd_drain(hp_pop(h, maxh), maxh, b.push(t));
+}
+
+// Candidates sorted best first.
+List(HCand) hn_sorted(List(HCand) xs) { return hp_drain(hs_fill(xs, 0, hp_empty()), true); }
+
+HHeap hs_fill(List(HCand) xs, Int i, HHeap h) {
+    if (i >= xs.len()) { return h; }
+    return hs_fill(xs, i + 1, hp_push(h, xs[i], true));
+}
+
+// ─── search ─────────────────────────────────────────────────────────
+
+// Where node s's list for layer l starts in h.links.
+Int hn_lb(Hnsw h, Int s, Int l) {
+    Int b = h.lbase[s];
+    return if (l == 0) { b } else { b + h.m0 + 1 + (l - 1) * (h.m + 1) };
+}
+
+// Node s's links at layer l.
+List(Int) hn_links(Hnsw h, Int s, Int l) {
+    Int b = hn_lb(h, s, l);
+    return h.links[b + 1 .. b + 1 + h.links[b]];
+}
+
+// Greedy descent from `cur` (score cur.s) through layers lc down to
+// `stop`: at each layer move to the best neighbour while one is better.
+HCand hn_greedy(Hnsw h, List(Lane8) q, HCand cur, Int lc, Int stop) {
+    if (lc < stop) { return cur; }
+    Int b = hn_lb(h, cur.n, lc);
+    HCand nx = hg_best(h, q, b + 1, b + 1 + h.links[b], cur);
+    if (nx.n != cur.n) { return hn_greedy(h, q, nx, lc, stop); }
+    return hn_greedy(h, q, cur, lc - 1, stop);
+}
+
+HCand hg_best(Hnsw h, List(Lane8) q, Int i, Int e, HCand best) {
+    if (i >= e) { return best; }
+    Int x = h.links[i];
+    HCand c = HCand {.s = hn_qs(h, q, x), .n = x};
+    return hg_best(h, q, i + 1, e, if (hp_above(c, best, true)) { c } else { best });
+}
+
+// The `ef` best nodes of layer lc reachable from the entry points `eps`,
+// best first. Visited nodes are bits of `vis` (32 a word), a fresh list
+// the search owns, so marking one is a store in place.
+List(HCand) hn_search_layer(Hnsw h, List(Lane8) q, List(HCand) eps, Int ef, Int lc) {
+    List(Int) vis = hs_mark(eps, 0, hz_zeros(h.ids.len() / 32 + 1, ListBuf()));
+    HHeap c = hs_fill(eps, 0, hp_empty());
+    HHeap w = hs_trim(hl_fill(eps, 0, hp_empty()), ef);
+    // Residual start positions: a call with known ones is specialized,
+    // and the specialized copy does not own `vis` (each mark then copies
+    // the bitmap).
+    Int z = rt 0;
+    return hl_go(h, q, ef, lc, c, w, vis, z, z);
+}
+
+List(Int) hz_zeros(Int n, ListBuf(Int) b) {
+    if (n <= 0) { return b.finish(); }
+    return hz_zeros(n - 1, b.push(0));
+}
+
+List(Int) hs_mark(List(HCand) xs, Int i, List(Int) vis) {
+    if (i >= xs.len()) { return vis; }
+    Int x = xs[i].n;
+    return hs_mark(xs, i + 1, vis.with(x / 32, vis[x / 32] | (1 << (x % 32))));
+}
+
+HHeap hl_fill(List(HCand) xs, Int i, HHeap h) {
+    if (i >= xs.len()) { return h; }
+    return hl_fill(xs, i + 1, hp_push(h, xs[i], false));
+}
+
+HHeap hs_trim(HHeap w, Int ef) {
+    if (w.n <= ef) { return w; }
+    return hs_trim(hp_pop(w, false), ef);
+}
+
+// The search loop: links [i, e) of h.links are those of the candidate
+// being expanded; when they run out the next best candidate is taken,
+// and the search ends when none is left or the best left is worse than
+// the worst of a full result.
+List(HCand) hl_go(Hnsw h, List(Lane8) q, Int ef, Int lc, HHeap c, HHeap w, List(Int) vis, Int i, Int e) {
+    if (i >= e) {
+        if (c.n == 0) { return hp_drain(w, false); }
+        HCand b = c.d[0];
+        if (w.n >= ef && b.s < w.d[0].s) { return hp_drain(w, false); }
+        Int lb = hn_lb(h, b.n, lc);
+        return hl_go(h, q, ef, lc, hp_pop(c, true), w, vis, lb + 1, lb + 1 + h.links[lb]);
+    }
+    Int x = h.links[i];
+    Int wd = vis[x / 32];
+    Int bit = 1 << (x % 32);
+    if ((wd & bit) != 0) { return hl_go(h, q, ef, lc, c, w, vis, i + 1, e); }
+    List(Int) v2 = vis.with(x / 32, wd | bit);
+    HCand cx = HCand {.s = hn_qs(h, q, x), .n = x};
+    if (w.n < ef || hp_above(w.d[0], cx, false)) {
+        HHeap w2 = hp_push(w, cx, false);
+        HHeap w3 = if (w2.n > ef) { hp_pop(w2, false) } else { w2 };
+        return hl_go(h, q, ef, lc, hp_push(c, cx, true), w3, v2, i + 1, e);
+    }
+    return hl_go(h, q, ef, lc, c, w, v2, i + 1, e);
+}
+
+/// The `k` vectors nearest `q` (by cosine), best first, searching with a
+/// beam of max(ef, k). `q` should have length 1 (the scores are its dot
+/// products); a query of the wrong dimension finds nothing.
+pub List(HnswHit) hnsw_search(Hnsw h, List(Float) q, Int k, Int ef) {
+    List(HnswHit) none = [];
+    if (h.count == 0 || k <= 0 || q.len() != h.dim) { return none; }
+    List(Lane8) qb = hq_blocks(q, h.rb);
+    HCand e0 = HCand {.s = hn_qs(h, qb, h.entry), .n = h.entry};
+    HCand e = hn_greedy(h, qb, e0, h.top, 1);
+    Int beam = if (ef > k) { ef } else { k };
+    return hn_hits(h, hn_search_layer(h, qb, [e], beam, 0), 0, k, ListBuf());
+}
+
+// A query as blocks, not rounded.
+List(Lane8) hq_blocks(List(Float) v, Int rb) { return hqb_go(v, 0, rb, ListBuf()); }
+
+List(Lane8) hqb_go(List(Float) v, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b.finish(); }
+    return hqb_go(v, j + 1, rb, b.push(lane8_from(v, j * 8)));
+}
+
+List(HnswHit) hn_hits(Hnsw h, List(HCand) xs, Int i, Int k, ListBuf(HnswHit) b) {
+    if (i >= xs.len() || i >= k) { return b.finish(); }
+    return hn_hits(h, xs, i + 1, k, b.push(HnswHit {.id = h.ids[xs[i].n], .score = xs[i].s}));
+}
+
+/// The `k` vectors nearest `q` by an exact scan of every vector (for
+/// checking hnsw_search; ties go to the lower slot, as there).
+pub List(HnswHit) hnsw_exact(Hnsw h, List(Float) q, Int k) {
+    List(HnswHit) none = [];
+    if (h.count == 0 || k <= 0 || q.len() != h.dim) { return none; }
+    List(Lane8) qb = hq_blocks(q, h.rb);
+    HHeap w = he_go(h, qb, k, 0, hp_empty());
+    return hn_hits(h, hp_drain(w, false), 0, k, ListBuf());
+}
+
+HHeap he_go(Hnsw h, List(Lane8) q, Int k, Int s, HHeap w) {
+    if (s >= h.ids.len()) { return w; }
+    if (h.ids[s] < 0) { return he_go(h, q, k, s + 1, w); }
+    HCand x = HCand {.s = hn_qs(h, q, s), .n = s};
+    if (w.n < k) { return he_go(h, q, k, s + 1, hp_push(w, x, false)); }
+    if (hp_above(w.d[0], x, false)) { return he_go(h, q, k, s + 1, hp_push(hp_pop(w, false), x, false)); }
+    return he_go(h, q, k, s + 1, w);
+}
+
+// ─── neighbour selection ────────────────────────────────────────────
+
+// The paper's heuristic over candidates sorted best first (scores to the
+// base node): keep a candidate unless it is closer to one already kept
+// than to the base, at most `mx`. Fewer candidates than mx are all kept.
+List(Int) hn_select(Hnsw h, List(HCand) cs, Int mx) {
+    if (cs.len() <= mx) { return hsel_all(cs, 0, ListBuf()); }
+    List(Int) none = [];
+    return hsel_go(h, cs, 0, mx, none);
+}
+
+List(Int) hsel_all(List(HCand) cs, Int i, ListBuf(Int) b) {
+    if (i >= cs.len()) { return b.finish(); }
+    return hsel_all(cs, i + 1, b.push(cs[i].n));
+}
+
+List(Int) hsel_go(Hnsw h, List(HCand) cs, Int i, Int mx, List(Int) kept) {
+    if (i >= cs.len() || kept.len() >= mx) { return kept; }
+    HCand c = cs[i];
+    Bool good = hsel_ok(h, c.n, c.s, kept, 0);
+    return hsel_go(h, cs, i + 1, mx, if (good) { kept.concat([c.n]) } else { kept });
+}
+
+Bool hsel_ok(Hnsw h, Int c, Float to_base, List(Int) kept, Int i) {
+    if (i >= kept.len()) { return true; }
+    if (hn_ss(h, c, kept[i]) > to_base) { return false; }
+    return hsel_ok(h, c, to_base, kept, i + 1);
+}
+
+// Slots scored against node s's vector, sorted best first.
+List(HCand) hn_score(Hnsw h, Int s, List(Int) xs) { return hn_sorted(hsc_go(h, s, xs, 0, ListBuf())); }
+
+List(HCand) hsc_go(Hnsw h, Int s, List(Int) xs, Int i, ListBuf(HCand) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    return hsc_go(h, s, xs, i + 1, b.push(HCand {.s = hn_ss(h, s, xs[i]), .n = xs[i]}));
+}
+
+Int hn_maxc(Hnsw h, Int l) { return if (l == 0) { h.m0 } else { h.m }; }
+
+// ─── updates ────────────────────────────────────────────────────────
+
+// Every update takes the index apart by destructuring and changes a list
+// inline in the record it returns, and a loop of updates threads the
+// record itself (each step destructures again): that is the shape the
+// compiler updates in place. A list read as a record's field, or a
+// destructured list handed to a helper, is copied whole on its first
+// change (18.8 us and 370 us measured for 100,000 Ints, against 0.25 us
+// in place), and so is an index bound to a local before it is passed on.
+
+// The index with node s's links at layer l set (the rest of the list -1).
+Hnsw hn_set_links(Hnsw h, Int s, Int l, List(Int) xs) {
+    Int b = hn_lb(h, s, l);
+    Int mx = hn_maxc(h, l);
+    return hsl_go(h, xs, b, 0, mx);
+}
+
+// Int b + i of the list block: the count first, then the links, -1 past them.
+Hnsw hsl_go(Hnsw h, List(Int) xs, Int b, Int i, Int mx) {
+    if (i > mx) { return h; }
+    Int v = if (i == 0) { xs.len() } else { if (i - 1 < xs.len()) { xs[i - 1] } else { -1 } };
+    Hnsw { dim, rb, vc, m, m0, ef_c, seed, vecs, ids, levels, links, lbase, lcap, slots, free, entry, top, count } = h;
+    return hsl_go(Hnsw {.dim = dim, .rb = rb, .vc = vc, .m = m, .m0 = m0, .ef_c = ef_c, .seed = seed, .vecs = vecs, .ids = ids, .levels = levels, .links = links.with(b + i, v), .lbase = lbase, .lcap = lcap, .slots = slots, .free = free, .entry = entry, .top = top, .count = count}, xs, b, i + 1, mx);
+}
+
+Hnsw hn_with_entry(Hnsw h, Int en, Int tp) {
+    Hnsw { dim, rb, vc, m, m0, ef_c, seed, vecs, ids, levels, links, lbase, lcap, slots, free, entry, top, count } = h;
+    return Hnsw {.dim = dim, .rb = rb, .vc = vc, .m = m, .m0 = m0, .ef_c = ef_c, .seed = seed, .vecs = vecs, .ids = ids, .levels = levels, .links = links, .lbase = lbase, .lcap = lcap, .slots = slots, .free = free, .entry = en, .top = tp, .count = count};
+}
+
+// Ints a node with layers 0 .. lvl takes in h.links.
+Int hn_lsize(Int m0, Int m, Int lvl) { return m0 + 1 + lvl * (m + 1); }
+
+// n empty list Ints from `at` in h.links (appended past the end): a
+// count of 0 at each list's start, -1 else.
+Hnsw hn_lblock(Hnsw h, Int at, Int i, Int n) {
+    if (i >= n) { return h; }
+    Bool head = i == 0 || (i >= h.m0 + 1 && (i - h.m0 - 1) % (h.m + 1) == 0);
+    Int v = if (head) { 0 } else { -1 };
+    Bool inside = at + i < h.links.len();
+    Hnsw { dim, rb, vc, m, m0, ef_c, seed, vecs, ids, levels, links, lbase, lcap, slots, free, entry, top, count } = h;
+    return hn_lblock(Hnsw {.dim = dim, .rb = rb, .vc = vc, .m = m, .m0 = m0, .ef_c = ef_c, .seed = seed, .vecs = vecs, .ids = ids, .levels = levels, .links = if (inside) { links.with(at + i, v) } else { links.concat([v]) }, .lbase = lbase, .lcap = lcap, .slots = slots, .free = free, .entry = entry, .top = top, .count = count}, at, i + 1, n);
+}
+
+// Slot s's vector set to q: appended to the last chunk (or a new one)
+// for a new slot, or the chunk rebuilt around it for a reused one.
+Hnsw hn_put_vec(Hnsw h, Int s, List(Lane8) q) {
+    Int c = s / h.vc;
+    Int o = (s % h.vc) * h.rb;
+    Bool fresh = c >= h.vecs.len();
+    List(Lane8) none = [];
+    List(Lane8) old = if (fresh) { none } else { h.vecs[c] };
+    List(Lane8) chunk = if (o >= old.len()) { old.concat(q) } else { old[0 .. o].concat(q).concat(old[o + h.rb .. old.len()]) };
+    Hnsw { dim, rb, vc, m, m0, ef_c, seed, vecs, ids, levels, links, lbase, lcap, slots, free, entry, top, count } = h;
+    return Hnsw {.dim = dim, .rb = rb, .vc = vc, .m = m, .m0 = m0, .ef_c = ef_c, .seed = seed, .vecs = if (fresh) { vecs.concat([chunk]) } else { vecs.with(c, chunk) }, .ids = ids, .levels = levels, .links = links, .lbase = lbase, .lcap = lcap, .slots = slots, .free = free, .entry = entry, .top = top, .count = count};
+}
+
+List(Lane8) hn_zeros(Int n, ListBuf(Lane8) b) {
+    if (n <= 0) { return b.finish(); }
+    return hn_zeros(n - 1, b.push(lane8_zero()));
+}
+
+/// Why `v` cannot go in under `id`, or None when it can: the id is
+/// already there, `v` has the wrong dimension, or it is not finite and of
+/// length 1 within 0.001.
+pub Option(Str) hnsw_check(Hnsw h, Int id, List(Float) v) {
+    if (v.len() != h.dim) { return Some(f"hnsw: a vector of {v.len()} values, the index holds {h.dim}"); }
+    if (h.slots.contains(id)) { return Some(f"hnsw: id {id} is already in the index"); }
+    if (!hn_unit(v)) { return Some(f"hnsw: the vector for id {id} is not finite and of length 1"); }
+    return None;
+}
+
+/// The index with vector `v` under `id`; a vector hnsw_check refuses is
+/// a bug and aborts. The index given is used up: when nothing else holds
+/// it, its lists are updated in place, so build an index as
+/// `hnsw_add(hnsw_add(h, ...), ...)` or through a loop's parameter, with
+/// nothing else reading the old one (a `hnsw_insert(h, ...) else { h }`
+/// keeps h alive, and every insert then copies the index).
+pub Hnsw hnsw_add(Hnsw h, Int id, List(Float) v) {
+    if (Some(e) = hnsw_check(h, id, v)) { assert(false, e); }
+    Int rb = h.rb;
+    return hn_insert(h, id, hn_blocks(v, rb));
+}
+
+/// The index with vector `v` under `id`, or why it cannot go in (see
+/// hnsw_check). On an error the caller's index is still the one to use;
+/// keeping it for that means the insert copies it (see hnsw_add).
+pub Result(Hnsw, Str) hnsw_insert(Hnsw h, Int id, List(Float) v) {
+    if (Some(e) = hnsw_check(h, id, v)) { return Err(e); }
+    return Ok(hnsw_add(h, id, v));
+}
+
+// Insert blocks q (already rounded) under a new id. A freed slot is
+// reused, and its link block too when it has room for the new level;
+// otherwise the block goes at the end of h.links.
+Hnsw hn_insert(Hnsw h, Int id, List(Lane8) q) {
+    Int lvl = hn_level(h.seed, id, h.m);
+    Bool reuse = h.free.len() > 0;
+    Int s = if (reuse) { h.free[h.free.len() - 1] } else { h.ids.len() };
+    Bool room = reuse && h.lcap[s] >= lvl;
+    Int lb = if (room) { h.lbase[s] } else { h.links.len() };
+    Int cap = if (room) { h.lcap[s] } else { lvl };
+    Int n = hn_lsize(h.m0, h.m, cap);
+    Int top0 = h.top;
+    Int entry0 = h.entry;
+    return hn_link_new(hn_put_vec(hn_lblock(hn_place(h, s, id, lvl, lb, cap, reuse), lb, 0, n), s, q), s, q, lvl, top0, entry0);
+}
+
+// Slot s's id, level and link block recorded.
+Hnsw hn_place(Hnsw h, Int s, Int id, Int lvl, Int lb, Int cap, Bool reuse) {
+    Hnsw { dim, rb, vc, m, m0, ef_c, seed, vecs, ids, levels, links, lbase, lcap, slots, free, entry, top, count } = h;
+    return Hnsw {.dim = dim, .rb = rb, .vc = vc, .m = m, .m0 = m0, .ef_c = ef_c, .seed = seed, .vecs = vecs, .ids = if (reuse) { ids.with(s, id) } else { ids.concat([id]) }, .levels = if (reuse) { levels.with(s, lvl) } else { levels.concat([lvl]) }, .links = links, .lbase = if (reuse) { lbase.with(s, lb) } else { lbase.concat([lb]) }, .lcap = if (reuse) { lcap.with(s, cap) } else { lcap.concat([cap]) }, .slots = slots.insert(id, s), .free = if (reuse) { free[0 .. free.len() - 1] } else { free }, .entry = entry, .top = top, .count = count + 1};
+}
+
+// The new node s linked in below the old top level `top0`.
+Hnsw hn_link_new(Hnsw h, Int s, List(Lane8) q, Int lvl, Int top0, Int entry0) {
+    if (top0 < 0) { return hn_with_entry(h, s, lvl); }
+    HCand e0 = HCand {.s = hn_qs(h, q, entry0), .n = entry0};
+    HCand e = hn_greedy(h, q, e0, top0, lvl + 1);
+    Int from = if (lvl < top0) { lvl } else { top0 };
+    return hn_top(hn_layers(h, s, q, [e], from), s, lvl, top0);
+}
+
+Hnsw hn_top(Hnsw h, Int s, Int lvl, Int top0) {
+    if (lvl > top0) { return hn_with_entry(h, s, lvl); }
+    return h;
+}
+
+// Layers lc down to 0: search, link the new node s to the chosen
+// neighbours and each of them back to it.
+Hnsw hn_layers(Hnsw h, Int s, List(Lane8) q, List(HCand) eps, Int lc) {
+    if (lc < 0) { return h; }
+    List(HCand) best = hn_search_layer(h, q, eps, h.ef_c, lc);
+    List(Int) nb = hn_select(h, best, hn_maxc(h, lc));
+    return hn_layers(hn_connect(hn_set_links(h, s, lc, nb), s, nb, lc, 0), s, q, best, lc - 1);
+}
+
+// Each neighbour nb[i] links back to s, re-pruned when its list is full.
+Hnsw hn_connect(Hnsw h, Int s, List(Int) nb, Int lc, Int i) {
+    if (i >= nb.len()) { return h; }
+    Int e = nb[i];
+    List(Int) cur = hn_links(h, e, lc);
+    Int mx = hn_maxc(h, lc);
+    List(Int) all = cur.concat([s]);
+    List(Int) nl = if (all.len() <= mx) { all } else { hn_select(h, hn_score(h, e, all), mx) };
+    return hn_connect(hn_set_links(h, e, lc, nl), s, nb, lc, i + 1);
+}
+
+/// The index without `id` (unchanged if it is not there): every node that
+/// linked to it relinked, its slot cleared and freed, the entry point
+/// moved if it was the one. See the module comment.
+pub Hnsw hnsw_delete(Hnsw h, Int id) {
+    Int s = h.slots.get(id) else { -1 };
+    if (s < 0) { return h; }
+    Int lv = h.levels[s];
+    Int lb = h.lbase[s];
+    Int n = hn_lsize(h.m0, h.m, h.lcap[s]);
+    List(Lane8) z = hn_zeros(h.rb, ListBuf());
+    return hdel_entry_fix(hn_put_vec(hn_lblock(hdel_clear(hdel_layers(h, s, 0, lv), s, id), lb, 0, n), s, z), s);
+}
+
+// Slot s's id and level cleared, the slot freed.
+Hnsw hdel_clear(Hnsw h, Int s, Int id) {
+    Hnsw { dim, rb, vc, m, m0, ef_c, seed, vecs, ids, levels, links, lbase, lcap, slots, free, entry, top, count } = h;
+    return Hnsw {.dim = dim, .rb = rb, .vc = vc, .m = m, .m0 = m0, .ef_c = ef_c, .seed = seed, .vecs = vecs, .ids = ids.with(s, -1), .levels = levels.with(s, -1), .links = links, .lbase = lbase, .lcap = lcap, .slots = slots.remove(id), .free = free.concat([s]), .entry = entry, .top = top, .count = count - 1};
+}
+
+// A new entry point when the deleted slot s was it.
+Hnsw hdel_entry_fix(Hnsw h, Int s) {
+    if (h.entry != s) { return h; }
+    Int ne = hdel_entry(h, 0, -1);
+    return hn_with_entry(h, ne, if (ne < 0) { -1 } else { h.levels[ne] });
+}
+
+// The live slot of the highest level (the lowest such slot), or -1.
+Int hdel_entry(Hnsw h, Int s, Int best) {
+    if (s >= h.levels.len()) { return best; }
+    Bool better = h.levels[s] >= 0 && (best < 0 || h.levels[s] > h.levels[best]);
+    return hdel_entry(h, s + 1, if (better) { s } else { best });
+}
+
+// Layers l..top of the deleted node s: relink every node linking to it.
+Hnsw hdel_layers(Hnsw h, Int s, Int l, Int top) {
+    if (l > top) { return h; }
+    return hdel_layers(hdel_nodes(h, s, l, hn_links(h, s, l), 0), s, l + 1, top);
+}
+
+Hnsw hdel_nodes(Hnsw h, Int s, Int l, List(Int) ns, Int u) {
+    if (u >= h.levels.len()) { return h; }
+    if (u == s || h.levels[u] < l) { return hdel_nodes(h, s, l, ns, u + 1); }
+    List(Int) cur = hn_links(h, u, l);
+    if (!cur.contains(s)) { return hdel_nodes(h, s, l, ns, u + 1); }
+    List(Int) cands = hdel_union(hdel_without(cur, s, u, 0, ListBuf()), ns, s, u, 0);
+    List(Int) nl = hn_select(h, hn_score(h, u, cands), hn_maxc(h, l));
+    return hdel_nodes(hn_set_links(h, u, l, nl), s, l, ns, u + 1);
+}
+
+// xs without a and b.
+List(Int) hdel_without(List(Int) xs, Int a, Int b, Int i, ListBuf(Int) out) {
+    if (i >= xs.len()) { return out.finish(); }
+    Int x = xs[i];
+    return hdel_without(xs, a, b, i + 1, if (x == a || x == b) { out } else { out.push(x) });
+}
+
+// xs and then the ys not in it (and neither a nor b).
+List(Int) hdel_union(List(Int) xs, List(Int) ys, Int a, Int b, Int i) {
+    if (i >= ys.len()) { return xs; }
+    Int y = ys[i];
+    Bool add = y != a && y != b && !xs.contains(y);
+    return hdel_union(if (add) { xs.concat([y]) } else { xs }, ys, a, b, i + 1);
+}
+
+/// The index made anew from its live vectors, inserted in ascending id
+/// order with the same parameters: what would have been built had the
+/// deleted vectors never been inserted.
+pub Hnsw hnsw_rebuild(Hnsw h) {
+    List(Int) ids = hnsw_ids(h);
+    return hr_go(h, ids, 0, hn_empty(h.dim, h.m, h.m0, h.ef_c, h.seed));
+}
+
+Hnsw hr_go(Hnsw old, List(Int) ids, Int i, Hnsw h) {
+    if (i >= ids.len()) { return h; }
+    Int s = old.slots.get(ids[i]) else { 0 };
+    return hr_go(old, ids, i + 1, hn_insert(h, ids[i], hn_vec(old, s)));
+}
+
+// ─── encoding ───────────────────────────────────────────────────────
+
+/// The index as deterministic CBOR (see the module comment): equal
+/// indexes give equal bytes, and only live nodes are written.
+pub List(UInt(8)) hnsw_encode(Hnsw h) {
+    // Live slots renumbered densely, in slot order.
+    List(Int) rank = he_ranks(h.ids, 0, 0, ListBuf());
+    Int entry = if (h.entry < 0) { -1 } else { rank[h.entry] };
+    ListBuf(UInt(8)) b0 = ListBuf();
+    ListBuf(UInt(8)) b1 = cb_head(cb_head(b0, 4, 10), 3, 10);
+    ListBuf(UInt(8)) b2 = cb_ascii(b1, "resid-hnsw", 0);
+    ListBuf(UInt(8)) b3 = cb_int(cb_int(cb_int(cb_int(cb_int(cb_int(b2, 1), h.dim), h.m), h.m0), h.ef_c), h.seed);
+    ListBuf(UInt(8)) b4 = cb_head(cb_int(cb_int(b3, entry), h.top), 4, h.count);
+    return he_nodes(h, rank, 0, b4).finish();
+}
+
+List(Int) he_ranks(List(Int) ids, Int s, Int r, ListBuf(Int) b) {
+    if (s >= ids.len()) { return b.finish(); }
+    Bool live = ids[s] >= 0;
+    return he_ranks(ids, s + 1, if (live) { r + 1 } else { r }, b.push(if (live) { r } else { -1 }));
+}
+
+ListBuf(UInt(8)) he_nodes(Hnsw h, List(Int) rank, Int s, ListBuf(UInt(8)) b) {
+    if (s >= h.ids.len()) { return b; }
+    if (h.ids[s] < 0) { return he_nodes(h, rank, s + 1, b); }
+    Int lv = h.levels[s];
+    ListBuf(UInt(8)) b1 = cb_int(cb_int(cb_head(b, 4, 4), h.ids[s]), lv);
+    ListBuf(UInt(8)) b2 = he_vec(h.vecs[s / h.vc], (s % h.vc) * h.rb, 0, h.dim, cb_head(b1, 2, 4 * h.dim));
+    ListBuf(UInt(8)) b3 = he_layers(h, rank, s, 0, lv, cb_head(b2, 4, lv + 1));
+    return he_nodes(h, rank, s + 1, b3);
+}
+
+ListBuf(UInt(8)) he_vec(List(Lane8) v, Int at, Int i, Int dim, ListBuf(UInt(8)) b) {
+    if (i >= dim) { return b; }
+    Int u = f32_bits(lane8_get(v[at + i / 8], i % 8));
+    return he_vec(v, at, i + 1, dim, b.push(u8(u / 16777216)).push(u8(u / 65536 % 256)).push(u8(u / 256 % 256)).push(u8(u % 256)));
+}
+
+ListBuf(UInt(8)) he_layers(Hnsw h, List(Int) rank, Int s, Int l, Int top, ListBuf(UInt(8)) b) {
+    if (l > top) { return b; }
+    List(Int) ls = hn_links(h, s, l);
+    return he_layers(h, rank, s, l + 1, top, he_links(ls, rank, 0, cb_head(b, 4, ls.len())));
+}
+
+ListBuf(UInt(8)) he_links(List(Int) ls, List(Int) rank, Int i, ListBuf(UInt(8)) b) {
+    if (i >= ls.len()) { return b; }
+    return he_links(ls, rank, i + 1, cb_int(b, rank[ls[i]]));
+}
+
+// A CBOR head: major type and argument (0 .. 2^63 - 1), shortest form.
+ListBuf(UInt(8)) cb_head(ListBuf(UInt(8)) b, Int major, Int v) {
+    Int mt = major * 32;
+    if (v < 24) { return b.push(u8(mt + v)); }
+    if (v < 256) { return b.push(u8(mt + 24)).push(u8(v)); }
+    if (v < 65536) { return b.push(u8(mt + 25)).push(u8(v / 256)).push(u8(v % 256)); }
+    if (v < 4294967296) { return cb_be(b.push(u8(mt + 26)), v, 4); }
+    return cb_be(b.push(u8(mt + 27)), v, 8);
+}
+
+// The low n bytes of v, big-endian.
+ListBuf(UInt(8)) cb_be(ListBuf(UInt(8)) b, Int v, Int n) {
+    if (n == 0) { return b; }
+    return cb_be(b.push(u8((v >> ((n - 1) * 8)) & 255)), v, n - 1);
+}
+
+ListBuf(UInt(8)) cb_int(ListBuf(UInt(8)) b, Int v) {
+    if (v >= 0) { return cb_head(b, 0, v); }
+    return cb_head(b, 1, -1 - v);
+}
+
+ListBuf(UInt(8)) cb_ascii(ListBuf(UInt(8)) b, Str s, Int i) {
+    if (i >= str_len(s)) { return b; }
+    return cb_ascii(b.push(u8(str_char_at(s, i))), s, i + 1);
+}
+
+// ─── decoding ───────────────────────────────────────────────────────
+
+/// A CBOR head read at a position: major type, argument, the position
+/// after it.
+type CbHead = { Int major; Int v; Int at; };
+
+/// A node as read, before its links are checked.
+type HNode = { Int id; Int level; List(Lane8) vec; List(List(Int)) links; Int at; };
+
+/// The index encoded in `b` by hnsw_encode, or an error naming the first
+/// problem and its byte offset. Total: refuses anything but that exact
+/// form (see the module comment).
+pub Result(Hnsw, Str) hnsw_decode(List(UInt(8)) b) {
+    CbHead a = cd_head(b, 0)?;
+    if (a.major != 4 || a.v != 10) { return Err("hnsw: not a 10-element array at 0"); }
+    CbHead t = cd_head(b, a.at)?;
+    if (t.major != 3 || t.v != 10 || t.at > b.len() - 10 || resid_str_from_bytes(b, t.at, 10) != "resid-hnsw") { return Err("hnsw: no \"resid-hnsw\" tag at 1"); }
+    CbHead ver = cd_int(b, t.at + 10)?;
+    if (ver.v != 1) { return Err(f"hnsw: version {ver.v}, this reads 1"); }
+    CbHead dim = cd_int(b, ver.at)?;
+    CbHead m = cd_int(b, dim.at)?;
+    CbHead m0 = cd_int(b, m.at)?;
+    CbHead efc = cd_int(b, m0.at)?;
+    CbHead seed = cd_int(b, efc.at)?;
+    CbHead entry = cd_int(b, seed.at)?;
+    CbHead top = cd_int(b, entry.at)?;
+    Hnsw e = hn_new(dim.v, m.v, m0.v, efc.v, seed.v)?;
+    CbHead na = cd_head(b, top.at)?;
+    if (na.major != 4) { return Err(f"hnsw: no node array at {top.at}"); }
+    // A node takes at least 6 bytes plus its vector: bound the count by
+    // the bytes left before anything is made for it.
+    if (na.v > (b.len() - na.at) / (6 + 4 * e.dim)) { return Err(f"hnsw: {na.v} nodes cannot fit in the bytes left at {na.at}"); }
+    Int n = na.v;
+    List(HNode) nodes = cd_nodes(b, e, na.at, 0, n, ListBuf())?;
+    Int end = if (n == 0) { na.at } else { nodes[n - 1].at };
+    if (end != b.len()) { return Err(f"hnsw: {b.len() - end} bytes after the index at {end}"); }
+    List(Int) levels = cd_levels(nodes, 0, ListBuf());
+    Map(Int, Int) slots = cd_ids(nodes, 0, {})?;
+    _ = cd_check_links(nodes, levels, e, 0)?;
+    Int maxl = cd_max(levels, 0, -1);
+    if (n == 0 && (entry.v != -1 || top.v != -1)) { return Err("hnsw: an empty index with an entry point"); }
+    if (n > 0 && (entry.v < 0 || entry.v >= n || top.v != levels[entry.v] || top.v != maxl)) { return Err(f"hnsw: entry {entry.v} at level {top.v} is not a highest node"); }
+    return Ok(cd_build(e, nodes, levels, slots, entry.v, top.v));
+}
+
+Result(CbHead, Str) cd_head(List(UInt(8)) b, Int at) {
+    if (at < 0 || at >= b.len()) { return Err(f"hnsw: the bytes end at {at}"); }
+    Int ib = (Int)b[at];
+    Int major = ib / 32;
+    Int ai = ib % 32;
+    if (ai < 24) { return Ok(CbHead {.major = major, .v = ai, .at = at + 1}); }
+    if (ai > 27) { return Err(f"hnsw: an indefinite or reserved head at {at}"); }
+    Int nb = if (ai == 24) { 1 } else { if (ai == 25) { 2 } else { if (ai == 26) { 4 } else { 8 } } };
+    if (at + nb >= b.len()) { return Err(f"hnsw: a head runs past the end at {at}"); }
+    if (nb == 8 && (Int)b[at + 1] >= 128) { return Err(f"hnsw: an argument over 2^63 - 1 at {at}"); }
+    Int v = cd_be(b, at + 1, nb, 0);
+    Int least = if (nb == 1) { 24 } else { if (nb == 2) { 256 } else { if (nb == 4) { 65536 } else { 4294967296 } } };
+    if (v < least) { return Err(f"hnsw: a head not in its shortest form at {at}"); }
+    return Ok(CbHead {.major = major, .v = v, .at = at + 1 + nb});
+}
+
+Int cd_be(List(UInt(8)) b, Int at, Int n, Int acc) {
+    if (n == 0) { return acc; }
+    return cd_be(b, at + 1, n - 1, acc * 256 + (Int)b[at]);
+}
+
+// An integer (major 0 or 1) as its value.
+Result(CbHead, Str) cd_int(List(UInt(8)) b, Int at) {
+    CbHead h = cd_head(b, at)?;
+    if (h.major == 0) { return Ok(h); }
+    if (h.major == 1) { return Ok(CbHead {.major = 1, .v = -1 - h.v, .at = h.at}); }
+    return Err(f"hnsw: not an integer at {at}");
+}
+
+Result(List(HNode), Str) cd_nodes(List(UInt(8)) b, Hnsw e, Int at, Int i, Int n, ListBuf(HNode) out) {
+    if (i >= n) { return Ok(out.finish()); }
+    Result(HNode, Str) r = cd_node(b, e, at);
+    if (Err(x) = r) { List(HNode) _drop = out.finish(); return Err(x); }
+    List(Lane8) nv = [];
+    List(List(Int)) nl = [];
+    HNode nd = r else { HNode {.id = 0, .level = 0, .vec = nv, .links = nl, .at = at} };
+    return cd_nodes(b, e, nd.at, i + 1, n, out.push(nd));
+}
+
+Result(HNode, Str) cd_node(List(UInt(8)) b, Hnsw e, Int at) {
+    CbHead a = cd_head(b, at)?;
+    if (a.major != 4 || a.v != 4) { return Err(f"hnsw: a node is not a 4-element array at {at}"); }
+    CbHead id = cd_int(b, a.at)?;
+    CbHead lv = cd_int(b, id.at)?;
+    if (lv.v < 0 || lv.v > hnsw_max_level()) { return Err(f"hnsw: level {lv.v} at {id.at}"); }
+    CbHead vb = cd_head(b, lv.at)?;
+    if (vb.major != 2 || vb.v != 4 * e.dim || vb.at > b.len() - vb.v) { return Err(f"hnsw: no vector of {e.dim} binary32 values at {lv.at}"); }
+    List(Float) v = cd_f32s(b, vb.at, 0, e.dim, ListBuf());
+    if (!hn_unit(v)) { return Err(f"hnsw: the vector at {lv.at} is not finite and of length 1"); }
+    CbHead la = cd_head(b, vb.at + vb.v)?;
+    if (la.major != 4 || la.v != lv.v + 1) { return Err(f"hnsw: not {lv.v + 1} link lists at {vb.at + vb.v}"); }
+    HLinks ls = cd_layers(b, e, la.at, 0, lv.v, ListBuf())?;
+    return Ok(HNode {.id = id.v, .level = lv.v, .vec = hq_blocks(v, e.rb), .links = ls.links, .at = ls.at});
+}
+
+List(Float) cd_f32s(List(UInt(8)) b, Int at, Int i, Int n, ListBuf(Float) out) {
+    if (i >= n) { return out.finish(); }
+    return cd_f32s(b, at, i + 1, n, out.push(f32_from_bits(cd_be(b, at + 4 * i, 4, 0))));
+}
+
+/// Link lists as read, and the position after them.
+type HLinks = { List(List(Int)) links; Int at; };
+
+Result(HLinks, Str) cd_layers(List(UInt(8)) b, Hnsw e, Int at, Int l, Int top, ListBuf(List(Int)) out) {
+    if (l > top) { return Ok(HLinks {.links = out.finish(), .at = at}); }
+    Result(HLinks, Str) r = cd_list(b, at, hn_maxc(e, l));
+    if (Err(x) = r) { List(List(Int)) _drop = out.finish(); return Err(x); }
+    List(List(Int)) nl = [];
+    HLinks one = r else { HLinks {.links = nl, .at = at} };
+    return cd_layers(b, e, one.at, l + 1, top, out.push(one.links[0]));
+}
+
+// One link list (at most mx non-negative integers), as a one-list HLinks.
+Result(HLinks, Str) cd_list(List(UInt(8)) b, Int at, Int mx) {
+    CbHead a = cd_head(b, at)?;
+    if (a.major != 4 || a.v > mx) { return Err(f"hnsw: not a list of at most {mx} links at {at}"); }
+    return cd_list_go(b, a.at, 0, a.v, ListBuf());
+}
+
+Result(HLinks, Str) cd_list_go(List(UInt(8)) b, Int at, Int i, Int n, ListBuf(Int) out) {
+    if (i >= n) { return Ok(HLinks {.links = [out.finish()], .at = at}); }
+    Result(CbHead, Str) r = cd_head(b, at);
+    if (Err(x) = r) { List(Int) _drop = out.finish(); return Err(x); }
+    CbHead h = r else { CbHead {.major = 0, .v = 0, .at = at} };
+    if (h.major != 0) { List(Int) _drop = out.finish(); return Err(f"hnsw: a link is not a position at {at}"); }
+    return cd_list_go(b, h.at, i + 1, n, out.push(h.v));
+}
+
+List(Int) cd_levels(List(HNode) ns, Int i, ListBuf(Int) b) {
+    if (i >= ns.len()) { return b.finish(); }
+    return cd_levels(ns, i + 1, b.push(ns[i].level));
+}
+
+Int cd_max(List(Int) xs, Int i, Int acc) {
+    if (i >= xs.len()) { return acc; }
+    return cd_max(xs, i + 1, if (xs[i] > acc) { xs[i] } else { acc });
+}
+
+Result(Map(Int, Int), Str) cd_ids(List(HNode) ns, Int i, Map(Int, Int) m) {
+    if (i >= ns.len()) { return Ok(m); }
+    if (m.contains(ns[i].id)) { return Err(f"hnsw: id {ns[i].id} twice"); }
+    return cd_ids(ns, i + 1, m.insert(ns[i].id, i));
+}
+
+// Every link of every node: in range, not to itself, not twice in its
+// list, to a node that has the layer.
+Result(Int, Str) cd_check_links(List(HNode) ns, List(Int) levels, Hnsw e, Int i) {
+    if (i >= ns.len()) { return Ok(0); }
+    _ = cd_check_node(ns[i], i, levels, 0)?;
+    return cd_check_links(ns, levels, e, i + 1);
+}
+
+Result(Int, Str) cd_check_node(HNode nd, Int self, List(Int) levels, Int l) {
+    if (l >= nd.links.len()) { return Ok(0); }
+    List(Int) ls = nd.links[l];
+    Set(Int) seen = {};
+    _ = cd_check_list(ls, self, l, levels, 0, seen)?;
+    return cd_check_node(nd, self, levels, l + 1);
+}
+
+Result(Int, Str) cd_check_list(List(Int) ls, Int self, Int l, List(Int) levels, Int i, Set(Int) seen) {
+    if (i >= ls.len()) { return Ok(0); }
+    Int x = ls[i];
+    if (x >= levels.len() || x == self || seen.contains(x) || levels[x] < l) { return Err(f"hnsw: node {self} has a bad link {x} at layer {l}"); }
+    return cd_check_list(ls, self, l, levels, i + 1, seen.insert(x));
+}
+
+Hnsw cd_build(Hnsw e, List(HNode) ns, List(Int) levels, Map(Int, Int) slots, Int entry, Int top) {
+    List(Int) none = [];
+    List(Int) lb = cb_lbase(e, ns, 0, 0, ListBuf());
+    return Hnsw {.dim = e.dim, .rb = e.rb, .vc = e.vc, .m = e.m, .m0 = e.m0, .ef_c = e.ef_c, .seed = e.seed, .vecs = cb_vecs(ns, e.vc, 0, ListBuf()), .ids = cb_idl(ns, 0, ListBuf()), .levels = levels, .links = cb_links(e, ns, 0, 0, ListBuf()), .lbase = lb, .lcap = levels, .slots = slots, .free = none, .entry = entry, .top = top, .count = ns.len()};
+}
+
+List(List(Lane8)) cb_vecs(List(HNode) ns, Int vc, Int i, ListBuf(List(Lane8)) b) {
+    if (i >= ns.len()) { return b.finish(); }
+    Int e = if (i + vc < ns.len()) { i + vc } else { ns.len() };
+    return cb_vecs(ns, vc, e, b.push(cb_chunk(ns, i, e, ListBuf())));
+}
+
+List(Lane8) cb_chunk(List(HNode) ns, Int i, Int e, ListBuf(Lane8) b) {
+    if (i >= e) { return b.finish(); }
+    return cb_chunk(ns, i + 1, e, cb_blocks(ns[i].vec, 0, b));
+}
+
+ListBuf(Lane8) cb_blocks(List(Lane8) v, Int j, ListBuf(Lane8) b) {
+    if (j >= v.len()) { return b; }
+    return cb_blocks(v, j + 1, b.push(v[j]));
+}
+
+List(Int) cb_idl(List(HNode) ns, Int i, ListBuf(Int) b) {
+    if (i >= ns.len()) { return b.finish(); }
+    return cb_idl(ns, i + 1, b.push(ns[i].id));
+}
+
+List(Int) cb_lbase(Hnsw e, List(HNode) ns, Int i, Int at, ListBuf(Int) b) {
+    if (i >= ns.len()) { return b.finish(); }
+    return cb_lbase(e, ns, i + 1, at + hn_lsize(e.m0, e.m, ns[i].level), b.push(at));
+}
+
+// Every node's link block: each layer's count, its links, -1 to the
+// layer's room.
+List(Int) cb_links(Hnsw e, List(HNode) ns, Int i, Int l, ListBuf(Int) b) {
+    if (i >= ns.len()) { return b.finish(); }
+    if (l > ns[i].level) { return cb_links(e, ns, i + 1, 0, b); }
+    List(Int) ls = ns[i].links[l];
+    return cb_links(e, ns, i, l + 1, cb_list(ls, 0, hn_maxc(e, l), b.push(ls.len())));
+}
+
+ListBuf(Int) cb_list(List(Int) ls, Int j, Int mx, ListBuf(Int) b) {
+    if (j >= mx) { return b; }
+    return cb_list(ls, j + 1, mx, b.push(if (j < ls.len()) { ls[j] } else { -1 }));
+}

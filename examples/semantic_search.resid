@@ -1,0 +1,61 @@
+// Semantic search over the lines of a text file: each line is embedded
+// with a BERT sentence model in GGUF form (tools/ml/bert_to_gguf.py
+// converts sentence-transformers models such as all-MiniLM-L6-v2), the
+// vectors go into an HNSW index, and the query's nearest lines are
+// printed with their cosine similarity.
+//
+//     residc examples/semantic_search.resid -o search -O3 -march=native
+//     ./search minilm.gguf notes.txt "a walk by the river" [K] [INDEX]
+//
+// With INDEX, the index is read from that file when it exists (the lines
+// must be the ones it was built from) and written there when it does
+// not, so a second search skips the embedding.
+import "../lib/bert.resid";
+import "../lib/hnsw.resid";
+import "../lib/gguf.resid";
+import "../lib/tensor.resid";
+
+Hnsw add_all(Hnsw h, List(List(Float)) vs, Int i) {
+    if (i >= vs.len()) { return h; }
+    return add_all(hnsw_add(h, i, vs[i]), vs, i + 1);
+}
+
+@requires(filesystem)
+Result(Hnsw, Str) index_for(Bert m, List(Str) lines, Str path) {
+    if (path != "" && filesystem.exists(path)) { return hnsw_decode(filesystem.read_bytes_u8(path)); }
+    List(List(Float)) vs = bert_embed_all(t_ctx(8), m, lines);
+    Hnsw h = add_all(hnsw_new(m.hp.n_embd), vs, 0);
+    if (path != "") { _ = filesystem.write_bytes(path, hnsw_encode(h)); }
+    return Ok(h);
+}
+
+Int print_hits(List(HnswHit) hits, List(Str) lines, Int i) {
+    if (i >= hits.len()) { return 0; }
+    Int id = hits[i].id;
+    Str line = if (id >= 0 && id < lines.len()) { lines[id] } else { "?" };
+    println(f"{hits[i].score:precision 3}  {line}");
+    return print_hits(hits, lines, i + 1);
+}
+
+@requires(filesystem, args)
+Int run(Bert m) {
+    List(Str) all = str_split(filesystem.read_all(args.get(2)), "\n");
+    List(Str) lines = if (all.len() > 0 && all[all.len() - 1] == "") { all[0 .. all.len() - 1] } else { all };
+    Int k = if (args.count() > 4) { str_parse_int(args.get(4)) } else { 5 };
+    Str path = if (args.count() > 5) { args.get(5) } else { "" };
+    return match index_for(m, lines, path) {
+        Ok(h) => print_hits(hnsw_search(h, bert_embed(t_ctx(1), m, args.get(3)), k, 64), lines, 0),
+        Err(e) => fail(e)
+    };
+}
+
+Int fail(Str e) { eprintln(e); return 1; }
+
+@requires(filesystem, args)
+Int main() {
+    if (args.count() < 4) { eprintln("usage: search MODEL.gguf TEXT-FILE QUERY [K] [INDEX]"); return 2; }
+    return match gguf_parse(filesystem.read_bytes_u8(args.get(1))) {
+        Ok(g) => match bert_load(g) { Ok(m) => run(m), Err(e) => fail(e) },
+        Err(e) => fail(e)
+    };
+}

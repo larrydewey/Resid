@@ -779,7 +779,7 @@ Not guaranteed:
   as read (`filesystem.read_bytes`) are an ordinary list until they are
   wrapped, freed like any other memory of a program in secret mode.
 
-## Model files (`lib/gguf.resid`, `lib/whisper.resid`)
+## Model files (`lib/gguf.resid`, `lib/whisper.resid`, `lib/bert.resid`)
 
 A model file is untrusted input: an application downloads it, and a
 malicious one must cost a refusal, never a crash or a read outside the
@@ -791,6 +791,18 @@ file is the caller's `filesystem(readonly)`.
 | `gguf_parse` is total: every offset and length is checked against the bytes left before it is used; counts are bounded by the bytes left before anything is allocated for them (13 bytes a key, 32 a tensor description); strings must be UTF-8 (RFC 3629: no overlong forms, no surrogates) without NUL; value and ggml types must be known; arrays nest at most 8 deep; keys and tensor names are unique; `general.alignment` is a power-of-two u32; tensors have 1-4 dimensions whose product stays below 2^62, a block size dividing the first dimension, a size that fits in the file, and offsets in gguf.cpp's sequential layout; the data section must hold them all. u64 values that do not fit in 63 bits are refused. | `tests/ml/run.sh`: 42 malformed files each breaking one rule (`gen_gguf.py`), every truncation of the valid files, 4000 mutants each (truncations, random bytes, runs of 0xff) parsed and their tensors decoded without an abort; the fuzz found an overflow in the tensor size computation, fixed by bounding sizes by the file before any sum |
 | Decoding (`gguf_decode`) reads only bytes the parser placed inside the data section, and refuses tensor types it cannot decode rather than guessing. | valid files of every decoded type against numpy's own conversions |
 | `whisper_load` refuses a vocabulary whose length array disagrees with its bytes, and a missing tensor or hyperparameter by name; `whisper_wav` refuses anything but PCM 16-bit mono 16 kHz and chunks running past the end. | `tests/ml/whisperprobe.resid` |
+| `bert_load` checks every tensor's shape against the hyperparameters (and those against each other: heads that split the width into multiples of 8, a max_seq_length within the context, an epsilon in (0, 1), pooling 1 or 2, special token ids inside the vocabulary, the word embeddings' rows equal to the vocabulary), so a model that loads cannot make the encoder index out of range or abort; the tokenizer cuts input to the model's limit before the encoder sees it. | `tests/ml/bertprobe.resid fuzz`: 3000 mutants of each random model (header and metadata bytes, runs of 0xff, truncations), each refused or loaded and run on a text without an abort |
+
+## The vector index (`lib/hnsw.resid`)
+
+Hythe's search index holds embeddings of journal entries, and its
+crypto-shred relies on a deleted entry leaving nothing behind; an encoded
+index read back from storage is untrusted input.
+
+| Guarantee | Tests |
+|---|---|
+| `hnsw_delete` removes every trace of a vector from the index: its slot's id, level, vector and links are cleared, every node that linked to it is relinked, the entry point moves off it, and `hnsw_encode` writes only live nodes, renumbered densely. The encoding after a deletion contains neither the id's bytes nor the vector's. `hnsw_rebuild` gives exactly the index that would have been built without the deleted vectors (the graph's shape otherwise still reflects their past presence). Memory the old values held is released, not overwritten. | `tests/ml/hnswprobe.resid check`: the id's 9-byte CBOR form and the vector's binary32 bytes are found in the encoding before the deletion and in no position after it; neither search nor an exact scan returns it; a rebuild after deletions is byte-identical to the index built without them; deleting everything gives the empty index's bytes |
+| `hnsw_decode` is total and strict: it accepts only the exact deterministic encoding (shortest heads, definite lengths, no trailing bytes), bounds the node count by the bytes left before allocating, and refuses out-of-range parameters, vectors that are not finite or not of length 1, links out of range, to the node itself, repeated, too many for the layer, or to a node without that layer, repeated ids, and an entry point that is not a highest node. So a decoded index re-encodes to the same bytes, and no search over it can index out of range. | `tests/ml/hnswprobe.resid fuzz`: 4000 mutants (truncations, random bytes, small heads, runs of 0xff) each refused or decoded, every decoded one re-encoding to its own bytes and answering a search |
 
 ## Bootstrap
 

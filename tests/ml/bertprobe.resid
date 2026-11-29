@@ -1,0 +1,290 @@
+// lib/bert.resid against Hugging Face tokenizers and the float64 numpy
+// reference (gen_bert.py, bert_ref.py). PASS/FAIL lines and a SUMMARY.
+//
+//     bertprobe tiny DIR                  two random models: ids, hidden
+//                                         states, pooled and normalized
+//                                         vectors, threads, quantizing
+//     bertprobe tokens DIR                the uncased vocabulary's ids for
+//                                         token_texts.txt (exact)
+//     bertprobe model GGUF TEXTS REF      a real model: ids exact, cosine
+//                                         to the reference at least 0.9999
+//     bertprobe fuzz GGUF N SEED          N mutants of a model file: each
+//                                         refused, or loaded and run,
+//                                         never an abort
+import "../../lib/bert.resid";
+import "../../lib/gguf.resid";
+import "../../lib/tensor.resid";
+import "../../lib/fmath.resid";
+
+type Tally = { Int pass; Int fail; };
+
+Tally ok(Tally t, Bool good, Str what) {
+    if (good) { return Tally {.pass = t.pass + 1, .fail = t.fail}; }
+    println("FAIL " + what);
+    return Tally {.pass = t.pass, .fail = t.fail + 1};
+}
+
+List(Float) floats(List(Str) ws, Int i, ListBuf(Float) b) {
+    if (i >= ws.len()) { return b.finish(); }
+    return floats(ws, i + 1, b.push(str_parse_float(ws[i])));
+}
+
+List(Int) ints(List(Str) ws, Int i, ListBuf(Int) b) {
+    if (i >= ws.len()) { return b.finish(); }
+    return if (ws[i] == "") { ints(ws, i + 1, b) } else { ints(ws, i + 1, b.push(str_parse_int(ws[i]))) };
+}
+
+// The words after the key of a line "key w1 w2 ...".
+List(Str) rest(Str l) {
+    List(Str) w = str_split(l, " ");
+    return w[1 .. w.len()];
+}
+
+Bool same_ints(List(Int) a, List(Int) b, Int i) {
+    if (a.len() != b.len()) { return false; }
+    if (i >= a.len()) { return true; }
+    return a[i] == b[i] && same_ints(a, b, i + 1);
+}
+
+Float max_abs(List(Float) xs, Int i, Float acc) {
+    if (i >= xs.len()) { return acc; }
+    return max_abs(xs, i + 1, if (fm_abs(xs[i]) > acc) { fm_abs(xs[i]) } else { acc });
+}
+
+// Whether every value is within rtol of the reference, relative to its
+// largest magnitude.
+Bool close(List(Float) g, List(Float) w, Float rtol) {
+    if (g.len() != w.len()) { return false; }
+    Float tol = rtol * (1.0 + max_abs(w, 0, 0.0));
+    return cl_go(g, w, tol, 0);
+}
+
+Bool cl_go(List(Float) g, List(Float) w, Float tol, Int i) {
+    if (i >= w.len()) { return true; }
+    if (!(fm_abs(g[i] - w[i]) <= tol)) { return false; }
+    return cl_go(g, w, tol, i + 1);
+}
+
+Bool same_floats(List(Float) a, List(Float) b, Int i) {
+    if (a.len() != b.len()) { return false; }
+    if (i >= a.len()) { return true; }
+    return a[i] == b[i] && same_floats(a, b, i + 1);
+}
+
+// The lines of a text file, without a final empty one.
+@requires(filesystem(readonly))
+List(Str) lines(Str path) {
+    List(Str) ls = str_split(filesystem.read_all(path), "\n");
+    return if (ls.len() > 0 && ls[ls.len() - 1] == "") { ls[0 .. ls.len() - 1] } else { ls };
+}
+
+// ─── tiny ───────────────────────────────────────────────────────────
+
+// Text i of a model whose reference block starts at line `at` (four lines
+// a text: ids, hidden, pooled, emb).
+Tally tiny_text(Bert m, Str name, Str text, List(Str) ref, Int at, Tally t) {
+    List(Int) want = ints(rest(ref[at]), 0, ListBuf());
+    List(Int) ids = bert_tokens(m, text);
+    Tally t1 = ok(t, same_ints(ids, want, 0), f"{name} ids of \"{text}\": {ids}, want {want}");
+    Tensor h = bert_hidden(t_ctx(1), m, want);
+    Tally t2 = ok(t1, close(t_floats(h), floats(rest(ref[at + 1]), 0, ListBuf()), 0.000000001), f"{name} hidden states of \"{text}\"");
+    List(Float) p = bert_pool(h, m.hp.pooling);
+    Tally t3 = ok(t2, close(p, floats(rest(ref[at + 2]), 0, ListBuf()), 0.000000001), f"{name} pooled vector of \"{text}\"");
+    return ok(t3, close(bert_l2_normalize(p), floats(rest(ref[at + 3]), 0, ListBuf()), 0.000000001), f"{name} embedding of \"{text}\"");
+}
+
+Tally tiny_texts(Bert m, Str name, List(Str) texts, List(Str) ref, Int at, Int i, Tally t) {
+    if (i >= texts.len()) { return t; }
+    return tiny_texts(m, name, texts, ref, at, i + 1, tiny_text(m, name, texts[i], ref, at + 1 + 4 * i, t));
+}
+
+Int find_line(List(Str) ls, Str l, Int i) {
+    if (i >= ls.len()) { return -1; }
+    if (ls[i] == l) { return i; }
+    return find_line(ls, l, i + 1);
+}
+
+Float min_cos(List(List(Float)) a, List(List(Float)) b, Int i, Float acc) {
+    if (i >= a.len()) { return acc; }
+    Float c = bert_cosine(a[i], b[i]);
+    return min_cos(a, b, i + 1, if (c < acc) { c } else { acc });
+}
+
+Bool all_same(List(List(Float)) a, List(List(Float)) b, Int i) {
+    if (a.len() != b.len()) { return false; }
+    if (i >= a.len()) { return true; }
+    return same_floats(a[i], b[i], 0) && all_same(a, b, i + 1);
+}
+
+List(List(Float)) each(Bert m, List(Str) ts, Int i, ListBuf(List(Float)) b) {
+    if (i >= ts.len()) { return b.finish(); }
+    return each(m, ts, i + 1, b.push(bert_embed(t_ctx(1), m, ts[i])));
+}
+
+@requires(filesystem(readonly))
+Tally tiny_model(Str dir, Str name, List(Str) texts, List(Str) ref, Tally t) {
+    Int at = find_line(ref, "model " + name, 0);
+    if (at < 0) { return ok(t, false, f"{name}: not in the reference"); }
+    Result(Gguf, Str) g = gguf_parse(filesystem.read_bytes_u8(dir + "/" + name + ".gguf"));
+    return match g {
+        Ok(gg) => match bert_load(gg) {
+            Ok(m) => tiny_checks(gg, m, name, texts, ref, at, t),
+            Err(e) => ok(t, false, f"{name}: load: {e}")
+        },
+        Err(e) => ok(t, false, f"{name}: parse: {e}")
+    };
+}
+
+Tally tiny_checks(Gguf g, Bert m, Str name, List(Str) texts, List(Str) ref, Int at, Tally t) {
+    Tally t1 = tiny_texts(m, name, texts, ref, at, 0, t);
+    // Texts embedded in one batch, and in batches on three threads, give
+    // the same values as one by one, to the bit.
+    List(List(Float)) one = each(m, texts, 0, ListBuf());
+    List(List(Float)) batch = bert_embed_all(t_ctx(1), m, texts);
+    List(List(Float)) par = bert_embed_all(t_ctx(3), m, texts);
+    Tally t2 = ok(ok(t1, all_same(one, batch, 0), f"{name}: batching changes the embeddings"), all_same(one, par, 0), f"{name}: threads change the embeddings");
+    // Quantized at load: q8_0 matrices, close to the full model.
+    Bert q = bert_load_with(g, true) else { m };
+    Float c = min_cos(one, bert_embed_all(t_ctx(1), q, texts), 0, 1.0);
+    println(f"{name}: quantized at load, min cosine {c}");
+    return ok(t2, c > 0.98, f"{name}: quantized at load, min cosine {c}");
+}
+
+@requires(filesystem(readonly))
+Int tiny(Str dir) {
+    List(Str) texts = lines(dir + "/tiny_texts.txt");
+    List(Str) ref = lines(dir + "/tiny_reference.txt");
+    Tally t0 = Tally {.pass = 0, .fail = 0};
+    Tally t1 = tiny_model(dir, "tiny_mean", texts, ref, t0);
+    Tally t2 = tiny_model(dir, "tiny_cls", texts, ref, t1);
+    // The phantom-space form inverts: every tiny token survives the trip.
+    Tally t3 = ok(t2, bert_unphantom("▁cat") == "cat" && bert_unphantom("ing") == "##ing" && bert_unphantom("[CLS]") == "[CLS]", "bert_unphantom");
+    println(f"SUMMARY pass={t3.pass} fail={t3.fail}");
+    return if (t3.fail == 0) { 0 } else { 1 };
+}
+
+// ─── tokens ─────────────────────────────────────────────────────────
+
+Tally tok_go(BertVocab v, List(Str) texts, List(Str) want, Int i, Tally t) {
+    if (i >= texts.len()) { return t; }
+    List(Int) w = ints(rest(want[i]), 0, ListBuf());
+    List(Int) got = bert_encode_text(v, texts[i], 512);
+    return tok_go(v, texts, want, i + 1, ok(t, same_ints(got, w, 0), f"ids of text {i} \"{texts[i]}\": {got}, want {w}"));
+}
+
+@requires(filesystem(readonly))
+Int tokens(Str dir) {
+    List(Str) texts = lines(dir + "/token_texts.txt");
+    List(Str) want = lines(dir + "/tokens.txt");
+    Tally t0 = Tally {.pass = 0, .fail = 0};
+    return match bert_vocab_txt(filesystem.read_all(dir + "/vocab.txt")) {
+        Ok(v) => tok_report(tok_go(v, texts, want, 0, ok(t0, texts.len() == want.len() && v.tokens.len() == 30522, "token files disagree"))),
+        Err(e) => tok_report(ok(t0, false, "vocab.txt: " + e))
+    };
+}
+
+Int tok_report(Tally t) {
+    println(f"SUMMARY pass={t.pass} fail={t.fail}");
+    return if (t.fail == 0) { 0 } else { 1 };
+}
+
+// ─── a real model ───────────────────────────────────────────────────
+
+type Cmp = { Tally t; Float worst; };
+
+Cmp model_go(Bert m, List(Str) texts, List(Str) ref, Int i, Cmp c) {
+    if (i >= texts.len()) { return c; }
+    List(Int) want = ints(rest(ref[1 + 2 * i]), 0, ListBuf());
+    List(Float) e = floats(rest(ref[2 + 2 * i]), 0, ListBuf());
+    List(Int) ids = bert_tokens(m, texts[i]);
+    Tally t1 = ok(c.t, same_ints(ids, want, 0), f"ids of text {i}: {ids}, want {want}");
+    Float cos = bert_cosine(bert_embed_ids(t_ctx(1), m, ids), e);
+    Tally t2 = ok(t1, cos >= 0.9999, f"text {i}: cosine {cos}");
+    return model_go(m, texts, ref, i + 1, Cmp {.t = t2, .worst = if (cos < c.worst) { cos } else { c.worst }});
+}
+
+@requires(filesystem(readonly))
+Int model(Str path, Str tpath, Str rpath) {
+    List(Str) texts = lines(tpath);
+    List(Str) ref = lines(rpath);
+    Tally t0 = Tally {.pass = 0, .fail = 0};
+    Tally t = match gguf_parse(filesystem.read_bytes_u8(path)) {
+        Ok(g) => match bert_load(g) {
+            Ok(m) => model_report(model_go(m, texts, ref, 0, Cmp {.t = ok(t0, ref.len() == 1 + 2 * texts.len(), "reference and texts disagree"), .worst = 1.0})),
+            Err(e) => ok(t0, false, "load: " + e)
+        },
+        Err(e) => ok(t0, false, "parse: " + e)
+    };
+    println(f"SUMMARY pass={t.pass} fail={t.fail}");
+    return if (t.fail == 0) { 0 } else { 1 };
+}
+
+Tally model_report(Cmp c) {
+    println(f"min cosine {c.worst:precision 15}");
+    return c.t;
+}
+
+// ─── fuzz ───────────────────────────────────────────────────────────
+
+// A 64-bit LCG (Knuth's MMIX constants, wrapping); rpos takes high bits.
+Int rnd(Int s) { return wrapping_add(wrapping_mul(s, 6364136223846793005), 1442695040888963407); }
+
+Int rpos(Int s, Int n) { Int m = (s / 4294967296) % n; return if (m < 0) { m + n } else { m }; }
+
+// Mutant: a random byte, a run of 0xff, or a truncation, mostly in the
+// header and metadata (the first `head` bytes) where a value is a size,
+// a count, a hyperparameter or a token.
+List(UInt(8)) mutate(List(UInt(8)) b, Int head, Int s) {
+    Int kind = rpos(s, 8);
+    Int s2 = rnd(s);
+    Int n = b.len();
+    if (kind == 0) { return b[0 .. rpos(s2, n)]; }
+    Int at = if (kind == 7) { rpos(s2, n) } else { rpos(s2, head) };
+    if (kind == 1) { return set_run(b, at, 4, u8(255)); }
+    if (kind == 2) { return set_run(b, at, 1, u8(0)); }
+    return b.with(at, u8(rpos(rnd(s2), 256)));
+}
+
+List(UInt(8)) set_run(List(UInt(8)) b, Int at, Int k, UInt(8) v) {
+    if (k == 0 || at >= b.len()) { return b; }
+    return set_run(b.with(at, v), at + 1, k - 1, v);
+}
+
+type Fz = { Int refused; Int loaded; Int ran; };
+
+Fz fuzz_go(List(UInt(8)) b, Int head, Int k, Int n, Int s, Fz f) {
+    if (k >= n) { return f; }
+    Fz f2 = match gguf_parse(mutate(b, head, s)) {
+        Ok(g) => match bert_load(g) {
+            Ok(m) => Fz {.refused = f.refused, .loaded = f.loaded + 1, .ran = f.ran + fz_run(m)},
+            Err(e) => Fz {.refused = f.refused + 1, .loaded = f.loaded, .ran = f.ran}
+        },
+        Err(e) => Fz {.refused = f.refused + 1, .loaded = f.loaded, .ran = f.ran}
+    };
+    return fuzz_go(b, head, k + 1, n, rnd(rnd(s)), f2);
+}
+
+Int fz_run(Bert m) {
+    List(Float) e = bert_embed(t_ctx(1), m, "The cat sat on the mat, naïvely; 東京!");
+    return if (e.len() == m.hp.n_embd) { 1 } else { 0 };
+}
+
+@requires(filesystem(readonly))
+Int fuzz(Str path, Int n, Int seed) {
+    List(UInt(8)) b = filesystem.read_bytes_u8(path);
+    Int head = match gguf_parse(b) { Ok(g) => g.data_start, Err(e) => b.len() };
+    Fz f = fuzz_go(b, head, 0, n, seed, Fz {.refused = 0, .loaded = 0, .ran = 0});
+    println(f"SUMMARY mutants={n} refused={f.refused} loaded={f.loaded} ran={f.ran}");
+    return 0;
+}
+
+@requires(filesystem(readonly), args)
+Int main() {
+    Str mode = args.get(1);
+    if (mode == "tiny") { return tiny(args.get(2)); }
+    if (mode == "tokens") { return tokens(args.get(2)); }
+    if (mode == "model") { return model(args.get(2), args.get(3), args.get(4)); }
+    if (mode == "fuzz") { return fuzz(args.get(2), str_parse_int(args.get(3)), str_parse_int(args.get(4))); }
+    eprintln("usage: bertprobe tiny DIR | tokens DIR | model GGUF TEXTS REF | fuzz GGUF N SEED");
+    return 2;
+}

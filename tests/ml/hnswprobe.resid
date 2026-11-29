@@ -1,0 +1,296 @@
+// lib/hnsw.resid: recall against exact search, deletion leaving no trace
+// in the encoding, rebuilds, the encoding's round trip, the decoder
+// against mutants. PASS/FAIL lines and a SUMMARY.
+//
+//     hnswprobe check            the checks (random unit vectors, seeded)
+//     hnswprobe fuzz N SEED      N mutants of an encoded index: each
+//                                refused, or decoded, re-encoded to the
+//                                same bytes and searched; never an abort
+import "../../lib/hnsw.resid";
+import "../../lib/tensor.resid";
+import "../../lib/fmath.resid";
+
+type Tally = { Int pass; Int fail; };
+
+Tally ok(Tally t, Bool good, Str what) {
+    if (good) { println("PASS " + what); return Tally {.pass = t.pass + 1, .fail = t.fail}; }
+    println("FAIL " + what);
+    return Tally {.pass = t.pass, .fail = t.fail + 1};
+}
+
+// A 64-bit LCG (Knuth's MMIX constants, wrapping); rpos takes high bits.
+Int rnd(Int s) { return wrapping_add(wrapping_mul(s, 6364136223846793005), 1442695040888963407); }
+
+Int rpos(Int s, Int n) { Int m = (s / 4294967296) % n; return if (m < 0) { m + n } else { m }; }
+
+// A uniform Float in [0, 1) from the high bits of s.
+Float runit(Int s) { return (Float)((s >> 11) & 9007199254740991) / 9007199254740992.0; }
+
+// A random unit vector: Gaussian components (Box-Muller), normalized.
+List(Float) rvec(Int dim, Int seed) {
+    List(Float) v = rv_go(dim, rnd(seed ^ 3141592653589793), 0, ListBuf());
+    Float n = sqrt(sq(v, 0, 0.0));
+    return scale(v, 1.0 / n, 0, ListBuf());
+}
+
+List(Float) rv_go(Int dim, Int s, Int i, ListBuf(Float) b) {
+    if (i >= dim) { return b.finish(); }
+    Int s2 = rnd(s);
+    Float u1 = runit(s) + 0.0000000001;
+    Float u2 = runit(s2);
+    Float g = sqrt(0.0 - 2.0 * fm_log(u1)) * fm_cos(2.0 * fm_pi() * u2);
+    return rv_go(dim, rnd(s2), i + 1, b.push(g));
+}
+
+Float fdot(List(Float) a, List(Float) b, Int i, Float acc) {
+    if (i >= a.len()) { return acc; }
+    return fdot(a, b, i + 1, acc + a[i] * b[i]);
+}
+
+Float sq(List(Float) v, Int i, Float acc) {
+    if (i >= v.len()) { return acc; }
+    return sq(v, i + 1, acc + v[i] * v[i]);
+}
+
+List(Float) scale(List(Float) v, Float f, Int i, ListBuf(Float) b) {
+    if (i >= v.len()) { return b.finish(); }
+    return scale(v, f, i + 1, b.push(v[i] * f));
+}
+
+// The id of vector i: spread over 63 bits so each id's bytes are
+// distinctive in an encoding.
+Int vid(Int i) { return (rnd(i * 2 + 1) >> 2) & 4611686018427387903; }
+
+Hnsw build(Hnsw h, Int dim, Int i, Int n, Int seed) {
+    if (i >= n) { return h; }
+    return build(hnsw_add(h, vid(i), rvec(dim, seed + i)), dim, i + 1, n, seed);
+}
+
+// Mean recall@k of hnsw_search against hnsw_exact over q queries.
+Float recall(Hnsw h, Int dim, Int k, Int ef, Int q, Int seed) { return (Float)rc_go(h, dim, k, ef, 0, q, seed, 0) / (Float)(q * k); }
+
+Int rc_go(Hnsw h, Int dim, Int k, Int ef, Int i, Int q, Int seed, Int acc) {
+    if (i >= q) { return acc; }
+    List(Float) v = rvec(dim, seed + 1000003 * (i + 1));
+    List(HnswHit) got = hnsw_search(h, v, k, ef);
+    List(HnswHit) want = hnsw_exact(h, v, k);
+    return rc_go(h, dim, k, ef, i + 1, q, seed, acc + overlap(got, want, 0, 0));
+}
+
+Int overlap(List(HnswHit) a, List(HnswHit) b, Int i, Int acc) {
+    if (i >= a.len()) { return acc; }
+    return overlap(a, b, i + 1, acc + (if (has_id(b, a[i].id, 0)) { 1 } else { 0 }));
+}
+
+Bool has_id(List(HnswHit) xs, Int id, Int i) {
+    if (i >= xs.len()) { return false; }
+    return xs[i].id == id || has_id(xs, id, i + 1);
+}
+
+// Whether `pat` occurs in `b` (bytes).
+Bool contains_bytes(List(UInt(8)) b, List(UInt(8)) pat, Int i) {
+    if (pat.len() == 0) { return true; }
+    if (i + pat.len() > b.len()) { return false; }
+    if (match_at(b, pat, i, 0)) { return true; }
+    return contains_bytes(b, pat, i + 1);
+}
+
+Bool match_at(List(UInt(8)) b, List(UInt(8)) pat, Int i, Int j) {
+    if (j >= pat.len()) { return true; }
+    return b[i + j] == pat[j] && match_at(b, pat, i, j + 1);
+}
+
+// The CBOR head of a 64-bit id (as the encoding writes an id this large).
+List(UInt(8)) id_bytes(Int id) {
+    ListBuf(UInt(8)) b = ListBuf();
+    return ib_go(id, 7, b.push(u8(27)));
+}
+
+List(UInt(8)) ib_go(Int v, Int k, ListBuf(UInt(8)) b) {
+    if (k < 0) { return b.finish(); }
+    return ib_go(v, k - 1, b.push(u8((v >> (k * 8)) & 255)));
+}
+
+// A vector's binary32 bytes, big-endian, as the encoding stores it.
+List(UInt(8)) vec_bytes(List(Float) v) { return vb_go(v, 0, ListBuf()); }
+
+List(UInt(8)) vb_go(List(Float) v, Int i, ListBuf(UInt(8)) b) {
+    if (i >= v.len()) { return b.finish(); }
+    Int u = f32_bits(v[i]);
+    return vb_go(v, i + 1, b.push(u8(u / 16777216)).push(u8(u / 65536 % 256)).push(u8(u / 256 % 256)).push(u8(u % 256)));
+}
+
+Bool same_bytes(List(UInt(8)) a, List(UInt(8)) b, Int i) {
+    if (a.len() != b.len()) { return false; }
+    if (i >= a.len()) { return true; }
+    return a[i] == b[i] && same_bytes(a, b, i + 1);
+}
+
+Bool same_hits(List(HnswHit) a, List(HnswHit) b, Int i) {
+    if (a.len() != b.len()) { return false; }
+    if (i >= a.len()) { return true; }
+    return a[i].id == b[i].id && a[i].score == b[i].score && same_hits(a, b, i + 1);
+}
+
+// Hits sorted best first, each score the exact dot product.
+Bool hits_sorted(List(HnswHit) xs, Int i) {
+    if (i + 1 >= xs.len()) { return true; }
+    return xs[i].score >= xs[i + 1].score && hits_sorted(xs, i + 1);
+}
+
+Bool zero_blocks(List(Lane8) v, Int at, Int n) {
+    if (n == 0) { return true; }
+    Lane8 b = v[at];
+    return b.a == 0.0 && b.b == 0.0 && b.c == 0.0 && b.d == 0.0 && b.e == 0.0 && b.f == 0.0 && b.g == 0.0 && b.h == 0.0 && zero_blocks(v, at + 1, n - 1);
+}
+
+// Every Int of a link block is a 0 count or -1.
+Bool empty_lists(List(Int) ls, Int at, Int n, Int i) {
+    if (i >= n) { return true; }
+    return (ls[at + i] == 0 || ls[at + i] == -1) && empty_lists(ls, at, n, i + 1);
+}
+
+Hnsw delete_range(Hnsw h, Int i, Int n, Int step) {
+    if (i >= n) { return h; }
+    return delete_range(hnsw_delete(h, vid(i)), i + step, n, step);
+}
+
+Hnsw build_skip(Hnsw h, Int dim, Int i, Int n, Int seed, Int step) {
+    if (i >= n) { return h; }
+    if (i % step == 0) { return build_skip(h, dim, i + 1, n, seed, step); }
+    return build_skip(hnsw_add(h, vid(i), rvec(dim, seed + i)), dim, i + 1, n, seed, step);
+}
+
+Int check() {
+    Tally t0 = Tally {.pass = 0, .fail = 0};
+    // Recall at a moderate dimension and at an embedding's.
+    Hnsw e64 = hnsw_with(64, 16, 128, 7) else { hnsw_new(64) };
+    Hnsw h64 = build(e64, 64, 0, 3000, 100);
+    Float r64 = recall(h64, 64, 10, 64, 100, 5);
+    Tally t1 = ok(t0, r64 >= 0.95, f"recall@10, 3000 random unit vectors of 64, ef 64: {r64}");
+    Hnsw e384 = hnsw_with(384, 16, 128, 7) else { hnsw_new(384) };
+    Hnsw h384 = build(e384, 384, 0, 2000, 200);
+    Float r384 = recall(h384, 384, 10, 64, 100, 6);
+    Float r384b = recall(h384, 384, 10, 200, 100, 6);
+    println(f"note: recall@10, 2000 random unit vectors of 384: ef 64 {r384}, ef 200 {r384b}");
+    Tally t2 = ok(t1, r384b >= 0.95, f"recall@10, 2000 random unit vectors of 384, ef 200: {r384b}");
+    // Search results: k of them, best first, the scores the exact ones.
+    List(Float) q = rvec(64, 99);
+    List(HnswHit) hs = hnsw_search(h64, q, 10, 64);
+    List(Float) v0 = hnsw_get(h64, hs[0].id) else { q };
+    Tally t3 = ok(t2, hs.len() == 10 && hits_sorted(hs, 0) && fm_abs(hs[0].score - fdot(q, v0, 0, 0.0)) < 0.000000000001, "search gives k hits, best first, exact scores");
+    // A stored vector finds itself first.
+    List(Float) self = rvec(64, 100 + 17);
+    List(HnswHit) me = hnsw_search(h64, self, 1, 64);
+    Tally t4 = ok(t3, me.len() == 1 && me[0].id == vid(17), "a stored vector finds itself");
+    // Refusals.
+    Bool dup = match hnsw_insert(h64, vid(3), rvec(64, 5)) { Ok(x) => false, Err(e) => true };
+    Bool dim = match hnsw_insert(h64, 1, rvec(63, 5)) { Ok(x) => false, Err(e) => true };
+    Bool unit = match hnsw_insert(h64, 1, scale(rvec(64, 5), 2.0, 0, ListBuf())) { Ok(x) => false, Err(e) => true };
+    Bool nan = match hnsw_insert(h64, 1, rvec(64, 5).with(3, fm_nan())) { Ok(x) => false, Err(e) => true };
+    Tally t5 = ok(t4, dup && dim && unit && nan, "insert refuses a duplicate id, a wrong dimension, a non-unit and a NaN vector");
+    // The encoding round trip: the same bytes again, the same answers.
+    List(UInt(8)) enc = hnsw_encode(h64);
+    Result(Hnsw, Str) dr = hnsw_decode(enc);
+    Hnsw d = dr else { e64 };
+    Bool rt = match dr { Ok(x) => true, Err(e) => false };
+    Tally t6 = ok(t5, rt && same_bytes(hnsw_encode(d), enc, 0) && hnsw_len(d) == 3000, f"encode, decode, encode: the same {enc.len()} bytes");
+    Tally t7 = ok(t6, same_hits(hnsw_search(d, q, 10, 64), hs, 0), "a decoded index answers as the original");
+    // Building twice gives the same bytes.
+    Tally t8 = ok(t7, same_bytes(hnsw_encode(build(e64, 64, 0, 300, 100)), hnsw_encode(build(e64, 64, 0, 300, 100)), 0), "construction is deterministic");
+    // Deletion: the id and the vector are gone from the encoding.
+    Int x = 1234;
+    Int xid = vid(x);
+    List(Float) xv = hnsw_get(h64, xid) else { q };
+    List(UInt(8)) xvb = vec_bytes(xv);
+    List(UInt(8)) xib = id_bytes(xid);
+    Tally t9 = ok(t8, contains_bytes(enc, xib, 0) && contains_bytes(enc, xvb, 0), "before deletion the encoding holds the id and the vector");
+    Hnsw g = hnsw_delete(h64, xid);
+    List(UInt(8)) genc = hnsw_encode(g);
+    Tally t10 = ok(t9, !contains_bytes(genc, xib, 0) && !contains_bytes(genc, xvb, 0), "after deletion the encoding holds neither the id nor the vector");
+    // In memory too: the slot's vector blocks are zeros, its id and level
+    // -1, its link lists empty and filled with -1.
+    Int xs = h64.slots.get(xid) else { -1 };
+    Tally t10b = ok(t10, xs >= 0 && g.ids[xs] == -1 && g.levels[xs] == -1 && zero_blocks(g.vecs[xs / g.vc], (xs % g.vc) * g.rb, g.rb) && empty_lists(g.links, g.lbase[xs], g.m0 + 1 + g.lcap[xs] * (g.m + 1), 0), "after deletion the slot holds zeros and empty link lists");
+    List(HnswHit) gx = hnsw_search(g, xv, 10, 200);
+    Tally t11 = ok(t10b, !hnsw_contains(g, xid) && hnsw_len(g) == 2999 && !has_id(gx, xid, 0) && !has_id(hnsw_exact(g, xv, 10), xid, 0), "a deleted vector is not found, by search or by scan");
+    // The index it was deleted from is a value: still whole.
+    List(Float) xv2 = hnsw_get(h64, xid) else { q };
+    Tally t11b = ok(t11, hnsw_contains(h64, xid) && hnsw_len(h64) == 3000 && same_bytes(hnsw_encode(h64), enc, 0) && fdot(xv2, xv, 0, 0.0) > 0.99999, "the index a vector was deleted from still holds it");
+    Bool grt = match hnsw_decode(genc) { Ok(y) => same_bytes(hnsw_encode(y), genc, 0), Err(e) => false };
+    Tally t12 = ok(t11b, grt, "the index after a deletion round-trips");
+    // Deleting the entry point, and the slot reused.
+    Hnsw g2 = hnsw_delete(g, h64.ids[h64.entry]);
+    Bool er = g2.entry >= 0 && g2.levels[g2.entry] == g2.top && g2.entry != h64.entry;
+    Hnsw g3 = hnsw_insert(g2, 77, rvec(64, 4242)) else { g2 };
+    Tally t13 = ok(t12, er && hnsw_len(g3) == 2999 && g3.ids.len() == 3000 && hnsw_search(g3, rvec(64, 4242), 1, 64)[0].id == 77, "deleting the entry point moves it; a freed slot is reused");
+    // Recall after deleting every tenth vector.
+    Hnsw h90 = delete_range(h64, 0, 3000, 10);
+    Float r90 = recall(h90, 64, 10, 64, 100, 5);
+    Tally t14 = ok(t13, hnsw_len(h90) == 2700 && r90 >= 0.95, f"recall@10 after deleting every tenth vector: {r90}");
+    // A rebuild equals the index built without the deleted vectors.
+    Hnsw small = build(e64, 64, 0, 400, 100);
+    Hnsw cut = delete_range(small, 0, 400, 7);
+    Hnsw fresh = build_skip(e64, 64, 0, 400, 100, 7);
+    Tally t15 = ok(t14, same_bytes(hnsw_encode(hnsw_rebuild(cut)), hnsw_encode(hnsw_rebuild(fresh)), 0) && !same_bytes(hnsw_encode(cut), hnsw_encode(hnsw_rebuild(cut)), 0), "a rebuild after deletions is the index built without them");
+    // Down to empty and back.
+    Hnsw none = delete_range(small, 0, 400, 1);
+    List(UInt(8)) nenc = hnsw_encode(none);
+    Bool nrt = match hnsw_decode(nenc) { Ok(y) => hnsw_len(y) == 0 && same_bytes(hnsw_encode(y), nenc, 0) && hnsw_search(y, q, 5, 10).len() == 0, Err(e) => false };
+    Tally t16 = ok(t15, hnsw_len(none) == 0 && none.entry == -1 && nrt && same_bytes(nenc, hnsw_encode(e64), 0), "deleting everything leaves the empty index's encoding");
+    println(f"SUMMARY pass={t16.pass} fail={t16.fail}");
+    return if (t16.fail == 0) { 0 } else { 1 };
+}
+
+// ─── fuzz ───────────────────────────────────────────────────────────
+
+List(UInt(8)) mutate(List(UInt(8)) b, Int s) {
+    Int kind = rpos(s, 5);
+    Int s2 = rnd(s);
+    Int n = b.len();
+    if (kind == 0) { return b[0 .. rpos(s2, n)]; }
+    Int at = rpos(s2, n);
+    if (kind == 1) { return set_run(b, at, 4, u8(255)); }
+    if (kind == 2) { return b.with(at, u8(rpos(rnd(s2), 24))); }
+    return b.with(at, u8(rpos(rnd(s2), 256)));
+}
+
+List(UInt(8)) set_run(List(UInt(8)) b, Int at, Int k, UInt(8) v) {
+    if (k == 0 || at >= b.len()) { return b; }
+    return set_run(b.with(at, v), at + 1, k - 1, v);
+}
+
+type Fz = { Int refused; Int decoded; Int same; };
+
+Fz fuzz_go(List(UInt(8)) b, List(Float) q, Int k, Int n, Int s, Fz f) {
+    if (k >= n) { return f; }
+    List(UInt(8)) m = mutate(b, s);
+    Fz f2 = match hnsw_decode(m) {
+        Ok(h) => Fz {.refused = f.refused, .decoded = f.decoded + 1, .same = f.same + (if (same_bytes(hnsw_encode(h), m, 0) && hnsw_search(h, q, 5, 16).len() <= 5) { 1 } else { 0 })},
+        Err(e) => Fz {.refused = f.refused + 1, .decoded = f.decoded, .same = f.same}
+    };
+    return fuzz_go(b, q, k + 1, n, rnd(rnd(s)), f2);
+}
+
+Int fuzz(Int n, Int seed) {
+    Hnsw e = hnsw_with(8, 4, 16, 3) else { hnsw_new(8) };
+    Hnsw h = delete_range(build(e, 8, 0, 60, 7), 0, 60, 9);
+    List(UInt(8)) b = hnsw_encode(h);
+    Fz f = fuzz_go(b, rvec(8, 1), 0, n, seed, Fz {.refused = 0, .decoded = 0, .same = 0});
+    // A decoded mutant must re-encode to its own bytes (the encoding is
+    // canonical) and answer a search.
+    Bool good = f.same == f.decoded;
+    _ = if (good) { println("PASS every decoded mutant re-encodes to itself") } else { println(f"FAIL {f.decoded - f.same} decoded mutants did not re-encode to themselves") };
+    Int p = if (good) { 1 } else { 0 };
+    println(f"SUMMARY pass={p} fail={1 - p} mutants={n} refused={f.refused} decoded={f.decoded} bytes={b.len()}");
+    return if (f.same == f.decoded) { 0 } else { 1 };
+}
+
+@requires(args)
+Int main() {
+    Str mode = args.get(1);
+    if (mode == "check") { return check(); }
+    if (mode == "fuzz") { return fuzz(str_parse_int(args.get(2)), str_parse_int(args.get(3))); }
+    eprintln("usage: hnswprobe check | fuzz N SEED");
+    return 2;
+}

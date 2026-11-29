@@ -33,7 +33,7 @@ def _val(t, v):
 def gguf_bytes(kvs, tensors, alignment=32, version=3):
     """kvs: list of (key, type, value); tensors: list of (name, dims_ne0_first,
     ggml_type, raw_data_bytes). Returns the file as bytes."""
-    out = b"GGUF" + struct.pack("<IQQ", version, len(tensors), len(kvs))
+    out = bytearray(b"GGUF" + struct.pack("<IQQ", version, len(tensors), len(kvs)))
     for k, t, v in kvs:
         out += _str(k) + struct.pack("<I", t) + _val(t, v)
     off = 0
@@ -51,4 +51,4 @@ def gguf_bytes(kvs, tensors, alignment=32, version=3):
         out += b"\0" * (base + o - len(out))
         out += data
     out += b"\0" * ((-len(out)) % alignment)
-    return out
+    return bytes(out)
