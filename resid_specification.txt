@@ -861,6 +861,19 @@ order; on other types, the element type's Ord instance.
 == and != on a type with an Eq instance, and < <= > >= on a
 type with an Ord instance, call it.
 
+An alias of a scalar (type Pin = Int; type Temp = Float;
+an alias of one, or a constraint type over one) is the
+scalar where it is compiled: its values are the scalar's,
+and a container of it is a container of the scalar
+(List(Pin) is a List(Int)). Eq, Ord, Hash, Show and
+Serialize instances cannot be given for such a type, or
+for a type that holds one (Show(Pin), Show(List(Pin)),
+Eq(Option(Pin))): they are refused (E0266), since one
+could not hold everywhere its values go. A list of such
+values sorts by its scalar's order (sort(ps), or
+sort(ps, using = Ord(Int))). To give a type its own
+instances, make it a record: type Pin = { Int v; }.
+
 Bounded gives a type's least and greatest value, and takes
 no parameter, so it reads as a method on the receiver:
 `x.min()`, `x.max()`, or `min(x)`. It is declared for Bool,

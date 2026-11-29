@@ -3,6 +3,8 @@
 // fields, map values, options, closure results and spawn results: each is
 // its scalar's register (RB-46, ct_erase). On 73faa5d5 the calls were
 // emitted returning a pointer and a hole read the value as an address.
+// Also: record fields holding containers of aliases, indexing them, a sum's
+// payload, and a list of aliases sorted by its scalar's order.
 type Pin = Int;
 type Pin2 = Pin;
 type Temp = Float;
@@ -11,6 +13,10 @@ type Oct = UInt(8);
 type Wd = Int(256);
 type Small = Int where value >= 0 && value < 1000;
 type Rec = { Temp t; Flag f; Oct o; Wd w; Small s; };
+// Record fields holding containers of aliases (RB-46 round 4: they were
+// laid out as pointer slots and read back 0 or a boxed word).
+type Holder = { List(Temp) lt; List(Pin) lp; Map(Str, Temp) mt; Option(Temp) ot; List(List(Temp)) llt; Map(Pin, Str) mp; Option(Pin) op; };
+type Got = Have(Pin) | Lack(Str);
 Pin pin(Int n) { List(Str) xs = [f"{n}"]; return 4000 + str_len(xs[0]) + n; }
 Pin2 pin2(Int n) { return pin(n); }
 Temp temp(Int n) { List(Str) xs = [f"{n}"]; return (Float) str_len(xs[0]) + 0.5; }
@@ -44,5 +50,12 @@ Int main() {
     Str sv = match sr { Ok(v) => f"{v}", Err(e) => "?" };
     println(f"spawn {sv}");
     println(f"id {twice_t(temp(n))}");
+    Holder h = Holder {.lt = [temp(n), temp(n + 100)], .lp = [pin(n), pin(n + 1)], .mt = {"a": temp(n)}, .ot = Some(temp(n)), .llt = [[temp(n)], [temp(n + 100)]], .mp = {pin(n): "a"}, .op = Some(pin(n))};
+    println(f"fields {h.lt} {h.lp} {h.mt} {h.ot} {h.llt} {h.mp} {h.op}");
+    println(f"index {h.lt[1]} {h.lp[0]} {h.llt[1][0]}");
+    Got gv = Have(pin(n));
+    println(match gv { Have(p) => f"variant {p}", Lack(s) => s });
+    List(Pin) unsorted = [pin(n + 5), pin(n), pin(n + 2)];
+    println(f"sort {sort(unsorted)} {sort(unsorted, using = Ord(Int))} {sort(unsorted, using = Reverse(Ord(Int)))}");
     return 0;
 }

@@ -837,12 +837,13 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/scope_shapes.resid -o "$W/scope_
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" spawnmsg 2>&1 | grep -c 'detail xxxxxxxxxxxxxxxxxxxx)\]')" = "2" ] \
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" bindcap 2>&1)" = "8893" ] \
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" sortspawn 2>&1)" = "60" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" sortinst 2>&1)" = "60" ] \
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" mutual 2>&1)" = "209091" ] \
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" utf8 2>&1)" = "1022 true" ] \
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" cbsum 2>&1)" = "8" ]; then
     pass=$((pass + 1))
 else
-    fail=$((fail + 1)); echo "FAIL scoped call shapes: $(for ss in deep tail alias show spawnmsg bindcap sortspawn mutual utf8 cbsum; do RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" $ss 2>&1 | tail -1 | cut -c1-60; done | tr '\n' ' ') $(grep -m1 -i error "$W/scope_shapes.log")"
+    fail=$((fail + 1)); echo "FAIL scoped call shapes: $(for ss in deep tail alias show spawnmsg bindcap sortspawn sortinst mutual utf8 cbsum; do RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" $ss 2>&1 | tail -1 | cut -c1-60; done | tr '\n' ' ') $(grep -m1 -i error "$W/scope_shapes.log")"
 fi
 # A test that spawns runs at depth 0 (each job's region goes at its join),
 # the others run in scopes even where a spawning function's address is

@@ -4749,6 +4749,22 @@ Str lw_alias_end(Funcs fs, Str t, Int n) {
     return lw_alias_end(fs, b, n + 1);
 }
 
+// fs with every scalar alias in its types erased (ct_erase_text): the
+// parameter and result types, the records' fields and the sums' variants.
+Funcs lw_fs_erase(Funcs fs) {
+    if (fs.ctn.len() == 0) { return fs; }
+    List(Str) pt = lw_erase_all(fs, fs.pts, 0, ListBuf());
+    List(Str) rt = lw_erase_all(fs, fs.rets, 0, ListBuf());
+    List(Str) sf = lw_erase_all(fs, fs.stf, 0, ListBuf());
+    List(Str) sv = lw_erase_all(fs, fs.suv, 0, ListBuf());
+    return Funcs {.fpos = fs.fpos, .leaf = fs.leaf, .names = fs.names, .pts = pt, .pns = fs.pns, .rets = rt, .reqs = fs.reqs, .ceils = fs.ceils, .stn = fs.stn, .stf = sf, .sun = fs.sun, .suv = sv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .growable = fs.growable};
+}
+
+List(Str) lw_erase_all(Funcs fs, List(Str) xs, Int i, ListBuf(Str) acc) {
+    if (i >= xs.len()) { return acc.finish(); }
+    return lw_erase_all(fs, xs, i + 1, acc.push(ct_erase_text(fs.ctn, fs.ctb, xs[i])));
+}
+
 // A call's result type as lowering represents it (ct_erase), its owned
 // mark kept.
 Str lw_erase_ret(Funcs fs, Str r) {
@@ -12063,7 +12079,11 @@ Map(Int, Str) lw_own_ro_n(Map(Int, Str) ow, List(Int) ks, Int i, Map(Str, Int) d
 
 // Lower the reducer's residual graph, already through lw_inlined; own:
 // the ownership verdicts (empty with --no-ownership).
-pub PG lw_program(Kg g, Int unit, Funcs fs, PG g0, Bool dbg, GAF df, Bool facts, Map(Int, Map(Int, Str)) own, Bool reuse) {
+pub PG lw_program(Kg g, Int unit, Funcs fs0, PG g0, Bool dbg, GAF df, Bool facts, Map(Int, Map(Int, Str)) own, Bool reuse) {
+    // Scalar aliases are their scalars in every signature, record field and
+    // variant payload lowering reads (RB-46: a record field of List(Temp)
+    // was laid out as a list of pointers and read back 0).
+    Funcs fs = lw_fs_erase(fs0);
     Int _uf = resid_raw_store64(user_fixed_word(), if (lw_names_fixed(fs.stn, 0) || lw_names_fixed(fs.sun, 0)) { 1 } else { 0 });
     // Every scalar alias's register is its base's (codegen.resid, sa_ll).
     Int _sa = sa_reset() + lw_sa_fill(fs, 0);
@@ -12086,7 +12106,7 @@ pub PG lw_program(Kg g, Int unit, Funcs fs, PG g0, Bool dbg, GAF df, Bool facts,
     PG r = PG {.pos = r0.pos, .err = if (lost != "") { lost } else { r0.err }, .glines = r0.glines, .hlines = r0.hlines, .lines = r0.lines.concat(rfs).concat(ffs).concat(sfs), .tmp = r0.tmp, .lbl = r0.lbl};
     PG r1 = r;
     if (r1.err != "" || dbg || resid_rtmod()) { return r1; }
-    return PG {.pos = r1.pos, .err = r1.err, .glines = r1.glines, .hlines = r1.hlines, .lines = rz_module_x(vl_module(ol_module(r1.lines)), rz_extra(r1.glines.concat(r1.hlines), 0, ListBuf()).finish()), .tmp = r1.tmp, .lbl = r1.lbl};
+    return PG {.pos = r1.pos, .err = r1.err, .glines = r1.glines, .hlines = r1.hlines, .lines = rz_module_x(vl_module(ol_module(r1.lines)), rz_extra(r1.glines.concat(r1.hlines).concat(cmp_defs_all(fs)), 0, ListBuf()).finish()), .tmp = r1.tmp, .lbl = r1.lbl};
 }
 
 // ─── Signatures from the graph ──────────────────────────────────────
@@ -13085,7 +13105,9 @@ pub List(Str) rz_module(List(Str) ls) { return rz_module_x(ls, []); }
 // lines, for the analysis only (they are emitted from the globals and the
 // header as they are): a keyed definition's text (`@rtg.cmpdef.NAME
 // define ...`: a sort's comparator `__cmp_f`, a record's show function, a
-// compiled key's hash and eq) and the header's, each split at its newlines.
+// compiled key's hash and eq), the header's, and the comparators of every
+// Ord instance (`__cmp_<compare>` and `_rev`, which the driver puts in the
+// module's header: cmp_defs_all; red team c3), each split at its newlines.
 // Without them a spawn reached through one (red team c1: a comparator
 // whose function spawns) was missed: the wrapper was no function the
 // analysis knew, and the spawner's own address was never taken.
@@ -13358,7 +13380,9 @@ Bool rz_rt_free(Str f, Str l) {
     // copy replaces the list the caller carries, as in a loop body).
     if (f == "resid_list_set_w" || f == "resid_bl_set" || f == "resid_list_with_i64" || f == "resid_list_with_bool" || f == "resid_list_with_f64") { return str_contains(l, ", i8 1,"); }
     if (f == "resid_list_set2_w" || f == "resid_bl_set2" || f == "resid_ol_check" || f == "resid_ol_put" || f == "resid_list_freeze") { return true; }
-    return lo_has_str(["resid_overflow_check", "resid_div_check", "resid_conv_check", "resid_index_abort", "resid_abort", "resid_list_len", "resid_list_elems", "resid_list_get", "resid_list_get_nc", "resid_bl_get", "resid_bl_get_nc", "resid_list_get_v", "resid_bl_get_v", "resid_list_vdata", "resid_list_vlen", "resid_bl_vlen", "resid_list_rec_at", "str_char_at", "str_len", "resid_str_eq", "abs_i64", "min_i64", "max_i64", "clamp_i64"], f, 0);
+    // An assertion allocates nothing when it holds, and when it fails it
+    // does not return (the catch that takes it pops what was made).
+    return lo_has_str(["resid_assert", "resid_todo", "resid_expect_fail", "resid_overflow_check", "resid_div_check", "resid_conv_check", "resid_index_abort", "resid_abort", "resid_list_len", "resid_list_elems", "resid_list_get", "resid_list_get_nc", "resid_bl_get", "resid_bl_get_nc", "resid_list_get_v", "resid_bl_get_v", "resid_list_vdata", "resid_list_vlen", "resid_bl_vlen", "resid_list_rec_at", "str_char_at", "str_len", "resid_str_eq", "abs_i64", "min_i64", "max_i64", "clamp_i64"], f, 0);
 }
 
 // Functions that allocate by themselves (1), whatever their callees do.

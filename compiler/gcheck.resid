@@ -391,13 +391,15 @@ Bool gm_needs_covered(GK k, List(Str) ns, Int i, GU ui, Int depth) {
 
 Bool gm_builtin_behavior(Str b) { return b == "Show" || b == "Serialize" || b == "Eq" || b == "Ord" || b == "Hash"; }
 
-// The first of ts that is an alias or constraint type whose chain ends at
-// a scalar (a number, Bool), or "".
+// The first of ts that is, or holds anywhere inside it (List(Pin),
+// Option(Map(Str, Pin)), ...), an alias or constraint type whose chain ends
+// at a scalar: one lowering compiles as something else (ct_erase), or "".
 Str gm_scalar_alias_in(GK k, List(Str) ts, Int i) {
     if (i >= ts.len()) { return ""; }
     Str t = str_trim(ts[i]);
     Str e = gm_alias_end(k, t, 0);
     if (e != t && (is_num(e) || e == "Bool")) { return t; }
+    if (ct_erase_text(k.fs.ctn, k.fs.ctb, t) != t) { return t; }
     return gm_scalar_alias_in(k, ts, i + 1);
 }
 
@@ -846,7 +848,7 @@ Str gm_inst_err(GK k, Int i, List(Int) nls, Str smap, Int prel, List(Str) pk) {
     // redacting Show(Pin) printed the number from a parameter). Refused,
     // as a scalar's own Show is; a record gives the type its own.
     Str sae = if (gm_builtin_behavior(b)) { gm_scalar_alias_in(k, ts, 0) } else { "" };
-    if (sae != "") { return "E0266: " + inst + ": " + sae + " is an alias of a scalar, compiled as the scalar itself, so " + b + " cannot be given for it; make it a record (type " + sae + " = { ... };) to give it its own " + b; }
+    if (sae != "") { return "E0266: " + inst + ": " + sae + " is or holds an alias of a scalar, compiled as the scalar itself, so " + b + " cannot be given for it; make the alias a record (type Name = { ... };) to give it its own " + b; }
     Bool scalar = b == "Show" && ts.len() == 1 && (is_num(ts[0]) || ts[0] == "Bool" || ts[0] == "Str");
     if (scalar && lev == 3) { return "behavior Show(" + ts[0] + "): numbers, Bool and Str have a fixed display; wrap the value in a record to give it its own format"; }
     Str dup = gm_dup_err(k, i, 0, inst);
@@ -1867,7 +1869,10 @@ GKT gk_sort(GK k0, Int id) {
     if (ov != "") { return gk_sort_inst(gk_log(k, f"U|{id}|" + ov), id, v.ty, elem, ov); }
     // Without `using`, the built-in Ord of a numeric or Str element (spec §11).
     if (u < 0) {
-        Bool dflt = (is_num(elem) && !is_dec_ty(elem)) || num_norm(elem) == "Str";
+        // An alias of a number sorts as the number (it is compiled as one,
+        // and E0266 refuses it an Ord of its own).
+        Str ee = ct_erase(k.fs.ctn, k.fs.ctb, elem);
+        Bool dflt = (is_num(ee) && !is_dec_ty(ee)) || num_norm(ee) == "Str";
         if (dflt) { return gt(k, v.ty, id); }
         // The element type's own Ord instance is inserted automatically;
         // a generic one (Ord(Pair(T))) through a synthesized copy.
@@ -1903,7 +1908,9 @@ GKT gk_sort_inst(GK k, Int id, Str lty, Str elem, Str o) {
     Int bi = ck_b_index(k.fs, head, param);
     Bool builtin_ord = bi < 0 && head == "Ord" && ((is_num(param) && !is_dec_ty(param)) || param == "Str");
     if (builtin_ord) {
-        if (!ty_same(param, elem)) { return gterr(k, "behavior Ord(" + param + ") orders " + param + ", but the list holds " + elem, id); }
+        // Compared as compiled: Ord(Int) orders a list of `type Pin = Int`.
+        Bool same = ty_same(param, elem) || ty_same(ct_erase(k.fs.ctn, k.fs.ctb, param), ct_erase(k.fs.ctn, k.fs.ctb, elem));
+        if (!same) { return gterr(k, "behavior Ord(" + param + ") orders " + param + ", but the list holds " + elem, id); }
         return gt(k, v.ty, id);
     }
     if (bi < 0) { return gterr(k, "no behavior instance " + head + "(" + param + ") is defined", id); }

@@ -27,6 +27,22 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zze. Scoped scalar calls, per-test scopes, scalar aliases (RB-46, 2026-11-29)
+
+A call returning a scalar inside an expression or an expression statement
+now frees what it allocates when it returns (`one() + one() + one()` with
+three Argon2 stretches held 3.6 GB; now 1 GB), and each `residc test` test
+runs in a scope of its own (a test that may spawn at depth 0, as before).
+Scalar aliases (`type Pin = Int`, constraint types, aliases of them) are now
+their scalars everywhere they are compiled: calls returning one were
+emitted returning a pointer, and a hole or list slot read the value as an
+address. Language change (pending the owner's approval): Eq, Ord, Hash,
+Show and Serialize instances of such an alias, or of a type holding one
+(`List(Pin)`), are refused with E0266; make the alias a record (`type Pin =
+{ Int v; }`) to give it its own. A list of aliases sorts by its scalar's
+order. AGENTS.md (Scalar aliases; Scoped calls and statements) has the
+details.
+
 ### 0zzd. Loop regions for `for` and `while`; f-strings are not leaves (2026-11-26)
 
 Found by a memory hunt: a `for` or `while` body kept every step's

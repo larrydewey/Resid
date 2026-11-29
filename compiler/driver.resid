@@ -586,9 +586,19 @@ Str ct_erase_in(List(Str) ctn, List(Str) ctb, Str t, Int i, Str acc) {
     if (!id0) { return ct_erase_in(ctn, ctb, t, i + 1, acc + str_from_code(c)); }
     Int e = ct_ident_end(t, i + 1);
     Str w = str_slice(t, i, e);
-    Bool call = e < str_len(t) && str_char_at(t, e) == 40;
+    // A type's name starts with a capital (E0222); a field's or a
+    // parameter's name in the same text does not.
+    Bool call = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90;
     Str se = if (call) { "" } else { ct_scalar_end(ctn, ctb, w) };
     return ct_erase_in(ctn, ctb, t, e, acc + (if (se != "") { se } else { w }));
+}
+
+// Every scalar alias named anywhere in a text of types (a record's
+// "name:Type,..." fields, a function's parameter list, a sum's variants)
+// replaced by its scalar.
+Str ct_erase_text(List(Str) ctn, List(Str) ctb, Str t) {
+    if (ctn.len() == 0) { return t; }
+    return ct_erase_in(ctn, ctb, t, 0, "");
 }
 
 Int ct_ident_end(Str t, Int i) {
@@ -11380,7 +11390,7 @@ List(Str) hdr_core = ["declare i1 @print(ptr)", "declare i1 @println(ptr)", "dec
     Map(Str, Int) armat = if (sec_arm_ok(all0, sechits, 0)) { sechits } else { armall.insert("main", 1) };
     List(Str) all0s = if (secmode && !testmode) { sec_arm_ir(all0, armat, 0, ListBuf()).push("declare void @resid_secret_arm()").finish() } else { all0 };
     List(Str) all1 = if (fn_index(fs, "main") >= 0) { all0s.concat(main_entry_ir(secmode && !testmode)) } else { all0s };
-    List(Str) all2 = if (testmode) { all1.concat(td_main_ir(td.names, td.syms, rz_spawn_names(all1), td_module_name(path), secmode)).concat(start_entry_ir()) } else { all1 };
+    List(Str) all2 = if (testmode) { all1.concat(td_main_ir(td.names, td.syms, rz_spawn_names(all1.concat(cmp_defs_all(fs))), td_module_name(path), secmode)).concat(start_entry_ir()) } else { all1 };
     List(Str) all3 = if (gdbg) { all2.concat(dbg_unit_ir(gdf.paths)) } else { all2 };
     // Native modules (spec §47): stubs, thunks and the host table, and each
     // checked, rewritten artifact for the link.

@@ -586,9 +586,19 @@ Str ct_erase_in(List(Str) ctn, List(Str) ctb, Str t, Int i, Str acc) {
     if (!id0) { return ct_erase_in(ctn, ctb, t, i + 1, acc + str_from_code(c)); }
     Int e = ct_ident_end(t, i + 1);
     Str w = str_slice(t, i, e);
-    Bool call = e < str_len(t) && str_char_at(t, e) == 40;
+    // A type's name starts with a capital (E0222); a field's or a
+    // parameter's name in the same text does not.
+    Bool call = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90;
     Str se = if (call) { "" } else { ct_scalar_end(ctn, ctb, w) };
     return ct_erase_in(ctn, ctb, t, e, acc + (if (se != "") { se } else { w }));
+}
+
+// Every scalar alias named anywhere in a text of types (a record's
+// "name:Type,..." fields, a function's parameter list, a sum's variants)
+// replaced by its scalar.
+Str ct_erase_text(List(Str) ctn, List(Str) ctb, Str t) {
+    if (ctn.len() == 0) { return t; }
+    return ct_erase_in(ctn, ctb, t, 0, "");
 }
 
 Int ct_ident_end(Str t, Int i) {

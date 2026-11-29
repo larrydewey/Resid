@@ -21,6 +21,8 @@
 //     comparator's wrapper (__cmp_f, a keyed definition) is read by the
 //     spawn analysis, so the statement's scope goes (it held every job's
 //     region: 179 MB for 60 elements).
+//   sortinst: the same through an Ord instance (sort(xs)): its comparator
+//     comes from the module's header (cmp_defs_all), not a keyed line.
 //   mutual: 300,000 levels of `Int r = pong(k - 1)` / `Int r = ping(..)`:
 //     those bindings open through the cap (the region range ran out).
 //   utf8: an abort text cut at its 1 KB copy ends on a whole character.
@@ -104,6 +106,16 @@ List(Big) mkp(Int i, Int n, ListBuf(Big) acc) {
     return mkp(i + 1, n, acc.push(Big {.n = (i * 7919) % n}));
 }
 Int first_n(List(Big) xs) { return xs[0].n + xs.len(); }
+type Bag = { Int n; };
+Int cmp_bag(Bag a, Bag b) { return cmp_big(Big {.n = a.n}, Big {.n = b.n}); }
+Bag lst_bag(Bag a, Bag b) { return if (cmp_bag(a, b) <= 0) { a } else { b }; }
+Bag gst_bag(Bag a, Bag b) { return if (cmp_bag(a, b) >= 0) { a } else { b }; }
+Ord(Bag) = {.compare = cmp_bag, .least = lst_bag, .greatest = gst_bag};
+List(Bag) mkb(Int i, Int n, ListBuf(Bag) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mkb(i + 1, n, acc.push(Bag {.n = (i * 7919) % n}));
+}
+Int first_b(List(Bag) xs) { return xs[0].n + xs.len(); }
 
 Int ping(Int k) {
     if (k <= 0) { return 0; }
@@ -155,6 +167,7 @@ Int main() {
     }
     if (s == "bindcap") { println(f"{rec(rt 2000)}"); }
     if (s == "sortspawn") { println(f"{first_n(sort(mkp(0, rt 60, ListBuf()), using = cmp_big))}"); }
+    if (s == "sortinst") { println(f"{first_b(sort(mkb(0, rt 60, ListBuf())))}"); }
     if (s == "mutual") { println(f"{ping(rt 300000)}"); }
     if (s == "utf8") {
         Result(Int, RegionError) r1 = spawn () { return bad8(rt 3) + 1; };
