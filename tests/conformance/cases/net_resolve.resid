@@ -33,10 +33,24 @@ Int main() {
     Int a = resid_tcp_accept(lfd);
     println(f"{addr} {c >= 0} {a >= 0} {same(net_peer_addr(c), addr)} {net_peer_addr(0 - 1).len()}");
     println(f"{net_connect_addr([1, 2, 3], port)} {net_connect_addr([127, 0, 0, 256], port)}");
+    // Unspecified and IPv4-mapped addresses are refused: what they reach is
+    // not what their bytes say (0.0.0.0 and :: reach this machine,
+    // ::ffff:127.0.0.1 reaches 127.0.0.1).
+    List(Int) z16 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    List(Int) m16 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1];
+    println(f"{net_connect_addr([0, 0, 0, 0], port)} {net_connect_addr(z16, port)} {net_connect_addr(m16, port)}");
     _ = resid_tcp_close(a);
     _ = resid_tcp_close(c);
     _ = resid_tcp_close(lfd);
     return 0;
+}
+
+@requires(network(readonly))
+Str refused(List(Str) hs, Int i) {
+    if (i >= hs.len()) { return "all"; }
+    List(Int) r = resid_tcp_resolve(hs[i]);
+    if (r.len() != 1 || r[0] != 1) { return hs[i] + f" -> {r}"; }
+    return refused(hs, i + 1);
 }
 
 Str rshow(Result(List(List(Int)), ResolveError) r) {
