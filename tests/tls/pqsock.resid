@@ -1,0 +1,75 @@
+// pqsock.resid — X25519MLKEM768 and HelloRetryRequest over loopback
+// sockets: this repository's client against both of its servers, the
+// blocking one (tls_accept, tls_server_handshake_groups) and the event
+// loop (tls_accept_loop over the TlsSess session).
+//
+//   pqsock MODE        (run from the repository root)
+//
+// MODE is blocking-hrr, loop-hrr, blocking-pq-only or loop-pq-only. The
+// HRR modes offer the hybrid with only an x25519 share, so the server
+// asks for the hybrid; the pq-only modes serve `[X25519MLKEM768]` to an
+// x25519-only client, which is refused with handshake_failure (alert 40).
+// Prints `CLIENT <group or failure>` and, for the blocking server,
+// `SERVER <group>`; one GET is answered either way it succeeds.
+
+import "tlsclient.resid";
+import "tlswire.resid";
+import "tlsserver.resid";
+import "tlsmsg.resid";
+import "tlskey.resid";
+import "chain.resid";
+import "wire.resid";
+import "httpserv.resid";
+
+HttpReply answer(HttpRequest r) {
+    return http_reply_text(200, "text/plain; charset=utf-8", "pq ok\n");
+}
+
+@requires(network(readonly), declassify)
+Int serve_one(Int lfd, TlsCfg conf) {
+    Int fd = resid_tcp_accept(lfd);
+    Accepted(TlsConn) a = wire_accept(conf, fd);
+    if (!a.ok) { _ = resid_tcp_close(fd); return -1; }
+    Int g = a.conn.keys.group;
+    _ = http_serve_conn(a.conn, lambda(r) { answer(r) }, http_limits());
+    return g;
+}
+
+@requires(args, filesystem(readonly), network(readonly), clock(readonly), declassify, provision)
+Int main() {
+    Str mode = args.get(1);
+    Option(ServerKey) mk = tls_key_load("tests/tls/fixtures/srv.key");
+    ServerKey key = mk else { EdKey([]) };
+    List(List(Int)) chain = tls_chain_load("tests/tls/fixtures/srv.pem");
+    TrustStore store = trust_store_load("tests/tls/fixtures/srvca.pem");
+    Int hy = ts_group_x25519mlkem768();
+    Int x = ts_group_x25519();
+    Bool pq_only = mode == "blocking-pq-only" || mode == "loop-pq-only";
+    TlsCfg base = tls_cfg(key, chain, ["http/1.1"]);
+    TlsCfg conf = if (pq_only) { tls_cfg_groups(base, [hy]) } else { base };
+    TlsClientCfg c0 = tls_client_cfg("localhost", store, ["http/1.1"]);
+    TlsClientCfg cfg = if (pq_only) { tls_client_cfg_groups(c0, [x], [x]) } else { tls_client_cfg_groups(c0, [hy, x], [x]) };
+    Int lfd = http_listen(0);
+    Int port = http_bound_port(lfd);
+    Bool blocking = mode == "blocking-hrr" || mode == "blocking-pq-only";
+    Result(Int, RegionError) worker = spawn (network(readonly), declassify) {
+        return if (blocking) { serve_one(lfd, conf) } else { tls_accept_loop(lfd, conf, lambda(r) { answer(r) }, http_limits(), 1) };
+    };
+    TlsDial d = tls_client_connect("localhost", port, cfg);
+    if (d.err != "") {
+        println("CLIENT " + d.err);
+        _ = resid_tcp_close(lfd);
+        Int w = worker else { -2 };
+        if (blocking) { println(f"SERVER {w}"); }
+        return 0;
+    }
+    WireOut(TlsClient) sent = wire_send(d.conn, http_bytes("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"));
+    WireIn(TlsClient) in = wire_fill(sent.conn, [], 64, 65536);
+    Str body = http_text(in.data, 0, in.data.len());
+    Bool served = str_index_of(body, "pq ok", 0) >= 0;
+    println("CLIENT " + ts_group_name(tlsclient_group(d.conn)) + f" served={served}");
+    _ = wire_close(in.conn);
+    Int w = worker else { -2 };
+    if (blocking) { println("SERVER " + ts_group_name(w)); }
+    return 0;
+}

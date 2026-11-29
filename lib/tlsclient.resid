@@ -17,10 +17,17 @@
 // `network` family. The trust store is passed in, so loading it (and the
 // authority that takes) stays with the caller.
 //
-// The secrets are typed secret (spec §48): the ephemeral x25519 key, the
-// shared secret, the key schedule and the record keys are
+// Key exchange: the first hello offers the post-quantum hybrid
+// X25519MLKEM768 (0x11EC, draft-ietf-tls-ecdhe-mlkem), then x25519, then
+// secp256r1, with a share for each (`tls_client_cfg_groups` changes
+// both), and answers a HelloRetryRequest for any of them once. The group
+// the server chose is the connection's `tlsclient_group`.
+//
+// The secrets are typed secret (spec §48): the ephemeral x25519 keys, the
+// ML-KEM seeds and decapsulation key, both shared secrets, the key
+// schedule and the record keys are
 // List(Secret(UInt(8))), on lib/tls.resid's generic key schedule and
-// record layer. The key share, the client's Finished MAC, record
+// record layer. The key shares, the client's Finished MAC, record
 // ciphertext and the plaintext handed up are published by design, and a
 // record's tag and the server's Finished publish one-bit verdicts, so
 // the handshake, the transport and tls_https_get carry
@@ -34,6 +41,7 @@ import "tls.resid";
 import "tlsmsg.resid";
 import "ecdsa.resid";
 import "x25519g.resid";
+import "mlkem.resid";
 import "chain.resid";
 import "clock.resid";
 
@@ -46,11 +54,17 @@ type TlsClient = { Int fd; TlsKeys keys; Bool eof; List(Int) buf; };
 /// The connection's TLS exporter secret, for `challenge_with_channel`.
 pub ChannelExporter tlsclient_exporter(TlsClient c) { return ChannelExporter {.x = c.keys.exp}; }
 
+/// The key-exchange group the connection's handshake used: 0x11ec (4588)
+/// for X25519MLKEM768, 29 for x25519, 23 for secp256r1.
+pub Int tlsclient_group(TlsClient c) { return c.keys.group; }
+
 /// What a client is told before it connects.
 /// `name` is sent as the server name and checked against the certificate,
-/// `store` is what the chain must reach, `alpn` the protocols to offer, and
-/// `deadline_ms` bounds the whole connection from the handshake on.
-type TlsClientCfg = { Str name; TrustStore store; List(Str) alpn; Int deadline_ms; };
+/// `store` is what the chain must reach, `alpn` the protocols to offer,
+/// `deadline_ms` bounds the whole connection from the handshake on, and
+/// `groups` are the key-exchange groups offered (most preferred first),
+/// `shares` those the first hello carries a key share for.
+type TlsClientCfg = { Str name; TrustStore store; List(Str) alpn; Int deadline_ms; List(Int) groups; List(Int) shares; };
 
 /// The default whole-connection deadline in milliseconds: five minutes.
 /// That is a 64 MB artifact at about 250 KB/s.
@@ -58,13 +72,13 @@ pub Int tls_client_deadline_ms() { return 300000; }
 
 /// A client configuration with the default deadline.
 pub TlsClientCfg tls_client_cfg(Str name, TrustStore store, List(Str) alpn) {
-    return TlsClientCfg { .name = name, .store = store, .alpn = alpn, .deadline_ms = tls_client_deadline_ms() };
+    return TlsClientCfg { .name = name, .store = store, .alpn = alpn, .deadline_ms = tls_client_deadline_ms(), .groups = tls_client_groups_default(), .shares = tls_client_groups_default() };
 }
 
 /// The configuration `c` with its deadline replaced by `ms` milliseconds.
 /// A deadline of 0 leaves only the socket's 30 s per read or blocked send.
 pub TlsClientCfg tls_client_cfg_within(TlsClientCfg c, Int ms) {
-    return TlsClientCfg { .name = c.name, .store = c.store, .alpn = c.alpn, .deadline_ms = ms };
+    return TlsClientCfg { .name = c.name, .store = c.store, .alpn = c.alpn, .deadline_ms = ms, .groups = c.groups, .shares = c.shares };
 }
 
 /// The result of a connect: the connection, or why there is none.
@@ -108,17 +122,24 @@ pub TlsDial tls_client_connect(Str host, Int port, TlsClientCfg cfg) {
 @requires(network(readonly), clock(readonly), declassify)
 pub TlsDial tls_client_on(Int fd, TlsClientCfg cfg) {
     _ = resid_tcp_deadline(fd, cfg.deadline_ms);
-    // Secret from the moment it is drawn; the share is published. A
-    // secp256r1 share too (a scalar below the order: its top byte below
-    // 0xff), for servers that offer no x25519.
-    List(Secret(UInt(8))) priv = random_secret(32);
-    List(Secret(UInt(8))) priv_p = [classify((UInt(8))(random_bytes(1)[0] % 255))].concat(random_secret(31));
-    List(Int) ch = tlsmsg_client_hello_shares(cfg.name, cfg.alpn, random_bytes(32), x25519g_public(priv), ec_public_keyg(P256, priv_p));
-    if (!tc_send_plain(fd, ch)) {
+    // Secret from the moment they are drawn; the shares are published.
+    TcHello h = tc_hello(cfg, random_bytes(32), tc_secrets_draw(cfg.shares));
+    if (!tc_send_plain(fd, h.ch)) {
         _ = resid_tcp_close(fd);
         return tls_dial_err("cannot send the client hello");
     }
-    TcDone d = tls_client_finish_shares(ch, priv, priv_p, cfg, clock_now(), ts_in(fd));
+    TcDone d0 = tls_client_answer(h, cfg, clock_now(), ts_in(fd));
+    // Two returns rather than one selection of the two answers: the key
+    // check (compiler/ekey.resid) keeps at most four alternatives of a
+    // value apart, and these two together have more.
+    if (d0.err == "" && d0.retry != 0) { return tc_dial_done(fd, tc_retry_on(fd, h, cfg, d0)); }
+    return tc_dial_done(fd, d0);
+}
+
+// The connection once the server's flight is read: the client's Finished
+// sent, or the socket closed and why.
+@requires(network(readonly))
+TlsDial tc_dial_done(Int fd, TcDone d) {
     if (d.err != "") {
         _ = resid_tcp_close(fd);
         return tls_dial_err(d.err);
@@ -131,15 +152,191 @@ pub TlsDial tls_client_on(Int fd, TlsClientCfg cfg) {
     return TlsDial { .conn = c, .err = "" };
 }
 
+// The second hello a HelloRetryRequest asked for, with fresh secrets for
+// the one group it named, and the server's answer to it.
+@requires(network(readonly), clock(readonly), declassify)
+TcDone tc_retry_on(Int fd, TcHello h, TlsClientCfg cfg, TcDone d0) {
+    TcHello h2 = tc_hello_retry(h, cfg, d0, tc_secrets_draw([d0.retry]));
+    if (!tc_send_plain(fd, h2.ch)) { return tc_fail(d0.in, "cannot send the second client hello"); }
+    return tls_client_answer(h2, cfg, clock_now(), d0.in);
+}
+
 /// The outcome of `tls_client_finish`: the input left over and the keys.
 /// `finished` is the client's protected Finished record, for the caller to
-/// send; `err` is empty on success.
-type TcDone = { TsIn in; TlsKeys keys; List(Int) finished; Str err; };
+/// send; `err` is empty on success. When the server answered with a
+/// HelloRetryRequest, `retry` is the group it asked for (0 otherwise),
+/// `hrr` the request and `cookie` its cookie: `tc_hello_retry` makes the
+/// second hello from them, and nothing else is set.
+type TcDone = { TsIn in; TlsKeys keys; List(Int) finished; Str err; Int retry; List(Int) hrr; List(Int) cookie; };
 
 TcDone tc_fail(TsIn in, Str err) {
     List(Int) none = [];
-    return TcDone { .in = in, .keys = tls_keys_none(), .finished = none, .err = err };
+    return TcDone { .in = in, .keys = tls_keys_none(), .finished = none, .err = err, .retry = 0, .hrr = none, .cookie = none };
 }
+
+// ─── Key shares ───────────────────────────────────────────────────────
+//
+// The client offers X25519MLKEM768 (draft-ietf-tls-ecdhe-mlkem) first,
+// x25519 second and secp256r1 third, with a share for each: a server that
+// knows the hybrid gets a post-quantum key exchange in one round trip, and
+// one that does not picks x25519 from the same hello. The hybrid share is
+// an ML-KEM-768 encapsulation key followed by an X25519 public key (its
+// own, not the x25519 share's); the server answers with the ML-KEM
+// ciphertext followed by its X25519 key, and the shared secret is the
+// ML-KEM secret followed by the X25519 one. Every private value -- the
+// X25519 keys, the secp256r1 scalar, the ML-KEM seeds and decapsulation
+// key, and both shared secrets -- is secret; the shares are published.
+
+/// The groups a client offers by default, most preferred first:
+/// X25519MLKEM768, x25519, secp256r1. The default config sends a key share
+/// for each.
+pub List(Int) tls_client_groups_default() { return [ts_group_x25519mlkem768(), ts_group_x25519(), ts_group_secp256r1()]; }
+
+/// The configuration `c` offering `groups` in supported_groups, most
+/// preferred first, with key shares in the first hello for those of
+/// `shares` this client can compute (X25519MLKEM768, x25519, secp256r1).
+/// A group offered without a share is one the server may ask for with a
+/// HelloRetryRequest; with no shares at all, it has to.
+pub TlsClientCfg tls_client_cfg_groups(TlsClientCfg c, List(Int) groups, List(Int) shares) {
+    return TlsClientCfg { .name = c.name, .store = c.store, .alpn = c.alpn, .deadline_ms = c.deadline_ms, .groups = groups, .shares = shares };
+}
+
+/// The client's ephemeral secrets for one ClientHello: an X25519 key for
+/// the x25519 share, another for the hybrid's X25519 half, a secp256r1
+/// scalar, and the ML-KEM-768 key-generation seeds `mlkem_d` and
+/// `mlkem_z` (FIPS 203 KeyGen_internal). Only those of the groups the
+/// hello carries a share for are used; the rest may be empty.
+pub type TcSecrets = {
+    List(Secret(UInt(8))) x25519; List(Secret(UInt(8))) hx25519; List(Secret(UInt(8))) p256;
+    List(Secret(UInt(8))) mlkem_d; List(Secret(UInt(8))) mlkem_z;
+};
+
+/// Fresh secrets for shares in `groups`, drawn from the system's random
+/// source; nothing is drawn for a group not named.
+pub TcSecrets tc_secrets_draw(List(Int) groups) {
+    List(Secret(UInt(8))) none = [];
+    Bool hy = tc_has(groups, 0, ts_group_x25519mlkem768());
+    // A secp256r1 scalar of 32 drawn bytes. One at or above the group
+    // order (about one draw in 2^32) has no public key, and the hello then
+    // goes without that share.
+    List(Secret(UInt(8))) p = if (tc_has(groups, 0, ts_group_secp256r1())) { random_secret(32) } else { none };
+    return TcSecrets {
+        .x25519 = if (tc_has(groups, 0, ts_group_x25519())) { random_secret(32) } else { none },
+        .hx25519 = if (hy) { random_secret(32) } else { none },
+        .p256 = p,
+        .mlkem_d = if (hy) { random_secret(32) } else { none },
+        .mlkem_z = if (hy) { random_secret(32) } else { none }
+    };
+}
+
+Bool tc_has(List(Int) xs, Int i, Int x) {
+    if (i >= xs.len()) { return false; }
+    if (xs[i] == x) { return true; }
+    return tc_has(xs, i + 1, x);
+}
+
+/// A ClientHello sent, and what reading the answer to it takes: the hello
+/// as sent (`ch`), the transcript before it (`prefix`: empty, or after a
+/// HelloRetryRequest the first hello's message_hash and the request), the
+/// client random, the groups offered and those it carries a share for
+/// (`shared`), the private keys behind those shares (secret), and
+/// `retried`, true when no HelloRetryRequest may follow (after one, or
+/// when the caller cannot send a second hello).
+pub type TcHello = {
+    List(Int) ch; List(Int) prefix; List(Int) random; List(Int) groups; List(Int) shared;
+    List(Secret(UInt(8))) x25519; List(Secret(UInt(8))) hx25519; List(Secret(UInt(8))) p256; List(Secret(UInt(8))) mlkem_dk;
+    Bool retried;
+};
+
+// The shares a hello carries and the ML-KEM decapsulation key behind the
+// hybrid one.
+type TcShares = { List(KeyShare) entries; List(Int) groups; List(Secret(UInt(8))) dk; };
+
+@requires(declassify)
+TcShares tc_shares(List(Int) want, Int i, TcSecrets k, TcShares acc) {
+    if (i >= want.len()) { return acc; }
+    Int g = want[i];
+    Bool dup = tc_has(acc.groups, 0, g);
+    if (!dup && g == ts_group_x25519mlkem768() && k.mlkem_d.len() == 32 && k.mlkem_z.len() == 32 && k.hx25519.len() == 32) {
+        MlkemKeys mk = mlkem768_keygen_internal(k.mlkem_d, k.mlkem_z);
+        KeyShare e = KeyShare { .group = g, .key = mk.ek.concat(x25519g_public(k.hx25519)) };
+        return tc_shares(want, i + 1, k, TcShares { .entries = acc.entries.concat([e]), .groups = acc.groups.concat([g]), .dk = mk.dk });
+    }
+    if (!dup && g == ts_group_x25519() && k.x25519.len() == 32) {
+        KeyShare e = KeyShare { .group = g, .key = x25519g_public(k.x25519) };
+        return tc_shares(want, i + 1, k, TcShares { .entries = acc.entries.concat([e]), .groups = acc.groups.concat([g]), .dk = acc.dk });
+    }
+    List(Int) p256 = if (!dup && g == ts_group_secp256r1() && k.p256.len() == 32) { ec_public_keyg(P256, k.p256) } else { [] };
+    if (p256.len() == 65) {
+        KeyShare e = KeyShare { .group = g, .key = p256 };
+        return tc_shares(want, i + 1, k, TcShares { .entries = acc.entries.concat([e]), .groups = acc.groups.concat([g]), .dk = acc.dk });
+    }
+    return tc_shares(want, i + 1, k, acc);
+}
+
+@requires(declassify)
+TcHello tc_build(TlsClientCfg cfg, List(Int) random32, List(Int) want, TcSecrets k, List(Int) prefix, List(Int) cookie, Bool retried) {
+    List(KeyShare) no_entries = [];
+    List(Int) no_groups = [];
+    List(Secret(UInt(8))) none = [];
+    TcShares sh = tc_shares(want, 0, k, TcShares { .entries = no_entries, .groups = no_groups, .dk = none });
+    List(Int) ch = tlsmsg_client_hello_groups(cfg.name, cfg.alpn, random32, cfg.groups, sh.entries, cookie);
+    return TcHello { .ch = ch, .prefix = prefix, .random = random32, .groups = cfg.groups, .shared = sh.groups,
+        .x25519 = k.x25519, .hx25519 = k.hx25519, .p256 = k.p256, .mlkem_dk = sh.dk, .retried = retried };
+}
+
+/// The first ClientHello for `cfg` with the client random `random32`
+/// (32 bytes) and the secrets `k` behind its shares (`cfg.shares` that
+/// are also in `cfg.groups`). tls_client_on draws both; a test that
+/// marks the secrets for valgrind passes them.
+@requires(declassify)
+pub TcHello tc_hello(TlsClientCfg cfg, List(Int) random32, TcSecrets k) {
+    return tc_build(cfg, random32, tc_offered(cfg.shares, cfg.groups, 0, []), k, [], [], false);
+}
+
+List(Int) tc_offered(List(Int) shares, List(Int) groups, Int i, List(Int) acc) {
+    if (i >= shares.len()) { return acc; }
+    List(Int) next = if (tc_has(groups, 0, shares[i])) { acc.concat([shares[i]]) } else { acc };
+    return tc_offered(shares, groups, i + 1, next);
+}
+
+/// The second ClientHello, after `d` reported a HelloRetryRequest for the
+/// hello `h`: the same hello with one key share, in the group asked for,
+/// made with `k`, and the request's cookie echoed. Its transcript starts
+/// with the first hello's message_hash and the request (RFC 8446 §4.4.1).
+@requires(declassify)
+pub TcHello tc_hello_retry(TcHello h, TlsClientCfg cfg, TcDone d, TcSecrets k) {
+    List(Int) prefix = ts_message_hash(h.ch).concat(d.hrr);
+    return tc_build(cfg, h.random, [d.retry], k, prefix, d.cookie, true);
+}
+
+// The shared secret for the server's `share` in `group`, from the private
+// key behind this hello's share in it; empty when the hello has none, the
+// share is the wrong size, or a key exchange refuses it. A hybrid share is
+// the ML-KEM-768 ciphertext then the server's X25519 key, and the secret
+// the ML-KEM secret then the X25519 one. An all-zero X25519 secret (a
+// low-order share) is refused (RFC 8446 §7.4.2), and whether it was is
+// one public bit; a secp256r1 point off the curve gives no secret either.
+@requires(declassify)
+List(Secret(UInt(8))) tc_shared(TcHello h, Int group, List(Int) share) {
+    List(Secret(UInt(8))) none = [];
+    if (!tc_has(h.shared, 0, group)) { return none; }
+    if (group == ts_group_x25519mlkem768()) {
+        if (share.len() != ts_mlkem768_server_share_len()) { return none; }
+        List(Secret(UInt(8))) k1 = mlkem768_decaps(h.mlkem_dk, share[0..1088]);
+        List(Secret(UInt(8))) k2 = x25519g_shared(h.hx25519, share[1088..1120]);
+        if (k1.len() != 32 || k2.len() != 32) { return none; }
+        return k1.concat(k2);
+    }
+    if (group == ts_group_x25519()) {
+        if (share.len() != 32) { return none; }
+        return x25519g_shared(h.x25519, share);
+    }
+    if (group == ts_group_secp256r1() && share.len() == 65 && share[0] == 4) { return ecdhg(P256, h.p256, share); }
+    return none;
+}
+
+// ─── The handshake ────────────────────────────────────────────────────
 
 /// The client's half of the handshake after its ClientHello `ch` went out.
 /// `priv` is the key whose share `ch` carries; the server's answer is read
@@ -153,33 +350,86 @@ pub TcDone tls_client_finish(List(Int) ch, List(Secret(UInt(8))) priv, TlsClient
 
 /// As tls_client_finish, when `ch` also carried a secp256r1 share whose
 /// private key is `priv_p` (empty: none): the server's choice decides
-/// which key makes the shared secret.
+/// which key makes the shared secret. A HelloRetryRequest is refused: this
+/// entry point cannot send a second hello (tls_client_answer can).
 @requires(network(readonly), declassify)
 pub TcDone tls_client_finish_shares(List(Int) ch, List(Secret(UInt(8))) priv, List(Secret(UInt(8))) priv_p, TlsClientCfg cfg, Instant now, TsIn in0) {
-    TsRec sh_rec = ts_read_record(in0);
+    List(Secret(UInt(8))) none = [];
+    List(Int) shared = if (priv_p.len() == 32) { [ts_group_x25519(), ts_group_secp256r1()] } else { [ts_group_x25519()] };
+    TcHello h = TcHello { .ch = ch, .prefix = [], .random = [], .groups = shared, .shared = shared,
+        .x25519 = priv, .hx25519 = none, .p256 = priv_p, .mlkem_dk = none, .retried = true };
+    return tls_client_answer(h, cfg, now, in0);
+}
+
+// A plaintext handshake record, past any change_cipher_spec before it
+// (a server in middlebox compatibility mode sends one after a
+// HelloRetryRequest).
+@requires(network(readonly))
+TsRec tc_read_hello_rec(TsIn in, Int rounds) {
+    TsRec r = ts_read_record(in);
+    if (r.ok && r.ctype == 20 && rounds > 0) { return tc_read_hello_rec(r.in, rounds - 1); }
+    return r;
+}
+
+/// The server's answer to the hello `h`, read from `in0` and checked
+/// against `cfg` at time `now`: the keys, or a HelloRetryRequest
+/// (`retry`, see TcDone), or `err`. Nothing here writes, so a TsIn with no
+/// socket runs a whole handshake.
+@requires(network(readonly), declassify)
+pub TcDone tls_client_answer(TcHello h, TlsClientCfg cfg, Instant now, TsIn in0) {
+    TsRec sh_rec = tc_read_hello_rec(in0, 2);
+    if (sh_rec.ok && sh_rec.ctype == 21) {
+        Int desc = if (sh_rec.body.len() >= 2) { sh_rec.body[1] } else { 0 };
+        return tc_fail(sh_rec.in, f"the server refused the hello with alert {desc}");
+    }
     if (!sh_rec.ok || sh_rec.ctype != 22) { return tc_fail(sh_rec.in, "the server did not answer with a handshake"); }
     List(Int) sh = sh_rec.body;
     if (sh.len() < 43 || sh[0] != 2) { return tc_fail(sh_rec.in, "the server hello is not one"); }
-    List(Int) server_share = tc_server_share(sh);
-    List(Int) server_p256 = if (priv_p.len() == 32) { tc_server_share_p256(sh) } else { [] };
     Bool tls13 = tc_says_tls13(sh);
     Bool suite_ok = tc_offers(sh, ts_suite_aes128gcm());
-    if (!tls13 || !suite_ok || (server_share.len() != 32 && server_p256.len() != 65)) {
+    if (!tls13 || !suite_ok) {
         return tc_fail(sh_rec.in, "the server does not speak TLS 1.3 with " + ts_suite_name());
     }
-    // An all-zero shared secret (a low-order share) is refused (RFC 8446
-    // §7.4.2); whether it was is one public bit. A secp256r1 point off the
-    // curve gives no secret either.
-    List(Secret(UInt(8))) shared = if (server_share.len() == 32) { x25519g_shared(priv, server_share) } else { ecdhg(P256, priv_p, server_p256) };
-    if (shared.len() == 0) { return tc_fail(sh_rec.in, "the server's key share is not usable"); }
-    List(Int) tr1 = ch.concat(sh);
+    if (hex_encode(sh_random(sh)) == hex_encode(ts_hrr_random())) { return tc_retry_asked(h, sh, sh_rec.in); }
+    KeyShare ks = tc_server_key_share(sh);
+    if (!tc_has(h.shared, 0, ks.group)) {
+        return tc_fail(sh_rec.in, "the server chose " + ts_group_name(ks.group) + ", which this hello carries no share for");
+    }
+    List(Secret(UInt(8))) shared = tc_shared(h, ks.group, ks.key);
+    if (shared.len() == 0) { return tc_fail(sh_rec.in, "the server's " + ts_group_name(ks.group) + " key share is not usable"); }
+    List(Int) tr1 = h.prefix.concat(h.ch).concat(sh);
+    return tc_flight(sh_rec.in, tr1, shared, ks.group, cfg, now);
+}
+
+// A HelloRetryRequest (RFC 8446 §4.1.4): accepted once, for a group this
+// client offered and did not send a share for -- one that would not change
+// the hello, or that it never offered, is refused (§4.1.4).
+TcDone tc_retry_asked(TcHello h, List(Int) hrr, TsIn in) {
+    if (h.retried && h.prefix.len() > 0) { return tc_fail(in, "the server sent a second HelloRetryRequest"); }
+    if (h.retried) { return tc_fail(in, "the server sent a HelloRetryRequest, which this exchange cannot answer"); }
+    Int g = tc_hrr_group(hrr);
+    if (!tc_has(h.groups, 0, g) || tc_has(h.shared, 0, g) || !tc_can_share(g)) {
+        return tc_fail(in, "the server's HelloRetryRequest asks for " + ts_group_name(g) + ", which this client cannot send");
+    }
+    List(Int) none = [];
+    return TcDone { .in = in, .keys = tls_keys_none(), .finished = none, .err = "", .retry = g, .hrr = hrr, .cookie = tc_hrr_cookie(hrr) };
+}
+
+Bool tc_can_share(Int g) {
+    return g == ts_group_x25519mlkem768() || g == ts_group_x25519() || g == ts_group_secp256r1();
+}
+
+// Everything after the ServerHello: the encrypted flight read and checked,
+// the client's Finished, and the application keys.
+@requires(network(readonly), declassify)
+TcDone tc_flight(TsIn in, List(Int) tr1, List(Secret(UInt(8))) shared, Int group, TlsClientCfg cfg, Instant now) {
     List(Int) th1 = tc_hash(tr1);
     List(Secret(UInt(8))) hs = tlsg_handshake_secret(shared);
     List(Secret(UInt(8))) c_hs = tlsg_c_hs_traffic(hs, th1);
     List(Secret(UInt(8))) s_hs = tlsg_s_hs_traffic(hs, th1);
     List(Secret(UInt(8))) s_key = tlsg_traffic_key(s_hs);
     List(Secret(UInt(8))) s_iv = tlsg_traffic_iv(s_hs);
-    Flight fl = tc_read_flight(sh_rec.in, s_key, s_iv, 0, [], 8);
+    Flight fl = tc_read_flight(in, s_key, s_iv, 0, [], 8);
     if (!fl.ok) { return tc_fail(fl.in, "the server's flight did not arrive whole"); }
     List(Int) ee = tc_msg_at(fl.msgs, 8, 0);
     List(Int) cert = tc_msg_at(fl.msgs, 11, 1);
@@ -219,7 +469,8 @@ pub TcDone tls_client_finish_shares(List(Int) ch, List(Secret(UInt(8))) priv, Li
     if (!offered_it) { return tc_fail(fl.in, "the server selected '" + chosen[0] + "', which this client did not offer"); }
     Str alpn = if (chosen.len() == 0) { "" } else { chosen[0] };
     TlsKeys keys = tls_keys_exporter(tls_keys_pending(tlsg_traffic_key(s_ap), tlsg_traffic_iv(s_ap), tlsg_traffic_key(c_ap), tlsg_traffic_iv(c_ap), alpn, fl.in.buf), master, th4);
-    return TcDone { .in = fl.in, .keys = keys, .finished = cf_rec, .err = "" };
+    List(Int) none = [];
+    return TcDone { .in = fl.in, .keys = tls_keys_group(keys, group), .finished = cf_rec, .err = "", .retry = 0, .hrr = none, .cookie = none };
 }
 
 Str ts_suite_name() {
@@ -409,6 +660,57 @@ pub List(Int) tc_server_share(List(Int) sh) {
     // where the client's is a vector behind a length of its own. Reading
     // one as the other finds nothing.
     return tc_share_scan(sh, e, x.end, none);
+}
+
+/// The server's key share: the group and key of the bare KeyShareEntry in
+/// its key_share extension. A group of -1 and an empty key when there is
+/// none, or the entry does not fit the extension exactly.
+pub KeyShare tc_server_key_share(List(Int) sh) {
+    List(Int) none = [];
+    KeyShare no = KeyShare { .group = -1, .key = none };
+    ShExts x = tc_sh_exts(sh);
+    if (!x.ok) { return no; }
+    Int e = tc_ext_len(sh, x.first, x.end, 51);
+    if (e < 4) { return no; }
+    Int at = tc_find_ext(sh, x.first, x.end, 51);
+    Int klen = sh[at + 2] * 256 + sh[at + 3];
+    if (4 + klen != e) { return no; }
+    return KeyShare { .group = sh[at] * 256 + sh[at + 1], .key = slice_seed(sh, at + 4, klen, []) };
+}
+
+/// The group a HelloRetryRequest `hrr` asks for: its key_share extension,
+/// which is only a group; -1 when it is not exactly that.
+pub Int tc_hrr_group(List(Int) hrr) {
+    ShExts x = tc_sh_exts(hrr);
+    if (!x.ok) { return -1; }
+    if (tc_ext_len(hrr, x.first, x.end, 51) != 2) { return -1; }
+    Int at = tc_find_ext(hrr, x.first, x.end, 51);
+    return hrr[at] * 256 + hrr[at + 1];
+}
+
+/// The cookie a HelloRetryRequest `hrr` carries (RFC 8446 §4.2.2), for
+/// the second hello to echo; empty when it has none.
+pub List(Int) tc_hrr_cookie(List(Int) hrr) {
+    List(Int) none = [];
+    ShExts x = tc_sh_exts(hrr);
+    if (!x.ok) { return none; }
+    Int e = tc_ext_len(hrr, x.first, x.end, 44);
+    if (e < 3) { return none; }
+    Int at = tc_find_ext(hrr, x.first, x.end, 44);
+    Int clen = hrr[at] * 256 + hrr[at + 1];
+    if (clen < 1 || 2 + clen != e) { return none; }
+    return slice_seed(hrr, at + 2, clen, []);
+}
+
+// The length of the first extension of that type, or -1.
+Int tc_ext_len(List(Int) b, Int at, Int end, Int want) {
+    if (at + 4 > end) { return -1; }
+    Int t = b[at] * 256 + b[at + 1];
+    Int l = b[at + 2] * 256 + b[at + 3];
+    Int start = at + 4;
+    if (start + l > end) { return -1; }
+    if (t == want) { return l; }
+    return tc_ext_len(b, start + l, end, want);
 }
 
 /// The server's secp256r1 key share (an uncompressed point), or empty.
