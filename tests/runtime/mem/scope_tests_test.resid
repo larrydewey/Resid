@@ -7,6 +7,9 @@
 //     spawning function's address is taken (mkjob's lambda): they still
 //     run in scopes (every runtime call given a pointer counted as a
 //     spawn, so every test ran flat and kept its memory).
+//   utf8_a, utf8_b: expectation failures whose text is cut at 1 KB inside
+//     a two-byte character: the cut backs up to the character's start (a
+//     lone 0xC3 ended the report before).
 //   scoped_operand, stmt, bound: in a program that holds a secret (wiping
 //     armed), a failure text made inside a scope is copied out before the
 //     scope goes: it came out empty.
@@ -50,3 +53,6 @@ test "big_a" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs.len()).toEqu
 test "big_b" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs[7]).toEqual(7); }
 test "big_c" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs.len()).toEqual(2097152); }
 test "big_d" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs[2097151]).toEqual(2097151); }
+Str long_text(Int n) { return str_repeat("a", n) + str_repeat("é", 400); }
+test "utf8_a" { expect(long_text(rt 960)).toEqual("x"); }
+test "utf8_b" { expect(long_text(rt 961)).toEqual("x"); }

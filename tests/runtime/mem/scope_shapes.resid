@@ -17,9 +17,12 @@
 //   bindcap: 2000 levels of `Int h = heavy(k); Int r = rec(k - 1);`, 1 MB
 //     of garbage a level: the binding of heavy keeps its scope past the
 //     cap (a capped one kept every level's: 3.4 GB).
-//   redact: a call returning an alias whose Show redacts, in a hole, and a
-//     list of such calls: the call kept its declared type (typed as Int,
-//     the hole printed the number; the list's IR did not build).
+//   sortspawn: a sort by a comparator that spawns, in a println: the
+//     comparator's wrapper (__cmp_f, a keyed definition) is read by the
+//     spawn analysis, so the statement's scope goes (it held every job's
+//     region: 179 MB for 60 elements).
+//   mutual: 300,000 levels of `Int r = pong(k - 1)` / `Int r = ping(..)`:
+//     those bindings open through the cap (the region range ran out).
 //   utf8: an abort text cut at its 1 KB copy ends on a whole character.
 //   cbsum: eight 16 MB calls in one expression in this program, where
 //     Show(Big)'s function, which spawns, has its address taken: their
@@ -29,6 +32,8 @@
 
 type Id = Int;
 type Small = Int where value >= 0 && value < 1000;
+// (Show for an alias of a scalar is refused, E0266: tests/conformance/cases
+// err_scalar_alias_show; the alias shapes are alias_scalar_shapes.)
 type Big = { Int n; };
 
 Int deep(Int k) {
@@ -88,10 +93,30 @@ Int rec(Int k) {
     return h + r;
 }
 
-type Pin = Int;
-Str redact(Pin p) { return "****"; }
-Show(Pin) = redact;
-Pin read_pin(Int seed) { List(Str) xs = [f"{seed}"]; return 4000 + str_len(xs[0]) * 17 + seed; }
+Int weigh(Int i) { Str b = blob(i) + blob(i + 1); return str_len(b) + i; }
+Int cmp_big(Big a, Big b) {
+    Result(Str, RegionError) r = spawn () { return f"{weigh(a.n) - weigh(b.n)}"; };
+    Str d = r else { "0" };
+    return if (str_starts_with(d, "-")) { 0 - 1 } else { if (d == "0") { 0 } else { 1 } };
+}
+List(Big) mkp(Int i, Int n, ListBuf(Big) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mkp(i + 1, n, acc.push(Big {.n = (i * 7919) % n}));
+}
+Int first_n(List(Big) xs) { return xs[0].n + xs.len(); }
+
+Int ping(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"ping {k}";
+    Int r = pong(k - 1);
+    return str_len(s) % 2 + r;
+}
+Int pong(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"pong {k}";
+    Int r = ping(k - 1);
+    return str_len(s) % 2 + r;
+}
 
 Int bad8(Int n) {
     Str why = str_repeat("a", 1022 - 18 + n * 0) + str_repeat("é", 10);
@@ -129,11 +154,8 @@ Int main() {
         println(f"{k}");
     }
     if (s == "bindcap") { println(f"{rec(rt 2000)}"); }
-    if (s == "redact") {
-        println(f"pin: {read_pin(n)}");
-        List(Pin) ps = [read_pin(n), read_pin(n)];
-        println(f"{ps}");
-    }
+    if (s == "sortspawn") { println(f"{first_n(sort(mkp(0, rt 60, ListBuf()), using = cmp_big))}"); }
+    if (s == "mutual") { println(f"{ping(rt 300000)}"); }
     if (s == "utf8") {
         Result(Int, RegionError) r1 = spawn () { return bad8(rt 3) + 1; };
         println(tail_of(r1));

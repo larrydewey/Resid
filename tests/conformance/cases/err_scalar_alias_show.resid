@@ -1,0 +1,7 @@
+// A Show instance for an alias of a scalar is refused (E0266): the alias is
+// its scalar where it is compiled, so a redacting Show would hold for some
+// of its values and print others.
+type Pin = Int;
+Str redact(Pin p) { return "****"; }
+Show(Pin) = redact;
+Int main() { return 0; }

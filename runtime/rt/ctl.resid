@@ -10,7 +10,8 @@ Int catch_msg() { return resid_raw_tls("rt_catch_msg", 8); }
 // its reader has copied it, under secret wiping (it may tell of a secret).
 Int catch_keep() { return resid_raw_tls("rt_catch_keep", 1024); }
 
-Int catch_keep_wipe() { return if (secret_wipe()) { resid_raw_fill(catch_keep(), 0, 1024) } else { 0 }; }
+// expect_buf (rt_expect_fail's text, which the catch copied) goes with it.
+Int catch_keep_wipe() { return if (secret_wipe()) { resid_raw_fill(catch_keep(), 0, 1024) + resid_raw_fill(resid_raw_tls("expect_buf", 1024), 0, 1024) } else { 0 }; }
 
 // A C string copied into cap bytes, cut at a character's start: a cut
 // inside a UTF-8 sequence would leave a broken one at the end.
@@ -199,7 +200,7 @@ Int spawn_abort_heap(Int a) {
     Int m0 = ld64(catch_msg());
     _ = if (m0 != buf) { cstr_copy_utf8(buf, if (m0 != 0) { m0 } else { resid_raw_addr("child region aborted") }, 1024) } else { 0 };
     _ = st64(a + 16, 0) + rec_init(a + 352, 0) + st64(a + 432, 2);
-    _ = if (c_strlen(buf) < 512) { cstr_copy_cap(a + 464, buf, 512) + st64(a + 416, a + 464) } else { st64(a + 416, cstr_dup(buf)) };
+    _ = if (c_strlen(buf) < 512) { cstr_copy_utf8(a + 464, buf, 512) + st64(a + 416, a + 464) } else { st64(a + 416, cstr_dup(buf)) };
     // The thread's copies, zeroed under secret wiping once the block has it.
     _ = st64(catch_msg(), 0) + catch_keep_wipe();
     return if (secret_wipe()) { resid_raw_fill(buf, 0, 1024) } else { 0 };
@@ -526,8 +527,8 @@ pub Int rt_expect_fail(Int method, Int actual, Int expected) {
     _ = if (actual != 0 && expected != 0) { sb_lit(sb, resid_raw_addr("\n    expected: ")) + sb_lit(sb, expected) } else { 0 };
     Int full = rt_sb_finish(sb);
     Int buf = resid_raw_tls("expect_buf", 1024);
-    _ = cstr_copy_cap(buf, full, 1024);
-    _ = if (tget(0) != 0) { cstr_copy_cap(fail_buf(), buf, 1024) } else { 0 };
+    _ = cstr_copy_utf8(buf, full, 1024);
+    _ = if (tget(0) != 0) { cstr_copy_utf8(fail_buf(), buf, 1024) } else { 0 };
     return rt_fail(buf, 0);
 }
 
@@ -673,6 +674,8 @@ Int test_run_in(Int body, Int name0, Bool scoped) {
     _ = tset(5, resid_raw_f64_bits(tot));
     _ = if (failed) { tset(2, tget(2) + 1) } else { tset(1, tget(1) + 1) };
     _ = test_report(name, failed, false, ms);
+    // The failure text, once reported, zeroed under secret wiping.
+    _ = if (secret_wipe()) { resid_raw_fill(fail_buf(), 0, 1024) } else { 0 };
     return if (failed) { 1 } else { 0 };
 }
 

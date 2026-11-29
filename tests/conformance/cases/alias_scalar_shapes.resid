@@ -1,0 +1,48 @@
+// Scalar aliases and constraint types (an alias of an alias, Float, Bool,
+// UInt(8), Int(256)) as call results, arguments, list slots, record
+// fields, map values, options, closure results and spawn results: each is
+// its scalar's register (RB-46, ct_erase). On 73faa5d5 the calls were
+// emitted returning a pointer and a hole read the value as an address.
+type Pin = Int;
+type Pin2 = Pin;
+type Temp = Float;
+type Flag = Bool;
+type Oct = UInt(8);
+type Wd = Int(256);
+type Small = Int where value >= 0 && value < 1000;
+type Rec = { Temp t; Flag f; Oct o; Wd w; Small s; };
+Pin pin(Int n) { List(Str) xs = [f"{n}"]; return 4000 + str_len(xs[0]) + n; }
+Pin2 pin2(Int n) { return pin(n); }
+Temp temp(Int n) { List(Str) xs = [f"{n}"]; return (Float) str_len(xs[0]) + 0.5; }
+Flag flag(Int n) { List(Str) xs = [f"{n}"]; return str_len(xs[0]) > 0; }
+Oct oct(Int n) { List(Str) xs = [f"{n}"]; return (UInt(8)) (str_len(xs[0]) + 250); }
+Wd wd(Int n) { List(Str) xs = [f"{n}"]; return (Int(256)) str_len(xs[0]) * 100000000000000000000000; }
+Small small(Int n) { List(Str) xs = [f"{n}"]; return str_len(xs[0]) + 10; }
+Float tf(Temp t) { return t * 2.0; }
+Int pi(Pin p) { return p + 0; }
+Str through(Pin p) { return f"{p}"; }
+Rec mkrec(Int n) { return Rec {.t = temp(n), .f = flag(n), .o = oct(n), .w = wd(n), .s = small(n)}; }
+Temp twice_t(Temp t) { return t; }
+@requires(args)
+Int main() {
+    Int n = str_len(args.get(0)) * 0 + 7;
+    println(f"call {pin(n)} {pin2(n)} {temp(n)} {flag(n)} {oct(n)} {wd(n)} {small(n)}");
+    println(f"arg {tf(temp(n))} {pi(pin(n))} {through(pin(n))}");
+    List(Temp) ts = [temp(n), temp(n)];
+    List(Pin) ps = [pin(n)];
+    List(Wd) ws = [wd(n), wd(n)];
+    println(f"list {ts} {ps} {ws} {ts[0]} {ws[1]}");
+    Rec r = mkrec(n);
+    println(f"rec {r.t} {r.f} {r.o} {r.w} {r.s}");
+    Map(Str, Temp) mt = {"a": temp(n)};
+    println(f"map {mt}");
+    Option(Temp) ot = Some(temp(n));
+    println(f"opt {ot}");
+    Temp closure(Int) ct = lambda(k) { temp(k) };
+    println(f"clo {ct(n)}");
+    Result(Temp, RegionError) sr = spawn () { return temp(rt 7); };
+    Str sv = match sr { Ok(v) => f"{v}", Err(e) => "?" };
+    println(f"spawn {sv}");
+    println(f"id {twice_t(temp(n))}");
+    return 0;
+}

@@ -1,0 +1,6 @@
+// An instance for an alias of an alias of a scalar is refused too (E0266).
+type Pin = Int;
+type Pin2 = Pin;
+Bool same(Pin2 a, Pin2 b) { return true; }
+Eq(Pin2) = same;
+Int main() { return 0; }

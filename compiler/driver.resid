@@ -550,6 +550,54 @@ Str ct_base_of(List(Str) ctn, List(Str) ctb, Str ty) {
     return ctb[i];
 }
 
+// A type as lowering represents it (RB-46): every alias or constraint
+// type whose chain ends at a scalar replaced by that scalar, at the top
+// and inside brackets (`List(Temp)` is `List(Float)`); any other alias at
+// the top by the end of its chain. A value's register then always matches
+// the function that made it: a call returning `type Pin = Int` was emitted
+// returning a pointer while the function returned an i64, and a hole or a
+// list slot read the integer as an address. Instances are not given for
+// such aliases (E0266, gcheck), so nothing is dispatched on their names.
+Str ct_erase(List(Str) ctn, List(Str) ctb, Str ty) {
+    if (ctn.len() == 0) { return ty; }
+    Str top = ct_chain(ctn, ctb, str_trim(ty), 0);
+    return if (str_contains(top, "(")) { ct_erase_in(ctn, ctb, top, 0, "") } else { top };
+}
+
+Str ct_chain(List(Str) ctn, List(Str) ctb, Str t, Int n) {
+    Str b = ct_base_of(ctn, ctb, t);
+    if (b == t || n >= 64) { return b; }
+    return ct_chain(ctn, ctb, str_trim(b), n + 1);
+}
+
+// The scalar a chain ends at, or "".
+Str ct_scalar_end(List(Str) ctn, List(Str) ctb, Str t) {
+    Str e = ct_chain(ctn, ctb, t, 0);
+    if (e == t) { return ""; }
+    Str ll = ll_ty(e);
+    return if (scal_ll(ll) && !str_starts_with(ll, "<")) { e } else { "" };
+}
+
+// The identifiers of t from i replaced by their scalar ends.
+Str ct_erase_in(List(Str) ctn, List(Str) ctb, Str t, Int i, Str acc) {
+    if (i >= str_len(t)) { return acc; }
+    Int c = str_char_at(t, i);
+    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (!id0) { return ct_erase_in(ctn, ctb, t, i + 1, acc + str_from_code(c)); }
+    Int e = ct_ident_end(t, i + 1);
+    Str w = str_slice(t, i, e);
+    Bool call = e < str_len(t) && str_char_at(t, e) == 40;
+    Str se = if (call) { "" } else { ct_scalar_end(ctn, ctb, w) };
+    return ct_erase_in(ctn, ctb, t, e, acc + (if (se != "") { se } else { w }));
+}
+
+Int ct_ident_end(Str t, Int i) {
+    if (i >= str_len(t)) { return i; }
+    Int c = str_char_at(t, i);
+    Bool ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95;
+    return if (ok) { ct_ident_end(t, i + 1) } else { i };
+}
+
 // Inline refinement `[ ... ]`: scan the flat token stream to the closing
 // `]`; returns that token (its `.pos` is just past the bracket).
 Tok find_sqclose_d(Str s, Int pos) {
@@ -833,8 +881,83 @@ Str ll_ty(Str ty) {
         Str digits = str_slice(ty, skip, str_len(ty) - 1);
         return "i" + digits;
     }
+    // A scalar alias or constraint type (`type Pin = Int`, `type Temp =
+    // Float`, `type Small = Int where ...`, an alias of one) is its base's
+    // register (sa_put, set by lowering): a call returning one was emitted
+    // returning a pointer while its function returned the base, and a
+    // hole formatting it read the integer as an address (RB-46).
+    Str sa = sa_ll(ty);
+    if (sa != "") { return sa; }
     // A fixed-capacity value (spec §44) is a pointer to its storage (fixed_arr_ty).
     return "ptr";
+}
+
+// ─── Scalar aliases' registers ─────────────────────────────────────────
+// A table (lowering's, lw_program: sa_reset and sa_put for every alias
+// whose chain ends at a scalar) from a type name to its base's LLVM type,
+// read by ll_ty. Words: 0 the count, then 4096 slots of {key, code}; a
+// key is the name's FNV-1a hash with its length in the top bits (never
+// 0), a code the integer width (i1 .. i512), or -1 double, -2 float,
+// -3 half, -4 fp128.
+pub Int sa_word() { return resid_raw_global("resid_scal_alias", 8 + 4096 * 16); }
+Int sa_slots() { return 4096; }
+
+Int sa_hash(Str s, Int i, Int h) {
+    if (i >= str_len(s)) { return ((h & 72057594037927935) | ((str_len(s) & 127) << 56)) | 1; }
+    return sa_hash(s, i + 1, wrapping_mul(h ^ str_char_at(s, i), 1099511628211));
+}
+
+pub Int sa_reset() { return sa_clear(0); }
+Int sa_clear(Int i) {
+    if (i > sa_slots() * 2) { return 0; }
+    Int _w = resid_raw_store64(sa_word() + i * 8, 0);
+    return sa_clear(i + 1);
+}
+
+// Register `name` as having the LLVM type `ll` (a scalar's); 0, or -1 when
+// the table is full or ll is not one it codes (the name stays a pointer).
+pub Int sa_put(Str name, Str ll) {
+    Int code = sa_code(ll);
+    if (code == 0 || resid_raw_load64(sa_word()) >= sa_slots() / 2) { return 0 - 1; }
+    Int k = sa_hash(name, 0, 1469598103934665603);
+    Int at = sa_find(k, (k & 2147483647) % sa_slots(), 0);
+    if (at < 0) { return 0 - 1; }
+    Int fresh = if (resid_raw_load64(sa_word() + 8 + at * 16) == 0) { 1 } else { 0 };
+    Int _a = resid_raw_store64(sa_word() + 8 + at * 16, k);
+    Int _b = resid_raw_store64(sa_word() + 16 + at * 16, code);
+    Int _c = resid_raw_store64(sa_word(), resid_raw_load64(sa_word()) + fresh);
+    return 0;
+}
+
+// The slot holding key k or the empty one it would go in, probing from i.
+Int sa_find(Int k, Int i, Int n) {
+    if (n >= sa_slots()) { return 0 - 1; }
+    Int kk = resid_raw_load64(sa_word() + 8 + i * 16);
+    if (kk == k || kk == 0) { return i; }
+    return sa_find(k, (i + 1) % sa_slots(), n + 1);
+}
+
+Int sa_code(Str ll) {
+    if (ll == "double") { return 0 - 1; }
+    if (ll == "float") { return 0 - 2; }
+    if (ll == "half") { return 0 - 3; }
+    if (ll == "fp128") { return 0 - 4; }
+    Int n = str_len(ll);
+    if (n < 2 || str_char_at(ll, 0) != 105 || !str_is_int(str_slice(ll, 1, n))) { return 0; }
+    return str_parse_int(str_slice(ll, 1, n));
+}
+
+Str sa_ll(Str ty) {
+    if (resid_raw_load64(sa_word()) == 0) { return ""; }
+    Int k = sa_hash(ty, 0, 1469598103934665603);
+    Int at = sa_find(k, (k & 2147483647) % sa_slots(), 0);
+    if (at < 0 || resid_raw_load64(sa_word() + 8 + at * 16) != k) { return ""; }
+    Int c = resid_raw_load64(sa_word() + 16 + at * 16);
+    if (c == 0 - 1) { return "double"; }
+    if (c == 0 - 2) { return "float"; }
+    if (c == 0 - 3) { return "half"; }
+    if (c == 0 - 4) { return "fp128"; }
+    return f"i{c}";
 }
 
 // The storage layout of a fixed-capacity type: an inline array.
