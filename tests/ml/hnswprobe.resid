@@ -63,8 +63,7 @@ Int vid(Int i) { return (rnd(i * 2 + 1) >> 2) & 4611686018427387903; }
 
 Hnsw build(Hnsw h, Int dim, Int i, Int n, Int seed) {
     if (i >= n) { return h; }
-    Hnsw h2 = hnsw_insert(h, vid(i), rvec(dim, seed + i)) else { h };
-    return build(h2, dim, i + 1, n, seed);
+    return build(hnsw_add(h, vid(i), rvec(dim, seed + i)), dim, i + 1, n, seed);
 }
 
 // Mean recall@k of hnsw_search against hnsw_exact over q queries.
@@ -139,6 +138,18 @@ Bool hits_sorted(List(HnswHit) xs, Int i) {
     return xs[i].score >= xs[i + 1].score && hits_sorted(xs, i + 1);
 }
 
+Bool zero_blocks(List(Lane8) v, Int at, Int n) {
+    if (n == 0) { return true; }
+    Lane8 b = v[at];
+    return b.a == 0.0 && b.b == 0.0 && b.c == 0.0 && b.d == 0.0 && b.e == 0.0 && b.f == 0.0 && b.g == 0.0 && b.h == 0.0 && zero_blocks(v, at + 1, n - 1);
+}
+
+// Every Int of a link block is a 0 count or -1.
+Bool empty_lists(List(Int) ls, Int at, Int n, Int i) {
+    if (i >= n) { return true; }
+    return (ls[at + i] == 0 || ls[at + i] == -1) && empty_lists(ls, at, n, i + 1);
+}
+
 Hnsw delete_range(Hnsw h, Int i, Int n, Int step) {
     if (i >= n) { return h; }
     return delete_range(hnsw_delete(h, vid(i)), i + step, n, step);
@@ -146,8 +157,8 @@ Hnsw delete_range(Hnsw h, Int i, Int n, Int step) {
 
 Hnsw build_skip(Hnsw h, Int dim, Int i, Int n, Int seed, Int step) {
     if (i >= n) { return h; }
-    Hnsw h2 = if (i % step == 0) { h } else { hnsw_insert(h, vid(i), rvec(dim, seed + i)) else { h } };
-    return build_skip(h2, dim, i + 1, n, seed, step);
+    if (i % step == 0) { return build_skip(h, dim, i + 1, n, seed, step); }
+    return build_skip(hnsw_add(h, vid(i), rvec(dim, seed + i)), dim, i + 1, n, seed, step);
 }
 
 Int check() {
@@ -197,10 +208,17 @@ Int check() {
     Hnsw g = hnsw_delete(h64, xid);
     List(UInt(8)) genc = hnsw_encode(g);
     Tally t10 = ok(t9, !contains_bytes(genc, xib, 0) && !contains_bytes(genc, xvb, 0), "after deletion the encoding holds neither the id nor the vector");
+    // In memory too: the slot's vector blocks are zeros, its id and level
+    // -1, its link lists empty and filled with -1.
+    Int xs = h64.slots.get(xid) else { -1 };
+    Tally t10b = ok(t10, xs >= 0 && g.ids[xs] == -1 && g.levels[xs] == -1 && zero_blocks(g.vecs[xs / g.vc], (xs % g.vc) * g.rb, g.rb) && empty_lists(g.links, g.lbase[xs], g.m0 + 1 + g.lcap[xs] * (g.m + 1), 0), "after deletion the slot holds zeros and empty link lists");
     List(HnswHit) gx = hnsw_search(g, xv, 10, 200);
-    Tally t11 = ok(t10, !hnsw_contains(g, xid) && hnsw_len(g) == 2999 && !has_id(gx, xid, 0) && !has_id(hnsw_exact(g, xv, 10), xid, 0), "a deleted vector is not found, by search or by scan");
+    Tally t11 = ok(t10b, !hnsw_contains(g, xid) && hnsw_len(g) == 2999 && !has_id(gx, xid, 0) && !has_id(hnsw_exact(g, xv, 10), xid, 0), "a deleted vector is not found, by search or by scan");
+    // The index it was deleted from is a value: still whole.
+    List(Float) xv2 = hnsw_get(h64, xid) else { q };
+    Tally t11b = ok(t11, hnsw_contains(h64, xid) && hnsw_len(h64) == 3000 && same_bytes(hnsw_encode(h64), enc, 0) && fdot(xv2, xv, 0, 0.0) > 0.99999, "the index a vector was deleted from still holds it");
     Bool grt = match hnsw_decode(genc) { Ok(y) => same_bytes(hnsw_encode(y), genc, 0), Err(e) => false };
-    Tally t12 = ok(t11, grt, "the index after a deletion round-trips");
+    Tally t12 = ok(t11b, grt, "the index after a deletion round-trips");
     // Deleting the entry point, and the slot reused.
     Hnsw g2 = hnsw_delete(g, h64.ids[h64.entry]);
     Bool er = g2.entry >= 0 && g2.levels[g2.entry] == g2.top && g2.entry != h64.entry;

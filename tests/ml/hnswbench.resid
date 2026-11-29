@@ -52,8 +52,7 @@ List(List(Float)) rvecs(Int dim, Int n, Int seed, Int i, ListBuf(List(Float)) b)
 
 Hnsw build(Hnsw h, List(List(Float)) vs, Int i, Int n) {
     if (i >= n) { return h; }
-    Hnsw h2 = hnsw_insert(h, i, vs[i]) else { h };
-    return build(h2, vs, i + 1, n);
+    return build(hnsw_add(h, i, vs[i]), vs, i + 1, n);
 }
 
 Int overlap(List(HnswHit) a, List(HnswHit) b, Int i, Int acc) {

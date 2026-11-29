@@ -17,8 +17,7 @@ import "../lib/tensor.resid";
 
 Hnsw add_all(Hnsw h, List(List(Float)) vs, Int i) {
     if (i >= vs.len()) { return h; }
-    Hnsw h2 = hnsw_insert(h, i, vs[i]) else { h };
-    return add_all(h2, vs, i + 1);
+    return add_all(hnsw_add(h, i, vs[i]), vs, i + 1);
 }
 
 @requires(filesystem)
