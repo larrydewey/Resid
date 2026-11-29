@@ -1,0 +1,9 @@
+// An odd-width integer reaching a list with no written container type:
+// the inferred List(Int(129)) is refused as a written one is
+// (err_wide_box_width), not left to fail at link time.
+Int main() {
+    Int(129) x = (Int(129)) 1 << 100;
+    Int r = rt 1;
+    println(f"{[x, x][r] >> 99}");
+    return 0;
+}

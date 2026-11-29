@@ -112,6 +112,11 @@ GKT gk_bm(GKT t, Int id) {
 }
 
 GKT gt(GK k, Str ty, Int at) {
+    // Every type an expression gets, inferred ones too ([x, x] of an
+    // Int(129), {z: 1} of an Int(72)): one that boxes a width the runtime
+    // has no box for is refused here (wide_box_err), not at link time.
+    Str wb = if (str_contains(ty, "Int(")) { wide_box_err(ty) } else { "" };
+    if (wb != "") { return gterr(k, wb, at); }
     if (!k.tl.on) { return GKT {.ty = ty, .err = "", .at = at, .k = k}; }
     return GKT {.ty = ty, .err = "", .at = at, .k = gk_tl(k, tl_add(k.tl, at, ty))};
 }
