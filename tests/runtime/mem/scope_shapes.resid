@@ -14,6 +14,16 @@
 //     inside a println: the statement's scope held every job's region.
 //   spawnmsg: a job that aborts inside a scoped call: its message was read
 //     after under_catch had popped (and, with a secret, wiped) its region.
+//   bindcap: 2000 levels of `Int h = heavy(k); Int r = rec(k - 1);`, 1 MB
+//     of garbage a level: the binding of heavy keeps its scope past the
+//     cap (a capped one kept every level's: 3.4 GB).
+//   redact: a call returning an alias whose Show redacts, in a hole, and a
+//     list of such calls: the call kept its declared type (typed as Int,
+//     the hole printed the number; the list's IR did not build).
+//   utf8: an abort text cut at its 1 KB copy ends on a whole character.
+//   cbsum: eight 16 MB calls in one expression in this program, where
+//     Show(Big)'s function, which spawns, has its address taken: their
+//     scopes stay (every runtime call given a pointer counted as a spawn).
 //
 // Usage: scope_shapes SHAPE.
 
@@ -70,6 +80,34 @@ Str msg_of(Result(Int, RegionError) r) {
     return match r { Ok(v) => f"ok {v}", Err(e) => "err [" + e.message + "]" };
 }
 
+Int heavy(Int k) { Str s = str_repeat("g", 1000000) + f"{k}"; return str_len(s) % 7; }
+Int rec(Int k) {
+    if (k <= 0) { return 0; }
+    Int h = heavy(k);
+    Int r = rec(k - 1);
+    return h + r;
+}
+
+type Pin = Int;
+Str redact(Pin p) { return "****"; }
+Show(Pin) = redact;
+Pin read_pin(Int seed) { List(Str) xs = [f"{seed}"]; return 4000 + str_len(xs[0]) * 17 + seed; }
+
+Int bad8(Int n) {
+    Str why = str_repeat("a", 1022 - 18 + n * 0) + str_repeat("é", 10);
+    assert(n < 0, why);
+    return n;
+}
+Str tail_of(Result(Int, RegionError) r) {
+    return match r { Ok(v) => "ok", Err(e) => f"{str_len(e.message)} {str_ends_with(e.message, "a")}" };
+}
+
+List(Int) mkl(Int i, Int n, ListBuf(Int) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mkl(i + 1, n, acc.push(i));
+}
+Int work16(Int n) { List(Int) xs = mkl(0, n, ListBuf()); return xs.len() + xs[n - 1] - 2 * n + 2; }
+
 @requires(args)
 Int main() {
     Str s = args.get(1);
@@ -89,6 +127,20 @@ Int main() {
         Result(Int, RegionError) r2 = spawn () { Int v = bad(rt 3); return v; };
         println(msg_of(r2));
         println(f"{k}");
+    }
+    if (s == "bindcap") { println(f"{rec(rt 2000)}"); }
+    if (s == "redact") {
+        println(f"pin: {read_pin(n)}");
+        List(Pin) ps = [read_pin(n), read_pin(n)];
+        println(f"{ps}");
+    }
+    if (s == "utf8") {
+        Result(Int, RegionError) r1 = spawn () { return bad8(rt 3) + 1; };
+        println(tail_of(r1));
+    }
+    if (s == "cbsum") {
+        Int m = rt 2097152;
+        println(f"{work16(m) + work16(m) + work16(m) + work16(m) + work16(m) + work16(m) + work16(m) + work16(m)}");
     }
     return 0;
 }

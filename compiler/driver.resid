@@ -3342,8 +3342,8 @@ List(Str) td_main_ir(List(Str) names, List(Str) syms, List(Str) flat, Str module
     List(Str) m0 = g1.concat(["define i32 @main() {", "entry:"]).concat(secret_mode_call(sec));
     List(Str) b0 = m0.concat(["  %r = call i32 @resid_run_main(ptr @resid_test_main)", "  ret i32 %r", "}", "define i32 @resid_test_main() {", "entry:"]);
     List(Str) b1 = b0.concat([f"%tplan = call i8 @resid_test_plan(i64 {names.len()}, ptr @.tmod)"]);
-    // A program that spawns runs closure-staged tests at depth 0 too.
-    List(Str) b1f = if (flat.len() > 0) { b1.concat(["call i64 @resid_test_flat_closures()"]) } else { b1 };
+    // Closure-staged tests run at depth 0 too when a closure may spawn.
+    List(Str) b1f = if (flat.contains("*")) { b1.concat(["call i64 @resid_test_flat_closures()"]) } else { b1 };
     List(Str) b2 = td_run_calls(syms, flat, 0, b1f);
     List(Str) b3 = b2.concat(["%trc = call i64 @resid_test_summary()", "%trc32 = trunc i64 %trc to i32"]);
     return b3.concat(["ret i32 %trc32", "}"]);

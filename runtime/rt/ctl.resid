@@ -6,8 +6,27 @@
 Int catch_slot() { return resid_raw_tls("rt_catch", 8); }
 Int catch_msg() { return resid_raw_tls("rt_catch_msg", 8); }
 
-// The last caught abort's text, kept apart from every region.
+// The last caught abort's text, kept apart from every region; zeroed once
+// its reader has copied it, under secret wiping (it may tell of a secret).
 Int catch_keep() { return resid_raw_tls("rt_catch_keep", 1024); }
+
+Int catch_keep_wipe() { return if (secret_wipe()) { resid_raw_fill(catch_keep(), 0, 1024) } else { 0 }; }
+
+// A C string copied into cap bytes, cut at a character's start: a cut
+// inside a UTF-8 sequence would leave a broken one at the end.
+pub Int cstr_copy_utf8(Int dst, Int s, Int cap) {
+    Int n0 = min(c_strlen(s), cap - 1);
+    Int n = if (n0 < c_strlen(s)) { utf8_back(s, n0) } else { n0 };
+    _ = mcopy(dst, s, n);
+    return st8(dst + n, 0);
+}
+
+// The largest i <= n not inside a sequence: back over continuation bytes
+// (10xxxxxx) to the byte that starts the one cut at n.
+Int utf8_back(Int s, Int n) {
+    if (n <= 0 || (ld8(s + n) & 192) != 128) { return n; }
+    return utf8_back(s, n - 1);
+}
 
 // fn(arg) under a fresh catch; true if it aborted. An abort skips the
 // unwinding a normal return does, so the thread's sandbox frames, scalar
@@ -24,7 +43,7 @@ pub Bool under_catch(Int fn, Int arg) {
     // it there): copied out first, so the catch's owner reads it, not freed
     // (and, under secret wiping, zeroed) memory (RB-46).
     Int m = ld64(catch_msg());
-    _ = if (m != 0 && m != catch_keep()) { cstr_copy_cap(catch_keep(), m, 1024) + st64(catch_msg(), catch_keep()) } else { 0 };
+    _ = if (m != 0 && m != catch_keep()) { cstr_copy_utf8(catch_keep(), m, 1024) + st64(catch_msg(), catch_keep()) } else { 0 };
     _ = cap_depth_set(cd);
     _ = cap_top_reps_set(cr);
     _ = region_unwind(ru);
@@ -166,7 +185,7 @@ Int spawn_entry_in(Int a, Int j) {
 Int spawn_abort(Int a, Int d) {
     Int m0 = ld64(catch_msg());
     Int buf = resid_raw_tls("spawn_msg", 1024);
-    _ = cstr_copy_cap(buf, if (m0 != 0) { m0 } else { resid_raw_addr("child region aborted") }, 1024);
+    _ = cstr_copy_utf8(buf, if (m0 != 0) { m0 } else { resid_raw_addr("child region aborted") }, 1024);
     _ = st64(catch_msg(), buf);
     _ = spawn_join_from(d);
     _ = rt_scope_pop(d);
@@ -178,10 +197,12 @@ Int spawn_abort(Int a, Int d) {
 Int spawn_abort_heap(Int a) {
     Int buf = resid_raw_tls("spawn_msg", 1024);
     Int m0 = ld64(catch_msg());
-    _ = if (m0 != buf) { cstr_copy_cap(buf, if (m0 != 0) { m0 } else { resid_raw_addr("child region aborted") }, 1024) } else { 0 };
+    _ = if (m0 != buf) { cstr_copy_utf8(buf, if (m0 != 0) { m0 } else { resid_raw_addr("child region aborted") }, 1024) } else { 0 };
     _ = st64(a + 16, 0) + rec_init(a + 352, 0) + st64(a + 432, 2);
-    if (c_strlen(buf) < 512) { return cstr_copy_cap(a + 464, buf, 512) + st64(a + 416, a + 464); }
-    return st64(a + 416, cstr_dup(buf));
+    _ = if (c_strlen(buf) < 512) { cstr_copy_cap(a + 464, buf, 512) + st64(a + 416, a + 464) } else { st64(a + 416, cstr_dup(buf)) };
+    // The thread's copies, zeroed under secret wiping once the block has it.
+    _ = st64(catch_msg(), 0) + catch_keep_wipe();
+    return if (secret_wipe()) { resid_raw_fill(buf, 0, 1024) } else { 0 };
 }
 
 @export("resid_spawn", "ptr(ptr,ptr)")
@@ -520,6 +541,7 @@ pub Int rt_expect_throws(Int clo) {
     Int prev_msg = ld64(catch_msg());
     _ = tset(0, 1);
     Bool threw = under_catch(ld64(clo), clo);
+    _ = catch_keep_wipe();
     _ = st64(catch_msg(), prev_msg);
     _ = tset(0, prev_in);
     _ = mcopy(fail_buf(), saved, 1024);
@@ -640,7 +662,8 @@ Int test_run_in(Int body, Int name0, Bool scoped) {
     Int sd = if (scoped) { rt_scope_push() } else { 9223372036854775807 };
     Bool failed = fnp != 0 && under_catch(fnp, if (body != 0) { 0 } else { cenv });
     Int m = ld64(catch_msg());
-    _ = if (failed && ld8(fail_buf()) == 0) { cstr_copy_cap(fail_buf(), if (m != 0) { m } else { resid_raw_addr("aborted") }, 1024) } else { 0 };
+    _ = if (failed && ld8(fail_buf()) == 0) { cstr_copy_utf8(fail_buf(), if (m != 0) { m } else { resid_raw_addr("aborted") }, 1024) } else { 0 };
+    _ = catch_keep_wipe();
     _ = rt_scope_pop(sd);
     _ = st64(catch_msg(), prev_msg);
     _ = tset(0, 0);

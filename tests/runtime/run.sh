@@ -820,7 +820,10 @@ else
     fail=$((fail + 1)); echo "FAIL a test's memory outlives it: $(grep -E 'budget|Failures|error' "$W/per_test.out" "$W/per_test.log" 2>/dev/null | head -3 | tr '\n' ' ')"
 fi
 # The red team's shapes against those scopes (tests/runtime/mem/
-# scope_shapes.resid): deep non-tail recursions (a page a level before), a
+# scope_shapes.resid; each header names what it held): deep non-tail
+# recursions (a page a level before), bindings that keep their scopes past
+# the cap, an alias's redacting Show, a 1 KB abort text cut on a character,
+# scoped calls beside an address-taken spawner, a
 # returned `a && f(..)` 3 million deep (stays a tail call), scalar aliases
 # and constraint types in holes and arguments (SIGSEGV on 73faa5d5), a Show
 # instance that spawns (its jobs' regions go at each join), and an aborted
@@ -830,15 +833,20 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/scope_shapes.resid -o "$W/scope_
     && [ "$(RESID_MEM_LIMIT=160 timeout 120 "$W/scope_shapes" tail 2>&1)" = "true" ] \
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" alias 2>&1 | tr '\n' ' ')" = "true 8 11 2 " ] \
     && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" show 2>&1 | wc -c)" = "601" ] \
-    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" spawnmsg 2>&1 | grep -c 'detail xxxxxxxxxxxxxxxxxxxx)\]')" = "2" ]; then
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" spawnmsg 2>&1 | grep -c 'detail xxxxxxxxxxxxxxxxxxxx)\]')" = "2" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" bindcap 2>&1)" = "8893" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" redact 2>&1 | tr '\n' ' ')" = "pin: **** [****, ****] " ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" utf8 2>&1)" = "1022 true" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" cbsum 2>&1)" = "8" ]; then
     pass=$((pass + 1))
 else
-    fail=$((fail + 1)); echo "FAIL scoped call shapes: $(for ss in deep tail alias show spawnmsg; do RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" $ss 2>&1 | tail -1 | cut -c1-60; done | tr '\n' ' ') $(grep -m1 -i error "$W/scope_shapes.log")"
+    fail=$((fail + 1)); echo "FAIL scoped call shapes: $(for ss in deep tail alias show spawnmsg bindcap redact utf8 cbsum; do RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" $ss 2>&1 | tail -1 | cut -c1-60; done | tr '\n' ' ') $(grep -m1 -i error "$W/scope_shapes.log")"
 fi
 # A test that spawns runs at depth 0 (each job's region goes at its join),
-# and failure texts made in scopes survive secret wiping (RB-46).
+# the others run in scopes even where a spawning function's address is
+# taken, and failure texts made in scopes survive secret wiping (RB-46).
 if (cd "$ROOT" && "$COMPILER" test tests/runtime/mem/scope_tests_test.resid -o "$W/scope_tests") > "$W/scope_tests.log" 2>&1; RESID_MEM_LIMIT=64 timeout 120 "$W/scope_tests" > "$W/scope_tests.out" 2>&1; \
-    grep -q "Failures: 3 | Passed: 2" "$W/scope_tests.out" && [ "$(grep -c 'not negative (detail xxxxxxxxxxxxxxxxxxxx)' "$W/scope_tests.out")" = "3" ]; then
+    grep -q "Failures: 3 | Passed: 6" "$W/scope_tests.out" && [ "$(grep -c 'not negative (detail xxxxxxxxxxxxxxxxxxxx)' "$W/scope_tests.out")" = "3" ]; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL test-run scopes and spawns: $(grep -E 'budget|Failures|error' "$W/scope_tests.out" "$W/scope_tests.log" 2>/dev/null | head -3 | tr '\n' ' ')"

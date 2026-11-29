@@ -3,6 +3,10 @@
 //   spawn_loop: a test that spawns a job a step (each 2 MB of garbage)
 //     runs at depth 0, as before: in the per-test scope every job's region
 //     was joined into the test's and kept to its end (1.76 GB for 300).
+//   big_a .. big_d: tests holding 16 MB each, in a program where a
+//     spawning function's address is taken (mkjob's lambda): they still
+//     run in scopes (every runtime call given a pointer counted as a
+//     spawn, so every test ran flat and kept its memory).
 //   scoped_operand, stmt, bound: in a program that holds a secret (wiping
 //     armed), a failure text made inside a scope is copied out before the
 //     scope goes: it came out empty.
@@ -32,3 +36,17 @@ test "arm" { expect(arm(1)).toEqual(1); }
 test "scoped_operand" { expect(bad(3) + 1).toEqual(4); }
 test "stmt" { _ = bad(3); }
 test "bound" { Int k = bad(3); expect(k).toEqual(3); }
+
+List(Int) mkl(Int i, Int n, ListBuf(Int) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mkl(i + 1, n, acc.push(i));
+}
+Int job(Int x) {
+    Result(Int, RegionError) r = spawn () { return x + 1; };
+    return r else { 0 };
+}
+Int closure(Int) mkjob() { return lambda(v) { job(v) }; }
+test "big_a" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs.len()).toEqual(2097152); }
+test "big_b" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs[7]).toEqual(7); }
+test "big_c" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs.len()).toEqual(2097152); }
+test "big_d" { List(Int) xs = mkl(0, 2097152, ListBuf()); expect(xs[2097151]).toEqual(2097151); }

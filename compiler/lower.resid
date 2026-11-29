@@ -892,6 +892,17 @@ GT lw_show(LW w, GT v, Bool trim, List(Str) env) {
     GT vt = lw_step(v, v.val, t, v.lines, v.tmp);
     Int bi = b_index(w.fs, "Show", t);
     if (bi >= 0) { return lw_src_call(w, bfns_verb(w.fs.bfns[bi], "show"), vt, env); }
+    // A scalar alias with no Show of its own shows as its base type. Its
+    // value is in a register of the alias's type (a pointer) holding the
+    // base's bits: an f-string hole of a call returning `Id` read it as a
+    // pointer (SIGSEGV on 73faa5d5).
+    Str sb = lw_scal_base(w.fs, t);
+    if (sb != t) {
+        Int ta = v.tmp + 1;
+        Str ra = f"%t{ta}";
+        Str conv = if (ll_ty(t) == "ptr") { ra + " = ptrtoint ptr " + v.val + " to " + ll_ty(sb) } else { ra + " = add " + ll_ty(sb) + " 0, " + v.val };
+        return lw_show(w, lw_step(vt, ra, sb, v.lines.concat([conv]), ta), trim, env);
+    }
     if (t == "Str" || tostr_fn_for(t) != "" || int_fam(t)) { return fst_tostr(vt); }
     // A fixed string is shown through its NUL-terminated view.
     if (is_str_fixed(t)) { return lw_step(vt, v.val, "Str", v.lines, v.tmp); }
@@ -3328,7 +3339,7 @@ GT lw_args(LW w, Int id, Int i, Str acc, Int count, List(Str) env, GT c, List(St
     if (i == count && lw_kind(w, id) == "call" && lo_bit(w.lo.su.u, lw_text(w, id), i) && !su_arg(SUC {.g = w.g, .fs = w.fs, .lop = w.lo, .p = w.lo.su, .fl = w.lof, .ro = w.lor, .suv = w.suv, .dup = su_novars()}, id, i)) {
         return gt_err("internal: record ownership analysis disagrees at argument " + f"{i}" + " of " + lw_text(w, id), c);
     }
-    Str want = if (count < ptys.len()) { lw_scal_base(w.fs, ptys[count]) } else { "" };
+    Str want = if (count < ptys.len()) { ptys[count] } else { "" };
     // A scalar call as an argument runs in its own scope (lw_call_scoped).
     Bool sc = lw_call_scoped(w, a, env) && (lw_sib_wants(w, id, i, 0) || (lw_kind(w, id) == "call" && (w.fs.leaf.get(lw_text(w, id)) else { 1 }) == 0));
     GT co = lw_sc_open(c, sc);
@@ -3844,7 +3855,7 @@ GT lw_call(LW w, Int id, List(Str) env, GT c) {
     }
     Int idx = fn_index(fs, n);
     if (na == 0) {
-        Str rraw0 = lw_scal_base(fs, fs.rets[idx]);
+        Str rraw0 = fs.rets[idx];
         FxA fa0 = lw_fx_arg(id, rraw0, env, c.tmp);
         Int t1 = fa0.tmp + 1;
         Str reg = f"%t{t1}";
@@ -3854,7 +3865,7 @@ GT lw_call(LW w, Int id, List(Str) env, GT c) {
     List(Str) ptys = if (ptstr == "") { nil_list() } else { split_rest_depth(ptstr, ", ") };
     GT a = lw_args(w, id, 0, "", 0, env, c, ptys);
     if (a.err != "") { return a; }
-    Str rraw = lw_scal_base(fs, fs.rets[idx]);
+    Str rraw = fs.rets[idx];
     FxA fa = lw_fx_arg(id, rraw, env, a.tmp);
     Int t1 = fa.tmp + 1;
     Str reg = f"%t{t1}";
@@ -4663,12 +4674,30 @@ Bool lw_sib_wants(LW w, Int id, Int skip, Int i) {
     return lw_sib_wants(w, id, skip, i + 1);
 }
 
+// A scalar binding's scope opens as it always has (resid_scope_push),
+// unless its value calls the function itself: such a recursion holds a
+// region a level, so it opens through resid_scope_try's cap (RB-46: 200,000
+// levels of `Int r = deep(k - 1);` took 827 MB). Any other binding keeps
+// its scope at every depth (a capped one let each level's garbage stay).
+Str lw_bind_push(LW w, Int ve) { return if (lw_has_self(w, ve)) { "resid_scope_try" } else { "resid_scope_push" }; }
+
+Bool lw_has_self(LW w, Int id) {
+    if (lw_kind(w, id) == "call" && lw_self_call(w, lw_text(w, id))) { return true; }
+    return lw_has_self_kids(w, id, 0);
+}
+
+Bool lw_has_self_kids(LW w, Int id, Int i) {
+    if (i >= w.g.ns[id].nk) { return false; }
+    if (lw_has_self(w, lw_kid(w, id, i))) { return true; }
+    return lw_has_self_kids(w, id, i + 1);
+}
+
 // A scalar alias or constraint type (`type Id = Int`, `type Small = Int
-// where ...`) as its base type, which is what its values are in registers;
-// any other type as it is. A call's result and an argument take it (RB-46:
-// a call of a function returning `Id` was emitted returning a pointer, which
-// an f-string hole then read as one), and lw_call_scoped and lw_sc_close
-// decide "scalar" by it alike.
+// where ...`) as its base type, which is what its values hold; any other
+// type as it is. Only "is it a scalar" is decided by it (lw_call_scoped and
+// lw_sc_close alike) and a value's text when its type has no Show
+// (lw_show): a value keeps its declared type everywhere else, so its
+// instances (Show, Eq, Hash, Ord) and its list's type still apply.
 Str lw_scal_base(Funcs fs, Str t) {
     Str b = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(t));
     return if (b != strip_owned_cg(t) && scal_ll(ll_ty(b))) { b } else { t };
@@ -4742,7 +4771,7 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
     Int sct = g.tmp + 1;
     Str screg = f"%t{sct}";
     GT g0 = gt_of_st(g);
-    GT gs = if (scoped) { GT {.pos = 0, .val = g0.val, .ty = g0.ty, .cnt = g0.cnt, .err = "", .glines = g0.glines, .lines = g0.lines.concat([screg + " = call i64 @resid_scope_try()"]), .tmp = sct, .lbl = g0.lbl, .tail = false} } else { g0 };
+    GT gs = if (scoped) { GT {.pos = 0, .val = g0.val, .ty = g0.ty, .cnt = g0.cnt, .err = "", .glines = g0.glines, .lines = g0.lines.concat([screg + " = call i64 @" + lw_bind_push(w, ve) + "()"]), .tmp = sct, .lbl = g0.lbl, .tail = false} } else { g0 };
     GT v0 = if (vk == "lambda" && is_fn_type(dtyb)) { lw_lambda(w, ve, dtyb, env, gs) } else { lw_expr_as(w, ve, dtyb, env, gs) };
     if (v0.err != "") { return st_err(v0.err, g); }
     // A linear value consumed into a local that is not linear itself is
@@ -4913,7 +4942,7 @@ ST lw_if(LW w, Int id, List(Str) env, Bool in_main, ST g) {
     Int sct = g.tmp + 1;
     Str screg = f"%t{sct}";
     GT g0 = gt_of_st(g);
-    GT gs = if (scoped) { GT {.pos = 0, .val = g0.val, .ty = g0.ty, .cnt = g0.cnt, .err = "", .glines = g0.glines, .lines = g0.lines.concat([screg + " = call i64 @resid_scope_try()"]), .tmp = sct, .lbl = g0.lbl, .tail = false} } else { g0 };
+    GT gs = if (scoped) { GT {.pos = 0, .val = g0.val, .ty = g0.ty, .cnt = g0.cnt, .err = "", .glines = g0.glines, .lines = g0.lines.concat([screg + " = call i64 @resid_scope_push()"]), .tmp = sct, .lbl = g0.lbl, .tail = false} } else { g0 };
     LetCond lc = if (pat) { lw_let_cond(w, ci, env, gs) } else {
         GT ce0 = lw_expr(w, ci, env, gs);
         GT ce = if (scoped && ce0.err == "") { GT {.pos = ce0.pos, .val = ce0.val, .ty = ce0.ty, .cnt = ce0.cnt, .err = "", .glines = ce0.glines, .lines = ce0.lines.concat(["call void @resid_scope_pop(i64 " + screg + ")"]), .tmp = ce0.tmp, .lbl = ce0.lbl, .tail = ce0.tail} } else { ce0 };
@@ -12994,12 +13023,12 @@ pub List(Str) rz_module(List(Str) ls) {
     // in a program that spawns at all).
     RZP sp = rz_spawners(ls, defs);
     Map(Int, Int) m0 = {};
-    return rz_scopes(l2, rz_scope_marks(l2, RZS {.defs = defs, .alloc = alloc, .sp = sp.sp, .any = sp.any, .cb = sp.cb}, 0, m0), 0, ListBuf()).finish();
+    return rz_scopes(l2, rz_scope_marks(l2, RZS {.defs = defs, .alloc = alloc, .z = sp}, 0, m0), 0, ListBuf()).finish();
 }
 
 Bool rz_has_region(List(Str) ls, Int i) {
     if (i >= ls.len()) { return false; }
-    if (str_contains(ls[i], " = call i64 @resid_loop_enter()") || str_contains(ls[i], " = call i64 @resid_scope_try()")) { return true; }
+    if (str_contains(ls[i], " = call i64 @resid_loop_enter()") || (str_contains(ls[i], " = call i64 @resid_scope_try()") || str_contains(ls[i], " = call i64 @resid_scope_push()"))) { return true; }
     return rz_has_region(ls, i + 1);
 }
 
@@ -13024,12 +13053,12 @@ Bool rz_has_region(List(Str) ls, Int i) {
 // would otherwise keep every request's region (tests/runtime/mem/
 // spawn_depth0). A scalar binding's scope stays as it was.
 // marks: line index -> 1 a push made constant, 2 a pop dropped.
-type RZS = { Map(Str, Int) defs; Map(Str, Int) alloc; Map(Str, Int) sp; Bool any; Bool cb; };
+type RZS = { Map(Str, Int) defs; Map(Str, Int) alloc; RZP z; };
 
 Map(Int, Int) rz_scope_marks(List(Str) ls, RZS z, Int i, Map(Int, Int) acc) {
     if (i >= ls.len()) { return acc; }
     Str l = ls[i];
-    Bool push = str_ends_with(l, " = call i64 @resid_scope_try()") && str_starts_with(l, "%");
+    Bool push = (str_ends_with(l, " = call i64 @resid_scope_try()") || str_ends_with(l, " = call i64 @resid_scope_push()")) && str_starts_with(l, "%");
     if (!push) { return rz_scope_marks(ls, z, i + 1, acc); }
     Str pop = "call void @resid_scope_pop(i64 " + ol_dst(l) + ")";
     Int j = rz_scope_free_to(ls, z, false, pop, i + 1);
@@ -13049,7 +13078,7 @@ Int rz_scope_free_to(List(Str) ls, RZS z, Bool spawns, Str pop, Int i) {
     if (l == "}" || str_starts_with(l, "define ")) { return 0 - 1; }
     Str f = rz_callee(l);
     if (spawns) {
-        Bool s = f != "" && (rz_spawn_rt(f) || (f == "*" && z.any) || z.sp.contains(f) || (z.cb && rz_cb_call(f, l, z.defs)));
+        Bool s = rz_spawn_line(f, l, z.defs, z.z);
         return if (s) { rz_pop_at(ls, pop, i + 1) } else { rz_scope_free_to(ls, z, true, pop, i + 1) };
     }
     Bool a = f == "*" || (f != "" && ((z.defs.contains(f) && z.alloc.contains(f)) || (!z.defs.contains(f) && !rz_rt_free(f, l))));
@@ -13067,33 +13096,60 @@ Int rz_pop_at(List(Str) ls, Str pop, Int i) {
 // The functions of a lowered module that may start a spawn (themselves, a
 // callee, or a call through a pointer in a program that spawns at all):
 // the test entry runs those tests at depth 0 (td_run_calls).
+// "*" among them: a closure may spawn (cb), so closure-staged tests run at
+// depth 0 too.
 pub List(Str) rz_spawn_names(List(Str) ls) {
     if (!rz_any_spawn(ls, 0)) { return []; }
     Map(Str, Int) e0 = {};
-    return rz_spawners(ls, rz_defs(ls, 0, e0)).sp.keys();
+    RZP p = rz_spawners(ls, rz_defs(ls, 0, e0));
+    return if (p.cb) { p.sp.keys().concat(["*"]) } else { p.sp.keys() };
 }
 
 // The module's spawners: `sp` the functions that may start a spawn, `any`
 // whether it spawns at all, `cb` whether a spawner's address is taken (a
-// closure's function, a Show or sort callback, a table entry). With `cb`,
-// a call of a runtime function given a pointer may call back into one
-// (resid_list_show_clo formatting a list through a Show instance that
-// spawns, red team p15), so it counts as a spawn, and so do its callers.
-type RZP = { Map(Str, Int) sp; Bool any; Bool cb; };
+// closure's function, a Show, Ord or Hash instance's, a table entry).
+// Without `cb` no call through a pointer and no runtime callback can reach
+// a spawner: every function a pointer can name had its address taken, and
+// the spawners found through direct calls alone (sp1) include all of them
+// (the last indirect step of any chain to a spawn would reach a spawner of
+// sp1 whose address is taken). With `cb`, a call through a pointer counts
+// as a spawn, and so does a runtime function that calls back
+// (rz_spawn_line): a list's or map's formatting through a closure (red
+// team p15: a Show instance that spawns), a sort by a spawning comparator,
+// a map operation when a key's Hash or Eq function may spawn.
+type RZP = { Map(Str, Int) sp; Bool any; Bool cb; Bool keys; };
 
 RZP rz_spawners(List(Str) ls, Map(Str, Int) defs) {
     Map(Str, Int) e0 = {};
-    if (!rz_any_spawn(ls, 0)) { return RZP {.sp = e0, .any = false, .cb = false}; }
-    Map(Str, Int) sp1 = rz_fix(ls, defs, rz_spawn_self(ls, 0, defs, false, e0), 0);
-    if (!rz_addr_taken(ls, sp1, 0)) { return RZP {.sp = sp1, .any = true, .cb = false}; }
-    return RZP {.sp = rz_fix(ls, defs, rz_spawn_self(ls, 0, defs, true, e0), 0), .any = true, .cb = true};
+    RZP none = RZP {.sp = e0, .any = false, .cb = false, .keys = false};
+    if (!rz_any_spawn(ls, 0)) { return none; }
+    Map(Str, Int) sp1 = rz_fix(ls, defs, rz_spawn_self(ls, 0, defs, none, e0), 0);
+    if (!rz_addr_taken(ls, sp1, 0)) { return RZP {.sp = sp1, .any = true, .cb = false, .keys = false}; }
+    RZP c = RZP {.sp = sp1, .any = true, .cb = true, .keys = rz_key_spawns(sp1.keys(), 0)};
+    return RZP {.sp = rz_fix(ls, defs, rz_spawn_self(ls, 0, defs, c, e0), 0), .any = true, .cb = true, .keys = c.keys};
 }
 
-// A call of a runtime function (not defined here, not an LLVM intrinsic)
-// that is passed a pointer: one that may call back into the program.
-Bool rz_cb_call(Str f, Str l, Map(Str, Int) defs) {
-    if (f == "" || f == "*" || defs.contains(f) || str_starts_with(f, "llvm.")) { return false; }
-    return str_contains(l, "(ptr ") || str_contains(l, ", ptr ");
+// Whether a compiled map key's function (kd_def: resid.kh.*, resid.ke.*)
+// may spawn.
+Bool rz_key_spawns(List(Str) ns, Int i) {
+    if (i >= ns.len()) { return false; }
+    if (str_starts_with(ns[i], "resid.kh.") || str_starts_with(ns[i], "resid.ke.")) { return true; }
+    return rz_key_spawns(ns, i + 1);
+}
+
+// Whether a call of f (line l) may start a spawn, by the rules of c (sp
+// its spawners so far; without cb only a spawn itself counts).
+Bool rz_spawn_line(Str f, Str l, Map(Str, Int) defs, RZP c) {
+    if (f == "") { return false; }
+    if (rz_spawn_rt(f)) { return true; }
+    if (defs.contains(f)) { return c.sp.contains(f); }
+    if (!c.cb) { return false; }
+    if (f == "*") { return true; }
+    // A comparator is passed as `ptr @f`: a spawn when f may make one.
+    if (f == "list_sort_by") { return rz_names_taken(l, f, c.sp, str_index_of(l, "@", 0), false); }
+    // A closure (built from a lambda, whose function may be a spawner).
+    if (f == "resid_list_show_clo" || f == "resid_map_format_t" || f == "resid_set_format_t" || f == "resid_test_run_closure") { return true; }
+    return c.keys && (str_starts_with(f, "resid_map_") || str_starts_with(f, "resid_set_"));
 }
 
 // Whether a function of `sp` is named in line i on as anything but the
@@ -13133,22 +13189,22 @@ Bool rz_any_spawn(List(Str) ls, Int i) {
     return rz_any_spawn(ls, i + 1);
 }
 
-// Functions that start a spawn themselves, or call through a pointer
-// (or, with cb, a runtime function that may call back: rz_cb_call).
-Map(Str, Int) rz_spawn_self(List(Str) ls, Int i, Map(Str, Int) defs, Bool cb, Map(Str, Int) acc) {
+// Functions that start a spawn themselves (by c's rules, rz_spawn_line).
+Map(Str, Int) rz_spawn_self(List(Str) ls, Int i, Map(Str, Int) defs, RZP c, Map(Str, Int) acc) {
     if (i >= ls.len()) { return acc; }
     Str l = ls[i];
-    if (!str_starts_with(l, "define ") || str_contains(l, "\n")) { return rz_spawn_self(ls, i + 1, defs, cb, acc); }
+    if (!str_starts_with(l, "define ") || str_contains(l, "\n")) { return rz_spawn_self(ls, i + 1, defs, c, acc); }
     Int e = vl_fn_end(ls, i + 1);
-    Bool a = rz_spawn_fn(ls, i + 1, e, defs, cb);
-    return rz_spawn_self(ls, e + 1, defs, cb, if (a) { acc.insert(rz_name(l), 1) } else { acc });
+    Bool a = rz_spawn_fn(ls, i + 1, e, defs, c);
+    return rz_spawn_self(ls, e + 1, defs, c, if (a) { acc.insert(rz_name(l), 1) } else { acc });
 }
 
-Bool rz_spawn_fn(List(Str) ls, Int i, Int e, Map(Str, Int) defs, Bool cb) {
+Bool rz_spawn_fn(List(Str) ls, Int i, Int e, Map(Str, Int) defs, RZP c) {
     if (i >= e) { return false; }
     Str f = rz_callee(ls[i]);
-    if (f == "*" || (f != "" && (rz_spawn_rt(f) || (cb && rz_cb_call(f, ls[i], defs))))) { return true; }
-    return rz_spawn_fn(ls, i + 1, e, defs, cb);
+    if (f != "" && !defs.contains(f) && rz_spawn_line(f, ls[i], defs, c)) { return true; }
+    if (f == "*" && c.cb) { return true; }
+    return rz_spawn_fn(ls, i + 1, e, defs, c);
 }
 
 ListBuf(Str) rz_scopes(List(Str) ls, Map(Int, Int) marks, Int i, ListBuf(Str) acc) {
