@@ -470,6 +470,10 @@ pub Bool mv_src(Int ctx, Int p) {
     return id != 0 && id >= ld64(ctx) && id <= ld64(ctx + 8);
 }
 
+// Inline: the movers call it for every object they copy (left to LLVM,
+// whether it was inlined changed with unrelated runtime code: Havlak
+// +0.8% instructions).
+@inline
 pub Int mv_alloc(Int ctx, Int n) {
     Int dst = ld64(ctx + 16);
     if (dst != 0) { return alloc_in(dst, n); }
