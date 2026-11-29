@@ -152,7 +152,10 @@ Int read_piece(Int h, Int at, Int n) {
 // read fails.
 Int read_upto(Int fd, Int p, Int got, Int want, Int at) {
     if (got >= want) { return got; }
-    Int r = if (at >= 0) { sc4(17, fd, p + got, want - got, at + got) } else { sc(0, fd, p + got, want - got) };   // pread64, read
+    Int r0 = if (at >= 0) { sc4(17, fd, p + got, want - got, at + got) } else { sc(0, fd, p + got, want - got) };   // pread64, read
+    // Interrupted by a signal (EINTR): not a failure, not the end; again.
+    if (r0 == 0 - 4) { return read_upto(fd, p, got, want, at); }
+    Int r = r0;
     if (r == 0) { return got; }
     if (r < 0) { return 0 - got - 1; }
     return read_upto(fd, p, got + r, want, at);

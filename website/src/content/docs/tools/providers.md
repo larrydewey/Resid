@@ -60,6 +60,16 @@ answer to "what time is it" is knowledge the program does not have. See
 | `sync(path)` | `Bool` | write (fsync: a file's data, or a directory's entries, reach the disk) |
 | `truncate(path, len)` | `Bool` | write (cut, or extended with zeros, to `len` bytes) |
 
+Whole-file reads (`read_all`, `read_bytes`, `read_bytes_u8`, `sha256`,
+and `read_handle` through a `File`) read to the end of the file, whatever
+size it reports, so a `/proc` file or a FIFO gives its content. A read
+that fails fails the whole read: the result is what an unreadable file
+gives (`""` or no bytes), never the part read before the failure (nor its
+hash). A regular file that ends before the size it reported has failed
+too, unless it really shrank; `/proc`, sysfs and similar file systems,
+whose sizes are not their contents, are exempt. A device that never
+ends (`/dev/zero`) is read until the memory budget stops the program.
+
 `filesystem(readonly)` grants the read verbs only. `close` is a write:
 it ends the open file for every copy of the `File`, so read-only code
 lets go of a `File` by opening it in a `with` header,

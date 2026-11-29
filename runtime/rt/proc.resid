@@ -24,21 +24,33 @@ Int load_environ() {
     return st64(arr + k * 8, 0) * 0 + arr;
 }
 
-// The whole file at path (NUL-terminated; its length in env_len), or 0.
+// The whole file at path (NUL-terminated; its length in env_len), or 0
+// when it cannot be opened or a read fails. Read to its end, the buffer
+// grown as needed: /proc files report no size, and /proc/self/maps or an
+// environment can pass 64 KiB.
 pub Int read_file_all(Int path) {
     Int fd = sys_open(path, o_rdonly(), 0);
     if (fd < 0) { return 0; }
-    Int buf = xmalloc(65536);
-    Int n = read_to(fd, buf, 0, 65536);
+    Int n = read_to(fd, xmalloc(65536), 0, 65536);
     _ = sys_close(fd);
+    Int buf = ld64(resid_raw_tls("rfa_buf", 8));
+    if (n < 0) { return c_free(buf) * 0; }
     _ = st64(resid_raw_tls("env_len", 8), n);
     return st8(buf + n, 0) * 0 + buf;
 }
 
-Int read_to(Int fd, Int buf, Int n, Int cap) {
-    if (n >= cap - 1) { return n; }
+// Bytes read into the buffer (grown, its address left in rfa_buf) until
+// the end; -1 when a read fails, never the part before it. A read a
+// signal interrupts (EINTR) is made again.
+Int read_to(Int fd, Int buf0, Int n, Int cap0) {
+    Bool grow = n >= cap0 - 1;
+    Int cap = if (grow) { cap0 * 2 } else { cap0 };
+    Int buf = if (grow) { xrealloc(buf0, cap) } else { buf0 };
+    _ = st64(resid_raw_tls("rfa_buf", 8), buf);
     Int r = sc(0, fd, buf + n, cap - 1 - n);
-    if (r <= 0) { return n; }
+    if (r == 0 - 4) { return read_to(fd, buf, n, cap); }
+    if (r < 0) { return 0 - 1; }
+    if (r == 0) { return n; }
     return read_to(fd, buf, n + r, cap);
 }
 
@@ -128,6 +140,7 @@ pub Int shell_line(Int cmd) {
 Int read_line_fd(Int fd, Int buf, Int n) {
     if (n >= 255) { return n; }
     Int r = sc(0, fd, buf + n, 1);
+    if (r == 0 - 4) { return read_line_fd(fd, buf, n); }   // EINTR: again
     if (r <= 0) { return n; }
     if (ld8(buf + n) == 10) { return n; }
     return read_line_fd(fd, buf, n + 1);

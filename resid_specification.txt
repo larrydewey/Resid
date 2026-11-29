@@ -2025,13 +2025,14 @@ append_bytes take a List(Int) or a List(UInt(8))),
 write_secret (write; owner-only mode 0600, no symlink
 follow), append_bytes (write), write_hex and append_hex (write; the
 bytes a hex string spells), sha256 (a file's SHA-256 as 32 bytes,
-computed without materializing its contents), exists, is_dir,
+computed without materializing its contents; none when a read
+fails, never the hash of a part), exists, is_dir,
 list_dir, create_dir (write), remove (write; a file or an empty
 directory), rename (write; atomic within one file system), size (a
 file's size in bytes, -1 when it cannot be read), modified_ms (its
 modification time in ms since the Unix epoch, -1 likewise),
 read_range (up to n bytes at an offset; fewer at the end, none when
-it cannot be read), write_at (write; bytes at an offset, the file
+it cannot be read or a read fails), write_at (write; bytes at an offset, the file
 created when missing), sync (write; fsync of a file or a directory),
 truncate (write; a file cut or zero-extended to a length), open,
 read_handle, close (write: it ends the open file for every copy
@@ -2044,6 +2045,20 @@ any other File (a parameter, a captured or outer variable, a
 call's result) is a write, like close, at compile time and in
 the run-time guard.
 
+Whole-file reads (read_all, read_bytes, read_bytes_u8, sha256 by
+path, read_handle through a File) read the file to its end,
+whatever size it reports: a /proc file or a FIFO, which reports
+0, gives its content, and a sysfs file reporting 4096 gives what
+it has. A read that fails fails the whole read (a read a signal
+interrupts is made again): it gives what an unreadable file gives
+("" or no bytes; sha256 no bytes), never the part read before the
+failure or its hash. A regular file on a disk file system that
+ends before the size it had when the read began has failed the
+same way, unless it really shrank (its size now says so): a short
+end there is a device or a FUSE server cutting it off. read_range
+gives nothing when a read fails. A device that never ends
+(/dev/zero) is read until the memory budget stops the program.
+
 Files in pieces, through one File handle: create (write; created,
 or an existing file truncated) and create_new (write; refuses
 anything already at the path, a symbolic link included, as
@@ -2055,9 +2070,10 @@ there; read_at(f, offset, n) the n bytes at offset (empty past
 the end) without moving the offset; size(f) the file's size (-1
 when closed or not a regular file); is_open(f) whether f holds an
 open file. A failed open gives a File that is not open. A failed
-read gives the bytes read before the failure (none, when it
-failed at once: a File open for writing only, a directory) and
-leaves the File open: a read never ends a File, whose copies
+read through a File gives the bytes read before the failure
+(read_some, read_at; none when it failed at once: a File open for
+writing only, a directory), or "" (read_handle, a whole-file
+read), and leaves the File open: a read never ends a File, whose copies
 other code may still use, as a read-only grant may read but not
 close. So an empty piece is the end of the file or a failure;
 where that matters, compare the bytes read with size(f).
