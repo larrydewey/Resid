@@ -2598,8 +2598,8 @@ Bool cg_arith_family(Str name) {
 // Integers of 128 bits and wider box through resid_box_{i,u}<width> and
 // unbox through resid_unbox_{i,u}<width>.
 Bool is_wide_box(Str t) { return int_fam(t) && ll_width_of(t) >= 128; }
-Str wide_box_fn(Str t) { return "@resid_box_" + (if (str_has_prefix_cg(num_norm_cg(t), "UInt")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
-Str wide_unbox_fn(Str t) { return "@resid_unbox_" + (if (str_has_prefix_cg(num_norm_cg(t), "UInt")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
+Str wide_box_fn(Str t) { return "@resid_box_" + (if (ty_is(num_norm_cg(t), "UInt(")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
+Str wide_unbox_fn(Str t) { return "@resid_unbox_" + (if (ty_is(num_norm_cg(t), "UInt(")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
 
 // Heap-box a value for use as a sum-variant payload slot (spec §10).
 // Scalars become resid_box_i64/f64/bool; Str and composites pass through
@@ -2653,7 +2653,7 @@ GT box_heap_(Str s, GT v, List(Str) env, Funcs fs) {
         List(Str) zl2 = zl1.concat([reg + " = call ptr @resid_box_bool(i8 " + z + ")"]);
         return GT {.pos = v.pos, .val = reg, .ty = v.ty, .cnt = v.cnt, .err = "", .glines = v.glines, .lines = zl2, .tmp = t2, .lbl = v.lbl, .tail = false};
     }
-    Bool flt = str_has_prefix_cg(v.ty, "Float") || v.ty == "Float";
+    Bool flt = is_float_cg(v.ty);
     // A narrower integer or float is widened to the i64/double slot first
     // (payload reads truncate it back), as list elements are.
     Str nlt = ll_ty(v.ty);
@@ -2829,7 +2829,7 @@ GT cg_expect_assert(Str s, GT self, GT y, Str et, Str method, Int pos, List(Str)
         // Narrower operands widen to the boxed i64 (sign-extended unless unsigned).
         Bool widen = ll_ty(y.ty) != "i64";
         Str e64 = f"%t{t0}";
-        Str ext = if (str_has_prefix_cg(y.ty, "UInt")) { " = zext " } else { " = sext " };
+        Str ext = if (ty_is(num_norm_cg(y.ty), "UInt(")) { " = zext " } else { " = sext " };
         List(Str) m2 = if (widen) { m1.concat([e64 + ext + ll_ty(y.ty) + " " + y.val + " to i64"]) } else { m1 };
         Str ev = if (widen) { e64 } else { y.val };
         Int t2 = if (widen) { t0 + 1 } else { t0 };
@@ -3469,7 +3469,7 @@ Bool int_lit_fits_cg(Str lit, Str t) {
     Str mag = lit_dec_cg(lit);
     Bool neg = str_has_prefix(mag, "-");
     Str digits = if (neg) { str_slice(mag, 1, str_len(mag)) } else { mag };
-    Bool uns = str_has_prefix(n, "UInt");
+    Bool uns = ty_is(n, "UInt(");
     if (uns && neg) { return false; }
     Int w = ll_width_of(n);
     if (w >= 64) {
@@ -6988,11 +6988,10 @@ Bool is_num(Str t) {
     if (t == "UInt") { return true; }
     if (t == "Float") { return true; }
     if (t == "ISize" || t == "USize") { return true; }
-    if (str_has_prefix(t, "Int(")) { return true; }
-    if (str_has_prefix(t, "UInt(")) { return true; }
-    if (str_has_prefix(t, "Float(")) { return true; }
-    if (str_has_prefix(t, "Dec")) { return true; }
-    return false;
+    if (ty_is(t, "Int(")) { return true; }
+    if (ty_is(t, "UInt(")) { return true; }
+    if (ty_is(t, "Float(")) { return true; }
+    return is_dec_ty(t);
 }
 
 // ─── Numeric width helpers (spec v3.2 §6.1/§6.1a) ───────────────
@@ -7046,8 +7045,8 @@ pub Str ty_unify(Str a, Str b) {
     Str cb = ty_canon(b);
     if (ca == cb) { return ca; }
     // An empty list literal adopts the other side's element type.
-    if (ca == "List(Unknown)" && str_starts_with(cb, "List(")) { return cb; }
-    if (cb == "List(Unknown)" && str_starts_with(ca, "List(")) { return ca; }
+    if (ca == "List(Unknown)" && ty_is(cb, "List(")) { return cb; }
+    if (cb == "List(Unknown)" && ty_is(ca, "List(")) { return ca; }
     return ty_unify_at(ca, 0, cb, 0, "");
 }
 
@@ -7098,31 +7097,31 @@ pub Bool ty_same(Str a, Str b) {
 }
 
 pub Bool is_float_ty(Str ty) {
-    return str_has_prefix(num_norm(ty), "Float(");
+    return ty_is(num_norm(ty), "Float(");
 }
 
 pub Int float_bits(Str ty) {
     Str n = num_norm(ty);
-    if (!str_has_prefix(n, "Float(")) { return 0; }
+    if (!ty_is(n, "Float(")) { return 0; }
     return str_parse_int(str_slice(n, 6, str_len(n) - 1));
 }
 
 pub Bool is_int_ty(Str ty) {
     Str n = num_norm(ty);
-    return str_has_prefix(n, "Int(") || str_has_prefix(n, "UInt(");
+    return ty_is(n, "Int(") || ty_is(n, "UInt(");
 }
 
 pub Int ty_bits(Str ty) {
     if (!is_int_ty(ty)) { return 0; }
     Str n = num_norm(ty);
     // strip "Int(" / "UInt(" prefix and trailing ")"
-    Int skip = if (str_has_prefix(n, "UInt(")) { 5 } else { 4 };
+    Int skip = if (ty_is(n, "UInt(")) { 5 } else { 4 };
     Str digits = str_slice(n, skip, str_len(n) - 1);
     return str_parse_int(digits);
 }
 
 pub Bool signed_ty(Str ty) {
-    return str_has_prefix(num_norm(ty), "Int(");
+    return ty_is(num_norm(ty), "Int(");
 }
 
 // Result of an integer binop per spec v3.2 §6.1. Assumes same family
@@ -7179,8 +7178,12 @@ Str float_bin_result(Str a, Str b) {
     return f"Float({w})";
 }
 
+// Dec or Dec(N) and nothing else (RB-44): a prefix test took a record
+// named Deck for a decimal, so a function returning Deck returned a Decoy
+// as is, and a closure `Dec(4) closure(Int)` for a Dec(4).
 Bool is_dec_ty(Str t) {
-    return str_has_prefix(t, "Dec");
+    Str u = strip_owned_cg(t);
+    return u == "Dec" || ty_wraps(u, "Dec(");
 }
 
 // Precision N of Dec(N); a bare `Dec` is Dec(34).
@@ -7250,7 +7253,7 @@ Str bin_type(Str op, Str a, Str b) {
         if (intpair || floatpair) { return "Bool"; }
         // Equality is defined on scalars and strings; composite values are
         // compared by their parts.
-        Bool scal = is_num(a) || a == "Bool" || a == "Str" || str_has_prefix(a, "Str(");
+        Bool scal = is_num(a) || a == "Bool" || a == "Str" || ty_is(a, "Str(");
         if (sam && scal) { return "Bool"; }
         if (sam) { return "ERR_EQ"; }
         return "ERR";
@@ -7287,7 +7290,7 @@ Str inner_of(Str t) {
 }
 
 Bool is_list_type(Str t) {
-    return str_has_prefix(t, "List(");
+    return ty_is(t, "List(");
 }
 
 // "Option(X)" -> "X" (element type of a concrete Option).
@@ -7304,7 +7307,7 @@ Bool is_list_type(Str t) {
 }
 
 Bool is_opt_ty(Str t) {
-    return t == "Option(_)" || str_has_prefix(t, "Option(");
+    return t == "Option(_)" || ty_is(t, "Option(");
 }
 
 // The test framework's Expect container (SPEC-testing.md §5): a builtin
@@ -7352,12 +7355,12 @@ Str res_elem_err(Str t) {
     return t;
 }
 Bool is_res_ty(Str t) {
-    return str_has_prefix(t, "Result(");
+    return ty_is(t, "Result(");
 }
 
 // Map/Set type predicates and accessor helpers.
 Bool is_map_type(Str t) {
-    return str_has_prefix(t, "Map(");
+    return ty_is(t, "Map(");
 }
 
 // Fixed-capacity type predicates (recursive, no while loops).
@@ -7406,7 +7409,7 @@ Str map_val_type(Str t) {
 }
 
 Bool is_set_type(Str t) {
-    return str_has_prefix(t, "Set(");
+    return ty_is(t, "Set(");
 }
 
 Str set_elem_type(Str t) {
@@ -7448,7 +7451,7 @@ pub Str canon64_at(Str tys, Int i) {
 }
 
 pub Str num_norm2(Str ty) {
-    if (str_has_prefix(ty, "UInt")) { return "UInt"; }
+    if (ty == "UInt" || ty_is(ty, "UInt(")) { return "UInt"; }
     if (ty == "USize") { return "UInt"; }
     return "Int";
 }
@@ -8026,7 +8029,7 @@ ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) p
     // so a public builder takes only public bytes and a public keystream.
     if (name == "resid_bytes_be16") {
         List(Str) a = str_split(argtys, ",");
-        Str e = if (a.len() == 2 && str_starts_with(a[0], "List(")) { str_slice(a[0], 5, str_len(a[0]) - 1) } else { "" };
+        Str e = if (a.len() == 2 && ty_is(a[0], "List(")) { str_slice(a[0], 5, str_len(a[0]) - 1) } else { "" };
         if (a.len() == 2 && bx_byte_ty(e) && bx_int(a[1])) { return ERes {.pos = pos, .ty = if (bx_secret(e)) { "Secret(UInt(128))" } else { "UInt(128)" }, .err = ""}; }
         return ERes {.pos = pos, .ty = "", .err = name + " expects (List(B), Int) with B Int, UInt(8) or Secret(UInt(8)), got (" + argtys + ")"};
     }
@@ -8080,7 +8083,7 @@ ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) p
     }
     if (name == "resid_bytes_xor16") {
         List(Str) a = str_split(argtys, ",");
-        Bool shape = a.len() == 4 && str_starts_with(a[0], "ListBuf(") && str_starts_with(a[1], "List(");
+        Bool shape = a.len() == 4 && ty_is(a[0], "ListBuf(") && ty_is(a[1], "List(");
         Str o = if (shape) { str_slice(a[0], 8, str_len(a[0]) - 1) } else { "" };
         Str e = if (shape) { str_slice(a[1], 5, str_len(a[1]) - 1) } else { "" };
         Bool ks = shape && (a[3] == "UInt(128)" || a[3] == "Secret(UInt(128))");
@@ -8377,7 +8380,7 @@ ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) p
     if (name == "Ok") {
         if (argc == 1) {
             Str eerr = res_elem_err(exp);
-            Bool hasres = str_has_prefix(exp, "Result(") && eerr != "";
+            Bool hasres = ty_is(exp, "Result(") && eerr != "";
             if (hasres) { return ERes {.pos = pos, .ty = "Result(" + payty + ", " + eerr + ")", .err = ""}; }
             return ERes {.pos = pos, .ty = "Result(" + payty + ", _)", .err = ""};
         }
@@ -8386,7 +8389,7 @@ ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) p
     if (name == "Err") {
         if (argc == 1) {
             Str eok = res_elem_ok(exp);
-            Bool hasres = str_has_prefix(exp, "Result(") && eok != "";
+            Bool hasres = ty_is(exp, "Result(") && eok != "";
             if (hasres) { return ERes {.pos = pos, .ty = "Result(" + eok + ", " + payty + ")", .err = ""}; }
             return ERes {.pos = pos, .ty = "Result(_, " + payty + ")", .err = ""};
         }
@@ -8453,7 +8456,7 @@ pub Bool params_accept_at(Str pts, Str argtys, Int i, Int n) {
     Str g = if (raw_same) { g0 } else { ty_canon(g0) };
     // `_` holes (a bare None, Ok(x), Err(e)) adopt the parameter type.
     Bool same = if (p == g) { true } else { ty_unify(p, g) == p };
-    Bool empty_adopt = (g == "List(Unknown)" && str_has_prefix(p, "List(")) || (is_dec_ty(g) && is_dec_ty(p));
+    Bool empty_adopt = (g == "List(Unknown)" && ty_is(p, "List(")) || (is_dec_ty(g) && is_dec_ty(p));
     Bool widen_possible = is_int_ty(p) && is_int_ty(g);
     Int gw = ty_bits(g);
     Int pw = ty_bits(p);
@@ -8540,9 +8543,9 @@ pub Bool is_known_type(Str ty) {
     if (ty == "Bool") { return true; }
     if (ty == "Str") { return true; }
     if (ty == "Bytes") { return true; }
-    Bool w = str_has_prefix(ty, "Int(") || str_has_prefix(ty, "UInt(");
-    Bool wf = str_has_prefix(ty, "Float(") || str_has_prefix(ty, "Dec(");
-    Bool wl = str_has_prefix(ty, "List(") || str_has_prefix(ty, "Vec(");
+    Bool w = ty_is(ty, "Int(") || ty_is(ty, "UInt(");
+    Bool wf = ty_is(ty, "Float(") || ty_is(ty, "Dec(");
+    Bool wl = ty_is(ty, "List(") || ty_is(ty, "Vec(");
     if (w || wf || wl) { return true; }
     return is_fixed_type(ty);
 }
@@ -8556,7 +8559,7 @@ Bool is_fixed_cast_pair(Str fromty, Str toty) {
     if (toty == "Bytes" && is_bytes_fixed(fromty)) { return true; }
     if (is_str_fixed(toty) && src_str_like) { return true; }
     if (is_bytes_fixed(toty) && src_str_like) { return true; }
-    Bool to_heap_list = str_has_prefix(toty, "List(") && !is_list_fixed(toty);
+    Bool to_heap_list = ty_is(toty, "List(") && !is_list_fixed(toty);
     if (to_heap_list && is_list_fixed(fromty) && num_norm(fixed_elem(fromty)) == num_norm(inner_of(toty))) { return true; }
     return false;
 }

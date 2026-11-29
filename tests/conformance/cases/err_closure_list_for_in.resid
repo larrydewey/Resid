@@ -1,0 +1,7 @@
+// A for-in over a closure that returns a list is refused (RB-44).
+Int main() {
+    List(Int) base = [rt(3), 4];
+    List(Int) closure(Int) f = lambda(k) { base };
+    for (Int x in f) { println(f"{x}"); }
+    return 0;
+}

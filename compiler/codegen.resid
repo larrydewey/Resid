@@ -2598,8 +2598,8 @@ Bool cg_arith_family(Str name) {
 // Integers of 128 bits and wider box through resid_box_{i,u}<width> and
 // unbox through resid_unbox_{i,u}<width>.
 Bool is_wide_box(Str t) { return int_fam(t) && ll_width_of(t) >= 128; }
-Str wide_box_fn(Str t) { return "@resid_box_" + (if (str_has_prefix_cg(num_norm_cg(t), "UInt")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
-Str wide_unbox_fn(Str t) { return "@resid_unbox_" + (if (str_has_prefix_cg(num_norm_cg(t), "UInt")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
+Str wide_box_fn(Str t) { return "@resid_box_" + (if (ty_is(num_norm_cg(t), "UInt(")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
+Str wide_unbox_fn(Str t) { return "@resid_unbox_" + (if (ty_is(num_norm_cg(t), "UInt(")) { "u" } else { "i" }) + f"{ll_width_of(t)}"; }
 
 // Heap-box a value for use as a sum-variant payload slot (spec §10).
 // Scalars become resid_box_i64/f64/bool; Str and composites pass through
@@ -2653,7 +2653,7 @@ GT box_heap_(Str s, GT v, List(Str) env, Funcs fs) {
         List(Str) zl2 = zl1.concat([reg + " = call ptr @resid_box_bool(i8 " + z + ")"]);
         return GT {.pos = v.pos, .val = reg, .ty = v.ty, .cnt = v.cnt, .err = "", .glines = v.glines, .lines = zl2, .tmp = t2, .lbl = v.lbl, .tail = false};
     }
-    Bool flt = str_has_prefix_cg(v.ty, "Float") || v.ty == "Float";
+    Bool flt = is_float_cg(v.ty);
     // A narrower integer or float is widened to the i64/double slot first
     // (payload reads truncate it back), as list elements are.
     Str nlt = ll_ty(v.ty);
@@ -2829,7 +2829,7 @@ GT cg_expect_assert(Str s, GT self, GT y, Str et, Str method, Int pos, List(Str)
         // Narrower operands widen to the boxed i64 (sign-extended unless unsigned).
         Bool widen = ll_ty(y.ty) != "i64";
         Str e64 = f"%t{t0}";
-        Str ext = if (str_has_prefix_cg(y.ty, "UInt")) { " = zext " } else { " = sext " };
+        Str ext = if (ty_is(num_norm_cg(y.ty), "UInt(")) { " = zext " } else { " = sext " };
         List(Str) m2 = if (widen) { m1.concat([e64 + ext + ll_ty(y.ty) + " " + y.val + " to i64"]) } else { m1 };
         Str ev = if (widen) { e64 } else { y.val };
         Int t2 = if (widen) { t0 + 1 } else { t0 };
@@ -3469,7 +3469,7 @@ Bool int_lit_fits_cg(Str lit, Str t) {
     Str mag = lit_dec_cg(lit);
     Bool neg = str_has_prefix(mag, "-");
     Str digits = if (neg) { str_slice(mag, 1, str_len(mag)) } else { mag };
-    Bool uns = str_has_prefix(n, "UInt");
+    Bool uns = ty_is(n, "UInt(");
     if (uns && neg) { return false; }
     Int w = ll_width_of(n);
     if (w >= 64) {

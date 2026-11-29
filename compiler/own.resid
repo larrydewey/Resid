@@ -203,7 +203,7 @@ Bool ow_hold(OX x, Str t) { return t != "" && !ow_trk(x, t) && !ow_scalar_ty(t) 
 Bool ow_may_hold(OX x, Str t, List(Str) seen) {
     if (ow_scalar_ty(t) || seen.contains(t)) { return false; }
     if (t == "" || ow_trk(x, t) || seen.len() > 16) { return true; }
-    Bool wrap = str_starts_with(t, "Option(") || str_starts_with(t, "Secret(");
+    Bool wrap = ty_is(t, "Option(") || ty_is(t, "Secret(");
     if (wrap && str_ends_with(t, ")")) { return ow_may_hold(x, str_slice(t, str_index_of(t, "(", 0) + 1, str_len(t) - 1), seen.concat([t])); }
     Int si = sumtype_index_cg(x.fs, t);
     // A name two modules declare resolves to the first: trust neither.
@@ -237,7 +237,7 @@ Bool ow_may_hold_ps_n(OX x, List(Str) ps, Int i, List(Str) seen) { return ow_may
 
 Bool ow_scalar_ty(Str t) {
     if (t == "Int" || t == "UInt" || t == "Bool" || t == "Str" || t == "Float" || t == "Bytes" || t == "Void") { return true; }
-    return str_starts_with(t, "Int(") || str_starts_with(t, "UInt(") || str_starts_with(t, "Float(") || str_starts_with(t, "Dec(") || str_starts_with(t, "Str(") || str_starts_with(t, "Bytes(");
+    return ty_is(t, "Int(") || ty_is(t, "UInt(") || ty_is(t, "Float(") || ty_is(t, "Dec(") || ty_is(t, "Str(") || ty_is(t, "Bytes(");
 }
 
 Str ow_field_ty(Funcs fs, Str t, Str f) {
@@ -845,7 +845,7 @@ Int lo_unparen_ow(OX x, Int e) { return if (x.g.ns[e].kind == "paren" && x.g.ns[
 Str ow_store_ty(OX x, Str m, Str t) {
     if (m == "concat") { return t; }
     if (ow_is_list(t)) { return ow_elem_ty(x.fs, t); }
-    if (str_has_prefix(t, "ListBuf(")) { return ow_base(x.fs, elem_type(t)); }
+    if (ty_is(t, "ListBuf(")) { return ow_base(x.fs, elem_type(t)); }
     return "";
 }
 

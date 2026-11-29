@@ -1,0 +1,1 @@
+type error: return type Dec(4) closure(Int) does not match Dec(4)

@@ -1,0 +1,9 @@
+// A closure `List(Int) closure(Int)` is a closure, not a list (RB-44): the
+// checker's prefix test let it be indexed, measured and iterated, and the
+// closure's environment was read as a list.
+Int main() {
+    List(Int) base = [rt(3), 4];
+    List(Int) closure(Int) f = lambda(k) { base };
+    println(f"{f[0]} {f.len()}");
+    return 0;
+}

@@ -1,0 +1,10 @@
+// A list indexed by a record whose name starts with "Range" (RB-44): the
+// checker took it for a range slice and clang refused the IR.
+type Ranger = { Str a; Str b; };
+Int main() {
+    List(Int) xs = [1, 2, 3, 4];
+    Ranger r = Ranger { .a = "hello", .b = "world" };
+    List(Int) ys = xs[r];
+    println(f"{ys.len()}");
+    return 0;
+}

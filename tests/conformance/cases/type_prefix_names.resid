@@ -1,0 +1,26 @@
+// Types whose names start like a built-in's, or hold one as a word, are
+// the program's own (RB-44): a record named UnknownKey is a map key by
+// its fields (a substring test took it for a type hole and compared keys
+// by address), Deck and Decoy stay distinct records, and a Ranger is
+// a record.
+type UnknownKey = { Str s; Int n; };
+type Deck = { Str name; Int n; };
+type Ranger = { Int lo; Int hi; };
+
+Str deck_name(Deck d) { return d.name; }
+
+Int total(Ranger r) { return if (r.lo >= r.hi) { 0 } else { r.lo + total(Ranger { .lo = r.lo + 1, .hi = r.hi }) }; }
+
+Int main() {
+    UnknownKey a = UnknownKey { .s = rt("ab") + rt("c"), .n = 1 };
+    UnknownKey b = UnknownKey { .s = rt("a") + rt("bc"), .n = 1 };
+    Map(UnknownKey, Int) m = {a: 5};
+    Set(UnknownKey) st = {a};
+    println(f"{m.contains(b)} {st.contains(b)} {m.len()}");
+    Map(UnknownKey, Int) m2 = m.insert(b, 7);
+    println(f"{m2.len()} {m2[a]}");
+    Deck d = Deck { .name = rt("ace"), .n = 1 };
+    println(deck_name(d));
+    println(f"{total(Ranger { .lo = rt(1), .hi = rt(5) })}");
+    return 0;
+}

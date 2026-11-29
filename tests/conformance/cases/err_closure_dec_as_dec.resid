@@ -1,0 +1,11 @@
+// A closure `Dec(4) closure(Int)` is a closure, not a Dec(4) (RB-44): the
+// checker's prefix test let a function returning Dec(4) return one, and
+// the closure's environment was read as a decimal.
+Dec(4) confuse(Dec(4) closure(Int) f) { return f; }
+Int main() {
+    Dec(4) base = d4(rt(3));
+    Dec(4) closure(Int) f = lambda(k) { base + d4(k) };
+    Dec(4) d = confuse(f);
+    println(f"{d}");
+    return 0;
+}

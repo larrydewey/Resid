@@ -2008,7 +2008,7 @@ GT lw_list_push(LW w, Int id, GT base, GT ka, Int cv, Int sid, Str kt, Str vt, B
     GT kw = lin_word("", ka, kk, env, fs);
     GT e0 = lw_expr(w, lw_kid(w, lw_kid(w, cv, 1), 0), env, kw);
     if (e0.err != "") { return e0; }
-    Bool num = int_fam(et) || str_has_prefix_cg(et, "Float") || et == "Float";
+    Bool num = int_fam(et) || is_float_cg(et);
     GT e = if (num) { widen_val(e0, et) } else { e0 };
     Int tb = e.tmp + 1;
     Str bx = lst_box_reg(et, e.val, tb);
@@ -2258,7 +2258,7 @@ List(Str) lv_bounds(Str reg, Str ix, Int n, Int l1, Int l2) {
 GT lv_ix(GT ix0) {
     Str n = num_norm_cg(ix0.ty);
     if (n == "Int(64)") { return ix0; }
-    Bool wide = ll_width_of(n) > 64 || (ll_width_of(n) == 64 && str_has_prefix_cg(n, "UInt"));
+    Bool wide = ll_width_of(n) > 64 || (ll_width_of(n) == 64 && ty_is(n, "UInt("));
     return if (wide) { conv_checked(ix0, "Int(64)") } else { widen_val(ix0, "Int(64)") };
 }
 
@@ -2651,7 +2651,7 @@ GT lw_fixed_builder(LW w, Int id, GT base, Str m, List(Str) env) {
     Int cap = fixed_cap(fb_result(base.ty));
     if (k == "flb") {
         Str ety = fixed_elem(fb_result(base.ty));
-        Bool num = int_fam(ety) || str_has_prefix_cg(ety, "Float") || ety == "Float";
+        Bool num = int_fam(ety) || is_float_cg(ety);
         GT a = if (num) { widen_val(a0, ety) } else { a0 };
         return fb_push_elem(b, a);
     }
@@ -2711,7 +2711,7 @@ GT lw_builder(LW w, Int id, GT base, Str m, List(Str) env) {
     if (m != "push" && !(sb && m == "push_char")) { return gt_err("unsupported method " + m + " on " + base.ty, base); }
     GT a0 = if (sb) { lw_marg(w, id, 0, env, base) } else { lw_marg_as(w, id, 0, et, env, base) };
     if (a0.err != "") { return a0; }
-    Bool num = !sb && (int_fam(et) || str_has_prefix_cg(et, "Float") || et == "Float");
+    Bool num = !sb && (int_fam(et) || is_float_cg(et));
     Str want = if (sb && m == "push_char") { "Int(64)" } else { et };
     GT a = if (num || (sb && m == "push_char")) { widen_val(a0, want) } else { a0 };
     Int t1 = a.tmp + 1;
@@ -2738,7 +2738,7 @@ pub Bool lin_typed_key(Str kt) { return lin_kk(kt) == 1 || key_str(kt) || lr_lis
 pub Bool key_custom(Str kt0) {
     Str kt = str_trim(strip_owned_cg(kt0));
     if (kt == "" || lin_kk(kt) == 1 || key_str(kt) || key_scalar(kt) || key_list_kind(kt) != 0) { return false; }
-    return !str_contains(kt, "Unknown") && !is_fn_type(kt) && !ty_is(kt, "Map(") && !ty_is(kt, "Set(") && !ty_is(kt, "Secret(");
+    return !ty_names(kt, "Unknown") && !is_fn_type(kt) && !ty_is(kt, "Map(") && !ty_is(kt, "Set(") && !ty_is(kt, "Secret(");
 }
 
 // The key kind of kt as IR text: a number, or for a compiled key a
@@ -5769,7 +5769,7 @@ Bool lw_ord_impl(Funcs fs, Str f, Int i) {
 
 // An integer wider than a word: its list sorts by limbs.
 Bool lw_wide_int(Str t) { return int_fam(t) && ll_width_of(t) > 64; }
-Str lw_signed_arg(Str t) { return if (str_has_prefix_cg(num_norm_cg(t), "UInt")) { "0" } else { "1" }; }
+Str lw_signed_arg(Str t) { return if (ty_is(num_norm_cg(t), "UInt(")) { "0" } else { "1" }; }
 
 // cg_sort.
 GT lw_sort(LW w, Int id, List(Str) env, GT c) {
