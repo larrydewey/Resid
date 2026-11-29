@@ -142,13 +142,32 @@ Int stype(Int p) {
     if (box_imm(p)) { return 1; }
     if (box_fimm(p)) { return 2; }
     if (box_tag(p) != 0 - 1) { return 0; }
-    Int t = box_type(p);
-    if (type_is(t, resid_raw_addr("i64"))) { return 1; }
-    if (type_is(t, resid_raw_addr("f64"))) { return 2; }
-    if (type_is(t, resid_raw_addr("bool"))) { return 3; }
-    if (type_is(t, resid_raw_addr("i128"))) { return 4; }
-    if (type_is(t, resid_raw_addr("u128"))) { return 5; }
-    if (wide_limbs(t) > 0) { return 7; }
+    return stype_name(box_type(p));
+}
+
+// stype by the box's type name, read a byte at a time: a loop's
+// compaction asks it of every scalar box it moves (elem_move_ptr), where
+// one string comparison per candidate name was most of the move's cost.
+// Exactly the names i64, f64, bool, i128, u128 and the wide i/u256,
+// i/u512 (wide_limbs) are told apart; any other name is 6, as before.
+Int stype_name(Int t) {
+    if (t == 0) { return 6; }
+    // Each byte is read only after the one before it was not the end.
+    Int c0 = ld8(t);
+    Int c1 = if (c0 == 0) { 0 } else { ld8(t + 1) };
+    Int c2 = if (c1 == 0) { 0 } else { ld8(t + 2) };
+    Int c3 = if (c2 == 0) { 0 } else { ld8(t + 3) };
+    Int c4 = if (c3 == 0) { 0 } else { ld8(t + 4) };
+    if (c3 == 0) {
+        if (c0 == 105 && c1 == 54 && c2 == 52) { return 1; }   // i64
+        if (c0 == 102 && c1 == 54 && c2 == 52) { return 2; }   // f64
+        return 6;
+    }
+    if (c4 != 0) { return 6; }
+    if (c0 == 98 && c1 == 111 && c2 == 111 && c3 == 108) { return 3; }   // bool
+    if (c0 != 105 && c0 != 117) { return 6; }
+    if (c1 == 49 && c2 == 50 && c3 == 56) { return if (c0 == 105) { 4 } else { 5 }; }   // i128, u128
+    if ((c1 == 50 && c2 == 53 && c3 == 54) || (c1 == 53 && c2 == 49 && c3 == 50)) { return 7; }   // 256, 512
     return 6;
 }
 
