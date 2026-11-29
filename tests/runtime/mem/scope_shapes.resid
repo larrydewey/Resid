@@ -1,0 +1,94 @@
+// Shapes the red team found against RB-46's scoped calls (lower.resid,
+// lw_call_scoped, lw_scal_base; alloc.resid, resid_scope_try; ctl.resid,
+// under_catch). run.sh runs each under RESID_MEM_LIMIT=64.
+//   deep: a non-tail recursion through an operand (`x + deep(k - 1)`) and
+//     through a scalar binding, 200,000 levels each: a scope a level held
+//     a region page a level (827 MB; 300,000 exhausted the region range).
+//   tail: `a && all_ok(i + 1, n)` returned, 3 million levels: a scoped
+//     right operand was no longer a tail call.
+//   alias: calls returning a scalar alias and a constraint type, as
+//     arguments, operands, elements and f-string holes: the call was
+//     emitted returning a pointer (a hole read it as one: SIGSEGV), and
+//     the scoped one refused ("not a scalar (Id)").
+//   show: a Show instance that spawns, called back by the list formatter
+//     inside a println: the statement's scope held every job's region.
+//   spawnmsg: a job that aborts inside a scoped call: its message was read
+//     after under_catch had popped (and, with a secret, wiped) its region.
+//
+// Usage: scope_shapes SHAPE.
+
+type Id = Int;
+type Small = Int where value >= 0 && value < 1000;
+type Big = { Int n; };
+
+Int deep(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"level {k}";
+    return str_len(s) % 2 + deep(k - 1);
+}
+
+Int deep_b(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"level {k}";
+    Int r = deep_b(k - 1);
+    return str_len(s) % 2 + r;
+}
+
+Bool all_ok(Int i, Int n) {
+    if (i >= n) { return true; }
+    Str s = f"{i}";
+    return str_len(s) > 0 && all_ok(i + 1, n);
+}
+
+Id ident(Int n) { List(Str) xs = [f"{n}"]; return str_len(xs[0]) + n; }
+Small small(Int n) { List(Str) xs = [f"{n}"]; return str_len(xs[0]); }
+Bool same(Id a, Id b) { return a == b; }
+
+Str blob(Int i) { return f"{i}:" + str_repeat("y", 1000000); }
+Str work(Int i) { Str b = blob(i) + blob(i + 1); return f"{str_len(b) % 10}"; }
+Str show_big(Big b) {
+    Result(Str, RegionError) r = spawn () { return work(b.n); };
+    return r else { "?" };
+}
+Show(Big) = show_big;
+List(Big) mk(Int i, Int n, ListBuf(Big) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mk(i + 1, n, acc.push(Big {.n = i}));
+}
+
+Int arm(Int n) {
+    Secret(UInt(8)) s = secret((UInt(8)) n);
+    List(Secret(UInt(8))) xs = [s];
+    return xs.len();
+}
+Int bad(Int n) {
+    Str why = f"value {n} was not negative (detail " + str_repeat("x", 20) + ")";
+    assert(n < 0, why);
+    return n;
+}
+Str msg_of(Result(Int, RegionError) r) {
+    return match r { Ok(v) => f"ok {v}", Err(e) => "err [" + e.message + "]" };
+}
+
+@requires(args)
+Int main() {
+    Str s = args.get(1);
+    Int n = str_len(s) * 0 + 7;
+    if (s == "deep") { println(f"{deep(rt 200000)} {deep_b(rt 200000)}"); }
+    if (s == "tail") { println(f"{all_ok(0, rt 3000000)}"); }
+    if (s == "alias") {
+        println(f"{same(ident(n), ident(n))} {ident(n)} {small(n)}{small(n)}");
+        List(Id) ids = [ident(n), ident(n)];
+        println(f"{ids.len()}");
+    }
+    if (s == "show") { println(f"{mk(0, rt 200, ListBuf())}"); }
+    if (s == "spawnmsg") {
+        Int k = arm(n);
+        Result(Int, RegionError) r1 = spawn () { return bad(rt 3) + 1; };
+        println(msg_of(r1));
+        Result(Int, RegionError) r2 = spawn () { Int v = bad(rt 3); return v; };
+        println(msg_of(r2));
+        println(f"{k}");
+    }
+    return 0;
+}

@@ -1,0 +1,34 @@
+// residc test after RB-46 (ctl.resid, rt_test_run and under_catch; the
+// compiler's td_run_calls). run.sh runs it under RESID_MEM_LIMIT=64.
+//   spawn_loop: a test that spawns a job a step (each 2 MB of garbage)
+//     runs at depth 0, as before: in the per-test scope every job's region
+//     was joined into the test's and kept to its end (1.76 GB for 300).
+//   scoped_operand, stmt, bound: in a program that holds a secret (wiping
+//     armed), a failure text made inside a scope is copied out before the
+//     scope goes: it came out empty.
+Str blob(Int i) { return f"{i}:" + str_repeat("y", 1000000); }
+Str work(Int i) {
+    Str b = blob(i) + blob(i + 1);
+    return f"{str_len(b)}";
+}
+Int arm(Int n) {
+    Secret(UInt(8)) s = secret((UInt(8)) rt 5);
+    List(Secret(UInt(8))) xs = [s];
+    return xs.len();
+}
+Int bad(Int n) {
+    Str why = f"value {n} was not negative (detail " + str_repeat("x", 20) + ")";
+    assert(n < 0, why);
+    return n;
+}
+test "spawn_loop" {
+    for (Int i in 0..rt 300) {
+        Result(Str, RegionError) r = spawn () { return work(i); };
+        Str s = r else { "" };
+        expect(str_len(s) > 0).toEqual(true);
+    }
+}
+test "arm" { expect(arm(1)).toEqual(1); }
+test "scoped_operand" { expect(bad(3) + 1).toEqual(4); }
+test "stmt" { _ = bad(3); }
+test "bound" { Int k = bad(3); expect(k).toEqual(3); }

@@ -6,6 +6,9 @@
 Int catch_slot() { return resid_raw_tls("rt_catch", 8); }
 Int catch_msg() { return resid_raw_tls("rt_catch_msg", 8); }
 
+// The last caught abort's text, kept apart from every region.
+Int catch_keep() { return resid_raw_tls("rt_catch_keep", 1024); }
+
 // fn(arg) under a fresh catch; true if it aborted. An abort skips the
 // unwinding a normal return does, so the thread's sandbox frames, scalar
 // scopes and map allocation mode are put back as they were at the call
@@ -17,6 +20,11 @@ pub Bool under_catch(Int fn, Int arg) {
     Int mh = ld64(map_heap_w());
     Int ru = region_uses();
     if (resid_raw_catch(catch_slot(), fn, arg) == 0) { return false; }
+    // The abort's text may lie in a scope popped below (rt_sb_finish made
+    // it there): copied out first, so the catch's owner reads it, not freed
+    // (and, under secret wiping, zeroed) memory (RB-46).
+    Int m = ld64(catch_msg());
+    _ = if (m != 0 && m != catch_keep()) { cstr_copy_cap(catch_keep(), m, 1024) + st64(catch_msg(), catch_keep()) } else { 0 };
     _ = cap_depth_set(cd);
     _ = cap_top_reps_set(cr);
     _ = region_unwind(ru);
@@ -445,8 +453,9 @@ pub Int rt_ok_box(Int payload) {
 // Words: 0 in_test, 1 passed, 2 failed, 3 skipped, 4 index, 5 total ms
 // (Float bits), 6 format (-1 unread, 0 pretty, 1 TAP, 2 JSON), 7 json
 // first, 8 module, 9 closure env, 10 closure fn, 11 the running test's
-// name. The failure text is a separate 1024-byte buffer.
-Int ts() { return resid_raw_global("rt_test", 96); }
+// name, 12 set when closure-staged tests run at depth 0. The failure text
+// is a separate 1024-byte buffer.
+Int ts() { return resid_raw_global("rt_test", 104); }
 Int tget(Int i) { return ld64(ts() + i * 8); }
 Int tset(Int i, Int v) { return st64(ts() + i * 8, v); }
 Int fail_buf() { return resid_raw_global("rt_test_fail", 1024); }
@@ -594,7 +603,20 @@ Float now_ms() {
 // Run one test body (a function, or with a null body the closure staged by
 // resid_test_run_closure) under a catch. Returns 1 if it failed.
 @export("resid_test_run", "i64(ptr,ptr)")
-pub Int rt_test_run(Int body, Int name0) {
+pub Int rt_test_run(Int body, Int name0) { return test_run_in(body, name0, true); }
+
+// A test that may start a spawn runs at depth 0 (td_run_calls in the
+// compiler): in a scope, each job's whole region would be joined into the
+// test's and kept until it ended, where at depth 0 the job's result moves
+// out and its region goes at the join.
+@export("resid_test_run_flat", "i64(ptr,ptr)")
+pub Int rt_test_run_flat(Int body, Int name0) { return test_run_in(body, name0, false); }
+
+// Closure-staged tests of a program that spawns run at depth 0 too.
+@export("resid_test_flat_closures", "i64()")
+pub Int rt_test_flat_closures() { return tset(12, 1); }
+
+Int test_run_in(Int body, Int name0, Bool scoped) {
     Int name = if (name0 != 0) { name0 } else { resid_raw_addr("<unnamed>") };
     _ = tset(4, tget(4) + 1);
     Int cfn = tget(10);
@@ -615,7 +637,7 @@ pub Int rt_test_run(Int body, Int name0) {
     // is copied out: what one test made is freed before the next one runs
     // (RB-46; at depth 0 it went to the heap and stayed for the whole run).
     // A test's value is dropped, so nothing it made is reachable after it.
-    Int sd = rt_scope_push();
+    Int sd = if (scoped) { rt_scope_push() } else { 9223372036854775807 };
     Bool failed = fnp != 0 && under_catch(fnp, if (body != 0) { 0 } else { cenv });
     Int m = ld64(catch_msg());
     _ = if (failed && ld8(fail_buf()) == 0) { cstr_copy_cap(fail_buf(), if (m != 0) { m } else { resid_raw_addr("aborted") }, 1024) } else { 0 };
@@ -637,7 +659,7 @@ pub Int rt_test_run_closure(Int clo, Int name) {
     if (clo == 0 || ld64(clo) == 0) { return 1; }
     _ = tset(9, clo);
     _ = tset(10, ld64(clo));
-    return rt_test_run(0, name);
+    return test_run_in(0, name, tget(12) == 0);
 }
 
 // The footer; the process exit code (1 if any test failed).
