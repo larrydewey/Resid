@@ -1,0 +1,1024 @@
+import "fmath.resid";
+
+// --- lib/tensor.resid - dense Float tensors for CPU inference ----------
+// Shapes, row-major storage, and the operations a transformer needs:
+// matrix products (blocked, eight lanes a step, spread over threads),
+// elementwise arithmetic, softmax, layer normalization, GELU, 1-D
+// convolution, transposes and permutations, embedding lookup, and
+// scaled dot-product attention with a causal mask and a key/value cache.
+// Pure functions, no capability: parallel work runs in `spawn` regions,
+// which need none.
+//
+// Representation. A tensor holds `Float` (binary64) values in a
+// `List(Lane8)`: each `Lane8` is a record of eight Float fields, which the
+// compiler stores inline in the list (a header word and eight words, no
+// boxing), so reading one is one bounds check and LLVM loads all eight
+// lanes into one vector register. The last dimension is a *row*; every
+// row starts on a fresh Lane8 and is padded with zeros to a multiple of
+// eight (`rb` blocks a row). The zero padding is an invariant every
+// operation keeps, so a matrix product can run over whole blocks: padded
+// lanes contribute 0 * 0.
+//
+// Why not `List(Float)` or `List(Float(32))`: both store one 8-byte word
+// an element, but a read is a bounds check, a flat/trie test and a scalar
+// load, and the compiler has no way to load N consecutive elements into a
+// `Vec`; a kernel built on them ran at 1.6-6 GFLOP/s here against 22 for
+// the same kernel over Lane8 rows (an AVX-512 machine, one core). Float(32)
+// is no smaller in a list (it is widened into the slot), so computing in
+// Float(64) costs nothing in memory and keeps one vector register a block.
+// Weights stored as f16, bf16 or q8_0 (lib/gguf.resid) are decoded to
+// this form when a model loads.
+//
+// Views. `Mat` is a 2-D view over a tensor's blocks: a block offset, a row
+// stride in blocks, rows and columns. Attention takes each head's columns
+// of the Q/K/V projections as views, without copying them out. A view's
+// columns start on a block boundary and either cover whole blocks or run
+// to the end of the row, so its padding is the tensor's zero padding.
+//
+// Products. `t_linear(x, w, bias)` is x w^T + bias (the layout of every
+// weight in GGUF and PyTorch: rows are output features), computed two
+// rows of x by eight rows of w at a time, sixteen vector accumulators,
+// over panels of w sized to stay in a core's L2 cache; each output is the
+// ordered sum of its eight lane sums, so a result does not depend on the
+// thread count. The rows are split into `Ctx.threads` chunks that run in
+// parallel spawn regions. `t_matmul_pv` is the product after attention's
+// softmax (p v, v read in place, never transposed).
+//
+// Dtypes. Compute is binary64. Storage types for weights: f32 and f16
+// (bit decoders and encoders, round to nearest even), and q8_0 blocks
+// (32 int8 values with an f16 scale, ggml's layout), with quantization and
+// dequantization.
+
+// ─── storage ────────────────────────────────────────────────────────
+
+/// Eight consecutive elements of a tensor row, the unit of storage.
+/// A list of these is stored inline (nine words a block, no boxing).
+type Lane8 = { Float a; Float b; Float c; Float d; Float e; Float f; Float g; Float h; };
+
+/// A dense tensor of Float values.
+/// `shape` lists the dimensions outermost first (numpy's order); `cols` is
+/// the last one, `rows` the product of the others (1 for a vector), `rb`
+/// the blocks per row, ceil(cols / 8). `data` holds rows * rb blocks; each
+/// row's lanes past `cols` are zero.
+type Tensor = { List(Int) shape; Int rows; Int cols; Int rb; List(Lane8) data; };
+
+/// A 2-D view of tensor storage.
+/// Row i, block j is `data[off + i * rs + j]`; `cols` columns starting at
+/// a block boundary, whose padding lanes (past `cols` in the last block)
+/// are zero.
+type Mat = { List(Lane8) data; Int off; Int rs; Int rows; Int cols; };
+
+/// Settings for the tensor operations.
+/// `threads` is how many spawn regions a large product is split into (1
+/// runs it on the caller's thread).
+type Ctx = { Int threads; };
+
+/// A context running `n` threads (at least one).
+pub Ctx t_ctx(Int n) { return Ctx {.threads = if (n < 1) { 1 } else { n }}; }
+
+/// The Lane8 whose lanes are all zero.
+pub Lane8 lane8_zero() { return Lane8 {.a = 0.0, .b = 0.0, .c = 0.0, .d = 0.0, .e = 0.0, .f = 0.0, .g = 0.0, .h = 0.0}; }
+
+/// A Lane8 as a vector of its eight lanes.
+pub Vec(Float, 8) lane8_vec(Lane8 l) { return [l.a, l.b, l.c, l.d, l.e, l.f, l.g, l.h]; }
+
+/// The Lane8 holding a vector's eight lanes.
+pub Lane8 vec_lane8(Vec(Float, 8) v) { return Lane8 {.a = v[0], .b = v[1], .c = v[2], .d = v[3], .e = v[4], .f = v[5], .g = v[6], .h = v[7]}; }
+
+/// Lane `i` (0-7) of a Lane8.
+pub Float lane8_get(Lane8 l, Int i) {
+    return if (i == 0) { l.a } else { if (i == 1) { l.b } else { if (i == 2) { l.c } else { if (i == 3) { l.d } else { if (i == 4) { l.e } else { if (i == 5) { l.f } else { if (i == 6) { l.g } else { l.h } } } } } } };
+}
+
+/// A Lane8 holding `xs[i .. i + 8)`, zero past the end of `xs`.
+pub Lane8 lane8_from(List(Float) xs, Int i) {
+    Int n = xs.len();
+    return Lane8 {.a = fl_at(xs, i, n), .b = fl_at(xs, i + 1, n), .c = fl_at(xs, i + 2, n), .d = fl_at(xs, i + 3, n), .e = fl_at(xs, i + 4, n), .f = fl_at(xs, i + 5, n), .g = fl_at(xs, i + 6, n), .h = fl_at(xs, i + 7, n)};
+}
+
+Float fl_at(List(Float) xs, Int i, Int n) { return if (i < n) { xs[i] } else { 0.0 }; }
+
+// A Lane8 with lanes from `keep` on set to zero (keep in 0..8).
+Lane8 lane8_keep(Lane8 l, Int keep) {
+    if (keep >= 8) { return l; }
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Bool, 8) m = ix < i32(keep);
+    return vec_lane8(select(m, lane8_vec(l), z));
+}
+
+// ─── shapes and construction ────────────────────────────────────────
+
+/// The number of elements of a shape (1 for the empty shape, a scalar).
+pub Int shape_numel(List(Int) shape) { return sh_prod(shape, 0, shape.len(), 1); }
+
+Int sh_prod(List(Int) s, Int i, Int e, Int acc) {
+    if (i >= e) { return acc; }
+    return sh_prod(s, i + 1, e, acc * s[i]);
+}
+
+Int sh_cols(List(Int) shape) { return if (shape.len() == 0) { 1 } else { shape[shape.len() - 1] }; }
+Int sh_rows(List(Int) shape) { return if (shape.len() == 0) { 1 } else { sh_prod(shape, 0, shape.len() - 1, 1) }; }
+
+/// Blocks needed for `n` lanes: ceil(n / 8).
+pub Int t_blocks(Int n) { return (n + 7) / 8; }
+
+/// Whether every dimension of `shape` is at least zero.
+pub Bool shape_ok(List(Int) shape) { return sh_ok(shape, 0); }
+
+Bool sh_ok(List(Int) s, Int i) {
+    if (i >= s.len()) { return true; }
+    return s[i] >= 0 && sh_ok(s, i + 1);
+}
+
+/// The tensor of the given shape with every element zero.
+pub Tensor t_zeros(List(Int) shape) {
+    Int rows = sh_rows(shape);
+    Int cols = sh_cols(shape);
+    Int rb = t_blocks(cols);
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = rb, .data = lane_fill(ListBuf(), rows * rb, lane8_zero())};
+}
+
+List(Lane8) lane_fill(ListBuf(Lane8) b, Int n, Lane8 v) {
+    if (n <= 0) { return b.finish(); }
+    return lane_fill(b.push(v), n - 1, v);
+}
+
+/// The tensor of the given shape holding `xs` in row-major order.
+/// `xs` must have exactly shape_numel(shape) elements.
+pub Tensor t_from_floats(List(Int) shape, List(Float) xs) {
+    Int rows = sh_rows(shape);
+    Int cols = sh_cols(shape);
+    assert(xs.len() == rows * cols, "t_from_floats: the element count does not match the shape");
+    Int rb = t_blocks(cols);
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = rb, .data = ff_rows(xs, cols, rb, 0, rows, ListBuf())};
+}
+
+List(Lane8) ff_rows(List(Float) xs, Int cols, Int rb, Int r, Int rows, ListBuf(Lane8) b) {
+    if (r >= rows) { return b.finish(); }
+    return ff_rows(xs, cols, rb, r + 1, rows, ff_row(xs, r * cols, cols, 0, rb, b));
+}
+
+ListBuf(Lane8) ff_row(List(Float) xs, Int base, Int cols, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b; }
+    Lane8 l = lane8_from(xs, base + j * 8);
+    return ff_row(xs, base, cols, j + 1, rb, b.push(lane8_keep(l, cols - j * 8)));
+}
+
+/// A 1-D tensor of the values `xs`.
+pub Tensor t_vector(List(Float) xs) { return t_from_floats([xs.len()], xs); }
+
+/// The elements of `t` in row-major order (no padding).
+pub List(Float) t_floats(Tensor t) { return tf_rows(t, 0, ListBuf()); }
+
+List(Float) tf_rows(Tensor t, Int r, ListBuf(Float) b) {
+    if (r >= t.rows) { return b.finish(); }
+    return tf_rows(t, r + 1, tf_row(t.data, r * t.rb, t.cols, 0, b));
+}
+
+ListBuf(Float) tf_row(List(Lane8) d, Int base, Int cols, Int c, ListBuf(Float) b) {
+    if (c >= cols) { return b; }
+    return tf_row(d, base, cols, c + 1, b.push(lane8_get(d[base + c / 8], c % 8)));
+}
+
+/// The element of `t` at row `r` and column `c` (rows count every leading
+/// dimension, row-major).
+pub Float t_at(Tensor t, Int r, Int c) {
+    assert(r >= 0 && r < t.rows && c >= 0 && c < t.cols, "t_at: index out of range");
+    return lane8_get(t.data[r * t.rb + c / 8], c % 8);
+}
+
+/// The number of elements of `t`.
+pub Int t_numel(Tensor t) { return t.rows * t.cols; }
+
+/// `t` with a new shape of the same element count (its data reused when
+/// the last dimension is unchanged, else repacked).
+pub Tensor t_reshape(Tensor t, List(Int) shape) {
+    assert(shape_numel(shape) == t.rows * t.cols, "t_reshape: the element count does not match");
+    if (sh_cols(shape) == t.cols) { return Tensor {.shape = shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = t.data}; }
+    return t_from_floats(shape, t_floats(t));
+}
+
+/// Rows [r0, r1) of `t` (a tensor of r1 - r0 rows; a leading dimension
+/// other than the first collapses: the result is 2-D, or 1-D for one row
+/// of a vector-shaped tensor).
+pub Tensor t_rows(Tensor t, Int r0, Int r1) {
+    assert(r0 >= 0 && r0 <= r1 && r1 <= t.rows, "t_rows: rows out of range");
+    List(Lane8) d = t.data[r0 * t.rb .. r1 * t.rb];
+    return Tensor {.shape = [r1 - r0, t.cols], .rows = r1 - r0, .cols = t.cols, .rb = t.rb, .data = d};
+}
+
+/// The rows of `a` followed by the rows of `b` (both 2-D with the same
+/// number of columns).
+pub Tensor t_concat_rows(Tensor a, Tensor b) {
+    assert(a.cols == b.cols, "t_concat_rows: column counts differ");
+    return Tensor {.shape = [a.rows + b.rows, a.cols], .rows = a.rows + b.rows, .cols = a.cols, .rb = a.rb, .data = a.data.concat(b.data)};
+}
+
+/// The whole of `t` as a matrix view (rows by cols).
+pub Mat t_mat(Tensor t) { return Mat {.data = t.data, .off = 0, .rs = t.rb, .rows = t.rows, .cols = t.cols}; }
+
+/// Columns [c0, c0 + n) of `t` as a matrix view. `c0` is a multiple of 8,
+/// and so is `n` unless the view runs to the last column.
+pub Mat t_mat_cols(Tensor t, Int c0, Int n) {
+    assert(c0 % 8 == 0 && c0 >= 0 && n >= 0 && c0 + n <= t.cols && (n % 8 == 0 || c0 + n == t.cols), "t_mat_cols: the columns are not block aligned");
+    return Mat {.data = t.data, .off = c0 / 8, .rs = t.rb, .rows = t.rows, .cols = n};
+}
+
+/// A contiguous tensor [rows, cols] copied from a view.
+pub Tensor t_from_mat(Mat m) {
+    Int rb = t_blocks(m.cols);
+    return Tensor {.shape = [m.rows, m.cols], .rows = m.rows, .cols = m.cols, .rb = rb, .data = fm_rows(m, rb, 0, ListBuf())};
+}
+
+List(Lane8) fm_rows(Mat m, Int rb, Int r, ListBuf(Lane8) b) {
+    if (r >= m.rows) { return b.finish(); }
+    return fm_rows(m, rb, r + 1, copy_blocks(m.data, m.off + r * m.rs, 0, rb, b));
+}
+
+ListBuf(Lane8) copy_blocks(List(Lane8) d, Int base, Int j, Int n, ListBuf(Lane8) b) {
+    if (j >= n) { return b; }
+    return copy_blocks(d, base, j + 1, n, b.push(d[base + j]));
+}
+
+// ─── matrix products ────────────────────────────────────────────────
+
+/// x w^T + bias: x is [..., K], w is [N, K] (rows are output features, as
+/// GGUF and PyTorch store them), bias [N] or the empty tensor t_none().
+/// The result has x's leading dimensions and N columns.
+pub Tensor t_linear(Ctx cx, Tensor x, Tensor w, Tensor bias) {
+    assert(x.cols == w.cols, "t_linear: inner dimensions differ");
+    assert(bias.rows * bias.cols == 0 || (bias.rows == 1 && bias.cols == w.rows), "t_linear: the bias does not match");
+    List(Int) shp = if (x.shape.len() == 0) { [w.rows] } else { x.shape[0 .. x.shape.len() - 1].concat([w.rows]) };
+    Mat r = mm(cx, t_mat(x), t_mat(w), bias.data);
+    return Tensor {.shape = shp, .rows = x.rows, .cols = w.rows, .rb = t_blocks(w.rows), .data = r.data};
+}
+
+/// The empty tensor (shape [0]): "no bias" for t_linear.
+pub Tensor t_none() { return t_zeros([0]); }
+
+/// a b^T for matrix views a [M, K] and b [N, K]: a tensor [M, N].
+pub Tensor t_matmul_t(Ctx cx, Mat a, Mat b) {
+    List(Lane8) nb = [];
+    Mat r = mm(cx, a, b, nb);
+    return Tensor {.shape = [a.rows, b.rows], .rows = a.rows, .cols = b.rows, .rb = t_blocks(b.rows), .data = r.data};
+}
+
+/// The matrix product a b of 2-D tensors a [M, K] and b [K, N].
+pub Tensor t_matmul(Ctx cx, Tensor a, Tensor b) {
+    return t_matmul_t(cx, t_mat(a), t_mat(t_transpose(b)));
+}
+
+// The product a b^T (+ bias per column when bias is not empty) as a
+// contiguous matrix [a.rows, b.rows].
+Mat mm(Ctx cx, Mat a, Mat b, List(Lane8) bias) {
+    assert(a.cols == b.cols, "matmul: inner dimensions differ");
+    Int n = b.rows;
+    Int rbo = t_blocks(n);
+    Int m = a.rows;
+    // Rows per thread: whole row pairs, and at least 16 rows a region (a
+    // region's start costs about as much as 16 rows of a small product).
+    Int want = if (cx.threads <= 1) { 1 } else { cx.threads };
+    Int per0 = (m + want - 1) / want;
+    Int per1 = if (per0 < 16) { 16 } else { per0 };
+    Int per = per1 + per1 % 2;
+    Int chunks = if (m == 0) { 0 } else { (m + per - 1) / per };
+    List(Lane8) d = if (chunks <= 1) { mm_rows(a, b, bias, 0, m, ListBuf()) } else { join_parts(mm_par(a, b, bias, 0, chunks, per), 0, ListBuf()) };
+    return Mat {.data = d, .off = 0, .rs = rbo, .rows = m, .cols = n};
+}
+
+// Chunks c .. nc of the product's rows, each in its own region; chunk c's
+// region runs while the rest are started.
+List(List(Lane8)) mm_par(Mat a, Mat b, List(Lane8) bias, Int c, Int nc, Int per) {
+    List(List(Lane8)) none = [];
+    if (c >= nc) { return none; }
+    Int r0 = c * per;
+    Int r1 = if (r0 + per > a.rows) { a.rows } else { r0 + per };
+    Result(List(Lane8), RegionError) mine = spawn () { return mm_rows(a, b, bias, r0, r1, ListBuf()); };
+    List(List(Lane8)) rest = mm_par(a, b, bias, c + 1, nc, per);
+    List(Lane8) got = match mine { Ok(v) => v, Err(e) => region_failed(e) };
+    return [got].concat(rest);
+}
+
+// A worker's failure is a bug (an index out of range, an overflow): pass it on.
+List(Lane8) region_failed(RegionError e) {
+    assert(false, "tensor: a worker region failed: " + e.message);
+    List(Lane8) none = [];
+    return none;
+}
+
+List(Lane8) join_parts(List(List(Lane8)) ps, Int i, ListBuf(Lane8) b) {
+    if (i >= ps.len()) { return b.finish(); }
+    return join_parts(ps, i + 1, copy_blocks(ps[i], 0, 0, ps[i].len(), b));
+}
+
+// Rows [r0, r1) of a b^T. The columns go in panels of whole groups (eight
+// rows of b each) sized so a panel of b stays in a core's L2 cache (about
+// 256 KB) while every row of a passes over it; each panel's tile is
+// row-major, and the rows are put together from the tiles at the end.
+List(Lane8) mm_rows(Mat a, Mat b, List(Lane8) bias, Int r0, Int r1, ListBuf(Lane8) out) {
+    Int ng = t_blocks(b.rows);
+    Int kb = t_blocks(a.cols);
+    Int gc0 = 262144 / (8 * 72 * (if (kb < 1) { 1 } else { kb }));
+    Int gc = if (gc0 < 1) { 1 } else { gc0 };
+    Int npan = (ng + gc - 1) / gc;
+    List(List(Lane8)) tiles = mm_panels(a, b, bias, r0, r1, gc, ng, 0, npan, ListBuf());
+    return mm_assemble(tiles, gc, ng, 0, r1 - r0, out);
+}
+
+List(List(Lane8)) mm_panels(Mat a, Mat b, List(Lane8) bias, Int r0, Int r1, Int gc, Int ng, Int p, Int np, ListBuf(List(Lane8)) acc) {
+    if (p >= np) { return acc.finish(); }
+    Int g0 = p * gc;
+    Int g1 = if (g0 + gc > ng) { ng } else { g0 + gc };
+    return mm_panels(a, b, bias, r0, r1, gc, ng, p + 1, np, acc.push(mm_tile(a, b, bias, r0, r1, g0, g1, ListBuf())));
+}
+
+// Rows [r, r1) by groups [g0, g1): two rows at a time, row-major.
+List(Lane8) mm_tile(Mat a, Mat b, List(Lane8) bias, Int r, Int r1, Int g0, Int g1, ListBuf(Lane8) out) {
+    if (r >= r1) { return out.finish(); }
+    Bool two = r + 1 < r1;
+    // The pair's blocks interleaved (row r's group g, row r+1's group g, ...).
+    List(Lane8) pairs = mm_groups(a, b, bias, a.off + r * a.rs, a.off + (if (two) { r + 1 } else { r }) * a.rs, g0, g1, ListBuf());
+    Int n = g1 - g0;
+    ListBuf(Lane8) o1 = deal(pairs, 0, n, out);
+    ListBuf(Lane8) o2 = if (two) { deal(pairs, 1, n, o1) } else { o1 };
+    return mm_tile(a, b, bias, r + (if (two) { 2 } else { 1 }), r1, g0, g1, o2);
+}
+
+// Row i of the result: its groups from each panel's tile in turn.
+List(Lane8) mm_assemble(List(List(Lane8)) tiles, Int gc, Int ng, Int i, Int rows, ListBuf(Lane8) out) {
+    if (i >= rows) { return out.finish(); }
+    return mm_assemble(tiles, gc, ng, i + 1, rows, mm_asm_row(tiles, gc, ng, i, 0, out));
+}
+
+ListBuf(Lane8) mm_asm_row(List(List(Lane8)) tiles, Int gc, Int ng, Int i, Int p, ListBuf(Lane8) out) {
+    if (p >= tiles.len()) { return out; }
+    Int w = if ((p + 1) * gc > ng) { ng - p * gc } else { gc };
+    return mm_asm_row(tiles, gc, ng, i, p + 1, copy_blocks(tiles[p], i * w, 0, w, out));
+}
+
+// Every other block of ps from `start`: one row of the pair.
+ListBuf(Lane8) deal(List(Lane8) ps, Int start, Int ng, ListBuf(Lane8) b) { return deal_go(ps, start, 0, ng, b); }
+
+ListBuf(Lane8) deal_go(List(Lane8) ps, Int start, Int g, Int ng, ListBuf(Lane8) b) {
+    if (g >= ng) { return b; }
+    return deal_go(ps, start, g + 1, ng, b.push(ps[2 * g + start]));
+}
+
+// Output groups g .. ng (eight columns each) for the rows at block
+// offsets a0 and a1.
+List(Lane8) mm_groups(Mat a, Mat b, List(Lane8) bias, Int a0, Int a1, Int g, Int ng, ListBuf(Lane8) out) {
+    if (g >= ng) { return out.finish(); }
+    Int j = g * 8;
+    Int last = b.rows - 1;
+    Int b0 = b.off + mm_clamp(j, last) * b.rs;
+    Int b1 = b.off + mm_clamp(j + 1, last) * b.rs;
+    Int b2 = b.off + mm_clamp(j + 2, last) * b.rs;
+    Int b3 = b.off + mm_clamp(j + 3, last) * b.rs;
+    Int b4 = b.off + mm_clamp(j + 4, last) * b.rs;
+    Int b5 = b.off + mm_clamp(j + 5, last) * b.rs;
+    Int b6 = b.off + mm_clamp(j + 6, last) * b.rs;
+    Int b7 = b.off + mm_clamp(j + 7, last) * b.rs;
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Float, 16) s = tk_k28(a.data, a0, a1, b.data, b0, b1, b2, b3, b4, b5, b6, b7, 0, t_blocks(a.cols), z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z);
+    Vec(Float, 8) bv = if (bias.len() > g) { lane8_vec(bias[g]) } else { z };
+    Vec(Float, 8) lo = [s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]];
+    Vec(Float, 8) hi = [s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]];
+    Int keep = b.rows - j;
+    Lane8 l0 = lane8_keep(vec_lane8(lo + bv), keep);
+    Lane8 l1 = lane8_keep(vec_lane8(hi + bv), keep);
+    return mm_groups(a, b, bias, a0, a1, g + 1, ng, out.push(l0).push(l1));
+}
+
+Int mm_clamp(Int j, Int last) { return if (j > last) { last } else { j }; }
+
+// The kernel: rows a0, a1 of ad against rows b0..b7 of bd over blocks
+// [k, n), sixteen eight-lane accumulators; the result's lane 8i + j is
+// the dot product of row ai with row bj.
+Vec(Float, 16) tk_k28(List(Lane8) ad, Int a0, Int a1, List(Lane8) bd, Int b0, Int b1, Int b2, Int b3, Int b4, Int b5, Int b6, Int b7, Int k, Int n, Vec(Float, 8) c00, Vec(Float, 8) c01, Vec(Float, 8) c02, Vec(Float, 8) c03, Vec(Float, 8) c04, Vec(Float, 8) c05, Vec(Float, 8) c06, Vec(Float, 8) c07, Vec(Float, 8) c10, Vec(Float, 8) c11, Vec(Float, 8) c12, Vec(Float, 8) c13, Vec(Float, 8) c14, Vec(Float, 8) c15, Vec(Float, 8) c16, Vec(Float, 8) c17) {
+    if (k >= n) {
+        return [c00.sum(), c01.sum(), c02.sum(), c03.sum(), c04.sum(), c05.sum(), c06.sum(), c07.sum(), c10.sum(), c11.sum(), c12.sum(), c13.sum(), c14.sum(), c15.sum(), c16.sum(), c17.sum()];
+    }
+    Lane8 ra0 = ad[a0 + k];
+    Vec(Float, 8) x0 = [ra0.a, ra0.b, ra0.c, ra0.d, ra0.e, ra0.f, ra0.g, ra0.h];
+    Lane8 ra1 = ad[a1 + k];
+    Vec(Float, 8) x1 = [ra1.a, ra1.b, ra1.c, ra1.d, ra1.e, ra1.f, ra1.g, ra1.h];
+    Lane8 rb0 = bd[b0 + k];
+    Vec(Float, 8) y0 = [rb0.a, rb0.b, rb0.c, rb0.d, rb0.e, rb0.f, rb0.g, rb0.h];
+    Lane8 rb1 = bd[b1 + k];
+    Vec(Float, 8) y1 = [rb1.a, rb1.b, rb1.c, rb1.d, rb1.e, rb1.f, rb1.g, rb1.h];
+    Lane8 rb2 = bd[b2 + k];
+    Vec(Float, 8) y2 = [rb2.a, rb2.b, rb2.c, rb2.d, rb2.e, rb2.f, rb2.g, rb2.h];
+    Lane8 rb3 = bd[b3 + k];
+    Vec(Float, 8) y3 = [rb3.a, rb3.b, rb3.c, rb3.d, rb3.e, rb3.f, rb3.g, rb3.h];
+    Lane8 rb4 = bd[b4 + k];
+    Vec(Float, 8) y4 = [rb4.a, rb4.b, rb4.c, rb4.d, rb4.e, rb4.f, rb4.g, rb4.h];
+    Lane8 rb5 = bd[b5 + k];
+    Vec(Float, 8) y5 = [rb5.a, rb5.b, rb5.c, rb5.d, rb5.e, rb5.f, rb5.g, rb5.h];
+    Lane8 rb6 = bd[b6 + k];
+    Vec(Float, 8) y6 = [rb6.a, rb6.b, rb6.c, rb6.d, rb6.e, rb6.f, rb6.g, rb6.h];
+    Lane8 rb7 = bd[b7 + k];
+    Vec(Float, 8) y7 = [rb7.a, rb7.b, rb7.c, rb7.d, rb7.e, rb7.f, rb7.g, rb7.h];
+    return tk_k28(ad, a0, a1, bd, b0, b1, b2, b3, b4, b5, b6, b7, k + 1, n, c00 + x0 * y0, c01 + x0 * y1, c02 + x0 * y2, c03 + x0 * y3, c04 + x0 * y4, c05 + x0 * y5, c06 + x0 * y6, c07 + x0 * y7, c10 + x1 * y0, c11 + x1 * y1, c12 + x1 * y2, c13 + x1 * y3, c14 + x1 * y4, c15 + x1 * y5, c16 + x1 * y6, c17 + x1 * y7);
+}
+
+// ─── transposes ─────────────────────────────────────────────────────
+
+/// The transpose of a 2-D tensor [R, C]: [C, R].
+pub Tensor t_transpose(Tensor t) {
+    Int rbo = t_blocks(t.rows);
+    return Tensor {.shape = [t.cols, t.rows], .rows = t.cols, .cols = t.rows, .rb = rbo, .data = tr_rows(t, 0, rbo, ListBuf())};
+}
+
+// Output row c (input column c), eight input rows a block.
+List(Lane8) tr_rows(Tensor t, Int c, Int rbo, ListBuf(Lane8) b) {
+    if (c >= t.cols) { return b.finish(); }
+    return tr_rows(t, c + 1, rbo, tr_row(t, c / 8, c % 8, 0, rbo, b));
+}
+
+ListBuf(Lane8) tr_row(Tensor t, Int cb, Int cl, Int g, Int rbo, ListBuf(Lane8) b) {
+    if (g >= rbo) { return b; }
+    Int r = g * 8;
+    Lane8 l = Lane8 {.a = tr_el(t, r, cb, cl), .b = tr_el(t, r + 1, cb, cl), .c = tr_el(t, r + 2, cb, cl), .d = tr_el(t, r + 3, cb, cl), .e = tr_el(t, r + 4, cb, cl), .f = tr_el(t, r + 5, cb, cl), .g = tr_el(t, r + 6, cb, cl), .h = tr_el(t, r + 7, cb, cl)};
+    return tr_row(t, cb, cl, g + 1, rbo, b.push(l));
+}
+
+Float tr_el(Tensor t, Int r, Int cb, Int cl) { return if (r < t.rows) { lane8_get(t.data[r * t.rb + cb], cl) } else { 0.0 }; }
+
+/// The dimensions of `t` reordered: result dimension i is input dimension
+/// perm[i] (numpy's transpose(t, perm)).
+pub Tensor t_permute(Tensor t, List(Int) perm) {
+    Int nd = t.shape.len();
+    assert(perm.len() == nd && pm_is_perm(perm, 0, nd), "t_permute: not a permutation of the dimensions");
+    List(Int) shp = pm_shape(t.shape, perm, 0, ListBuf());
+    List(Int) st = pm_strides(t.shape, nd - 1, 1, ListBuf()).reverse();
+    // Input stride (in elements) of each output dimension.
+    List(Int) ist = pm_shape(st, perm, 0, ListBuf());
+    List(Float) src = t_floats(t);
+    List(Float) out = pm_walk(src, shp, ist, 0, shape_numel(shp), ListBuf());
+    return t_from_floats(shp, out);
+}
+
+Bool pm_is_perm(List(Int) p, Int i, Int n) {
+    if (i >= n) { return true; }
+    return p[i] >= 0 && p[i] < n && !p[0 .. i].contains(p[i]) && pm_is_perm(p, i + 1, n);
+}
+
+List(Int) pm_shape(List(Int) s, List(Int) p, Int i, ListBuf(Int) b) {
+    if (i >= p.len()) { return b.finish(); }
+    return pm_shape(s, p, i + 1, b.push(s[p[i]]));
+}
+
+// Row-major strides, innermost first (reversed by the caller).
+List(Int) pm_strides(List(Int) s, Int i, Int acc, ListBuf(Int) b) {
+    if (i < 0) { return b.finish(); }
+    return pm_strides(s, i - 1, acc * s[i], b.push(acc));
+}
+
+// Output element o: decompose o over the output shape, sum digit * stride.
+List(Float) pm_walk(List(Float) src, List(Int) shp, List(Int) ist, Int o, Int n, ListBuf(Float) b) {
+    if (o >= n) { return b.finish(); }
+    return pm_walk(src, shp, ist, o + 1, n, b.push(src[pm_src(shp, ist, shp.len() - 1, o, 0)]));
+}
+
+Int pm_src(List(Int) shp, List(Int) ist, Int d, Int rest, Int acc) {
+    if (d < 0) { return acc; }
+    Int dim = shp[d];
+    return pm_src(shp, ist, d - 1, rest / dim, acc + (rest % dim) * ist[d]);
+}
+
+// ─── elementwise ────────────────────────────────────────────────────
+
+/// a + b: equal shapes, or b a vector [cols] added to every row of a.
+pub Tensor t_add(Tensor a, Tensor b) { return t_binop(a, b, 0); }
+
+/// a - b (shapes as for t_add).
+pub Tensor t_sub(Tensor a, Tensor b) { return t_binop(a, b, 1); }
+
+/// a * b elementwise (shapes as for t_add).
+pub Tensor t_mul(Tensor a, Tensor b) { return t_binop(a, b, 2); }
+
+Tensor t_binop(Tensor a, Tensor b, Int op) {
+    Bool same = a.rows == b.rows && a.cols == b.cols;
+    Bool row = b.rows == 1 && b.cols == a.cols;
+    assert(same || row, "tensor: the shapes do not broadcast");
+    Int step = if (same) { 1 } else { 0 };
+    return Tensor {.shape = a.shape, .rows = a.rows, .cols = a.cols, .rb = a.rb, .data = bin_go(a.data, b.data, b.rb, step, op, 0, a.data.len(), ListBuf())};
+}
+
+// Block i of a with block (i if step, else i mod rb) of b.
+List(Lane8) bin_go(List(Lane8) ad, List(Lane8) bd, Int rb, Int step, Int op, Int i, Int n, ListBuf(Lane8) out) {
+    if (i >= n) { return out.finish(); }
+    Vec(Float, 8) x = lane8_vec(ad[i]);
+    Vec(Float, 8) y = lane8_vec(bd[if (step == 1) { i } else { i % rb }]);
+    Vec(Float, 8) r = if (op == 0) { x + y } else { if (op == 1) { x - y } else { x * y } };
+    return bin_go(ad, bd, rb, step, op, i + 1, n, out.push(vec_lane8(r)));
+}
+
+/// Every element of `t` times `s`.
+pub Tensor t_scale(Tensor t, Float s) { return t_unop(t, 0, s); }
+
+/// GELU (the exact, erf form) of every element.
+pub Tensor t_gelu(Tensor t) { return t_unop(t, 1, 0.0); }
+
+/// tanh-approximated GELU of every element.
+pub Tensor t_gelu_tanh(Tensor t) { return t_unop(t, 2, 0.0); }
+
+/// tanh of every element.
+pub Tensor t_tanh(Tensor t) { return t_unop(t, 3, 0.0); }
+
+/// e^x of every element (padding stays zero).
+pub Tensor t_exp(Tensor t) { return t_unop(t, 4, 0.0); }
+
+/// max(x, 0) of every element.
+pub Tensor t_relu(Tensor t) { return t_unop(t, 5, 0.0); }
+
+/// SiLU, x * sigmoid(x), of every element.
+pub Tensor t_silu(Tensor t) { return t_unop(t, 6, 0.0); }
+
+Tensor t_unop(Tensor t, Int op, Float s) {
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = un_go(t.data, op, s, t.rb, t.cols - (t.rb - 1) * 8, 0, t.data.len(), ListBuf())};
+}
+
+List(Lane8) un_go(List(Lane8) d, Int op, Float s, Int rb, Int tail, Int i, Int n, ListBuf(Lane8) out) {
+    if (i >= n) { return out.finish(); }
+    Vec(Float, 8) x = lane8_vec(d[i]);
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Float, 8) r = if (op == 0) { x * s } else { if (op == 1) { fm_gelu_v8(x) } else { if (op == 2) { gelu_tanh_v8(x) } else { if (op == 3) { fm_tanh_v8(x) } else { if (op == 4) { fm_exp_v8(x) } else { if (op == 5) { max(x, z) } else { silu_v8(x) } } } } } };
+    // The last block of a row keeps its padding zero (e^0 is not 0).
+    Lane8 l = if (i % rb == rb - 1) { lane8_keep(vec_lane8(r), tail) } else { vec_lane8(r) };
+    return un_go(d, op, s, rb, tail, i + 1, n, out.push(l));
+}
+
+Vec(Float, 8) gelu_tanh_v8(Vec(Float, 8) x) {
+    Vec(Float, 8) u = 0.7978845608028654 * (x + 0.044715 * x * x * x);
+    return 0.5 * x * (1.0 + fm_tanh_v8(u));
+}
+
+Vec(Float, 8) silu_v8(Vec(Float, 8) x) {
+    Vec(Float, 8) nx = 0.0 - x;
+    return x / (1.0 + fm_exp_v8(nx));
+}
+
+// ─── reductions over rows ───────────────────────────────────────────
+
+/// Softmax over the last dimension of every row.
+pub Tensor t_softmax(Tensor t) { return sm_tensor(t, false, 0); }
+
+/// Softmax over each row with a causal mask: row r of each matrix (the
+/// last two dimensions) sees columns 0 .. r + offset, the others get
+/// probability 0. `offset` is how many earlier positions a key/value cache
+/// already holds.
+pub Tensor t_softmax_causal(Tensor t, Int offset) { return sm_tensor(t, true, offset); }
+
+Tensor sm_tensor(Tensor t, Bool causal, Int offset) {
+    Int per = if (t.shape.len() >= 2) { t.shape[t.shape.len() - 2] } else { 1 };
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = sm_rows(t, causal, offset, per, 0, ListBuf())};
+}
+
+List(Lane8) sm_rows(Tensor t, Bool causal, Int offset, Int per, Int r, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    Int v0 = if (causal) { (r % per) + offset + 1 } else { t.cols };
+    Int v = if (v0 > t.cols) { t.cols } else { if (v0 < 0) { 0 } else { v0 } };
+    Int base = r * t.rb;
+    Float mx = sm_max(t.data, base, v, 0, 0.0 - fm_inf());
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Float, 8) sv = sm_sum(t.data, base, v, mx, 0, z);
+    Float s = sv.sum();
+    return sm_rows(t, causal, offset, per, r + 1, sm_write(t.data, base, v, mx, 1.0 / s, 0, t.rb, b));
+}
+
+// The largest of the first v lanes of the row at base.
+Float sm_max(List(Lane8) d, Int base, Int v, Int j, Float acc) {
+    if (j * 8 >= v) { return acc; }
+    Vec(Float, 8) x = lane8_vec(d[base + j]);
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) ninf = splat(0.0 - fm_inf());
+    Vec(Float, 8) xm = select(ix < i32(v - j * 8), x, ninf);
+    Float m = sm_lane_max(xm);
+    return sm_max(d, base, v, j + 1, if (m > acc) { m } else { acc });
+}
+
+Float sm_lane_max(Vec(Float, 8) x) {
+    Float a = if (x[0] > x[1]) { x[0] } else { x[1] };
+    Float b = if (x[2] > x[3]) { x[2] } else { x[3] };
+    Float c = if (x[4] > x[5]) { x[4] } else { x[5] };
+    Float d = if (x[6] > x[7]) { x[6] } else { x[7] };
+    Float e = if (a > b) { a } else { b };
+    Float f = if (c > d) { c } else { d };
+    return if (e > f) { e } else { f };
+}
+
+// Lane sums of e^(x - mx) over the visible lanes.
+Vec(Float, 8) sm_sum(List(Lane8) d, Int base, Int v, Float mx, Int j, Vec(Float, 8) acc) {
+    if (j * 8 >= v) { return acc; }
+    Vec(Float, 8) e = sm_exp_block(d[base + j], v - j * 8, mx);
+    return sm_sum(d, base, v, mx, j + 1, acc + e);
+}
+
+Vec(Float, 8) sm_exp_block(Lane8 l, Int keep, Float mx) {
+    Vec(Float, 8) x = lane8_vec(l) - mx;
+    Vec(Float, 8) e = fm_exp_v8(x);
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) z = splat(0.0);
+    return select(ix < i32(keep), e, z);
+}
+
+ListBuf(Lane8) sm_write(List(Lane8) d, Int base, Int v, Float mx, Float inv, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b; }
+    Lane8 l = if (j * 8 >= v) { lane8_zero() } else { vec_lane8(sm_exp_block(d[base + j], v - j * 8, mx) * inv) };
+    return sm_write(d, base, v, mx, inv, j + 1, rb, b.push(l));
+}
+
+/// Layer normalization of every row: (x - mean) / sqrt(var + eps) * gamma
+/// + beta, with the biased variance (PyTorch's LayerNorm); gamma and beta
+/// are vectors [cols].
+pub Tensor t_layernorm(Tensor t, Tensor gamma, Tensor beta, Float eps) {
+    assert(gamma.cols == t.cols && beta.cols == t.cols && gamma.rows == 1 && beta.rows == 1, "t_layernorm: gamma and beta must be vectors of the row's length");
+    return Tensor {.shape = t.shape, .rows = t.rows, .cols = t.cols, .rb = t.rb, .data = ln_rows(t, gamma.data, beta.data, eps, 0, ListBuf())};
+}
+
+List(Lane8) ln_rows(Tensor t, List(Lane8) g, List(Lane8) be, Float eps, Int r, ListBuf(Lane8) b) {
+    if (r >= t.rows) { return b.finish(); }
+    Int base = r * t.rb;
+    Vec(Float, 8) z = splat(0.0);
+    Float n = (Float)t.cols;
+    Float mean = ln_sum(t.data, base, 0, t.rb, z).sum() / n;
+    Float var = ln_sq(t.data, base, t.cols, mean, 0, t.rb, z).sum() / n;
+    Float inv = 1.0 / sqrt(var + eps);
+    return ln_rows(t, g, be, eps, r + 1, ln_write(t.data, g, be, base, mean, inv, 0, t.rb, b));
+}
+
+Vec(Float, 8) ln_sum(List(Lane8) d, Int base, Int j, Int rb, Vec(Float, 8) acc) {
+    if (j >= rb) { return acc; }
+    return ln_sum(d, base, j + 1, rb, acc + lane8_vec(d[base + j]));
+}
+
+// Squared deviations from the mean over the row's real lanes only.
+Vec(Float, 8) ln_sq(List(Lane8) d, Int base, Int cols, Float mean, Int j, Int rb, Vec(Float, 8) acc) {
+    if (j >= rb) { return acc; }
+    Vec(Float, 8) x = lane8_vec(d[base + j]) - mean;
+    Vec(Int(32), 8) ix = lanes();
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Float, 8) xm = select(ix < i32(cols - j * 8), x, z);
+    return ln_sq(d, base, cols, mean, j + 1, rb, acc + xm * xm);
+}
+
+// gamma and beta are zero in their padding, so the output's padding is
+// (0 - mean) * inv * 0 + 0 = 0.
+ListBuf(Lane8) ln_write(List(Lane8) d, List(Lane8) g, List(Lane8) be, Int base, Float mean, Float inv, Int j, Int rb, ListBuf(Lane8) b) {
+    if (j >= rb) { return b; }
+    Vec(Float, 8) x = (lane8_vec(d[base + j]) - mean) * inv;
+    Vec(Float, 8) y = x * lane8_vec(g[j]) + lane8_vec(be[j]);
+    return ln_write(d, g, be, base, mean, inv, j + 1, rb, b.push(vec_lane8(y)));
+}
+
+/// The index of the largest element of a row (the first on a tie).
+pub Int t_argmax_row(Tensor t, Int r) { return am_go(t, r, 0, 0, t_at(t, r, 0)); }
+
+Int am_go(Tensor t, Int r, Int c, Int best, Float bv) {
+    if (c >= t.cols) { return best; }
+    Float x = t_at(t, r, c);
+    return if (x > bv) { am_go(t, r, c + 1, c, x) } else { am_go(t, r, c + 1, best, bv) };
+}
+
+// ─── gathers and convolution ────────────────────────────────────────
+
+/// Rows `ids` of `table` [V, D]: a tensor [ids.len(), D] (an embedding
+/// lookup). Every id must be in 0 .. V.
+pub Tensor t_embedding(Tensor table, List(Int) ids) {
+    return Tensor {.shape = [ids.len(), table.cols], .rows = ids.len(), .cols = table.cols, .rb = table.rb, .data = emb_go(table, ids, 0, ListBuf())};
+}
+
+List(Lane8) emb_go(Tensor t, List(Int) ids, Int i, ListBuf(Lane8) b) {
+    if (i >= ids.len()) { return b.finish(); }
+    Int id = ids[i];
+    assert(id >= 0 && id < t.rows, "t_embedding: id out of range");
+    return emb_go(t, ids, i + 1, copy_blocks(t.data, id * t.rb, 0, t.rb, b));
+}
+
+/// 1-D convolution, PyTorch's layout: x [Cin, L], w [Cout, Cin, K], bias
+/// [Cout] or t_none(), zero padding `pad` on both sides: [Cout, Lout] with
+/// Lout = (L + 2 pad - K) / stride + 1.
+pub Tensor t_conv1d(Ctx cx, Tensor x, Tensor w, Tensor bias, Int stride, Int pad) {
+    return t_transpose(t_conv1d_tc(cx, t_transpose(x), w, bias, stride, pad));
+}
+
+/// 1-D convolution on time-major input: x [L, Cin] (one row a time step),
+/// w [Cout, Cin, K]: the output [Lout, Cout], time-major too. The product
+/// runs as im2col (each output step's Cin * K inputs as one row) times the
+/// weights viewed as [Cout, Cin * K].
+pub Tensor t_conv1d_tc(Ctx cx, Tensor x, Tensor w, Tensor bias, Int stride, Int pad) {
+    assert(w.shape.len() == 3 && w.shape[1] == x.cols, "t_conv1d: the weights are not [Cout, Cin, K]");
+    Int cin = x.cols;
+    Int k = w.shape[2];
+    Int l = x.rows;
+    Int lout = (l + 2 * pad - k) / stride + 1;
+    // Column ci * K + kk of row o is x[o * stride + kk - pad, ci].
+    List(Float) cols = im2col(x, cin, k, stride, pad, 0, lout, ListBuf());
+    Tensor xc = t_from_floats([lout, cin * k], cols);
+    Tensor wm = t_reshape(w, [w.shape[0], cin * k]);
+    return t_linear(cx, xc, wm, bias);
+}
+
+List(Float) im2col(Tensor x, Int cin, Int k, Int stride, Int pad, Int o, Int lout, ListBuf(Float) b) {
+    if (o >= lout) { return b.finish(); }
+    return im2col(x, cin, k, stride, pad, o + 1, lout, im2col_row(x, k, o * stride - pad, 0, cin * k, b));
+}
+
+ListBuf(Float) im2col_row(Tensor x, Int k, Int t0, Int q, Int n, ListBuf(Float) b) {
+    if (q >= n) { return b; }
+    Int ci = q / k;
+    Int tt = t0 + q % k;
+    Float v = if (tt >= 0 && tt < x.rows) { lane8_get(x.data[tt * x.rb + ci / 8], ci % 8) } else { 0.0 };
+    return im2col_row(x, k, t0, q + 1, n, b.push(v));
+}
+
+// ─── attention ──────────────────────────────────────────────────────
+
+/// Scaled dot-product attention for one head: softmax(q k^T / sqrt(d)) v
+/// for views q [T, d], k [S, d], v [S, d]. With `causal`, query t sees
+/// keys 0 .. t + offset (offset = S - T for a cache holding the earlier
+/// positions). The result is [T, d].
+pub Tensor t_attention(Ctx cx, Mat q, Mat k, Mat v, Bool causal) {
+    Int d = q.cols;
+    Tensor s0 = t_matmul_t(cx, q, k);
+    Tensor s = t_scale(s0, 1.0 / sqrt((Float)d));
+    Tensor p = if (causal) { t_softmax_causal(s, k.rows - q.rows) } else { t_softmax(s) };
+    return t_matmul_pv(p, v);
+}
+
+/// p v for a tensor p [T, S] and a view v [S, d]: [T, d]. Each output row
+/// accumulates the rows of v scaled by p's entries (eight rows of v a
+/// step, eight output blocks at a time), so v is read in place, never
+/// transposed: the product attention needs after its softmax.
+pub Tensor t_matmul_pv(Tensor p, Mat v) {
+    assert(p.cols == v.rows, "t_matmul_pv: inner dimensions differ");
+    Int db = t_blocks(v.cols);
+    return Tensor {.shape = [p.rows, v.cols], .rows = p.rows, .cols = v.cols, .rb = db, .data = pv_rows(p, v, db, 0, ListBuf())};
+}
+
+List(Lane8) pv_rows(Tensor p, Mat v, Int db, Int t, ListBuf(Lane8) b) {
+    if (t >= p.rows) { return b.finish(); }
+    return pv_rows(p, v, db, t + 1, pv_groups(p, v, db, t, 0, b));
+}
+
+// Output blocks [8g, 8g + 8) of row t.
+ListBuf(Lane8) pv_groups(Tensor p, Mat v, Int db, Int t, Int g, ListBuf(Lane8) b) {
+    if (g * 8 >= db) { return b; }
+    Int j = g * 8;
+    Int lb = db - 1;
+    Vec(Float, 8) z = splat(0.0);
+    Vec(Float, 64) r = pv_go(p.data, t * p.rb, v.data, v.off, v.rs, v.rows - 1, mm_clamp(j, lb), mm_clamp(j + 1, lb), mm_clamp(j + 2, lb), mm_clamp(j + 3, lb), mm_clamp(j + 4, lb), mm_clamp(j + 5, lb), mm_clamp(j + 6, lb), mm_clamp(j + 7, lb), 0, p.rb, z, z, z, z, z, z, z, z);
+    return pv_groups(p, v, db, t, g + 1, pv_push(r, 0, db - j, b));
+}
+
+// The first n (at most 8) of the eight blocks in r.
+ListBuf(Lane8) pv_push(Vec(Float, 64) r, Int i, Int n, ListBuf(Lane8) b) {
+    if (i >= n || i >= 8) { return b; }
+    Int o = i * 8;
+    Lane8 l = Lane8 {.a = r[o], .b = r[o + 1], .c = r[o + 2], .d = r[o + 3], .e = r[o + 4], .f = r[o + 5], .g = r[o + 6], .h = r[o + 7]};
+    return pv_push(r, i + 1, n, b.push(l));
+}
+
+// The kernel: over p's blocks [sb, nsb) of the row at pbase, the eight
+// rows of v those lanes weight, each times its p entry, into eight
+// accumulators (output blocks j0..j7 of the row). Rows past the last of v
+// are only ever weighted by p's zero padding, so they read the last row.
+Vec(Float, 64) pv_go(List(Lane8) pd, Int pbase, List(Lane8) vd, Int voff, Int vrs, Int last, Int j0, Int j1, Int j2, Int j3, Int j4, Int j5, Int j6, Int j7, Int sb, Int nsb, Vec(Float, 8) c0, Vec(Float, 8) c1, Vec(Float, 8) c2, Vec(Float, 8) c3, Vec(Float, 8) c4, Vec(Float, 8) c5, Vec(Float, 8) c6, Vec(Float, 8) c7) {
+    if (sb >= nsb) {
+        return [c0[0], c0[1], c0[2], c0[3], c0[4], c0[5], c0[6], c0[7], c1[0], c1[1], c1[2], c1[3], c1[4], c1[5], c1[6], c1[7], c2[0], c2[1], c2[2], c2[3], c2[4], c2[5], c2[6], c2[7], c3[0], c3[1], c3[2], c3[3], c3[4], c3[5], c3[6], c3[7], c4[0], c4[1], c4[2], c4[3], c4[4], c4[5], c4[6], c4[7], c5[0], c5[1], c5[2], c5[3], c5[4], c5[5], c5[6], c5[7], c6[0], c6[1], c6[2], c6[3], c6[4], c6[5], c6[6], c6[7], c7[0], c7[1], c7[2], c7[3], c7[4], c7[5], c7[6], c7[7]];
+    }
+    Lane8 pl = pd[pbase + sb];
+    Int s0 = sb * 8;
+    Int r0 = voff + (if (s0 + 0 > last) { last } else { s0 + 0 }) * vrs;
+    Int r1 = voff + (if (s0 + 1 > last) { last } else { s0 + 1 }) * vrs;
+    Int r2 = voff + (if (s0 + 2 > last) { last } else { s0 + 2 }) * vrs;
+    Int r3 = voff + (if (s0 + 3 > last) { last } else { s0 + 3 }) * vrs;
+    Int r4 = voff + (if (s0 + 4 > last) { last } else { s0 + 4 }) * vrs;
+    Int r5 = voff + (if (s0 + 5 > last) { last } else { s0 + 5 }) * vrs;
+    Int r6 = voff + (if (s0 + 6 > last) { last } else { s0 + 6 }) * vrs;
+    Int r7 = voff + (if (s0 + 7 > last) { last } else { s0 + 7 }) * vrs;
+    Vec(Float, 8) d0 = lane8_vec(vd[r0 + j0]) * pl.a + lane8_vec(vd[r1 + j0]) * pl.b + lane8_vec(vd[r2 + j0]) * pl.c + lane8_vec(vd[r3 + j0]) * pl.d + lane8_vec(vd[r4 + j0]) * pl.e + lane8_vec(vd[r5 + j0]) * pl.f + lane8_vec(vd[r6 + j0]) * pl.g + lane8_vec(vd[r7 + j0]) * pl.h;
+    Vec(Float, 8) d1 = lane8_vec(vd[r0 + j1]) * pl.a + lane8_vec(vd[r1 + j1]) * pl.b + lane8_vec(vd[r2 + j1]) * pl.c + lane8_vec(vd[r3 + j1]) * pl.d + lane8_vec(vd[r4 + j1]) * pl.e + lane8_vec(vd[r5 + j1]) * pl.f + lane8_vec(vd[r6 + j1]) * pl.g + lane8_vec(vd[r7 + j1]) * pl.h;
+    Vec(Float, 8) d2 = lane8_vec(vd[r0 + j2]) * pl.a + lane8_vec(vd[r1 + j2]) * pl.b + lane8_vec(vd[r2 + j2]) * pl.c + lane8_vec(vd[r3 + j2]) * pl.d + lane8_vec(vd[r4 + j2]) * pl.e + lane8_vec(vd[r5 + j2]) * pl.f + lane8_vec(vd[r6 + j2]) * pl.g + lane8_vec(vd[r7 + j2]) * pl.h;
+    Vec(Float, 8) d3 = lane8_vec(vd[r0 + j3]) * pl.a + lane8_vec(vd[r1 + j3]) * pl.b + lane8_vec(vd[r2 + j3]) * pl.c + lane8_vec(vd[r3 + j3]) * pl.d + lane8_vec(vd[r4 + j3]) * pl.e + lane8_vec(vd[r5 + j3]) * pl.f + lane8_vec(vd[r6 + j3]) * pl.g + lane8_vec(vd[r7 + j3]) * pl.h;
+    Vec(Float, 8) d4 = lane8_vec(vd[r0 + j4]) * pl.a + lane8_vec(vd[r1 + j4]) * pl.b + lane8_vec(vd[r2 + j4]) * pl.c + lane8_vec(vd[r3 + j4]) * pl.d + lane8_vec(vd[r4 + j4]) * pl.e + lane8_vec(vd[r5 + j4]) * pl.f + lane8_vec(vd[r6 + j4]) * pl.g + lane8_vec(vd[r7 + j4]) * pl.h;
+    Vec(Float, 8) d5 = lane8_vec(vd[r0 + j5]) * pl.a + lane8_vec(vd[r1 + j5]) * pl.b + lane8_vec(vd[r2 + j5]) * pl.c + lane8_vec(vd[r3 + j5]) * pl.d + lane8_vec(vd[r4 + j5]) * pl.e + lane8_vec(vd[r5 + j5]) * pl.f + lane8_vec(vd[r6 + j5]) * pl.g + lane8_vec(vd[r7 + j5]) * pl.h;
+    Vec(Float, 8) d6 = lane8_vec(vd[r0 + j6]) * pl.a + lane8_vec(vd[r1 + j6]) * pl.b + lane8_vec(vd[r2 + j6]) * pl.c + lane8_vec(vd[r3 + j6]) * pl.d + lane8_vec(vd[r4 + j6]) * pl.e + lane8_vec(vd[r5 + j6]) * pl.f + lane8_vec(vd[r6 + j6]) * pl.g + lane8_vec(vd[r7 + j6]) * pl.h;
+    Vec(Float, 8) d7 = lane8_vec(vd[r0 + j7]) * pl.a + lane8_vec(vd[r1 + j7]) * pl.b + lane8_vec(vd[r2 + j7]) * pl.c + lane8_vec(vd[r3 + j7]) * pl.d + lane8_vec(vd[r4 + j7]) * pl.e + lane8_vec(vd[r5 + j7]) * pl.f + lane8_vec(vd[r6 + j7]) * pl.g + lane8_vec(vd[r7 + j7]) * pl.h;
+    return pv_go(pd, pbase, vd, voff, vrs, last, j0, j1, j2, j3, j4, j5, j6, j7, sb + 1, nsb, c0 + d0, c1 + d1, c2 + d2, c3 + d3, c4 + d4, c5 + d5, c6 + d6, c7 + d7);
+}
+
+
+/// Multi-head attention over projected q [T, D], k [S, D], v [S, D]:
+/// `heads` heads of D / heads columns each (a multiple of 8), results
+/// side by side in head order, [T, D].
+pub Tensor t_mha(Ctx cx, Tensor q, Tensor k, Tensor v, Int heads, Bool causal) {
+    Int dh = q.cols / heads;
+    assert(dh * heads == q.cols && dh % 8 == 0 && k.cols == q.cols && v.cols == q.cols && k.rows == v.rows, "t_mha: the head size must divide D and be a multiple of 8");
+    List(Tensor) outs = mha_heads(cx, q, k, v, dh, causal, 0, heads, ListBuf());
+    return t_concat_cols(outs);
+}
+
+/// 2-D tensors with the same rows side by side: [R, C1 + C2 + ...]. Every
+/// one but the last must have a multiple of 8 columns.
+pub Tensor t_concat_cols(List(Tensor) ts) {
+    Int rows = if (ts.len() == 0) { 0 } else { ts[0].rows };
+    Int cols = cc_cols(ts, 0, 0, rows);
+    return Tensor {.shape = [rows, cols], .rows = rows, .cols = cols, .rb = t_blocks(cols), .data = mha_join(ts, 0, rows, ListBuf())};
+}
+
+Int cc_cols(List(Tensor) ts, Int i, Int acc, Int rows) {
+    if (i >= ts.len()) { return acc; }
+    assert(ts[i].rows == rows && (ts[i].cols % 8 == 0 || i == ts.len() - 1), "t_concat_cols: rows differ, or a tensor before the last has a partial block");
+    return cc_cols(ts, i + 1, acc + ts[i].cols, rows);
+}
+
+List(Tensor) mha_heads(Ctx cx, Tensor q, Tensor k, Tensor v, Int dh, Bool causal, Int h, Int heads, ListBuf(Tensor) b) {
+    if (h >= heads) { return b.finish(); }
+    Tensor o = t_attention(cx, t_mat_cols(q, h * dh, dh), t_mat_cols(k, h * dh, dh), t_mat_cols(v, h * dh, dh), causal);
+    return mha_heads(cx, q, k, v, dh, causal, h + 1, heads, b.push(o));
+}
+
+// Row r of the result: row r of every part, in order.
+List(Lane8) mha_join(List(Tensor) outs, Int r, Int rows, ListBuf(Lane8) b) {
+    if (r >= rows) { return b.finish(); }
+    return mha_join(outs, r + 1, rows, mha_row(outs, r, 0, b));
+}
+
+ListBuf(Lane8) mha_row(List(Tensor) outs, Int r, Int h, ListBuf(Lane8) b) {
+    if (h >= outs.len()) { return b; }
+    return mha_row(outs, r, h + 1, copy_blocks(outs[h].data, r * outs[h].rb, 0, outs[h].rb, b));
+}
+
+/// The keys and values of earlier positions, one tensor [S, D] each.
+type KvCache = { Tensor k; Tensor v; };
+
+/// An empty cache for rows of `d` columns.
+pub KvCache kv_empty(Int d) { return KvCache {.k = t_zeros([0, d]), .v = t_zeros([0, d])}; }
+
+/// The cache with the rows of k and v appended (new positions last).
+pub KvCache kv_append(KvCache c, Tensor k, Tensor v) {
+    return KvCache {.k = t_concat_rows(c.k, k), .v = t_concat_rows(c.v, v)};
+}
+
+/// Positions held by a cache.
+pub Int kv_len(KvCache c) { return c.k.rows; }
+
+// ─── storage dtypes: f32, f16, q8_0 ─────────────────────────────────
+
+/// The Float value of IEEE binary32 bits (an integer in 0 .. 2^32).
+pub Float f32_from_bits(Int u) {
+    Int sign = u / 2147483648 % 2;
+    Int e = u / 8388608 % 256;
+    Int m = u % 8388608;
+    Float mag = if (e == 255) { if (m == 0) { fm_inf() } else { fm_nan() } } else { if (e == 0) { (Float)m * fm_pow2i(-149) } else { (Float)(m + 8388608) * fm_pow2i(e - 150) } };
+    return if (sign == 1) { 0.0 - mag } else { mag };
+}
+
+/// The Float value of IEEE binary16 bits (an integer in 0 .. 65536).
+pub Float f16_from_bits(Int u) {
+    Int sign = u / 32768 % 2;
+    Int e = u / 1024 % 32;
+    Int m = u % 1024;
+    Float mag = if (e == 31) { if (m == 0) { fm_inf() } else { fm_nan() } } else { if (e == 0) { (Float)m * fm_pow2i(-24) } else { (Float)(m + 1024) * fm_pow2i(e - 25) } };
+    return if (sign == 1) { 0.0 - mag } else { mag };
+}
+
+/// The binary32 bits of `x` rounded to binary32 (nearest, ties to even).
+pub Int f32_bits(Float x) { return fbits(x, 8, 23); }
+
+/// The binary16 bits of `x` rounded to binary16 (nearest, ties to even).
+pub Int f16_bits(Float x) { return fbits(x, 5, 10); }
+
+// IEEE bits of x in a format with `eb` exponent and `mb` fraction bits.
+Int fbits(Float x, Int eb, Int mb) {
+    Int bias = fm_powi_int(2, eb - 1) - 1;
+    Int emax = fm_powi_int(2, eb) - 1;
+    Int signbit = fm_powi_int(2, eb + mb);
+    Int one = fm_powi_int(2, mb);
+    if (fm_is_nan(x)) { return emax * one + one / 2; }
+    Bool neg = x < 0.0 || (x == 0.0 && 1.0 / x < 0.0);
+    Float a = fm_abs(x);
+    Int s = if (neg) { signbit } else { 0 };
+    if (a == fm_inf()) { return s + emax * one; }
+    if (a == 0.0) { return s; }
+    Int e0 = fm_ilogb(a);
+    // Below the format's normal range the exponent is that of the subnormals.
+    Int e = if (e0 < 1 - bias) { 1 - bias } else { e0 };
+    // a / 2^(e - mb), rounded to an integer (nearest, ties to even): the
+    // significand including the leading bit.
+    Float q = fm_rint(fm_ldexp(a, mb - e));
+    Int qi = if (q >= 9007199254740992.0) { 9007199254740992 } else { (Int)q };
+    // Rounding may carry into the next binade.
+    Bool carry = qi >= 2 * one;
+    Int q2 = if (carry) { qi / 2 } else { qi };
+    Int e2 = if (carry) { e + 1 } else { e };
+    if (e2 > bias) { return s + emax * one; }
+    // Subnormal: no leading bit, exponent field 0 (a carry to `one` makes it normal).
+    if (q2 < one) { return s + q2; }
+    return s + (e2 + bias) * one + (q2 - one);
+}
+
+Int fm_powi_int(Int b, Int n) { return if (n == 0) { 1 } else { b * fm_powi_int(b, n - 1) }; }
+
+/// `x` rounded to the nearest binary16 value (as a Float).
+pub Float f16_round(Float x) { return f16_from_bits(f16_bits(x)); }
+
+/// `x` rounded to the nearest binary32 value (as a Float).
+pub Float f32_round(Float x) { return f32_from_bits(f32_bits(x)); }
+
+/// A table of every binary16 value: entry u is f16_from_bits(u).
+/// Decoding a large f16 tensor reads it instead of recomputing.
+pub List(Float) f16_table() { return f16_tab(0, ListBuf()); }
+
+List(Float) f16_tab(Int u, ListBuf(Float) b) {
+    if (u >= 65536) { return b.finish(); }
+    return f16_tab(u + 1, b.push(f16_from_bits(u)));
+}
+
+/// One q8_0 block: 32 values as int8 `qs` (-127..127) times the scale `d`
+/// (an f16 value, held exactly).
+type Q8Block = { Float d; List(Int) qs; };
+
+/// q8_0 quantization of 32 values (zero past the end of xs[i ..]): scale
+/// d = max |x| / 127 rounded to f16, q = round(x / d) (ggml's rule).
+pub Q8Block q8_quantize(List(Float) xs, Int i) {
+    Float amax = q8_amax(xs, i, 0, 0.0);
+    Float d = f16_round(amax / 127.0);
+    Float id = if (d == 0.0) { 0.0 } else { 1.0 / d };
+    return Q8Block {.d = d, .qs = q8_q(xs, i, id, 0, ListBuf())};
+}
+
+Float q8_amax(List(Float) xs, Int i, Int j, Float acc) {
+    if (j >= 32) { return acc; }
+    Float a = fm_abs(fl_at(xs, i + j, xs.len()));
+    return q8_amax(xs, i, j + 1, if (a > acc) { a } else { acc });
+}
+
+List(Int) q8_q(List(Float) xs, Int i, Float id, Int j, ListBuf(Int) b) {
+    if (j >= 32) { return b.finish(); }
+    // roundf: halves away from zero, as ggml's quantize_row_q8_0_ref.
+    Float q = fm_round(fl_at(xs, i + j, xs.len()) * id);
+    Int qi = (Int)q;
+    Int c = if (qi > 127) { 127 } else { if (qi < -128) { -128 } else { qi } };
+    return q8_q(xs, i, id, j + 1, b.push(c));
+}
+
+/// The 32 values a q8_0 block stands for.
+pub List(Float) q8_dequantize(Q8Block b) { return q8_dq(b, 0, ListBuf()); }
+
+List(Float) q8_dq(Q8Block q, Int j, ListBuf(Float) b) {
+    if (j >= 32) { return b.finish(); }
+    return q8_dq(q, j + 1, b.push(q.d * (Float)q.qs[j]));
+}
+
+/// A q8_0 block's 34 bytes in ggml's layout: the f16 scale (little-endian)
+/// then the 32 int8 values (two's complement).
+pub List(Int) q8_bytes(Q8Block b) {
+    Int h = f16_bits(b.d);
+    return [h % 256, h / 256].concat(q8_byte_list(b.qs, 0, ListBuf()));
+}
+
+List(Int) q8_byte_list(List(Int) qs, Int j, ListBuf(Int) b) {
+    if (j >= qs.len()) { return b.finish(); }
+    return q8_byte_list(qs, j + 1, b.push(if (qs[j] < 0) { qs[j] + 256 } else { qs[j] }));
+}
+
+/// The q8_0 block in bytes[i .. i + 34) (ggml's layout).
+pub Q8Block q8_block_at(List(UInt(8)) bytes, Int i) {
+    Int h = (Int)bytes[i] + 256 * (Int)bytes[i + 1];
+    return Q8Block {.d = f16_from_bits(h), .qs = q8_signed(bytes, i + 2, 0, ListBuf())};
+}
+
+List(Int) q8_signed(List(UInt(8)) bytes, Int i, Int j, ListBuf(Int) b) {
+    if (j >= 32) { return b.finish(); }
+    Int v = (Int)bytes[i + j];
+    return q8_signed(bytes, i, j + 1, b.push(if (v >= 128) { v - 256 } else { v }));
+}
+
+/// A tensor [rows, cols] decoded from q8_0 blocks: `bytes` from `at` holds
+/// rows * cols / 32 blocks, row-major (cols a multiple of 32).
+pub Tensor t_from_q8(List(UInt(8)) bytes, Int at, List(Int) shape) {
+    Int cols = sh_cols(shape);
+    Int rows = sh_rows(shape);
+    assert(cols % 32 == 0, "t_from_q8: the row length must be a multiple of 32");
+    assert(at >= 0 && at + rows * (cols / 32) * 34 <= bytes.len(), "t_from_q8: the data runs past the bytes");
+    return Tensor {.shape = shape, .rows = rows, .cols = cols, .rb = cols / 8, .data = q8_rows(bytes, at, rows * (cols / 32), 0, ListBuf())};
+}
+
+// Block i of the tensor's q8_0 blocks as four Lane8 (32 values).
+List(Lane8) q8_rows(List(UInt(8)) bytes, Int at, Int nblk, Int i, ListBuf(Lane8) b) {
+    if (i >= nblk) { return b.finish(); }
+    Int p = at + i * 34;
+    Float d = f16_from_bits((Int)bytes[p] + 256 * (Int)bytes[p + 1]);
+    ListBuf(Lane8) b1 = b.push(q8_lane(bytes, p + 2, d)).push(q8_lane(bytes, p + 10, d)).push(q8_lane(bytes, p + 18, d)).push(q8_lane(bytes, p + 26, d));
+    return q8_rows(bytes, at, nblk, i + 1, b1);
+}
+
+Lane8 q8_lane(List(UInt(8)) bytes, Int p, Float d) {
+    return Lane8 {.a = d * q8s(bytes[p]), .b = d * q8s(bytes[p + 1]), .c = d * q8s(bytes[p + 2]), .d = d * q8s(bytes[p + 3]), .e = d * q8s(bytes[p + 4]), .f = d * q8s(bytes[p + 5]), .g = d * q8s(bytes[p + 6]), .h = d * q8s(bytes[p + 7])};
+}
+
+Float q8s(UInt(8) x) { Int v = (Int)x; return (Float)(if (v >= 128) { v - 256 } else { v }); }

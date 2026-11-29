@@ -1,0 +1,482 @@
+import "tensor.resid";
+import "gguf.resid";
+import "fmath.resid";
+
+// --- lib/whisper.resid - Whisper speech recognition on the CPU ---------
+// OpenAI's Whisper (encoder-decoder transformer over a log-mel
+// spectrogram) on lib/tensor.resid: the audio front end, the encoder, the
+// decoder with a key/value cache, and greedy decoding, for any Whisper
+// size whose weights are in a GGUF file laid out as
+// tools/ml/whisper_to_gguf.py writes one (tensor names and shapes as in
+// whisper.cpp; hyperparameters under `whisper.*`; the mel filterbank as
+// the tensor `mel_filters`; the vocabulary as `whisper.vocab.bytes` and
+// `whisper.vocab.lengths`). Pure functions: reading the file and the
+// audio is the caller's (filesystem), so a program grants exactly that.
+//
+// Front end (OpenAI's audio.py): 16 kHz audio, padded or cut to 30 s;
+// frames of 400 samples every 160 under a periodic Hann window, with
+// reflection padding of 200 at both ends; the power of the first 201 DFT
+// bins (the DFT as a matrix product with exact cos/sin rows, angles
+// reduced modulo 400 before the trigonometry); the mel filterbank; log10
+// clamped at 1e-10 and at the maximum minus 8; then (x + 4) / 4.
+// `whisper_mel_filters` computes the Slaney-normalized filterbank (as
+// librosa.filters.mel) for files that lack one.
+//
+// Decoding is greedy: argmax over the text tokens (end-of-text among
+// them), the first step suppressing the blank token and end-of-text, no
+// timestamps, at most `max_tokens` tokens. Beam search, temperature
+// fallback, timestamps and long-form (over 30 s) segmentation are not
+// here.
+//
+// Everything computes in binary64; weights decode from f16/f32/q8_0 at
+// load. Results match the float64 numpy reference in tests/ml
+// (whisper_ref.py) to rounding.
+
+/// Whisper's hyperparameters.
+type WhisperHp = { Int n_vocab; Int n_audio_ctx; Int n_audio_state; Int n_audio_head; Int n_audio_layer; Int n_text_ctx; Int n_text_state; Int n_text_head; Int n_text_layer; Int n_mels; };
+
+/// One attention layer's weights (no key bias, as in Whisper).
+type WAttn = { Tensor wq; Tensor bq; Tensor wk; Tensor wv; Tensor bv; Tensor wo; Tensor bo; };
+
+/// One residual block: self-attention, cross-attention (decoder only,
+/// `cross` is false in the encoder) and the MLP, each after a LayerNorm.
+type WBlock = { Tensor ln1g; Tensor ln1b; WAttn attn; Bool cross; Tensor lnxg; Tensor lnxb; WAttn xattn; Tensor ln2g; Tensor ln2b; Tensor w1; Tensor b1; Tensor w2; Tensor b2; };
+
+/// A loaded Whisper model.
+/// `vocab` holds each token's bytes; special tokens past it have none.
+type Whisper = { WhisperHp hp; Tensor mel_filters; Tensor conv1w; Tensor conv1b; Tensor conv2w; Tensor conv2b; Tensor enc_pos; List(WBlock) enc; Tensor enc_lng; Tensor enc_lnb; Tensor tok_emb; Tensor dec_pos; List(WBlock) dec; Tensor dec_lng; Tensor dec_lnb; List(List(UInt(8))) vocab; };
+
+/// The decoder's cache for one layer: the self-attention keys and values
+/// of every position so far, and the cross-attention keys and values
+/// (computed once from the encoder's output).
+type WCache = { KvCache selfkv; KvCache crosskv; };
+
+// ─── loading ────────────────────────────────────────────────────────
+
+/// Loads a Whisper model from a parsed GGUF file.
+pub Result(Whisper, Str) whisper_load(Gguf g) {
+    WhisperHp hp = wh_hp(g)?;
+    List(WBlock) enc = wh_blocks(g, "encoder", hp.n_audio_layer, false, 0, ListBuf())?;
+    List(WBlock) dec = wh_blocks(g, "decoder", hp.n_text_layer, true, 0, ListBuf())?;
+    List(UInt(8)) vb = wh_u8s(g, "whisper.vocab.bytes")?;
+    List(Int) vl = gguf_ints(g, "whisper.vocab.lengths") else { [] };
+    if (wh_sum(vl, 0, 0) != vb.len() || vl.len() > hp.n_vocab) { return Err("whisper: the vocabulary arrays disagree"); }
+    Tensor c1b = gguf_tensor(g, "encoder.conv1.bias")?;
+    Tensor c2b = gguf_tensor(g, "encoder.conv2.bias")?;
+    return Ok(Whisper {.hp = hp, .mel_filters = gguf_tensor(g, "mel_filters")?, .conv1w = gguf_tensor(g, "encoder.conv1.weight")?, .conv1b = t_reshape(c1b, [t_numel(c1b)]), .conv2w = gguf_tensor(g, "encoder.conv2.weight")?, .conv2b = t_reshape(c2b, [t_numel(c2b)]), .enc_pos = gguf_tensor(g, "encoder.positional_embedding")?, .enc = enc, .enc_lng = gguf_tensor(g, "encoder.ln_post.weight")?, .enc_lnb = gguf_tensor(g, "encoder.ln_post.bias")?, .tok_emb = gguf_tensor(g, "decoder.token_embedding.weight")?, .dec_pos = gguf_tensor(g, "decoder.positional_embedding")?, .dec = dec, .dec_lng = gguf_tensor(g, "decoder.ln.weight")?, .dec_lnb = gguf_tensor(g, "decoder.ln.bias")?, .vocab = wh_split(vb, vl, 0, 0, ListBuf())});
+}
+
+Int wh_sum(List(Int) xs, Int i, Int acc) {
+    if (i >= xs.len()) { return acc; }
+    return wh_sum(xs, i + 1, acc + xs[i]);
+}
+
+List(List(UInt(8))) wh_split(List(UInt(8)) b, List(Int) lens, Int i, Int at, ListBuf(List(UInt(8))) out) {
+    if (i >= lens.len()) { return out.finish(); }
+    return wh_split(b, lens, i + 1, at + lens[i], out.push(b[at .. at + lens[i]]));
+}
+
+Result(List(UInt(8)), Str) wh_u8s(Gguf g, Str key) {
+    if (Some(v) = gguf_get(g, key)) {
+        return match v { GInts(t, xs) => if (t == 0) { Ok(wh_bytes(xs, 0, ListBuf())) } else { Err(f"whisper: {key} is not a u8 array") }, _ => Err(f"whisper: {key} is not an array") };
+    }
+    return Err(f"whisper: no {key}");
+}
+
+List(UInt(8)) wh_bytes(List(Int) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    return wh_bytes(xs, i + 1, b.push(u8(xs[i])));
+}
+
+Result(Int, Str) wh_int(Gguf g, Str key) {
+    Int v = gguf_int(g, "whisper." + key) else { -1 };
+    if (v < 0) { return Err(f"whisper: no hyperparameter whisper.{key}"); }
+    return Ok(v);
+}
+
+Result(WhisperHp, Str) wh_hp(Gguf g) {
+    return Ok(WhisperHp {.n_vocab = wh_int(g, "n_vocab")?, .n_audio_ctx = wh_int(g, "n_audio_ctx")?, .n_audio_state = wh_int(g, "n_audio_state")?, .n_audio_head = wh_int(g, "n_audio_head")?, .n_audio_layer = wh_int(g, "n_audio_layer")?, .n_text_ctx = wh_int(g, "n_text_ctx")?, .n_text_state = wh_int(g, "n_text_state")?, .n_text_head = wh_int(g, "n_text_head")?, .n_text_layer = wh_int(g, "n_text_layer")?, .n_mels = wh_int(g, "n_mels")?});
+}
+
+Result(List(WBlock), Str) wh_blocks(Gguf g, Str side, Int n, Bool cross, Int i, ListBuf(WBlock) out) {
+    if (i >= n) { return Ok(out.finish()); }
+    Result(WBlock, Str) r = wh_block(g, f"{side}.blocks.{i}.", cross);
+    if (Err(e) = r) { List(WBlock) _drop = out.finish(); return Err(e); }
+    Tensor none = t_none();
+    WAttn na = WAttn {.wq = none, .bq = none, .wk = none, .wv = none, .bv = none, .wo = none, .bo = none};
+    WBlock blk = r else { WBlock {.ln1g = none, .ln1b = none, .attn = na, .cross = false, .lnxg = none, .lnxb = none, .xattn = na, .ln2g = none, .ln2b = none, .w1 = none, .b1 = none, .w2 = none, .b2 = none} };
+    return wh_blocks(g, side, n, cross, i + 1, out.push(blk));
+}
+
+Result(WAttn, Str) wh_attn(Gguf g, Str p) {
+    return Ok(WAttn {.wq = gguf_tensor(g, p + "query.weight")?, .bq = gguf_tensor(g, p + "query.bias")?, .wk = gguf_tensor(g, p + "key.weight")?, .wv = gguf_tensor(g, p + "value.weight")?, .bv = gguf_tensor(g, p + "value.bias")?, .wo = gguf_tensor(g, p + "out.weight")?, .bo = gguf_tensor(g, p + "out.bias")?});
+}
+
+Result(WBlock, Str) wh_block(Gguf g, Str p, Bool cross) {
+    WAttn a = wh_attn(g, p + "attn.")?;
+    WAttn x = if (cross) { wh_attn(g, p + "cross_attn.")? } else { a };
+    Tensor xg = if (cross) { gguf_tensor(g, p + "cross_attn_ln.weight")? } else { t_none() };
+    Tensor xb = if (cross) { gguf_tensor(g, p + "cross_attn_ln.bias")? } else { t_none() };
+    return Ok(WBlock {.ln1g = gguf_tensor(g, p + "attn_ln.weight")?, .ln1b = gguf_tensor(g, p + "attn_ln.bias")?, .attn = a, .cross = cross, .lnxg = xg, .lnxb = xb, .xattn = x, .ln2g = gguf_tensor(g, p + "mlp_ln.weight")?, .ln2b = gguf_tensor(g, p + "mlp_ln.bias")?, .w1 = gguf_tensor(g, p + "mlp.0.weight")?, .b1 = gguf_tensor(g, p + "mlp.0.bias")?, .w2 = gguf_tensor(g, p + "mlp.2.weight")?, .b2 = gguf_tensor(g, p + "mlp.2.bias")?});
+}
+
+// ─── audio front end ────────────────────────────────────────────────
+
+/// 16-bit PCM samples (little-endian bytes from `at`, `n` samples of one
+/// channel) as Floats in [-1, 1).
+pub List(Float) whisper_pcm16(List(UInt(8)) b, Int at, Int n) { return pcm_go(b, at, 0, n, ListBuf()); }
+
+List(Float) pcm_go(List(UInt(8)) b, Int at, Int i, Int n, ListBuf(Float) out) {
+    if (i >= n) { return out.finish(); }
+    Int u = (Int)b[at + 2 * i] + 256 * (Int)b[at + 2 * i + 1];
+    Int s = if (u >= 32768) { u - 65536 } else { u };
+    return pcm_go(b, at, i + 1, n, out.push((Float)s / 32768.0));
+}
+
+/// The samples of a canonical WAV file (RIFF, PCM 16-bit, mono, 16 kHz),
+/// or an error saying which of those it is not.
+pub Result(List(Float), Str) whisper_wav(List(UInt(8)) b) {
+    if (b.len() < 12 || resid_str_from_bytes(b, 0, 4) != "RIFF" || resid_str_from_bytes(b, 8, 4) != "WAVE") { return Err("wav: not a RIFF WAVE file"); }
+    return wav_chunks(b, 12, false);
+}
+
+Int le_u16(List(UInt(8)) b, Int at) { return (Int)b[at] + 256 * (Int)b[at + 1]; }
+Int le_u32(List(UInt(8)) b, Int at) { return le_u16(b, at) + 65536 * le_u16(b, at + 2); }
+
+// Walk the chunks: "fmt " must say PCM, 1 channel, 16000 Hz, 16 bits;
+// "data" holds the samples.
+Result(List(Float), Str) wav_chunks(List(UInt(8)) b, Int at, Bool fmt_ok) {
+    if (at > b.len() - 8) { return Err("wav: no data chunk"); }
+    Str id = resid_str_from_bytes(b, at, 4);
+    Int n = le_u32(b, at + 4);
+    if (n > b.len() - at - 8) { return Err("wav: a chunk runs past the end"); }
+    if (id == "fmt ") {
+        if (n < 16) { return Err("wav: fmt chunk too short"); }
+        Int fmt = le_u16(b, at + 8);
+        Int ch = le_u16(b, at + 10);
+        Int sr = le_u32(b, at + 12);
+        Int bits = le_u16(b, at + 22);
+        if (fmt != 1 || ch != 1 || sr != 16000 || bits != 16) { return Err(f"wav: need PCM mono 16 kHz 16-bit, got format {fmt}, {ch} channels, {sr} Hz, {bits} bits"); }
+        return wav_chunks(b, at + 8 + n + n % 2, true);
+    }
+    if (id == "data") {
+        if (!fmt_ok) { return Err("wav: data before fmt"); }
+        return Ok(whisper_pcm16(b, at + 8, n / 2));
+    }
+    return wav_chunks(b, at + 8 + n + n % 2, fmt_ok);
+}
+
+/// The log-mel spectrogram Whisper takes, time-major: [frames, n_mel]
+/// (3000 frames for the 30 s window). `audio` is 16 kHz, padded with zeros
+/// or cut to `n_samples` (480000 for 30 s); `filters` is [n_mel, 201].
+pub Tensor whisper_log_mel(Ctx cx, List(Float) audio, Tensor filters, Int n_samples) {
+    Int nfft = 400;
+    Int hop = 160;
+    Int n = n_samples;
+    Int nfr = 1 + n / hop;
+    // Frames [nfr, 400]: the windowed, reflect-padded signal.
+    List(Float) win = hann(nfft, 0, ListBuf());
+    List(Float) fr = frames(audio, n, win, nfft, hop, 0, nfr, ListBuf());
+    Tensor ft = t_from_floats([nfr, nfft], fr);
+    // The DFT's cos rows, then its -sin rows: [402, 400].
+    Tensor dft = t_from_floats([2 * (nfft / 2 + 1), nfft], dft_rows(nfft, 0, ListBuf()));
+    Tensor spec = t_linear(cx, ft, dft, t_none());
+    // Power of bins 0..200, every frame but the last.
+    Int nb = nfft / 2 + 1;
+    Tensor pw = t_from_floats([nfr - 1, nb], power(spec, nb, 0, nfr - 1, ListBuf()));
+    Tensor mel = t_linear(cx, pw, filters, t_none());
+    List(Float) lg = log10_clamped(t_floats(mel), 0, ListBuf());
+    Float mx = list_max(lg, 0, 0.0 - fm_inf());
+    return t_from_floats(mel.shape, mel_norm(lg, mx - 8.0, 0, ListBuf()));
+}
+
+// The periodic Hann window: 0.5 - 0.5 cos(2 pi i / n).
+List(Float) hann(Int n, Int i, ListBuf(Float) b) {
+    if (i >= n) { return b.finish(); }
+    return hann(n, i + 1, b.push(0.5 - 0.5 * fm_cos(2.0 * fm_pi() * (Float)i / (Float)n)));
+}
+
+// Sample j of the 30 s signal (zero past the audio), reflected at both
+// ends of the window as numpy's pad(mode="reflect").
+Float sample_at(List(Float) a, Int n, Int j) {
+    Int k = if (j < 0) { 0 - j } else { if (j >= n) { 2 * (n - 1) - j } else { j } };
+    return if (k < a.len() && k >= 0) { a[k] } else { 0.0 };
+}
+
+List(Float) frames(List(Float) a, Int n, List(Float) win, Int nfft, Int hop, Int f, Int nfr, ListBuf(Float) b) {
+    if (f >= nfr) { return b.finish(); }
+    return frames(a, n, win, nfft, hop, f + 1, nfr, frame(a, n, win, f * hop - nfft / 2, 0, nfft, b));
+}
+
+ListBuf(Float) frame(List(Float) a, Int n, List(Float) win, Int start, Int i, Int nfft, ListBuf(Float) b) {
+    if (i >= nfft) { return b; }
+    return frame(a, n, win, start, i + 1, nfft, b.push(sample_at(a, n, start + i) * win[i]));
+}
+
+// Row k < nb: cos(2 pi (k t mod N) / N) over t; row nb + k: -sin of it.
+List(Float) dft_rows(Int nfft, Int r, ListBuf(Float) b) {
+    Int nb = nfft / 2 + 1;
+    if (r >= 2 * nb) { return b.finish(); }
+    Bool im = r >= nb;
+    Int k = if (im) { r - nb } else { r };
+    return dft_rows(nfft, r + 1, dft_row(nfft, k, im, 0, b));
+}
+
+ListBuf(Float) dft_row(Int nfft, Int k, Bool im, Int t, ListBuf(Float) b) {
+    if (t >= nfft) { return b; }
+    Float ang = 2.0 * fm_pi() * (Float)((k * t) % nfft) / (Float)nfft;
+    Float v = if (im) { 0.0 - fm_sin(ang) } else { fm_cos(ang) };
+    return dft_row(nfft, k, im, t + 1, b.push(v));
+}
+
+List(Float) power(Tensor spec, Int nb, Int f, Int nf, ListBuf(Float) b) {
+    if (f >= nf) { return b.finish(); }
+    return power(spec, nb, f + 1, nf, power_row(spec, nb, f, 0, b));
+}
+
+ListBuf(Float) power_row(Tensor spec, Int nb, Int f, Int k, ListBuf(Float) b) {
+    if (k >= nb) { return b; }
+    Float re = t_at(spec, f, k);
+    Float im = t_at(spec, f, nb + k);
+    return power_row(spec, nb, f, k + 1, b.push(re * re + im * im));
+}
+
+List(Float) log10_clamped(List(Float) xs, Int i, ListBuf(Float) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    Float x = if (xs[i] < 0.0000000001) { 0.0000000001 } else { xs[i] };
+    return log10_clamped(xs, i + 1, b.push(fm_log10(x)));
+}
+
+Float list_max(List(Float) xs, Int i, Float acc) {
+    if (i >= xs.len()) { return acc; }
+    return list_max(xs, i + 1, if (xs[i] > acc) { xs[i] } else { acc });
+}
+
+List(Float) mel_norm(List(Float) xs, Float lo, Int i, ListBuf(Float) b) {
+    if (i >= xs.len()) { return b.finish(); }
+    Float x = if (xs[i] < lo) { lo } else { xs[i] };
+    return mel_norm(xs, lo, i + 1, b.push((x + 4.0) / 4.0));
+}
+
+/// The Slaney-normalized mel filterbank [n_mels, n_fft / 2 + 1] for a
+/// sample rate (librosa.filters.mel with htk=False, norm="slaney", fmin 0,
+/// fmax sr / 2), the filters Whisper was trained with.
+pub Tensor whisper_mel_filters(Int sr, Int n_fft, Int n_mels) {
+    Int nb = n_fft / 2 + 1;
+    Float fmax = (Float)sr / 2.0;
+    Float mmax = hz_to_mel(fmax);
+    List(Float) mf = mel_points(mmax, n_mels + 2, 0, ListBuf());
+    return t_from_floats([n_mels, nb], mel_rows(mf, sr, n_fft, nb, 0, n_mels, ListBuf()));
+}
+
+Float mel_logstep() { return fm_log(6.4) / 27.0; }
+
+Float hz_to_mel(Float f) {
+    Float fsp = 200.0 / 3.0;
+    return if (f < 1000.0) { f / fsp } else { 15.0 + fm_log(f / 1000.0) / mel_logstep() };
+}
+
+Float mel_to_hz(Float m) {
+    Float fsp = 200.0 / 3.0;
+    return if (m < 15.0) { fsp * m } else { 1000.0 * fm_exp(mel_logstep() * (m - 15.0)) };
+}
+
+// n points evenly spaced in mel from 0 to mmax, as frequencies (numpy's
+// linspace: i * (stop / (n - 1))).
+List(Float) mel_points(Float mmax, Int n, Int i, ListBuf(Float) b) {
+    if (i >= n) { return b.finish(); }
+    return mel_points(mmax, n, i + 1, b.push(mel_to_hz((Float)i * (mmax / (Float)(n - 1)))));
+}
+
+List(Float) mel_rows(List(Float) mf, Int sr, Int n_fft, Int nb, Int m, Int nm, ListBuf(Float) b) {
+    if (m >= nm) { return b.finish(); }
+    Float enorm = 2.0 / (mf[m + 2] - mf[m]);
+    return mel_rows(mf, sr, n_fft, nb, m + 1, nm, mel_row(mf, sr, n_fft, m, enorm, 0, nb, b));
+}
+
+ListBuf(Float) mel_row(List(Float) mf, Int sr, Int n_fft, Int m, Float enorm, Int k, Int nb, ListBuf(Float) b) {
+    if (k >= nb) { return b; }
+    // numpy's linspace(0, sr / 2, nb): k * ((sr / 2) / (nb - 1)).
+    Float f = (Float)k * (((Float)sr / 2.0) / (Float)(nb - 1));
+    Float lower = (0.0 - (mf[m] - f)) / (mf[m + 1] - mf[m]);
+    Float upper = (mf[m + 2] - f) / (mf[m + 2] - mf[m + 1]);
+    Float w0 = if (lower < upper) { lower } else { upper };
+    Float w = if (w0 > 0.0) { w0 } else { 0.0 };
+    return mel_row(mf, sr, n_fft, m, enorm, k + 1, nb, b.push(w * enorm));
+}
+
+// ─── the transformer ────────────────────────────────────────────────
+
+// One attention layer: x attends to src (x itself for self-attention).
+Tensor wh_attend(Ctx cx, WAttn w, Tensor x, Tensor k, Tensor v, Int heads, Bool causal) {
+    Tensor q = t_linear(cx, x, w.wq, w.bq);
+    Tensor o = t_mha_par(cx, q, k, v, heads, causal);
+    return t_linear(cx, o, w.wo, w.bo);
+}
+
+// The MLP: gelu(x w1^T + b1) w2^T + b2.
+Tensor wh_mlp(Ctx cx, WBlock b, Tensor x) {
+    return t_linear(cx, t_gelu(t_linear(cx, x, b.w1, b.b1)), b.w2, b.b2);
+}
+
+Tensor wh_enc_block(Ctx cx, WBlock b, Tensor x, Int heads) {
+    Tensor h = t_layernorm(x, b.ln1g, b.ln1b, 0.00001);
+    Tensor k = t_linear(cx, h, b.attn.wk, t_none());
+    Tensor v = t_linear(cx, h, b.attn.wv, b.attn.bv);
+    Tensor x1 = t_add(x, wh_attend(cx, b.attn, h, k, v, heads, false));
+    return t_add(x1, wh_mlp(cx, b, t_layernorm(x1, b.ln2g, b.ln2b, 0.00001)));
+}
+
+/// The encoder's output [n_audio_ctx, n_audio_state] for a log-mel
+/// spectrogram [2 n_audio_ctx, n_mels] (time-major).
+pub Tensor whisper_encode(Ctx cx, Whisper m, Tensor mel) {
+    Tensor c1 = t_gelu(t_conv1d_tc(cx, mel, m.conv1w, m.conv1b, 1, 1));
+    Tensor c2 = t_gelu(t_conv1d_tc(cx, c1, m.conv2w, m.conv2b, 2, 1));
+    Tensor x0 = t_add(c2, t_rows(m.enc_pos, 0, c2.rows));
+    Tensor x = enc_blocks(cx, m, x0, 0);
+    return t_layernorm(x, m.enc_lng, m.enc_lnb, 0.00001);
+}
+
+Tensor enc_blocks(Ctx cx, Whisper m, Tensor x, Int i) {
+    if (i >= m.enc.len()) { return x; }
+    return enc_blocks(cx, m, wh_enc_block(cx, m.enc[i], x, m.hp.n_audio_head), i + 1);
+}
+
+/// The decoder's empty caches, with each layer's cross-attention keys and
+/// values computed from the encoder output `xa`.
+pub List(WCache) whisper_caches(Ctx cx, Whisper m, Tensor xa) { return wc_go(cx, m, xa, 0, ListBuf()); }
+
+List(WCache) wc_go(Ctx cx, Whisper m, Tensor xa, Int i, ListBuf(WCache) b) {
+    if (i >= m.dec.len()) { return b.finish(); }
+    WBlock blk = m.dec[i];
+    KvCache ck = KvCache {.k = t_linear(cx, xa, blk.xattn.wk, t_none()), .v = t_linear(cx, xa, blk.xattn.wv, blk.xattn.bv)};
+    return wc_go(cx, m, xa, i + 1, b.push(WCache {.selfkv = kv_empty(m.hp.n_text_state), .crosskv = ck}));
+}
+
+/// One decoder step's result: the logits of the last position, and the
+/// caches with this step's positions added.
+type WStep = { Tensor logits; List(WCache) caches; };
+
+/// Runs the decoder over `tokens` at positions offset.. (the caches hold
+/// the earlier ones): the last position's logits [n_vocab] and the caches.
+pub WStep whisper_decode(Ctx cx, Whisper m, List(Int) tokens, Int offset, List(WCache) caches) {
+    Tensor e = t_embedding(m.tok_emb, tokens);
+    Tensor x0 = t_add(e, t_rows(m.dec_pos, offset, offset + tokens.len()));
+    WDec d = dec_blocks(cx, m, x0, caches, 0, ListBuf());
+    Tensor h = t_layernorm(t_rows(d.x, d.x.rows - 1, d.x.rows), m.dec_lng, m.dec_lnb, 0.00001);
+    Tensor lg = t_linear(cx, h, m.tok_emb, t_none());
+    return WStep {.logits = t_reshape(lg, [lg.cols]), .caches = d.caches};
+}
+
+/// The decoder's state between layers: the activations and the caches
+/// made so far.
+type WDec = { Tensor x; List(WCache) caches; };
+
+WDec dec_blocks(Ctx cx, Whisper m, Tensor x, List(WCache) cs, Int i, ListBuf(WCache) out) {
+    if (i >= m.dec.len()) { return WDec {.x = x, .caches = out.finish()}; }
+    WBlock b = m.dec[i];
+    Int heads = m.hp.n_text_head;
+    Tensor h = t_layernorm(x, b.ln1g, b.ln1b, 0.00001);
+    KvCache sc = kv_append(cs[i].selfkv, t_linear(cx, h, b.attn.wk, t_none()), t_linear(cx, h, b.attn.wv, b.attn.bv));
+    Tensor x1 = t_add(x, wh_attend(cx, b.attn, h, sc.k, sc.v, heads, true));
+    Tensor hx = t_layernorm(x1, b.lnxg, b.lnxb, 0.00001);
+    Tensor x2 = t_add(x1, wh_attend(cx, b.xattn, hx, cs[i].crosskv.k, cs[i].crosskv.v, heads, false));
+    Tensor x3 = t_add(x2, wh_mlp(cx, b, t_layernorm(x2, b.ln2g, b.ln2b, 0.00001)));
+    return dec_blocks(cx, m, x3, cs, i + 1, out.push(WCache {.selfkv = sc, .crosskv = cs[i].crosskv}));
+}
+
+// Multi-head attention with the heads in parallel regions when there are
+// threads to spare.
+Tensor t_mha_par(Ctx cx, Tensor q, Tensor k, Tensor v, Int heads, Bool causal) {
+    if (cx.threads <= 1 || q.rows * k.rows < 65536) { return t_mha(cx, q, k, v, heads, causal); }
+    Int dh = q.cols / heads;
+    Ctx inner = t_ctx(cx.threads / heads);
+    List(Tensor) outs = par_heads(inner, q, k, v, dh, causal, 0, heads);
+    return t_concat_cols(outs);
+}
+
+List(Tensor) par_heads(Ctx cx, Tensor q, Tensor k, Tensor v, Int dh, Bool causal, Int h, Int heads) {
+    List(Tensor) none = [];
+    if (h >= heads) { return none; }
+    Result(Tensor, RegionError) mine = spawn () { return t_attention(cx, t_mat_cols(q, h * dh, dh), t_mat_cols(k, h * dh, dh), t_mat_cols(v, h * dh, dh), causal); };
+    List(Tensor) rest = par_heads(cx, q, k, v, dh, causal, h + 1, heads);
+    Tensor got = match mine { Ok(t) => t, Err(e) => head_failed(e) };
+    return [got].concat(rest);
+}
+
+Tensor head_failed(RegionError e) {
+    assert(false, "whisper: an attention head's region failed: " + e.message);
+    return t_none();
+}
+
+// ─── decoding ───────────────────────────────────────────────────────
+
+/// Token ids of an English-only (".en") model's specials; a multilingual
+/// model's are one higher from end-of-text's successor on.
+type WTokens = { Int eot; Int sot; Int no_timestamps; Int n_text; Int blank; };
+
+/// The special tokens for a model (multilingual when n_vocab >= 51865).
+pub WTokens whisper_tokens(Whisper m) {
+    Bool multi = m.hp.n_vocab >= 51865;
+    Int d = if (multi) { 1 } else { 0 };
+    return WTokens {.eot = 50256 + d, .sot = 50257 + d, .no_timestamps = 50362 + d, .n_text = 50257 + d, .blank = 220};
+}
+
+/// Greedy transcription of a log-mel spectrogram: the text tokens (no
+/// specials), at most `max_tokens` of them. `prompt` starts the decoder
+/// (for an English-only model: sot, no_timestamps; a multilingual model
+/// also takes a language and a task token after sot).
+pub List(Int) whisper_greedy(Ctx cx, Whisper m, Tensor mel, List(Int) prompt, Int max_tokens) {
+    Tensor xa = whisper_encode(cx, m, mel);
+    WTokens tk = whisper_tokens(m);
+    List(WCache) cs = whisper_caches(cx, m, xa);
+    WStep s = whisper_decode(cx, m, prompt, 0, cs);
+    return greedy_go(cx, m, tk, s, prompt.len(), max_tokens, ListBuf());
+}
+
+List(Int) greedy_go(Ctx cx, Whisper m, WTokens tk, WStep s, Int pos, Int max_tokens, ListBuf(Int) out) {
+    List(Int) sofar = out.finish();
+    Int t = greedy_pick(s.logits, tk, sofar.len() == 0);
+    if (t == tk.eot || sofar.len() >= max_tokens || pos >= m.hp.n_text_ctx) { return sofar; }
+    ListBuf(Int) b = ListBuf();
+    WStep s2 = whisper_decode(cx, m, [t], pos, s.caches);
+    return greedy_go(cx, m, tk, s2, pos + 1, max_tokens, gr_refill(sofar, 0, b).push(t));
+}
+
+ListBuf(Int) gr_refill(List(Int) xs, Int i, ListBuf(Int) b) {
+    if (i >= xs.len()) { return b; }
+    return gr_refill(xs, i + 1, b.push(xs[i]));
+}
+
+/// The greedy choice from a step's logits: the largest over the text
+/// tokens and end-of-text; on the first step blank and end-of-text are
+/// suppressed.
+pub Int greedy_pick(Tensor logits, WTokens tk, Bool first) { return gp_go(logits, tk, first, 0, -1, 0.0); }
+
+Int gp_go(Tensor lg, WTokens tk, Bool first, Int i, Int best, Float bv) {
+    if (i >= tk.n_text) { return best; }
+    Bool skip = first && (i == tk.blank || i == tk.eot);
+    Float x = t_at(lg, 0, i);
+    Bool better = !skip && (best < 0 || x > bv);
+    return if (better) { gp_go(lg, tk, first, i + 1, i, x) } else { gp_go(lg, tk, first, i + 1, best, bv) };
+}
+
+/// The text of a list of tokens: their bytes back to back, read as UTF-8
+/// (a malformed sequence becomes U+FFFD); tokens without bytes (specials)
+/// are skipped.
+pub Str whisper_text(Whisper m, List(Int) tokens) { return wt_go(m, tokens, 0, ListBuf()); }
+
+Str wt_go(Whisper m, List(Int) ts, Int i, ListBuf(UInt(8)) b) {
+    if (i >= ts.len()) {
+        List(UInt(8)) all = b.finish();
+        return resid_str_from_bytes(all, 0, all.len());
+    }
+    Int t = ts[i];
+    ListBuf(UInt(8)) b2 = if (t >= 0 && t < m.vocab.len()) { wt_bytes(m.vocab[t], 0, b) } else { b };
+    return wt_go(m, ts, i + 1, b2);
+}
+
+ListBuf(UInt(8)) wt_bytes(List(UInt(8)) xs, Int i, ListBuf(UInt(8)) b) {
+    if (i >= xs.len()) { return b; }
+    return wt_bytes(xs, i + 1, b.push(xs[i]));
+}
