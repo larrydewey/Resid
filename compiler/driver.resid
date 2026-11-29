@@ -550,19 +550,15 @@ Str ct_base_of(List(Str) ctn, List(Str) ctb, Str ty) {
     return ctb[i];
 }
 
-// A type as lowering represents it (RB-46): every alias or constraint
-// type whose chain ends at a scalar replaced by that scalar, at the top
-// and inside brackets (`List(Temp)` is `List(Float)`); any other alias at
-// the top by the end of its chain. A value's register then always matches
-// the function that made it: a call returning `type Pin = Int` was emitted
-// returning a pointer while the function returned an i64, and a hole or a
-// list slot read the integer as an address. Instances are not given for
-// such aliases (E0266, gcheck), so nothing is dispatched on their names.
-Str ct_erase(List(Str) ctn, List(Str) ctb, Str ty) {
-    if (ctn.len() == 0) { return ty; }
-    Str top = ct_chain(ctn, ctb, str_trim(ty), 0);
-    return if (str_contains(top, "(")) { ct_erase_in(ctn, ctb, top, 0, "") } else { top };
-}
+// A type as lowering represents it (RB-46): every alias, of a scalar, a
+// record, a list or any type (constraint types included), replaced by
+// what its chain names, at the top and inside brackets (`List(Temp)` is
+// `List(Float)`). A value's register then always matches the function
+// that made it: a call returning `type Pin = Int` was emitted returning a
+// pointer while the function returned an i64, and a hole or a list slot
+// read the integer as an address. No alias is given instances (E0266), so
+// nothing is dispatched on an alias's name.
+Str ct_erase(List(Str) ctn, List(Str) ctb, Str ty) { return ct_erase_text(ctn, ctb, str_trim(ty)); }
 
 Str ct_chain(List(Str) ctn, List(Str) ctb, Str t, Int n) {
     Str b = ct_base_of(ctn, ctb, t);
@@ -578,27 +574,31 @@ Str ct_scalar_end(List(Str) ctn, List(Str) ctb, Str t) {
     return if (scal_ll(ll) && !str_starts_with(ll, "<")) { e } else { "" };
 }
 
-// The identifiers of t from i replaced by their scalar ends.
-Str ct_erase_in(List(Str) ctn, List(Str) ctb, Str t, Int i, Str acc) {
+// The identifiers of t from i that name an alias replaced by what its
+// chain ends at, itself erased (`type Pins = List(Pin)` is `List(Int)`).
+Str ct_erase_in(List(Str) ctn, List(Str) ctb, Str t, Int i, Str acc, Int depth) {
     if (i >= str_len(t)) { return acc; }
     Int c = str_char_at(t, i);
     Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
-    if (!id0) { return ct_erase_in(ctn, ctb, t, i + 1, acc + str_from_code(c)); }
+    if (!id0) { return ct_erase_in(ctn, ctb, t, i + 1, acc + str_from_code(c), depth); }
     Int e = ct_ident_end(t, i + 1);
     Str w = str_slice(t, i, e);
     // A type's name starts with a capital (E0222); a field's or a
     // parameter's name in the same text does not.
-    Bool call = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90;
-    Str se = if (call) { "" } else { ct_scalar_end(ctn, ctb, w) };
-    return ct_erase_in(ctn, ctb, t, e, acc + (if (se != "") { se } else { w }));
+    Bool skip = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90 || ct_rank(ctn, w) < 0;
+    Str end = if (skip) { w } else { str_trim(ct_chain(ctn, ctb, w, 0)) };
+    Str r = if (skip || end == w || depth >= 16) { w } else { ct_erase_in(ctn, ctb, end, 0, "", depth + 1) };
+    return ct_erase_in(ctn, ctb, t, e, acc + r, depth);
 }
 
-// Every scalar alias named anywhere in a text of types (a record's
-// "name:Type,..." fields, a function's parameter list, a sum's variants)
-// replaced by its scalar.
+// A text of types (one type, a record's "name:Type,..." fields, a
+// function's parameter list, a sum's payloads) with every alias, of a
+// scalar, a record, a list or any type, replaced by what it names: the
+// type lowering compiles (RB-46). No alias has instances of its own
+// (E0266), so nothing is dispatched on an alias's name.
 Str ct_erase_text(List(Str) ctn, List(Str) ctb, Str t) {
     if (ctn.len() == 0) { return t; }
-    return ct_erase_in(ctn, ctb, t, 0, "");
+    return ct_erase_in(ctn, ctb, t, 0, "", 0);
 }
 
 Int ct_ident_end(Str t, Int i) {

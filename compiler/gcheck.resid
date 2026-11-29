@@ -3569,7 +3569,9 @@ GKS gk_bindst(GK k, Int id) {
     if (is_int_ty(ety) && is_int_ty(v.ty) && !int_adopt_ok(v.ty, num_norm(ety), whole)) {
         return gs_err(v.k, "binding " + name + ": implicit narrowing from " + v.ty + " to " + ty + " requires an explicit cast", id);
     }
-    if (!gk_bind_ok(v.ty, ety, whole)) { return gs_err(v.k, "binding " + name + ": expected " + ty + ", got " + v.ty, id); }
+    // A value of the declared alias itself binds (`Pin b = pin(n)`: the
+    // declared type was compared resolved, Int, with the value's, Pin).
+    if (!ty_same(v.ty, ty) && !gk_bind_ok(v.ty, ety, whole)) { return gs_err(v.k, "binding " + name + ": expected " + ty + ", got " + v.ty, id); }
     return gs_ok(gk_bind(v.k, id, ety));
 }
 
