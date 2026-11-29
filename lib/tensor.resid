@@ -304,6 +304,34 @@ ListBuf(UInt(8)) q8_push(List(Int) xs, Int i, ListBuf(UInt(8)) b) {
 /// A packed q8_0 matrix decoded to a tensor.
 pub Tensor t_from_qmat(QMat q) { return t_from_q8(q.bytes, q.at, [q.rows, q.cols]); }
 
+/// A model's weight matrix: decoded to Float, or kept as packed q8_0 rows
+/// (a q8_0 tensor in the file, or one quantized as it loads).
+type WMat = WFull(Tensor) | WPacked(QMat);
+
+/// x w^T + b for either kind of weight matrix.
+pub Tensor wm_linear(Ctx cx, Tensor x, WMat w, Tensor b) {
+    return match w { WFull(t) => t_linear(cx, x, t, b), WPacked(q) => t_linear_q8(cx, x, q, b) };
+}
+
+/// Rows `ids` of a weight matrix (an embedding lookup; packed rows are
+/// decoded one by one).
+pub Tensor wm_rows(WMat w, List(Int) ids) {
+    return match w { WFull(t) => t_embedding(t, ids), WPacked(q) => wm_qrows(q, ids) };
+}
+
+Tensor wm_qrows(QMat q, List(Int) ids) {
+    Int rb = t_blocks(q.cols);
+    return Tensor {.shape = [ids.len(), q.cols], .rows = ids.len(), .cols = q.cols, .rb = rb, .data = wm_qrows_go(q, ids, rb, 0, ListBuf())};
+}
+
+List(Lane8) wm_qrows_go(QMat q, List(Int) ids, Int rb, Int i, ListBuf(Lane8) b) {
+    if (i >= ids.len()) { return b.finish(); }
+    Int id = ids[i];
+    assert(id >= 0 && id < q.rows, "wm_rows: id out of range");
+    Tensor row = t_from_q8(q.bytes, q.at + id * (q.cols / 32) * 34, [1, q.cols]);
+    return wm_qrows_go(q, ids, rb, i + 1, copy_blocks(row.data, 0, 0, rb, b));
+}
+
 // The weight's rows and columns.
 Int ws_rows(WSrc w) { return match w { WDense(m) => m.rows, WQ8(q) => q.rows }; }
 Int ws_cols(WSrc w) { return match w { WDense(m) => m.cols, WQ8(q) => q.cols }; }

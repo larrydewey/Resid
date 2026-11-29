@@ -449,3 +449,55 @@ List(Float) gg_dec(List(UInt(8)) b, Int at, Int i, Int n, Int ty, ListBuf(Float)
     Float v = if (ty == 0) { f32_from_bits(gg_u32(b, at + 4 * i)) } else { if (ty == 30) { f32_from_bits(65536 * gg_u16(b, at + 2 * i)) } else { gg_f64(b, at + 8 * i) } };
     return gg_dec(b, at, i + 1, n, ty, out.push(v));
 }
+
+/// A weight matrix from the tensor called `name`: kept packed when the
+/// file holds q8_0 (or, with `quantize`, quantized to q8_0 when it is a 2-D
+/// matrix whose rows are whole q8_0 blocks), else decoded to Float.
+pub Result(WMat, Str) gguf_wmat(Gguf g, Str name, Bool quantize) {
+    GgufTensor t = gguf_find(g, name) else { GgufTensor {.name = "", .dims = [], .ggml_type = -1, .offset = 0, .nbytes = 0} };
+    if (t.ggml_type < 0) { return Err(f"gguf: no tensor {name}"); }
+    if (t.ggml_type == 8 && t.dims.len() == 2) { return Ok(WPacked(qmat(g.bytes, g.data_start + t.offset, t.dims[1], t.dims[0]))); }
+    Tensor d = gguf_decode(g, t)?;
+    if (quantize && d.shape.len() == 2 && d.cols % 32 == 0) { return Ok(WPacked(t_quantize_q8(d))); }
+    return Ok(WFull(d));
+}
+
+/// A 2-D tensor left in the file, its rows decoded when they are asked
+/// for (an embedding table, where a text uses a few rows of tens of
+/// thousands). `row_bytes` is one row's size in the file.
+type GgufRows = { List(UInt(8)) bytes; Int at; Int ggml_type; Int rows; Int cols; Int row_bytes; };
+
+/// The rows of the 2-D tensor called `name` (f32, f16, bf16 or q8_0),
+/// left undecoded.
+pub Result(GgufRows, Str) gguf_rows(Gguf g, Str name) {
+    GgufTensor t = gguf_find(g, name) else { GgufTensor {.name = "", .dims = [], .ggml_type = -1, .offset = 0, .nbytes = 0} };
+    if (t.ggml_type < 0) { return Err(f"gguf: no tensor {name}"); }
+    if (t.dims.len() != 2) { return Err(f"gguf: {name} is not a matrix"); }
+    Int ty = t.ggml_type;
+    if (ty != 0 && ty != 1 && ty != 8 && ty != 30) { return Err(f"gguf: {name}: rows of {ggml_type_name(ty)} are not supported"); }
+    Int rows = t.dims[1];
+    Int rbytes = if (rows == 0) { 0 } else { t.nbytes / rows };
+    return Ok(GgufRows {.bytes = g.bytes, .at = g.data_start + t.offset, .ggml_type = ty, .rows = rows, .cols = t.dims[0], .row_bytes = rbytes});
+}
+
+/// Rows `ids` of a GgufRows as a tensor [ids.len(), cols]. Every id must
+/// be in 0 .. rows.
+pub Tensor gguf_rows_get(GgufRows r, List(Int) ids) {
+    Int rb = t_blocks(r.cols);
+    return Tensor {.shape = [ids.len(), r.cols], .rows = ids.len(), .cols = r.cols, .rb = rb, .data = gr_go(r, ids, rb, 0, ListBuf())};
+}
+
+List(Lane8) gr_go(GgufRows r, List(Int) ids, Int rb, Int i, ListBuf(Lane8) b) {
+    if (i >= ids.len()) { return b.finish(); }
+    Int id = ids[i];
+    assert(id >= 0 && id < r.rows, "gguf_rows_get: id out of range");
+    Int at = r.at + id * r.row_bytes;
+    List(Int) sh = [1, r.cols];
+    Tensor row = if (r.ggml_type == 0) { t_from_f32(r.bytes, at, sh) } else { if (r.ggml_type == 1) { t_from_f16(r.bytes, at, sh) } else { if (r.ggml_type == 8) { t_from_q8(r.bytes, at, sh) } else { t_from_floats(sh, gg_dec(r.bytes, at, 0, r.cols, 30, ListBuf())) } } };
+    return gr_go(r, ids, rb, i + 1, gr_copy(row.data, 0, rb, b));
+}
+
+ListBuf(Lane8) gr_copy(List(Lane8) d, Int j, Int n, ListBuf(Lane8) b) {
+    if (j >= n) { return b; }
+    return gr_copy(d, j + 1, n, b.push(d[j]));
+}

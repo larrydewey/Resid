@@ -35,11 +35,6 @@ import "fmath.resid";
 /// Whisper's hyperparameters.
 type WhisperHp = { Int n_vocab; Int n_audio_ctx; Int n_audio_state; Int n_audio_head; Int n_audio_layer; Int n_text_ctx; Int n_text_state; Int n_text_head; Int n_text_layer; Int n_mels; };
 
-/// A weight matrix: decoded to Float, or kept as packed q8_0 rows (a
-/// q8_0 tensor in the file, or one quantized at load by
-/// whisper_load_with).
-type WMat = WFull(Tensor) | WPacked(QMat);
-
 /// One attention layer's weights (no key bias, as in Whisper).
 type WAttn = { WMat wq; Tensor bq; WMat wk; WMat wv; Tensor bv; WMat wo; Tensor bo; };
 
@@ -74,7 +69,7 @@ pub Result(Whisper, Str) whisper_load_with(Gguf g, Bool quantize) {
     if (wh_sum(vl, 0, 0) != vb.len() || vl.len() > hp.n_vocab) { return Err("whisper: the vocabulary arrays disagree"); }
     Tensor c1b = gguf_tensor(g, "encoder.conv1.bias")?;
     Tensor c2b = gguf_tensor(g, "encoder.conv2.bias")?;
-    return Ok(Whisper {.hp = hp, .mel_filters = gguf_tensor(g, "mel_filters")?, .conv1w = gguf_tensor(g, "encoder.conv1.weight")?, .conv1b = t_reshape(c1b, [t_numel(c1b)]), .conv2w = gguf_tensor(g, "encoder.conv2.weight")?, .conv2b = t_reshape(c2b, [t_numel(c2b)]), .enc_pos = gguf_tensor(g, "encoder.positional_embedding")?, .enc = enc, .enc_lng = gguf_tensor(g, "encoder.ln_post.weight")?, .enc_lnb = gguf_tensor(g, "encoder.ln_post.bias")?, .tok_emb = wh_mat(g, "decoder.token_embedding.weight", quantize)?, .dec_pos = gguf_tensor(g, "decoder.positional_embedding")?, .dec = dec, .dec_lng = gguf_tensor(g, "decoder.ln.weight")?, .dec_lnb = gguf_tensor(g, "decoder.ln.bias")?, .vocab = wh_split(vb, vl, 0, 0, ListBuf())});
+    return Ok(Whisper {.hp = hp, .mel_filters = gguf_tensor(g, "mel_filters")?, .conv1w = gguf_tensor(g, "encoder.conv1.weight")?, .conv1b = t_reshape(c1b, [t_numel(c1b)]), .conv2w = gguf_tensor(g, "encoder.conv2.weight")?, .conv2b = t_reshape(c2b, [t_numel(c2b)]), .enc_pos = gguf_tensor(g, "encoder.positional_embedding")?, .enc = enc, .enc_lng = gguf_tensor(g, "encoder.ln_post.weight")?, .enc_lnb = gguf_tensor(g, "encoder.ln_post.bias")?, .tok_emb = gguf_wmat(g, "decoder.token_embedding.weight", quantize)?, .dec_pos = gguf_tensor(g, "decoder.positional_embedding")?, .dec = dec, .dec_lng = gguf_tensor(g, "decoder.ln.weight")?, .dec_lnb = gguf_tensor(g, "decoder.ln.bias")?, .vocab = wh_split(vb, vl, 0, 0, ListBuf())});
 }
 
 Int wh_sum(List(Int) xs, Int i, Int acc) {
@@ -120,44 +115,8 @@ Result(List(WBlock), Str) wh_blocks(Gguf g, Str side, Int n, Bool cross, Bool qu
     return wh_blocks(g, side, n, cross, quantize, i + 1, out.push(blk));
 }
 
-// A weight matrix: packed when the file holds q8_0 (or when quantizing a
-// 2-D matrix whose rows are whole q8_0 blocks), else decoded.
-Result(WMat, Str) wh_mat(Gguf g, Str name, Bool quantize) {
-    GgufTensor t = gguf_find(g, name) else { GgufTensor {.name = "", .dims = [], .ggml_type = -1, .offset = 0, .nbytes = 0} };
-    if (t.ggml_type < 0) { return Err(f"gguf: no tensor {name}"); }
-    if (t.ggml_type == 8 && t.dims.len() == 2) { return Ok(WPacked(qmat(g.bytes, g.data_start + t.offset, t.dims[1], t.dims[0]))); }
-    Tensor d = gguf_decode(g, t)?;
-    if (quantize && d.shape.len() == 2 && d.cols % 32 == 0) { return Ok(WPacked(t_quantize_q8(d))); }
-    return Ok(WFull(d));
-}
-
-/// x w^T + b for either kind of weight matrix.
-pub Tensor wm_linear(Ctx cx, Tensor x, WMat w, Tensor b) {
-    return match w { WFull(t) => t_linear(cx, x, t, b), WPacked(q) => t_linear_q8(cx, x, q, b) };
-}
-
-/// Rows `ids` of a weight matrix (an embedding lookup; packed rows are
-/// decoded one by one).
-pub Tensor wm_rows(WMat w, List(Int) ids) {
-    return match w { WFull(t) => t_embedding(t, ids), WPacked(q) => t_concat_rows_all(wm_qrows(q, ids, 0, ListBuf()), q.cols) };
-}
-
-List(Tensor) wm_qrows(QMat q, List(Int) ids, Int i, ListBuf(Tensor) b) {
-    if (i >= ids.len()) { return b.finish(); }
-    Int id = ids[i];
-    assert(id >= 0 && id < q.rows, "wm_rows: id out of range");
-    return wm_qrows(q, ids, i + 1, b.push(t_from_q8(q.bytes, q.at + id * (q.cols / 32) * 34, [1, q.cols])));
-}
-
-Tensor t_concat_rows_all(List(Tensor) ts, Int cols) { return tcr_go(ts, 0, t_zeros([0, cols])); }
-
-Tensor tcr_go(List(Tensor) ts, Int i, Tensor acc) {
-    if (i >= ts.len()) { return acc; }
-    return tcr_go(ts, i + 1, t_concat_rows(acc, ts[i]));
-}
-
 Result(WAttn, Str) wh_attn(Gguf g, Str p, Bool qz) {
-    return Ok(WAttn {.wq = wh_mat(g, p + "query.weight", qz)?, .bq = gguf_tensor(g, p + "query.bias")?, .wk = wh_mat(g, p + "key.weight", qz)?, .wv = wh_mat(g, p + "value.weight", qz)?, .bv = gguf_tensor(g, p + "value.bias")?, .wo = wh_mat(g, p + "out.weight", qz)?, .bo = gguf_tensor(g, p + "out.bias")?});
+    return Ok(WAttn {.wq = gguf_wmat(g, p + "query.weight", qz)?, .bq = gguf_tensor(g, p + "query.bias")?, .wk = gguf_wmat(g, p + "key.weight", qz)?, .wv = gguf_wmat(g, p + "value.weight", qz)?, .bv = gguf_tensor(g, p + "value.bias")?, .wo = gguf_wmat(g, p + "out.weight", qz)?, .bo = gguf_tensor(g, p + "out.bias")?});
 }
 
 Result(WBlock, Str) wh_block(Gguf g, Str p, Bool cross, Bool qz) {
@@ -165,7 +124,7 @@ Result(WBlock, Str) wh_block(Gguf g, Str p, Bool cross, Bool qz) {
     WAttn x = if (cross) { wh_attn(g, p + "cross_attn.", qz)? } else { a };
     Tensor xg = if (cross) { gguf_tensor(g, p + "cross_attn_ln.weight")? } else { t_none() };
     Tensor xb = if (cross) { gguf_tensor(g, p + "cross_attn_ln.bias")? } else { t_none() };
-    return Ok(WBlock {.ln1g = gguf_tensor(g, p + "attn_ln.weight")?, .ln1b = gguf_tensor(g, p + "attn_ln.bias")?, .attn = a, .cross = cross, .lnxg = xg, .lnxb = xb, .xattn = x, .ln2g = gguf_tensor(g, p + "mlp_ln.weight")?, .ln2b = gguf_tensor(g, p + "mlp_ln.bias")?, .w1 = wh_mat(g, p + "mlp.0.weight", qz)?, .b1 = gguf_tensor(g, p + "mlp.0.bias")?, .w2 = wh_mat(g, p + "mlp.2.weight", qz)?, .b2 = gguf_tensor(g, p + "mlp.2.bias")?});
+    return Ok(WBlock {.ln1g = gguf_tensor(g, p + "attn_ln.weight")?, .ln1b = gguf_tensor(g, p + "attn_ln.bias")?, .attn = a, .cross = cross, .lnxg = xg, .lnxb = xb, .xattn = x, .ln2g = gguf_tensor(g, p + "mlp_ln.weight")?, .ln2b = gguf_tensor(g, p + "mlp_ln.bias")?, .w1 = gguf_wmat(g, p + "mlp.0.weight", qz)?, .b1 = gguf_tensor(g, p + "mlp.0.bias")?, .w2 = gguf_wmat(g, p + "mlp.2.weight", qz)?, .b2 = gguf_tensor(g, p + "mlp.2.bias")?});
 }
 
 // ─── audio front end ────────────────────────────────────────────────
