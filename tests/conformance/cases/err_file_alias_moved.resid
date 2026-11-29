@@ -1,0 +1,9 @@
+// A handle declared through an alias is a handle: moved into a spawn region.
+type Fh = File;
+@requires(filesystem)
+Int main() {
+    Fh f = filesystem.open("/etc/hostname");
+    Result(Int, RegionError) r = spawn (filesystem) { return str_len(filesystem.read_handle(f)); };
+    Bool c = filesystem.close(f);
+    return 0;
+}

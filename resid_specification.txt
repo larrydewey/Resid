@@ -875,7 +875,22 @@ records and sums, and the built-in types, take
 instances. A list of aliases of a number sorts by the
 number's order (sort(ps), or sort(ps, using =
 Ord(Int))). To give a type its own instances, declare a
-record: type Card = { Raw inner; }.
+record: type Card = { Raw inner; }. A value of a plain
+alias takes the instances of the type it names (Pin's
+Eq, Ord, Hash, Show and Encode are Int's; p == q and
+p + 1 compare and add Ints), while a program's own call
+still keeps a plain alias apart from what it names.
+
+An alias of a secret or a handle is the secret or the
+handle to every rule about them (type SK = Secret(Int);
+type Keys = List(SK); type Fh = File): an SK is shown,
+compared, used as a key or returned from a spawn region
+under exactly the rules of Secret(Int) (E0253 to E0258),
+and an Fh is moved into a spawn region as a File is. A
+constraint type of a secret or a handle is refused
+(E0255): its predicate would branch on the value. An
+alias that names itself, or nests aliases 64 deep, is
+refused.
 
 Bounded gives a type's least and greatest value, and takes
 no parameter, so it reads as a method on the receiver:

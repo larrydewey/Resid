@@ -4749,7 +4749,7 @@ Str lw_alias_end(Funcs fs, Str t, Int n) {
     return lw_alias_end(fs, b, n + 1);
 }
 
-// fs with every scalar alias in its types erased (ct_erase_text): the
+// fs with every alias in its types erased (ct_erase_text): the
 // parameter and result types, the records' fields and the sums' variants.
 Funcs lw_fs_erase(Funcs fs) {
     if (fs.ctn.len() == 0) { return fs; }
@@ -4768,7 +4768,7 @@ type PNL = { List(Str) ns; List(Str) vs; };
 
 // The graph with every type node's text (kind "ty": the parser keeps every
 // written type in one, graph.resid; and a generic record literal's
-// instance name) erased of scalar aliases
+// instance name) erased of aliases
 // (ct_erase_text). The written text is kept in the node's aux (empty for
 // a type node) for what needs the name itself: a constraint type's
 // predicate (lw_ct_guard).
@@ -4812,8 +4812,8 @@ List(Str) lw_erase_all(Funcs fs, List(Str) xs, Int i, ListBuf(Str) acc) {
 // mark kept.
 Str lw_erase_ret(Funcs fs, Str r) {
     Bool own = str_has_suffix(r, ":owned");
-    // Scalar aliases only: `type Card = Raw` keeps its name, and its Show
-    // (red team F3: a call's result printed the raw record).
+    // Every alias, of any type (`type Card = Raw` is Raw here too): no
+    // alias has an instance of its own (E0266), so none is lost.
     Str e = ct_erase_text(fs.ctn, fs.ctb, strip_owned_cg(r));
     return if (own) { e + ":owned" } else { e };
 }
@@ -4822,8 +4822,8 @@ Str lw_erase_ret(Funcs fs, Str r) {
 // where ...`) as its base type, which is what its values hold; any other
 // type as it is. Only "is it a scalar" is decided by it (lw_call_scoped and
 // lw_sc_close alike) and a value's text when its type has no Show
-// (lw_show): a value keeps its declared type everywhere else, so its
-// instances (Show, Eq, Hash, Ord) and its list's type still apply.
+// (lw_show). Types reach lowering with every alias erased (lw_fs_erase,
+// lw_graph_erase), so this only meets an alias in a text made elsewhere.
 Str lw_scal_base(Funcs fs, Str t) {
     Str b = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(t));
     return if (b != strip_owned_cg(t) && scal_ll(ll_ty(b))) { b } else { t };

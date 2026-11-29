@@ -587,8 +587,30 @@ Str ct_erase_in(List(Str) ctn, List(Str) ctb, Str t, Int i, Str acc, Int depth) 
     // parameter's name in the same text does not.
     Bool skip = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90 || ct_rank(ctn, w) < 0;
     Str end = if (skip) { w } else { str_trim(ct_chain(ctn, ctb, w, 0)) };
-    Str r = if (skip || end == w || depth >= 16) { w } else { ct_erase_in(ctn, ctb, end, 0, "", depth + 1) };
+    // 64 deep is refused by the checker (ct_too_deep, gm_unknown_types),
+    // so the limit is never reached in a program that checked.
+    Str r = if (skip || end == w || depth >= 64) { w } else { ct_erase_in(ctn, ctb, end, 0, "", depth + 1) };
     return ct_erase_in(ctn, ctb, t, e, acc + r, depth);
+}
+
+// Whether erasing t (ct_erase_in) nests aliases 64 deep (a cycle, `type A
+// = List(A)`, does) or expands more than 4096 of them (`type A2 =
+// Map(A1, A1)` doubles at each step): the checker refuses such an alias
+// rather than leave one unerased, compiled as something it is not.
+pub Bool ct_too_deep(List(Str) ctn, List(Str) ctb, Str t) { return ctn.len() > 0 && ct_erase_budget(ctn, ctb, t, 0, 0, 4096) < 0; }
+
+// The expansions left of `budget` after erasing t from i, or -1.
+Int ct_erase_budget(List(Str) ctn, List(Str) ctb, Str t, Int i, Int depth, Int budget) {
+    if (budget < 0 || i >= str_len(t)) { return budget; }
+    Int c = str_char_at(t, i);
+    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (!id0) { return ct_erase_budget(ctn, ctb, t, i + 1, depth, budget); }
+    Int e = ct_ident_end(t, i + 1);
+    Str w = str_slice(t, i, e);
+    Bool skip = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90 || ct_rank(ctn, w) < 0;
+    Str end = if (skip) { w } else { str_trim(ct_chain(ctn, ctb, w, 0)) };
+    Int b2 = if (skip || end == w) { budget } else { if (depth >= 63) { 0 - 1 } else { ct_erase_budget(ctn, ctb, end, 0, depth + 1, budget - 1) } };
+    return ct_erase_budget(ctn, ctb, t, e, depth, b2);
 }
 
 // A text of types (one type, a record's "name:Type,..." fields, a
