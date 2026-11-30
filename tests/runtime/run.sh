@@ -153,7 +153,7 @@ if unshare -rn true 2> /dev/null; then
         && unshare -rn sh -c '
             ip link set lo up 2> /dev/null || python3 -I "$3" || exit 1
             python3 -I "$1" 20 > "$2/dns_q.log" 2>&1 & p=$!
-            n=0; until grep -q ready "$2/dns_q.log" || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+            n=0; until grep -qs ready "$2/dns_q.log" || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
             RESID_RESOLV_CONF="$(printf "nameserver 127.0.0.1\nsearch first.test second.test")" timeout 30 "$2/dns_search"
             r=$?; kill $p 2> /dev/null; exit $r' _ "$PWD/dns_fake.py" "$W" "$PWD/lo_up.py" > "$W/dns.out" 2>&1 \
         && [ "$(cat "$W/dns.out")" = "true true true true" ] \
