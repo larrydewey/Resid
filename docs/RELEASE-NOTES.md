@@ -1,3 +1,38 @@
+# Resid v0.15.1
+
+From v0.15.0. A security hotfix for RESID-2026-004: a secret held inside a list, option, map, record, sum or alias could be shown, used as a key or carried out of a spawn region. The disclosure is present from v0.3.0 to v0.15.0. There are no other changes.
+
+## Security
+
+- **Secrets in containers and records** (RESID-2026-004). The checker knew a secret by the text of its type, so a secret one level down was not seen.
+  - A Set element or Map key holding a secret was allowed. A `Set` of records holding one secret byte each, asked for membership, recovered the bytes one at a time without `declassify` (from v0.3.0).
+  - `f"{xs}"` and `serialize` printed the secret fields of a `List(Login)`, an `Option(Login)` or a `Map(Str, Login)`.
+  - A spawn region could return a record or option holding a secret or a File, or a closure that captured one.
+  - A record's own `Show` that named a generic function (`Show(Login) = show_ser`, with `show_ser` serializing its argument) was checked only at the build, so `--profile check` said ok.
+  - A program whose only secrets came from `ct_nonzero` or `ct_select` skipped the checks.
+
+  Whether a type holds a secret is now decided by its structure: every container, record field, sum payload, alias and generic argument is followed, and the error names the path (`List(Login) -> Login.pass: Secret(Str)`).
+
+## Programs that may now be refused
+
+These programs compiled on v0.15.0 and are refused on v0.15.1. Each refusal is a place where a secret could be read.
+
+- **E0253**: a `Map` key or `Set` element that holds a secret at any depth, written or inferred (`Set(Login)`, `Map(List(Secret(UInt(8))), Int)`). Key by a public value and keep the secret in the value: `Map(Str, Login)` is fine.
+- **E0256**: showing or serializing a value that holds a secret at any depth, and the `expect` matchers on one. A record with its own `Show` is still shown by it, inside a `List`, `Option` or `Map` too.
+- **E0257**: `Show`, `Serialize`, `Hash`, `Eq` or `Ord` asked of a type that holds a secret. A declared instance that names a generic function is now checked where it is declared.
+- **E0255**: a spawn region's result that holds a secret at any depth.
+- **Spawn closures.** A closure's captures are not in its type. When a region's result can hold a closure, no lambda it may return (in its body, or in a function it calls or names, transitively) may capture a variable whose type reaches a secret (E0255) or a File, or is a type parameter. A closure made outside the region and returned from it, or a call of a behavior verb, is refused, because its captures cannot be known. Make the closure after the join, from the values the region returns.
+- A spawn region's result may not hold a File at any depth (before, only a bare `File` was refused).
+- A secret made by a builtin the checker does not know stops the compile instead of turning the checks off.
+
+## Known issue
+
+v0.15.0's spawn regression is still present: in a self-recursive function or a loop whose body starts a spawn and never reads it, the spawn is joined at each step, so the steps no longer overlap. It is not a security issue and is fixed in the next release.
+
+## Bootstrap
+
+`build/boot/seed.ll` and `stage2.bin` are reseeded; `./boot.sh` reaches its fixed point.
+
 # Resid v0.15.0
 
 Changes since v0.14.0. Programs drive PCI devices through typed register blocks, sessions, DMA and drivers that run in the device host. There is a CPU ML runtime (Whisper, BERT embeddings and an HNSW index; the index's deletion rules are for Hythe), and there is post-quantum cryptography: a hybrid TLS key exchange, category 5 primitives for Hythe, and ML-DSA, ristretto255 and Merkle logs for the datastore work. Two red-team rounds and memory reports from BurrowDB and inkwarren drove the security fixes and most of the memory work. Symbolon asked for the public name lookup and the descriptors a child inherits, and Pylon for listening while confined.
