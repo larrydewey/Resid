@@ -233,23 +233,29 @@ Bool fs_sizes_true(Int fd, Int hint) {
     Int f = resid_raw_tls("whole_fs", 128);
     if (sc(138, fd, f, 0) != 0) { return false; }   // fstatfs
     Int t = ld64(f) & 4294967295;
-    // FUSE: by the path the program opened it by (path_hint), else by
-    // /proc/self/fd/N.
-    if (t == 1702057286) { return if (hint == 1) { false } else if (hint == 2) { true } else { !fd_pseudo_path(fd) }; }
+    // FUSE: where the file is, by /proc/self/fd/N (the kernel's own path:
+    // symbolic links, `..` and /proc/self/root resolved); without /proc,
+    // by the path the program opened it by, lexically normalised
+    // (path_hint); with neither, as a file elsewhere (strict).
+    if (t == 1702057286) {
+        Int at = fd_place(fd);
+        Int h = if (at != 0) { at } else { hint };
+        return h != 1;
+    }
     return t == 61267 || t == 1481003842 || t == 2435016766 || t == 4076150800 || t == 801189825 || t == 16914836 || t == 2240043254 || t == 2035054128 || t == 26985 || t == 4283649346 || t == 4266872130 || t == 20859 || t == 19780 || t == 538032816 || t == 1397118030 || t == 1936094318 || t == 38496 || t == 3774210530 || t == 1936814952 || t == 827541066 || t == 1382369651 || t == 3393526350 || t == 12805120 || t == 16914839 || t == 352400198 || t == 13364 || t == 18225520 || t == 1952539503 || t == 18475 || t == 16964;
 }
 
-// Whether fd's file is under /proc/ or /sys/ (by /proc/self/fd/N). When
-// the link cannot be read the file counts as elsewhere.
-Bool fd_pseudo_path(Int fd) {
+// Where fd's file is, by /proc/self/fd/N: 1 under /proc/ or /sys/, 2
+// elsewhere, 0 when the link cannot be read (no /proc).
+Int fd_place(Int fd) {
     Int lp = resid_raw_tls("fd_link", 48);
     _ = mcopy(lp, resid_raw_addr("/proc/self/fd/"), 14);
     _ = st8(lp + 14 + fd_digits(lp + 14, fd, fd_ndigits(fd)), 0);
     Int out = resid_raw_tls("fd_path", 4096);
     Int n = sc4(267, 0 - 100, lp, out, 4095);   // readlinkat
-    if (n <= 0) { return false; }
+    if (n <= 0) { return 0; }
     _ = st8(out + n, 0);
-    return fs_prefix(out, resid_raw_addr("/proc/")) || fs_prefix(out, resid_raw_addr("/sys/"));
+    return if (fs_prefix(out, resid_raw_addr("/proc/")) || fs_prefix(out, resid_raw_addr("/sys/"))) { 1 } else { 2 };
 }
 
 Int fd_ndigits(Int v) { return if (v < 10) { 1 } else { 1 + fd_ndigits(v / 10) }; }
@@ -548,12 +554,46 @@ pub Int file_check(Int h) {
     return rt_abort_at(resid_raw_addr("this File was moved into a spawn region and cannot be used here (spec §19: a File a spawn captures moves into it, and its other copies cannot be used; a region uses only Files it opened or captured)"));
 }
 
-// Where path lies, for fs_sizes_true: 1 under /proc/ or /sys/, 2 elsewhere
-// (an absolute path), 0 not known (no path, or a relative one).
+// Where path lies, for fs_sizes_true when /proc cannot say (fd_place): 1
+// under /proc/ or /sys/, 2 elsewhere, 0 not known. Judged on the path
+// normalised lexically (`//`, `/./` and `/..` resolved as text: /sys/..//tmp
+// is /tmp), never by its spelling. Not known: no path, a relative one, one
+// too long, or one under /proc/self, /proc/thread-self or /proc/<pid>,
+// whose magic links (root, cwd, fd) lead anywhere. Symbolic links are not
+// followed (there is no /proc to ask); fs_sizes_true takes 0 as elsewhere.
 pub Int path_hint(Int p) {
     if (p == 0 || ld8(p) != 47) { return 0; }
-    return if (fs_prefix(p, resid_raw_addr("/proc/")) || fs_prefix(p, resid_raw_addr("/sys/"))) { 1 } else { 2 };
+    Int buf = resid_raw_tls("hint_path", 4096);
+    Int n = path_norm(p, 0, buf, 0, resid_raw_tls("hint_stack", 16384), 0);
+    if (n < 0) { return 0; }
+    _ = st8(buf + n, 0);
+    if (fs_prefix(buf, resid_raw_addr("/sys/"))) { return 1; }
+    if (!fs_prefix(buf, resid_raw_addr("/proc/"))) { return 2; }
+    Int c = ld8(buf + 6);
+    Bool magic = (c >= 48 && c <= 57) || fs_prefix(buf, resid_raw_addr("/proc/self/")) || fs_prefix(buf, resid_raw_addr("/proc/thread-self/"));
+    return if (magic) { 0 } else { 1 };
 }
+
+// p from i normalised lexically into buf (n bytes so far): components
+// appended as "/name", "." skipped, ".." dropping the last one (stack: the
+// length before each, depth of them); the length, or -1 when it does not
+// fit 4095 bytes or 2048 components.
+Int path_norm(Int p, Int i, Int buf, Int n, Int stk, Int depth) {
+    Int s = path_skip(p, i);
+    if (ld8(p + s) == 0) { return if (n == 0) { st8(buf, 47) * 0 + 1 } else { n }; }
+    Int e = path_comp_end(p, s);
+    Int len = e - s;
+    Bool dot = len == 1 && ld8(p + s) == 46;
+    Bool dotdot = len == 2 && ld8(p + s) == 46 && ld8(p + s + 1) == 46;
+    if (dot) { return path_norm(p, e, buf, n, stk, depth); }
+    if (dotdot) { return if (depth > 0) { path_norm(p, e, buf, ld64(stk + (depth - 1) * 8), stk, depth - 1) } else { path_norm(p, e, buf, 0, stk, 0) }; }
+    if (n + 1 + len >= 4095 || depth >= 2048) { return 0 - 1; }
+    _ = st64(stk + depth * 8, n) + st8(buf + n, 47) + mcopy(buf + n + 1, p + s, len);
+    return path_norm(p, e, buf, n + 1 + len, stk, depth + 1);
+}
+
+Int path_skip(Int p, Int i) { return if (ld8(p + i) == 47) { path_skip(p, i + 1) } else { i }; }
+Int path_comp_end(Int p, Int i) { return if (ld8(p + i) == 0 || ld8(p + i) == 47) { i } else { path_comp_end(p, i + 1) }; }
 
 pub Int file_hint(Int h) { return (file_meta(h) >> 1) & 3; }
 

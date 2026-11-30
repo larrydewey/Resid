@@ -2095,11 +2095,12 @@ its contents: ext2/3/4, xfs, btrfs, f2fs, zfs, bcachefs, jfs,
 reiserfs, nilfs, tmpfs, ramfs, overlay, nfs, cifs/smb, ceph, 9p,
 gfs2, ocfs2, vfat, exfat, ntfs, hfs, iso9660, udf, erofs,
 squashfs, and FUSE outside /proc and /sys (lxcfs emulates those;
-judged by the path the program opened the file by, when it was
-absolute, else by /proc/self/fd/N, which needs /proc mounted --
-without it such a file counts as outside. A symbolic link or bind
-mount that reaches an lxcfs file from a path outside /proc and /sys
-is judged by that path).
+judged by /proc/self/fd/N, the kernel's own path, with symbolic
+links and `..` resolved; without /proc, by the path the program
+opened it by, normalised as text (`//`, `/./`, `/..`), where a
+path under /proc/self, /proc/thread-self or /proc/<pid>, a
+relative one, or none counts as outside. A symbolic link reaching
+an lxcfs file is then judged by the link's own path).
 There a short end is a device or a server cutting the file off.
 On any other (proc, sysfs, mqueue, selinuxfs, binfmt_misc,
 hugetlbfs, nfsd, ...) a file's size need not be its content, and
