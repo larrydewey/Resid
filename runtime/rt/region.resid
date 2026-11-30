@@ -33,12 +33,11 @@ pub Int rg_pages() { return ld64(rg_g() + 192); }
 // 26 the charge table (page_charge).
 pub Int rg_g() { return resid_raw_global("rt_regions", 216); }
 
-Int rg_lock() {
-    if (resid_raw_cas(rg_g() + 24, 0, 1)) { return 0; }
-    return rg_lock();
-}
+// The range's free lists' lock: a futex lock (ctl.resid, fx_lock); a
+// spin made hundreds of workers take turns at it.
+Int rg_lock() { return fx_lock(rg_g() + 24); }
 
-Int rg_unlock() { return st64(rg_g() + 24, 0); }
+Int rg_unlock() { return fx_unlock(rg_g() + 24); }
 
 Int rg_base() {
     Int b = ld64(rg_g());

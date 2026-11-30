@@ -73,7 +73,8 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // made at the start so a join allocates nothing), 984 its serial on the
 // spawning thread (sp_serial: a function's mark, resid_spawn_mark), 992
 // and 1000 a loop job's home region id and flags (Loop jobs, below), 1008
-// unused.
+// unused, 1016 the next queued block and 1024 its queue state (0 not
+// queued, 1 queued, 2 taken off the queue: Worker pool).
 //
 // The block lives in the parent's current region (the heap at depth 0), as
 // any value made at the spawn does. The worker runs in a region of its own,
@@ -101,7 +102,7 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // its block: a pop or a loop's compaction first joins every running region
 // whose block lies in what it frees (spawn_join_from), so an abort that
 // unwinds past a spawn, or a scope left without a join, waits for it.
-Int sp_size() { return 1016; }
+Int sp_size() { return 1032; }
 
 pub Int spawn_run(Int a) { return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0)); }
 
@@ -407,27 +408,132 @@ Int sp_join_scan(Int i, Int lo, Bool lm_too) {
 // Regions run on pooled threads: a worker that finishes its region waits
 // on its own futex word for the next one instead of exiting, so a spawn
 // costs a handoff, not a clone, stack and TLS setup. A worker record is
-// {next idle, job, wake word}; the pool is {lock, idle stack}.
-Int pool() { return resid_raw_global("rt_pool", 16); }
+// {next idle, job, wake word}; the pool is {lock, idle stack, queue head,
+// queue tail, workers made}.
+//
+// Under a memory budget the workers are capped (pool_cap): a spawn that
+// finds no idle worker and the cap reached queues its block, and a worker
+// that finishes a job takes the next queued one before it parks, keeping
+// its caches between them (it gives them back only when it parks: a flush
+// after every job made a loop of short jobs, which outran them, start a
+// thread for nearly each: 1055 threads and 152 s for 300k spawns under 64
+// MB, against 1.6 s when each step joined its job). A wait for a queued
+// block (rt_spawn_wait) takes it off the queue and gives it a thread of
+// its own, past the cap, so a job never waits for one that cannot start.
+Int pool() { return resid_raw_global("rt_pool", 48); }
 
-Int pool_lock() {
-    if (resid_raw_cas(pool(), 0, 1)) { return 0; }
-    _ = resid_raw_syscall(24, 0, 0, 0, 0, 0, 0);   // sched_yield
-    return pool_lock();
+// A futex lock on word w (0 free, 1 held, 2 held with waiters): spinning
+// with sched_yield, hundreds of threads took turns at a held lock.
+pub Int fx_lock(Int w) {
+    if (resid_raw_cas(w, 0, 1)) { return 0; }
+    return fx_lock_slow(w);
+}
+
+Int fx_lock_slow(Int w) {
+    Int c = ld64(w);
+    if (c == 0 && resid_raw_cas(w, 0, 2)) { return 0; }
+    _ = if (c == 1) { resid_raw_cas(w, 1, 2) } else { false };
+    _ = if (ld64(w) != 0) { resid_raw_syscall(202, w, 128, 2, 0, 0, 0) } else { 0 };   // FUTEX_WAIT_PRIVATE while 2
+    return fx_lock_slow(w);
+}
+
+pub Int fx_unlock(Int w) {
+    if (resid_raw_fetch_add(w, 0 - 1) == 1) { return 0; }
+    _ = st64(w, 0);
+    return resid_raw_syscall(202, w, 129, 1, 0, 0, 0);   // FUTEX_WAKE_PRIVATE, one
+}
+
+Int pool_lock() { return fx_lock(pool()); }
+Int pool_unlock() { return fx_unlock(pool()); }
+
+// Workers under a budget: RESID_SPAWN_WORKERS, else 128; no cap without one.
+Int pool_cap() {
+    if (!mem_limited()) { return 0; }
+    Int g = resid_raw_global("rt_pool_cap", 8);
+    Int c = ld64(g);
+    if (c != 0) { return c; }
+    Int e = c_getenv(resid_raw_addr("RESID_SPAWN_WORKERS"));
+    Int v = if (e != 0 && ld8(e) != 0 && is_int(e) && rt_str_parse_int(e) > 0) { rt_str_parse_int(e) } else { 128 };
+    return st64(g, v) * 0 + v;
 }
 
 Int pool_pop() {
     _ = pool_lock();
     Int w = ld64(pool() + 8);
     _ = if (w != 0) { st64(pool() + 8, ld64(w)) } else { 0 };
-    return st64(pool(), 0) * 0 + w;
+    return pool_unlock() * 0 + w;
 }
 
-Int pool_push(Int w) {
+// A starting spawn's place: an idle worker (its record), 0 to start a
+// thread (counted), or -1 when its block a was queued.
+Int pool_place(Int a) {
     _ = pool_lock();
+    Int w = ld64(pool() + 8);
+    if (w != 0) { return st64(pool() + 8, ld64(w)) * 0 + pool_unlock() * 0 + w; }
+    Int cap = pool_cap();
+    if (cap == 0 || ld64(pool() + 32) < cap) { return st64(pool() + 32, ld64(pool() + 32) + 1) * 0 + pool_unlock() * 0; }
+    _ = st64(a + 1016, 0) + st64(a + 1024, 1);
+    Int t = ld64(pool() + 24);
+    _ = if (t != 0) { st64(t + 1016, a) } else { st64(pool() + 16, a) };
+    _ = st64(pool() + 24, a);
+    return pool_unlock() * 0 - 1;
+}
+
+// A worker done with a job: the next queued block, or 0 having parked
+// itself (pushed as idle).
+Int pool_next(Int w) {
+    _ = pool_lock();
+    Int a = ld64(pool() + 16);
+    if (a != 0) { return sp_q_take(a) * 0 + pool_unlock() * 0 + a; }
     _ = st64(w, ld64(pool() + 8));
     _ = st64(pool() + 8, w);
-    return st64(pool(), 0);
+    return pool_unlock() * 0;
+}
+
+// Block a off the queue (the lock held): taken.
+Int sp_q_take(Int a) {
+    Int h = ld64(pool() + 16);
+    _ = if (h == a) { st64(pool() + 16, ld64(a + 1016)) } else { sp_q_unlink(h, a) };
+    _ = if (ld64(pool() + 24) == a) { st64(pool() + 24, sp_q_before(ld64(pool() + 16), a)) } else { 0 };
+    return st64(a + 1016, 0) + st64(a + 1024, 2);
+}
+
+Int sp_q_unlink(Int p, Int a) {
+    if (p == 0) { return 0; }
+    if (ld64(p + 1016) == a) { return st64(p + 1016, ld64(a + 1016)); }
+    return sp_q_unlink(ld64(p + 1016), a);
+}
+
+// The queue's last block once a is gone (0: empty).
+Int sp_q_before(Int p, Int a) {
+    if (p == 0) { return 0; }
+    if (ld64(p + 1016) == 0) { return p; }
+    return sp_q_before(ld64(p + 1016), a);
+}
+
+pub Int pool_workers_less() {
+    _ = pool_lock();
+    _ = st64(pool() + 32, ld64(pool() + 32) - 1);
+    return pool_unlock();
+}
+
+// A wait for a block still queued: off the queue, onto a thread of its own
+// (past the cap), or run here when no thread can start. True when it was
+// queued.
+Bool sp_q_claim(Int a) {
+    if (ld64(a + 1024) != 1) { return false; }
+    _ = pool_lock();
+    Bool mine = ld64(a + 1024) == 1;
+    _ = if (mine) { sp_q_take(a) + st64(pool() + 32, ld64(pool() + 32) + 1) } else { 0 };
+    _ = pool_unlock();
+    if (!mine) { return false; }
+    Int w = xmalloc(24);
+    _ = st64(w, 0) + st64(w + 8, a) + st64(w + 16, 0);
+    Int t = thread_spawn(resid_raw_fn("pool_main"), w, spawn_stack_mb() * 1048576);
+    if (t != 0) { return true; }
+    _ = c_free(w) + pool_workers_less();
+    _ = sp_snap_free(a) + spawn_entry(a) + st64(a + 32, 1);
+    return true;
 }
 
 Int futex_wake(Int addr) { return resid_raw_syscall(202, addr, 129, 2147483647, 0, 0, 0); }   // FUTEX_WAKE_PRIVATE
@@ -469,18 +575,38 @@ pub Int pool_main(Int w) {
     _ = st64(w + 16, 0);
     // A new region starts outside any sandbox frame.
     _ = cap_depth_set(0);
+    // A queued block next, with this worker's caches kept.
+    Int q = if (ld64(pool() + 16) != 0) { pool_take_next() } else { 0 };
+    if (q != 0) {
+        _ = st64(w + 8, q);
+        _ = job_done(a);
+        return pool_main(w);
+    }
     // Under a memory budget a worker keeps no free pages or big blocks
-    // charged between jobs: nothing would give them back while it is
-    // parked, and they would refuse other threads' work (malloc.resid,
-    // mem_limited). Given back before the parent sees the result, so a job
-    // it starts next finds the budget as the finished one left it.
+    // charged while it is parked: nothing would give them back, and they
+    // would refuse other threads' work (malloc.resid, mem_limited). Given
+    // back before the parent sees the result, so a job it starts next
+    // finds the budget as the finished one left it.
     _ = if (mem_limited()) { rg_cache_flush() + heap_cache_flush() } else { 0 };
     // Idle again before the parent sees the result: its next spawn finds
-    // this worker rather than starting another thread.
-    _ = pool_push(w);
+    // this worker rather than starting another thread (or, when a block was
+    // queued meanwhile, it runs that).
+    Int q2 = pool_next(w);
+    if (q2 != 0) {
+        _ = st64(w + 8, q2);
+        _ = job_done(a);
+        return pool_main(w);
+    }
     _ = job_done(a);
     _ = futex_wait0(w + 16);
     return pool_main(w);
+}
+
+Int pool_take_next() {
+    _ = pool_lock();
+    Int a = ld64(pool() + 16);
+    _ = if (a != 0) { sp_q_take(a) } else { 0 };
+    return pool_unlock() * 0 + a;
 }
 
 // A running region: its block (Structured spawn, above). The child starts
@@ -551,7 +677,7 @@ pub Int sp_start_in(Int h) {
     Int a = if (inr && !lm) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
     _ = st64(a, ld64(h)) + st64(a + 8, 0) + st64(a + 16, 0) + st64(a + 24, 0) + st64(a + 32, 0);
     _ = st64(a + 416, 0) + st64(a + 424, 0) + rec_init(a + 352, 0) + st64(a + 976, 0);
-    _ = st64(a + 984, sp_serial_next()) + st64(a + 992, 0) + st64(a + 1000, 0) + st64(a + 1008, 0);
+    _ = st64(a + 984, sp_serial_next()) + st64(a + 992, 0) + st64(a + 1000, 0) + st64(a + 1008, 0) + st64(a + 1016, 0) + st64(a + 1024, 0);
     _ = st64(a + 456, if (cur_arena() == 0 && bulk_depth() == 0) { 1 } else { 0 });
     _ = st64(h + 16, a);
     // The captures' region is the block's +352 from here (sp_start_undo
@@ -585,19 +711,23 @@ pub Int sp_start_in(Int h) {
     // A pooled worker starts with no frames; it runs the region under a
     // copy of this thread's, so a spawn inside a sandbox stays inside it.
     _ = st64(a + 24, sp_snapshot(h, inr && !lm, lm));
-    Int idle = pool_pop();
+    // Listed first: a worker may take a queued block at once.
+    _ = sp_list(a);
+    Int idle = pool_place(a);
+    if (idle == 0 - 1) { return st64(h + 32, 0 - 1); }
     if (idle != 0) {
-        _ = sp_list(a) + st64(h + 32, idle);
+        _ = st64(h + 32, idle);
         _ = st64(idle + 8, a);
         _ = resid_raw_fetch_add(idle + 16, 1);
         return futex_wake(idle + 16);
     }
     Int w = xmalloc(24);
     _ = st64(w, 0) + st64(w + 8, a) + st64(w + 16, 0) + st64(h + 24, w);
-    // Listed before the thread can start; thread_spawn's own allocations
-    // come before its clone, so a refusal there finds the block unstarted.
-    _ = sp_list(a);
+    // Listed before the thread can start (above); thread_spawn's own
+    // allocations come before its clone, so a refusal there finds the
+    // block unstarted.
     Int t = thread_spawn(resid_raw_fn("pool_main"), w, spawn_stack_mb() * 1048576);
+    _ = if (t == 0) { pool_workers_less() } else { 0 };
     return st64(h + 32, t) + (if (t != 0) { st64(h + 24, 0) } else { 0 });
 }
 
@@ -644,6 +774,8 @@ Int sp_start_undo(Int h) {
     Int pc = sp_caps_rec();
     _ = if (ld64(pc + 64) != 0) { sp_drop_region(pc) + st64(pc + 64, 0) } else { 0 };
     Int a = ld64(h + 16);
+    // A worker record made for a thread that did not start: counted.
+    _ = if (ld64(h + 24) != 0) { pool_workers_less() } else { 0 };
     _ = c_free(ld64(h + 24)) + st64(h + 24, 0) + c_free(ld64(h + 48)) + st64(h + 48, 0);
     if (a == 0) { return 0; }
     Int cell = ld64(a + 976);
@@ -741,6 +873,7 @@ Int fault_read(Int g) {
 // region then: spawn_finish).
 @export("resid_spawn_wait", "ptr(ptr)")
 pub Int rt_spawn_wait(Int a) {
+    _ = if (ld64(a + 1024) == 1) { sp_q_claim(a) } else { false };
     _ = futex_wait0(a + 32);
     _ = if (ld64(a + 424) != 0) { spawn_finish(a) } else { 0 };
     return ld64(a + 16);
