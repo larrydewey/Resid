@@ -4,12 +4,14 @@
  * bytes on a descriptor >= 3 fail with EIO: /proc/self/status reads its
  * content in the first read (65536 asked) and needs a second, smaller one
  * to find its end, which then fails, as a FUSE file failing with EIO after
- * its first MiB did. read_range (and read_range_u8, the same entry) is
- * held to the same rule through pread64: asking 66000 bytes of
- * /proc/self/status, the first pread gives the content and the next,
- * smaller one fails, so it gives nothing, never the prefix. Before the
- * filter, the same reads give the content (a /proc file reports size 0
- * and is read to its end). */
+ * its first MiB did. read_range (and read_range_u8, the same entry) asks
+ * 66000 bytes of /proc/self/status: its first pread gives the content,
+ * short, and fstat then says the file ends there (size 0 at most what was
+ * read), so no second pread is made and none fails: it gives the content
+ * before the filter and after. (A range that a failing read cuts off gives
+ * nothing: tests/runtime/short_end.resid on FUSE, "eio".) Before the
+ * filter the whole-file reads give the content (a /proc file reports
+ * size 0 and is read to its end). */
 #include <errno.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -52,6 +54,6 @@ int main(void) {
     size_t a1 = strlen(resid_fs_read_all("/proc/self/status"));
     int64_t b1 = resid_list_len(resid_fs_read_bytes("/proc/self/status"));
     int64_t r1 = resid_list_len(resid_fs_read_range("/proc/self/status", 0, 66000));
-    if (a1 != 0 || b1 != 0 || r1 != 0) { bad++; printf("after a failed read: read_all %zu, read_bytes %lld, read_range %lld (want 0, not a prefix)\n", a1, (long long)b1, (long long)r1); }
+    if (a1 != 0 || b1 != 0 || r1 != r0) { bad++; printf("after a failed read: read_all %zu, read_bytes %lld (want 0, not a prefix), read_range %lld (want %lld: no read failed)\n", a1, (long long)b1, (long long)r1, (long long)r0); }
     return bad;
 }
