@@ -4860,7 +4860,7 @@ ST lw_stmts(LW w, Int id, Int i, List(Str) env, Bool in_main, ST g) {
     // (or joins at its end) is no loop job: it needs no capture moves
     // (lw_spawn_mode; lw_spawn_read_after).
     Bool spb = (lw_kind(w, sid) == "bind" || lw_kind(w, sid) == "rbind") && w.g.ns[sid].nk > 0 && lw_kind(w, lw_kid(w, sid, w.g.ns[sid].nk - 1)) == "spawn";
-    List(Str) env1 = if (spb && lw_spawn_read_after(w.g, id, i + 1, lw_text(w, sid))) { env_add(env, f"__spread_{sid}:1:Marker") } else { env };
+    List(Str) env1 = if (spb && lw_spawn_read_after(w.g, w.fname, id, i + 1, lw_text(w, sid))) { env_add(env, f"__spread_{sid}:1:Marker") } else { env };
     ST r0 = if (fused) { ST {.pos = 0, .dead = g2.dead, .err = "", .env = env_add(env, "__fuse_" + lw_text(w, sid) + f":{sid}"), .glines = g2.glines, .hlines = g2.hlines, .lines = g2.lines, .tmp = g2.tmp, .lbl = g2.lbl, .rety = g2.rety} } else { lw_stmt(w, sid, env1, in_main, g2) };
     if (r0.err != "" || r0.dead) { return r0; }
     ST r = if (w.dbg) { lw_dbv(w, sid, r0) } else { r0 };
@@ -5809,66 +5809,66 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave) {
     // spawn's Err(RegionError), not an abort of this thread.
     List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat([arr + f" = alloca [{ncap + 1} x ptr]"]));
     Int tn0 = tf0 + 1 + ncap * 2;
-    // A bound spawn in a function whose tail self calls may let it run on
-    // (a loop job: runtime/rt/ctl.resid, Loop jobs) moves its captures out
-    // of the regions the function pushed into a region of the job's own,
-    // overwriting their staged words. The context is null unless
-    // tco_spawn_joins, in such a function, gives resid_spawn_caps the
-    // function's entry depth (-1 here: no move), and then only when the
-    // function has pushed a region since.
-    CapMv cm = if (start && mayleave && !resid_rtmod()) { lw_cap_moves(w, sc0.vals, cap0.tys, cap0.ids, lw_sub_words(w.g, id, lw_nowords()), arr, tn0, body.lbl) } else { CapMv {.lines = nil_list(), .tmp = tn0, .lbl = body.lbl} };
+    // A bound spawn its step may let run on (a loop job: runtime/rt/ctl.resid,
+    // Loop jobs) has its captures moved out of the regions the function
+    // pushed into a region of the job's own, over their staged words, by a
+    // helper (`@spwN.caps`) the runtime runs under a catch
+    // (resid_spawn_caps_run). The depth is -1 here (nothing to do) unless
+    // tco_spawn_joins, in a function whose tail self calls let jobs run on,
+    // gives the function's entry depth.
+    CapMv cm = if (start && mayleave && !resid_rtmod()) { lw_cap_moves(w, fnm, sc0.vals, cap0.tys, cap0.ids, lw_sub_words(w.g, id, lw_nowords()), arr, tn0) } else { CapMv {.lines = nil_list(), .glines = nil_list(), .tmp = tn0} };
     Int tn = cm.tmp + 1;
     Str r = f"%t{tn}";
     Str rtf = if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" };
-    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]), .lines = cl5.concat(cm.lines).concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + f", i64 {(ncap + 1) * 8})"]), .tmp = tn, .lbl = cm.lbl, .tail = false};
+    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]).concat(cm.glines), .lines = cl5.concat(cm.lines).concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + f", i64 {(ncap + 1) * 8})"]), .tmp = tn, .lbl = body.lbl, .tail = false};
 }
 
-type CapMv = { List(Str) lines; Int tmp; Int lbl; };
+type CapMv = { List(Str) lines; List(Str) glines; Int tmp; };
 
 // Whether the job of spawn `name`, bound before statement j of block blk,
-// is read (waited for) before any statement that may return: the first
-// later statement that mentions the name or holds a `return` evaluates it
-// unconditionally, without returning first (a binding or expression
-// statement, or a `return` whose value reads it and holds no other); or
-// none does, and the block's end joins it. Then a step cannot let it run
-// on and it needs no capture moves. Wrong only towards caution: a job
-// left running whose captures did not move is no loop job, and the loop's
-// next compaction joins it (spawn_join_compact), as before.
-Bool lw_spawn_read_after(Kg g, Int blk, Int j, Str name) {
+// is read (waited for) before its step can let it run on. Only a return of
+// a self call can (lw_ret lets the step's jobs go there; any other return
+// ends the function, whose returns join them). So the later statements are
+// scanned for the first that holds such a return: the job is read when a
+// statement before it, or that statement itself before its return,
+// evaluates it unconditionally (a binding's or expression statement's
+// value, a return's value, an if's or while's condition), or when none
+// holds one (the block's end, or the function's return, joins it). A read
+// on some paths only does not count. A misjudged job is no loop job (its
+// captures do not move) and is joined where its step lets it go
+// (rt_spawn_leave), as 0.15.0 did: a misjudgement costs concurrency, never
+// a copy or memory safety.
+Bool lw_spawn_read_after(Kg g, Str fname, Int blk, Int j, Str name) {
     if (j >= g.ns[blk].nk) { return true; }
     Int st = kg_kid(g, blk, j);
     Str k = g.ns[st].kind;
-    Bool rets = lw_has_ret(g, st);
     Int nk = g.ns[st].nk;
+    Bool cond = k == "if" || k == "while";
     Bool simple = k == "bind" || k == "rbind" || k == "estmt" || k == "discard" || k == "ret";
-    Int ve = if (nk > 0) { kg_kid(g, st, nk - 1) } else { -1 };
-    Bool reads = simple && ve >= 0 && lw_dref(g, ve, name);
-    Bool ok_ret = !rets || (k == "ret" && ve >= 0 && !lw_has_ret(g, ve));
-    if (reads && ok_ret) { return true; }
-    if (rets || lw_mentions(g, st, name)) { return false; }
-    return lw_spawn_read_after(g, blk, j + 1, name);
+    Int ve = if (cond && nk > 0) { kg_kid(g, st, 0) } else { if (simple && nk > 0) { kg_kid(g, st, nk - 1) } else { 0 - 1 } };
+    Bool leaves = fname != "" && lw_has_self_ret(g, st, fname);
+    Bool reads = ve >= 0 && lw_dref(g, ve, name);
+    // A binding's value holding a self return (in a block expression)
+    // could leave before its read: only a return's value, or a condition,
+    // is read first for sure.
+    if (reads && (!leaves || k == "ret" || cond)) { return true; }
+    if (leaves) { return false; }
+    return lw_spawn_read_after(g, fname, blk, j + 1, name);
 }
 
-Bool lw_has_ret(Kg g, Int id) {
-    if (g.ns[id].kind == "ret") { return true; }
-    return lw_has_ret_kids(g, id, 0);
+// Whether the subtree holds `return f(...)`, f the function itself.
+Bool lw_has_self_ret(Kg g, Int id, Str fname) {
+    if (g.ns[id].kind == "ret" && g.ns[id].nk > 0) {
+        Int v = kg_kid(g, id, g.ns[id].nk - 1);
+        if (g.ns[v].kind == "call" && g.ns[v].text == fname) { return true; }
+    }
+    return lw_has_self_ret_kids(g, id, 0, fname);
 }
 
-Bool lw_has_ret_kids(Kg g, Int id, Int i) {
+Bool lw_has_self_ret_kids(Kg g, Int id, Int i, Str fname) {
     if (i >= g.ns[id].nk) { return false; }
-    if (lw_has_ret(g, kg_kid(g, id, i))) { return true; }
-    return lw_has_ret_kids(g, id, i + 1);
-}
-
-Bool lw_mentions(Kg g, Int id, Str name) {
-    if (g.ns[id].kind == "ref" && g.ns[id].text == name) { return true; }
-    return lw_mentions_kids(g, id, 0, name);
-}
-
-Bool lw_mentions_kids(Kg g, Int id, Int i, Str name) {
-    if (i >= g.ns[id].nk) { return false; }
-    if (lw_mentions(g, kg_kid(g, id, i), name)) { return true; }
-    return lw_mentions_kids(g, id, i + 1, name);
+    if (lw_has_self_ret(g, kg_kid(g, id, i), fname)) { return true; }
+    return lw_has_self_ret_kids(g, id, i + 1, fname);
 }
 
 // Whether evaluating expression e always reads `name`: through operands
@@ -5890,35 +5890,45 @@ Bool lw_dref_kids(Kg g, Int e, Int i, Str name) {
     return lw_dref_kids(g, e, i + 1, name);
 }
 
-// The capture moves of a loop job (lw_spawn_mode): skipped at run time
-// when resid_spawn_caps gives no context. A spawn captures every binding in
-// scope; only those its body may read move (a name among the words of the
-// spawn's subtree, its texts and f-strings included: a superset of what it
-// reads). A pointer capture whose type has no move marks the job pinned
-// (resid_spawn_caps_fail): it is joined at its step, as before.
-CapMv lw_cap_moves(LW w, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Str arr, Int t0, Int lbl) {
-    Str c = f"%t{t0 + 1}";
-    Str z = f"%t{t0 + 2}";
-    Str lmv = f"L{lbl + 1}";
-    Str ldone = f"L{lbl + 2}";
-    ListBuf(Str) mv = lw_cap_move_lines(w, vals, tys, ids, used, 0, arr, c, t0 + 3, ListBuf());
-    List(Str) ml = mv.finish();
-    Int tend = t0 + 3 + tys.len() * 3;
-    List(Str) head = [c + " = call ptr @resid_spawn_caps(i64 -1)", z + " = icmp eq ptr " + c + ", null", "br i1 " + z + ", label %" + ldone + ", label %" + lmv, lmv + ":"];
-    return CapMv {.lines = head.concat(ml).concat(["br label %" + ldone, ldone + ":"]), .tmp = tend, .lbl = lbl + 2};
+// The capture moves of a loop job (lw_spawn_mode), as a helper function
+// over the staged array, run by resid_spawn_caps_run. A spawn captures
+// every binding in scope; only those its body may read move (a name among
+// the words of the spawn's subtree, its texts and f-strings included: a
+// superset of what it reads). By kind of capture (clos_store_lines stages
+// each): a scalar (Int, Bool, Float, an integer under 64 bits) is in the
+// word itself; a pointer value moves by its type's move (records, lists,
+// maps, strings, sums, closures with a mover); a fixed-capacity value's
+// staged copy and a wide integer's staged block (resid_gmalloc: the
+// current region) have their bytes copied into the job's region when they
+// hold no pointer (lr_fx_flat; resid_spawn_cap_bytes); anything else (a
+// type with no move: a closure without a mover, a File or other handle, a
+// fixed value holding pointers) pins the job (resid_spawn_caps_fail): it is
+// joined at its step, as 0.15.0 did.
+CapMv lw_cap_moves(LW w, Str fnm, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Str arr, Int t0) {
+    Str hn = fnm + ".caps";
+    List(Str) body = lw_cap_move_lines(w, tys, ids, used, 0, ListBuf()).finish();
+    List(Str) hl = [f"define ptr {hn}(ptr %arr, ptr %unused) " + "{", "entry:", "%c = call ptr @resid_spawn_caps_ctx()"].concat(body).concat(["ret ptr null", "}"]);
+    Str rv = f"%t{t0 + 1}";
+    return CapMv {.lines = [rv + " = call i64 @resid_spawn_caps_run(i64 -1, ptr " + hn + ", ptr " + arr + ")"], .glines = [str_join(hl, "\n")], .tmp = t0 + 1};
 }
 
-ListBuf(Str) lw_cap_move_lines(LW w, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i, Str arr, Str c, Int t, ListBuf(Str) acc) {
+ListBuf(Str) lw_cap_move_lines(LW w, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i, ListBuf(Str) acc) {
     if (i >= tys.len()) { return acc; }
     Str ty = tys[i];
     Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, strip_owned_cg(ty));
-    Bool ptr = (used.get(ids[i]) else { 0 }) > 0 && !is_fixed_type(ty) && lw_fx_size(bt) == 0 && ll_ty(bt) == "ptr";
-    Str mvt = if (ptr) { lr_ret_evac(w.fs, ty) } else { "" };
-    Str m = f"%t{t}";
-    Str mi = f"%t{t + 1}";
-    Str gp = f"%t{t + 2}";
-    ListBuf(Str) a1 = if (!ptr) { acc } else { if (mvt == "") { acc.push("call void @resid_spawn_caps_fail()") } else { acc.push(m + " = call ptr " + lr_call(mvt, vals[i], c)).push(mi + " = ptrtoint ptr " + m + " to i64").push(gp + " = getelementptr i64, ptr " + arr + f", i64 {i + 1}").push("store i64 " + mi + ", ptr " + gp) } };
-    return lw_cap_move_lines(w, vals, tys, ids, used, i + 1, arr, c, t + 3, a1);
+    Bool use = (used.get(ids[i]) else { 0 }) > 0;
+    Bool fixed = is_fixed_type(ty) || is_fixed_type(bt);
+    Bool wide = !fixed && cap_int(bt) && ll_width_of(bt) > 64;
+    Bool ptr = !fixed && !wide && ll_ty(bt) == "ptr";
+    Int nb = if (fixed && lr_fx_flat(ty)) { fx_n(fixed_bytes(ty)) } else { if (wide) { ((ll_width_of(bt) + 63) / 64) * 8 } else { 0 } };
+    Str mvt = if (ptr && lw_fx_size(bt) == 0) { lr_ret_evac(w.fs, ty) } else { "" };
+    Str g = f"%g{i}";
+    Str v = f"%v{i}";
+    Str m = f"%m{i}";
+    List(Str) ld = [g + " = getelementptr i64, ptr %arr, i64 " + f"{i + 1}", f"%w{i} = load i64, ptr " + g, v + f" = inttoptr i64 %w{i} to ptr"];
+    List(Str) st = [f"%n{i} = ptrtoint ptr " + m + " to i64", f"store i64 %n{i}, ptr " + g];
+    List(Str) one = if (!use || (!fixed && !wide && !ptr)) { nil_list() } else { if (nb > 0) { ld.concat([m + " = call ptr @resid_spawn_cap_bytes(ptr " + v + f", i64 {nb}, ptr %c)"]).concat(st) } else { if (mvt != "") { ld.concat([m + " = call ptr " + lr_call(mvt, v, "%c")]).concat(st) } else { ["call void @resid_spawn_caps_fail()"] } } };
+    return lw_cap_move_lines(w, tys, ids, used, i + 1, lw_push_all(acc, one, 0));
 }
 
 Map(Str, Int) lw_nowords() { Map(Str, Int) m = {}; return m; }

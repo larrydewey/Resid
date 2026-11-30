@@ -549,7 +549,7 @@ Int futex_wait0(Int addr) {
 // pooled worker loads them (and resets them after): a region run inline
 // on the parent must not keep them.
 Int run_job(Int a) {
-    _ = id_block_reset();
+    _ = id_block_reset() + sp_caps_clear();
     _ = str_fast_load(a + 40);
     // The starting thread's sandbox frames, under the spawn's own frame.
     _ = cap_install(ld64(a + 24));
@@ -643,6 +643,8 @@ Int sp_start(Int worker, Int captures, Int n) {
     _ = args_load();
     Int h = sp_start_h();
     _ = st64(h, worker) + st64(h + 8, captures) + st64(h + 16, 0) + st64(h + 24, 0) + st64(h + 32, 0) + st64(h + 40, n) + st64(h + 48, 0);
+    // A capture move refused (rt_spawn_caps_run undid it): the spawn's Err.
+    if (ld64(sp_caps_refused()) != 0) { return st64(sp_caps_refused(), 0) * 0 + sp_refused(); }
     if (under_catch(resid_raw_fn("sp_start_in"), h)) { return sp_start_undo(h) * 0 + sp_refused(); }
     Int a = ld64(h + 16);
     // No thread (resources exhausted): run the region here, now, on this
@@ -669,7 +671,7 @@ pub Int sp_start_in(Int h) {
     _ = sp_room(spawn_pending() + 1);
     _ = rt_fault(1);
     Bool inr = ag_scope_depth() > 0;
-    // A loop job (resid_spawn_caps made the region its captures moved
+    // A loop job (resid_spawn_caps_run made the region its captures moved
     // into): its block and captures array go on the heap, its Result's
     // cell (with room for an Err's message) in the current region.
     Int pc = sp_caps_rec();
@@ -846,7 +848,8 @@ Int sp_refused() {
 // paths a refusal takes. Read once; with it unset each point costs a
 // load. Points: 1 a spawn's start (sp_start_in), 2 between the start's
 // heap copy of the frames and its region copy (sp_snapshot), 3 a job's
-// region push on its worker (sp_push).
+// region push on its worker (sp_push), 4 a loop job's capture moves
+// (sp_caps_in).
 pub Int rt_fault(Int k) {
     Int g = resid_raw_global("rt_fault", 32);
     Int st = ld64(g);
@@ -913,10 +916,12 @@ pub Int rt_spawn_release(Int a) {
 pub Int rt_spawn_leave(Int a) {
     if (ld32(a + 32) != 0) { return rt_spawn_release(a); }
     // A loop job runs on with what it was given; its Result is unreachable
-    // from here (its cell may be freed by the loop's next compaction). One
-    // whose captures could not all move (pinned) is joined, as before.
-    if (sp_lm(a) && ld64(a + 1000) == 3) { return rt_spawn_release(a); }
-    if (!sp_lm(a)) { return 0; }
+    // from here (its cell may be freed by the loop's next compaction). A
+    // job whose captures did not all move (pinned), and one the compiler
+    // judged its step reads (lw_spawn_read_after) and so moved nothing for,
+    // are joined here, as 0.15.0 did: a misjudgement costs concurrency,
+    // never a copy or memory safety.
+    if (!sp_lm(a) || ld64(a + 1000) == 3) { return rt_spawn_release(a); }
     _ = st64(a + 976, 0);
     // Jobs let go of that have ended are released from time to time (when
     // the leaves since the last sweep outnumber what it left running), so
@@ -950,7 +955,7 @@ Int sp_lv_sweep(Int i, Int n) {
 // the joins there. So such a job must read nothing in a region the
 // function pushed. The compiler (lw_spawn_mode, tco_spawn_joins) has it
 // move its captures, by their types' moves, out of every region at or
-// above the function's entry depth (resid_spawn_caps) into a detached
+// above the function's entry depth (resid_spawn_caps_run) into a detached
 // region that becomes the block's +352, the job's own result region; what
 // lies below (the caller's regions, the heap, static data) is freed only
 // after the function returns, when the job has been joined. The block
@@ -966,24 +971,65 @@ Int sp_lv_sweep(Int i, Int n) {
 // Before (03a98d6e to 0.15.0) a compaction joined every job whose block
 // lay in what it freed, so a loop's servers held its next compaction.
 
-// The region a loop job's captures move into, made by resid_spawn_caps
+// The region a loop job's captures move into, made by resid_spawn_caps_run
 // and taken by the start: a region record, then 64 the pending word.
 Int sp_caps_rec() { return resid_raw_tls("rt_spawn_caps", 72); }
 
-// The move context for a spawn's captures in a function entered at depth
-// d0 (-1: not a loop job): null when nothing need move (no region pushed
-// since the entry: the loop runs in its caller's region), else the
-// context moving every region at index d0 or deeper into a fresh detached
-// region, without adoption (rg_compact stays 0: the sources stay as they
-// are, the step still reads them).
-@export("resid_spawn_caps", "ptr(i64)")
-pub Int rt_spawn_caps(Int d0) {
-    if (d0 < 0 || ag_scope_depth() <= d0) { return 0; }
+// Set when a capture move was refused: the start that follows gives the
+// spawn its Err (sp_start).
+Int sp_caps_refused() { return resid_raw_tls("rt_spawn_caps_refused", 8); }
+
+// A pending captures region dropped (one left by an unwind between a move
+// and its start, or by a refusal).
+pub Int sp_caps_clear() {
     Int pc = sp_caps_rec();
-    _ = if (ld64(pc + 64) != 0) { sp_drop_region(pc) } else { 0 };
+    if (ld64(pc + 64) == 0) { return 0; }
+    return sp_drop_region(pc) + st64(pc + 64, 0);
+}
+
+// A spawn in a function entered at depth d0 (-1: not a loop job, nothing
+// to do) whose step may let it run on: it is a loop job (the start takes
+// the pending region as its +352), and when the function has pushed a
+// region since its entry, the compiler's helper (lw_cap_moves: each
+// capture's words in the staged array arr moved by its type's move, a
+// fixed or wide value's bytes copied, resid_spawn_cap_bytes) moves every
+// region at index d0 or deeper into that region, without adoption
+// (rg_compact stays 0: the sources stay as they are, the step still reads
+// them). It runs under a catch: a refusal (the budget; RESID_FAULT=4)
+// drops the region and the start gives the spawn its Err(RegionError),
+// as a refused start does. 1 when refused.
+@export("resid_spawn_caps_run", "i64(i64,ptr,ptr)")
+pub Int rt_spawn_caps_run(Int d0, Int helper, Int arr) {
+    _ = sp_caps_clear() + st64(sp_caps_refused(), 0);
+    if (d0 < 0) { return 0; }
+    Int pc = sp_caps_rec();
     _ = rec_init(pc, new_region_id()) + st64(pc + 64, 1);
+    if (ag_scope_depth() <= d0) { return 0; }
     _ = st64(resid_raw_tls("rg_compact", 8), 0) + fwd_reset() + st64(mv_fail_word(), 0);
-    return mv_ctx(resid_raw_tls("rg_mv_caps", 24), ld64(rec_at(d0)), 9223372036854775807, pc);
+    _ = mv_ctx(resid_raw_tls("rg_mv_caps", 24), ld64(rec_at(d0)), 9223372036854775807, pc);
+    Int h = resid_raw_tls("rt_spawn_caps_h", 16);
+    _ = st64(h, helper) + st64(h + 8, arr);
+    if (!under_catch(resid_raw_fn("sp_caps_in"), h)) { return 0; }
+    _ = sp_caps_clear() + fwd_reset() + st64(mv_fail_word(), 0) + st64(resid_raw_tls("rg_mv_depth", 8), 0);
+    return st64(sp_caps_refused(), 1) * 0 + 1;
+}
+
+pub Int sp_caps_in(Int h) {
+    _ = rt_fault(4);
+    return resid_raw_call2(ld64(h), ld64(h + 8), 0);
+}
+
+// The capture moves' context (the helper's).
+@export("resid_spawn_caps_ctx", "ptr()")
+pub Int rt_spawn_caps_ctx() { return resid_raw_tls("rg_mv_caps", 24); }
+
+// A fixed-capacity or wide value's n bytes at p copied into the captures'
+// region (the staged copy lies in the current region, which the loop may
+// free while the job runs).
+@export("resid_spawn_cap_bytes", "ptr(ptr,i64,ptr)")
+pub Int rt_spawn_cap_bytes(Int p, Int n, Int ctx) {
+    Int q = alloc_in(ld64(ctx + 16), n);
+    return mcopy(q, p, n) * 0 + q;
 }
 
 // A captured value with no move: the job is pinned (joined at its step).
