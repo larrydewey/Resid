@@ -5780,7 +5780,10 @@ GT lw_spawn(LW w, Int id, List(Str) env, GT c) { return lw_spawn_mode(w, id, env
 GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave) {
     LamC cap0 = lam_captured_at(env, 0, LamC {.ids = nil_list(), .tys = nil_list(), .vals = nil_list(), .n = 0});
     Int ncap = cap0.n;
-    Str fnm = f"@spw{w.g.ns[id].sp + 5 - w.base}";
+    // Its source position (offset per lowered copy, w.base) and its node
+    // (each instance of a generic function is a copy of its own): the same
+    // spawn in two instances was defined twice.
+    Str fnm = f"@spw{w.g.ns[id].sp + 5 - w.base}.{id}";
     CapPrel pr0 = cap_prelude(cap0.ids, cap0.tys, ncap, 0, CapPrel {.lines = ["%env = ptrtoint ptr %envp to i64", "%envbase = inttoptr i64 %env to ptr"], .benv = nil_list(), .idx = 0});
     ST g0 = ST {.pos = 0, .dead = false, .err = "", .env = pr0.benv, .glines = c.glines, .hlines = nil_list(), .lines = nil_list(), .tmp = c.tmp, .lbl = c.lbl, .rety = "__spawn"};
     ST body = lw_block(w, lw_kid(w, id, 0), pr0.benv, false, g0);
@@ -5900,10 +5903,11 @@ Bool lw_dref_kids(Kg g, Int e, Int i, Str name) {
 // maps, strings, sums, closures with a mover); a fixed-capacity value's
 // staged copy and a wide integer's staged block (resid_gmalloc: the
 // current region) have their bytes copied into the job's region when they
-// hold no pointer (lr_fx_flat; resid_spawn_cap_bytes); anything else (a
-// type with no move: a closure without a mover, a File or other handle, a
-// fixed value holding pointers) pins the job (resid_spawn_caps_fail): it is
-// joined at its step, as 0.15.0 did.
+// hold no pointer (lr_fx_flat; resid_spawn_cap_bytes); a File is a heap
+// box and its word is the capture (sockets and display connections are Int
+// descriptors, device handles records of Ints); anything else (a type with
+// no move: a closure without a mover, a fixed value holding pointers) pins
+// the job (resid_spawn_caps_fail): it is joined at its step, as 0.15.0 did.
 CapMv lw_cap_moves(LW w, Str fnm, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Str arr, Int t0) {
     Str hn = fnm + ".caps";
     List(Str) body = lw_cap_move_lines(w, tys, ids, used, 0, ListBuf()).finish();
@@ -5919,7 +5923,10 @@ ListBuf(Str) lw_cap_move_lines(LW w, List(Str) tys, List(Str) ids, Map(Str, Int)
     Bool use = (used.get(ids[i]) else { 0 }) > 0;
     Bool fixed = is_fixed_type(ty) || is_fixed_type(bt);
     Bool wide = !fixed && cap_int(bt) && ll_width_of(bt) > 64;
-    Bool ptr = !fixed && !wide && ll_ty(bt) == "ptr";
+    // A File is a heap box (rt_fs_open's xmalloc), which no compaction
+    // frees: its word is the capture, as for a scalar.
+    Bool heapbox = bt == "File";
+    Bool ptr = !fixed && !wide && !heapbox && ll_ty(bt) == "ptr";
     Int nb = if (fixed && lr_fx_flat(ty)) { fx_n(fixed_bytes(ty)) } else { if (wide) { ((ll_width_of(bt) + 63) / 64) * 8 } else { 0 } };
     Str mvt = if (ptr && lw_fx_size(bt) == 0) { lr_ret_evac(w.fs, ty) } else { "" };
     Str g = f"%g{i}";
