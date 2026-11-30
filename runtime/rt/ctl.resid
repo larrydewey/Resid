@@ -69,7 +69,8 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // table of running regions plus one (0 once joined), 432 a scalar result's
 // kind (0 none, 1 Ok of a scalar, 2 no Result), 440 its type word, 448 its
 // payload, 456 whether the job runs in a region of its own, 464..976 the
-// message buffer.
+// message buffer, 976..1032 unused here (the spawnjoin branch's words),
+// 1032 the job's id (sp_job_at).
 //
 // The block lives in the parent's current region (the heap at depth 0), as
 // any value made at the spawn does. The worker runs in a region of its own,
@@ -97,11 +98,17 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // its block: a pop or a loop's compaction first joins every running region
 // whose block lies in what it frees (spawn_join_from), so an abort that
 // unwinds past a spawn, or a scope left without a join, waits for it.
-Int sp_size() { return 984; }
+Int sp_size() { return sp_job_at() + 8; }
 
-// Word 976 of a spawn's block: its job's id (the region a File it captures
-// moves into, sys.resid's resid_file_move; spawn_entry runs the job as it).
-Int sp_job_id(Int a) { return ld64(a + 976); }
+// The word of a spawn's block holding its job's id (the region a File it
+// captures moves into, sys.resid's resid_file_move; spawn_entry runs the
+// job as it). Its own named offset, past every word this branch and the
+// spawnjoin branch use (that branch's block ends at 1032: its Result cell
+// at 976 and its words at 984..1024), so merging changes nothing here:
+// the block is this word's offset plus 8. Words 976..1024 are unused on
+// this branch.
+Int sp_job_at() { return 1032; }
+Int sp_job_id(Int a) { return ld64(a + sp_job_at()); }
 
 // A new job id for the next spawn this thread starts (resid_spawn_start
 // takes it; one is made there when no File moves into the job). The
@@ -408,7 +415,7 @@ pub Int rt_spawn_start(Int worker, Int captures) {
     _ = st64(a + 32, 0);
     _ = st64(a + 416, 0);
     Int jn = resid_raw_tls("rt_job_next", 8);
-    _ = st64(a + 976, if (ld64(jn) != 0) { ld64(jn) } else { rt_job_new() }) + st64(jn, 0);
+    _ = st64(a + sp_job_at(), if (ld64(jn) != 0) { ld64(jn) } else { rt_job_new() }) + st64(jn, 0);
     _ = st64(a + 456, if (cur_arena() == 0 && bulk_depth() == 0) { 1 } else { 0 });
     _ = str_fast_save(a + 40);
     // A pooled worker starts with no frames; it runs the region under a
