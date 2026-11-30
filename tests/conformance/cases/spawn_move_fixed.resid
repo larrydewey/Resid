@@ -1,0 +1,23 @@
+// Files in fixed-capacity values move into a spawn's job too (spec §19, at
+// run time): a List(File, 1) in the spawner's frame, a fixed list field of
+// a record beside a Str(8), and a fixed list of fixed lists. The job reads
+// through them; the spawner's copies then report not open.
+type Fx = { Str(8) s; List(File, 2) fs; Int n; };
+type Nest = { List(List(File, 1), 2) g; };
+@requires(filesystem)
+Int main() {
+    Bool w = filesystem.write_all("@TMP@/mv.txt", "0123456789");
+    File a = filesystem.open("@TMP@/mv.txt");
+    File a2 = a;
+    List(File, 1) c = [a];
+    Result(Int, RegionError) r1 = spawn (filesystem) { return filesystem.read_some(c[0], 4).len(); };
+    println(f"fixed list: job {r1 else { -1 }}, spawner's copy open {filesystem.is_open(a2)} read_failed {filesystem.read_failed(a2)}");
+    File f = filesystem.open("@TMP@/mv.txt");
+    File h = filesystem.open("@TMP@/mv.txt");
+    Fx x = Fx {.s = "ab", .fs = [f, h], .n = 1};
+    File k = filesystem.open("@TMP@/mv.txt");
+    Nest q = Nest {.g = [[k], [k]]};
+    Result(Int, RegionError) r2 = spawn (filesystem) { return filesystem.read_some(x.fs[1], 3).len() * 10 + filesystem.read_some(q.g[1][0], 2).len(); };
+    println(f"fixed fields: job {r2 else { -1 }}, open {filesystem.is_open(f)} {filesystem.is_open(h)} {filesystem.is_open(k)}");
+    return 0;
+}

@@ -5794,6 +5794,8 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     // Only what the region names: every variable in scope is captured.
     Map(Str, Int) used = lw_names_used(w.g, lw_kid(w, id, 0), {});
     List(Str) fmv = lw_fmv_calls(w.fs, sc0.vals, cap0.tys, cap0.ids, used, 0, jreg, []);
+    Str gap = lw_fmv_gaps(w.fs, cap0.tys, cap0.ids, used, 0);
+    if (gap != "") { return gt_err("a spawn region cannot capture " + gap + " inside a list, map, Option, Result or sum: a File there cannot be moved into the region (spec §19); keep it in a record, a variable or a plain list", c); }
     List(Str) fmv2 = if (fmv.len() == 0) { fmv } else { [jreg + " = call i64 @resid_job_new()"].concat(fmv) };
     List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat(fmv2).concat([arr + f" = call ptr @resid_gmalloc(i64 {(ncap + 1) * 8})"]));
     Int tn = tf0 + 1 + ncap * 2;
@@ -5816,6 +5818,16 @@ List(Str) lw_fmv_calls(Funcs fs, List(Str) vals, List(Str) tys, List(Str) ids, M
     Bool go = i < ids.len() && used.contains(ids[i]) && lr_fmv_ok(fs, t);
     List(Str) one = if (go) { ["call void @" + lr_fmv_fn(t) + "(ptr " + vals[i] + ", i64 " + j + ")"] } else { [] };
     return lw_fmv_calls(fs, vals, tys, ids, used, i + 1, j, acc.concat(one));
+}
+
+// The first named capture whose File lies beyond the visitors (lr_fmv_gap):
+// "name (its type: the fixed-capacity T)", or "".
+Str lw_fmv_gaps(Funcs fs, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i) {
+    if (i >= tys.len() || i >= ids.len()) { return ""; }
+    Str t = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(tys[i]));
+    Str g = if (used.contains(ids[i])) { lr_fmv_gap(fs, t, []) } else { "" };
+    if (g != "") { return ids[i] + " (" + t + ": a File in the fixed-capacity " + g + ")"; }
+    return lw_fmv_gaps(fs, tys, ids, used, i + 1);
 }
 
 // The names node id's subtree reads: refs, and calls (a closure variable
@@ -5841,11 +5853,55 @@ Map(Str, Int) lw_names_used_kids(Kg g, Int id, Int i, Map(Str, Int) acc) {
 
 Str lr_fmv_fn(Str t) { return "\"resid.fmv." + t + "\""; }
 
-// Whether a value of type t can hold a File the visitor reaches.
+// Whether a value of type t can hold a File the visitor reaches. A
+// fixed-capacity list is walked in place (its slots in the frame or the
+// record holding it); other fixed values (text, bytes, builders) hold none.
 Bool lr_fmv_ok(Funcs fs, Str t) {
     if (t == "File") { return true; }
+    if (is_list_fixed(t)) { return lr_fmv_ok(fs, ct_base_of(fs.ctn, fs.ctb, fixed_elem(t))); }
     if (ll_ty(t) != "ptr" || lr_is_clo(t) || lw_fx_size(t) > 0) { return false; }
     return lr_reach_tok(fs, [t], 0, [], "File");
+}
+
+// Where a File in a value of type t lies beyond the visitors' reach, as a
+// description, or "": a fixed-capacity value holding one inside a list,
+// map, Option, Result or sum (stored there in a layout of its own). A
+// spawn capturing such a value is refused (lw_spawn_mode).
+Str lr_fmv_gap(Funcs fs, Str t, List(Str) seen) {
+    if (t == "File" || seen.contains(t) || !lr_fmv_ok(fs, t)) { return ""; }
+    List(Str) s2 = seen.concat([t]);
+    if (is_list_fixed(t)) { return lr_fmv_gap(fs, ct_base_of(fs.ctn, fs.ctb, fixed_elem(t)), s2); }
+    Int si = struct_index(fs, t);
+    if (si >= 0) { return lr_fmv_gap_all(fs, lr_fmv_ftypes(fs.stf[si], 0, []), false, s2, 0); }
+    if (lr_is_sum(fs, t)) { return lr_fmv_gap_all(fs, lr_fmv_pays(lr_sum_vars(fs, t), 0, []), true, s2, 0); }
+    if (lr_wraps(t, "List(")) { return lr_fmv_gap_all(fs, [elem_type(t)], true, s2, 0); }
+    if (lr_wraps(t, "Map(")) { return lr_fmv_gap_all(fs, [map_val_type_cg(t)], true, s2, 0); }
+    return "";
+}
+
+Str lr_fmv_gap_all(Funcs fs, List(Str) ts, Bool held, List(Str) seen, Int i) {
+    if (i >= ts.len()) { return ""; }
+    Str t = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(str_trim(ts[i])));
+    if (held && lw_fx_size(t) > 0 && lr_fmv_ok(fs, t)) { return t; }
+    Str g = lr_fmv_gap(fs, t, seen);
+    if (g != "") { return g; }
+    return lr_fmv_gap_all(fs, ts, held, seen, i + 1);
+}
+
+// The field types of a record's "name:Type,name:Type" table.
+List(Str) lr_fmv_ftypes(Str fields, Int i, List(Str) acc) {
+    Int fl = str_len(fields);
+    if (i >= fl) { return acc; }
+    Int ce = _find_comma_at_depth_cg(fields, i, 0, 0);
+    Int end = if (ce >= 0) { ce } else { fl };
+    Str ent = str_slice(fields, i, end);
+    Int co = str_find_char(ent, 58, 0);
+    return lr_fmv_ftypes(fields, end + 1, if (co < 0) { acc } else { acc.concat([str_slice(ent, co + 1, str_len(ent))]) });
+}
+
+List(Str) lr_fmv_pays(List(Str) vs, Int i, List(Str) acc) {
+    if (i >= vs.len()) { return acc; }
+    return lr_fmv_pays(vs, i + 1, acc.concat(str_split(str_split(vs[i], "|")[3], "\x1f")));
 }
 
 // lr_reach_buf's walk for an identifier tok.
@@ -5908,6 +5964,15 @@ List(Str) lr_fmv_def(Funcs fs, Str t) {
 
 List(Str) lr_fmv_body(Funcs fs, Str t) {
     if (t == "File") { return ["call void @resid_file_move(ptr %v, i64 %j)"]; }
+    // A fixed-capacity list at %v: each of its slots (a word, or a fixed
+    // element's storage in place); an unused slot is zero.
+    if (is_list_fixed(t)) {
+        Str et = ct_base_of(fs.ctn, fs.ctb, fixed_elem(t));
+        Bool inl = lw_fx_size(et) > 0;
+        Int each = if (inl) { fixed_bytes(et) } else { 8 };
+        List(Str) visit = if (inl) { ["call void @" + lr_fmv_fn(et) + "(ptr %xp, i64 %j)"] } else { ["%xe = load ptr, ptr %xp", "call void @" + lr_fmv_fn(et) + "(ptr %xe, i64 %j)"] };
+        return ["br label %xl", "xl:", "%xi = phi i64 [ 0, %go ], [ %xn, %xb ]", f"%xc = icmp ult i64 %xi, {fixed_cap(t)}", "br i1 %xc, label %xb, label %done", "xb:", f"%xo = mul i64 %xi, {each}", "%xp = getelementptr i8, ptr %v, i64 %xo"].concat(visit).concat(["%xn = add i64 %xi, 1", "br label %xl"]);
+    }
     Int si = struct_index(fs, t);
     if (si >= 0) { return lr_fmv_fields(fs, fs.stf[si], "%v", "f", 0, 0, []); }
     if (lr_is_sum(fs, t)) {
@@ -5941,7 +6006,9 @@ List(Str) lr_fmv_fields(Funcs fs, Str fields, Str base, Str pre, Int i, Int k, L
     Int off = field_slot(fields, nm) * 8;
     Str g = f"%{pre}g{k}";
     Str f = f"%{pre}f{k}";
-    List(Str) one = if (lr_fmv_ok(fs, ty)) { [g + " = getelementptr i8, ptr " + base + f", i64 {off}", f + " = load ptr, ptr " + g, "call void @" + lr_fmv_fn(ty) + "(ptr " + f + ", i64 %j)"] } else { [] };
+    // A fixed-capacity field lies in the record: visited at its address.
+    Bool inl = lw_fx_size(ty) > 0;
+    List(Str) one = if (!lr_fmv_ok(fs, ty)) { [] } else if (inl) { [g + " = getelementptr i8, ptr " + base + f", i64 {off}", "call void @" + lr_fmv_fn(ty) + "(ptr " + g + ", i64 %j)"] } else { [g + " = getelementptr i8, ptr " + base + f", i64 {off}", f + " = load ptr, ptr " + g, "call void @" + lr_fmv_fn(ty) + "(ptr " + f + ", i64 %j)"] };
     return lr_fmv_fields(fs, fields, base, pre, end + 1, k + 1, acc.concat(one));
 }
 
