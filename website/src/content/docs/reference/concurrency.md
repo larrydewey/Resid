@@ -34,5 +34,8 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   parent after the spawn.
 - A failure in the child (an abort of any kind) is delivered to the parent
   as `Err(RegionError)`; it does not end the process.
-- Spawns nest. When no thread can be created, the region runs at once in
-  the parent, with the same result.
+- Spawns nest. When no thread can be created for a region, it does not
+  run: its result is `Err(RegionError)` ("no thread could be started for
+  it"), as when the memory budget refuses it. Running it in the parent
+  instead would hang a region that waits for something the parent does
+  after the spawn.

@@ -227,7 +227,11 @@ pub Int thread_spawn(Int fn, Int arg, Int stack) {
     // mapping, where the overflow handler runs (segv_handler).
     Int guard = guard_size();
     Int size = stack + guard + alt_size();
-    Int stk = sys_mmap(size);
+    // Reserved, not committed (MAP_NORESERVE): a large stack costs address
+    // space, and memory only for the pages the thread touches. Without it
+    // the kernel's overcommit check refused every 16 GB stack on a 15 GB
+    // machine, though RESID_SPAWN_STACK_MB allows up to 1 TB (red team I1).
+    Int stk = sys_mmap_nores(size);
     if (stk == 0) { return c_free(rec) * 0; }
     _ = resid_raw_syscall(10, stk, guard, 0, 0, 0, 0);   // mprotect PROT_NONE
     _ = st64(rec + 32, stk) + st64(rec + 40, size);

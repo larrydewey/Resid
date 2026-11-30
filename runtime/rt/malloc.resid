@@ -42,6 +42,16 @@ pub Int class_of(Int n) {
     return 8 + (k - 7) * 4 + sub;
 }
 
+// sys_mmap with MAP_NORESERVE: address space the kernel does not count
+// against its overcommit limit (a thread's stack, start.resid).
+pub Int sys_mmap_nores(Int n) {
+    Int p = resid_raw_syscall(9, 0, n, 3, 16418, 0 - 1, 0);   // RW, PRIVATE|ANON|NORESERVE
+    if (p < 0 && p > 0 - 4096) { return 0; }
+    _ = if (secret_mode()) { resid_raw_syscall(28, p, n, 16, 0, 0, 0) } else { 0 };   // MADV_DONTDUMP
+    _ = if (secret_mode()) { sec_lock(p, n) } else { 0 };
+    return p;
+}
+
 pub Int sys_mmap(Int n) {
     Int p = resid_raw_syscall(9, 0, n, 3, 34, 0 - 1, 0);   // RW, PRIVATE|ANON
     if (p < 0 && p > 0 - 4096) { return 0; }
@@ -228,7 +238,8 @@ Int mem_retry(Int n, Int lim) {
 // Still past the budget. A refusal no catch takes ends the process, so a
 // thread with no catch active (main, outside a spawn's start) that has
 // jobs of its own running first waits for them to give memory back: up
-// to 100 waits of 10 ms for one of them to end (ctl.resid, sp_wait_child),
+// to 100 waits of up to 10 ms for any of them to end (ctl.resid,
+// sp_wait_child),
 // each followed by another try. Jobs a loop let run on, each holding
 // memory of its own, filled the budget, and the loop's next 64 KB was
 // refused, an abort (red team H2, round 4). Under a catch (a job, a
@@ -267,6 +278,18 @@ pub Int mem_room() {
 pub Int heap_cache_flush() { return cache_flush(heap_tls()); }
 
 pub Int mem_give(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0; }
+
+// n bytes charged when the budget has room for them (always, with no
+// budget); false, charging nothing, when it has not. Never refuses by
+// aborting: for memory the runtime can do without (ctl.resid,
+// sp_rl_take).
+pub Bool mem_try_take(Int n) {
+    Int lim = limit_bytes();
+    if (lim <= 0) { return true; }
+    Int now = resid_raw_fetch_add(mem_used(), n) + n;
+    if (now > lim) { _ = mem_give(n); return false; }
+    return true;
+}
 
 // The message is built in a fixed buffer: allocating here would go past
 // the budget again.
