@@ -1,0 +1,6 @@
+== under /sys, /proc unmounted
+read_all 1048576 read_bytes 1048576 read_bytes_u8 1048576 read_range 1048576 read_range_u8 1048576 sha256 32 read_handle 1048576
+read_some 1048576 failed false; read_at 1048576 failed false
+== ordinary path, /proc unmounted
+read_all 0 read_bytes 0 read_bytes_u8 0 read_range 0 read_range_u8 0 sha256 0 read_handle 0
+read_some 1048576 failed true; read_at 1048576 failed true

@@ -211,6 +211,18 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/short_end.resid -o "$W/short") > "$W
         else
             fail=$((fail + 1)); echo "FAIL short ends on FUSE: $(diff "$W/short_fuse.out" short_end_fuse.out | head -6 | tr '\n' ' ')"
         fi
+        # The same file under /sys and at an ordinary path, with /proc
+        # unmounted, in a mount namespace of its own (skipped without one).
+        if unshare -m true 2> /dev/null; then
+            unshare -m bash short_end_ns.sh "$W/short" "$W" > "$W/short_ns.out" 2>&1
+            if cmp -s "$W/short_ns.out" short_end_ns.out; then
+                pass=$((pass + 1))
+            else
+                fail=$((fail + 1)); echo "FAIL short ends by path, /proc unmounted: $(diff "$W/short_ns.out" short_end_ns.out | head -6 | tr '\n' ' ')"
+            fi
+        else
+            echo "skip short ends by path: no mount namespace"
+        fi
     else
         echo "skip short ends on FUSE: no fusepy or /dev/fuse"
     fi

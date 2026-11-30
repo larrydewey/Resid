@@ -14,7 +14,7 @@ Bool fio_reg(Int mode) { return (mode & 61440) == 32768; }
 Int fio_b8(Bool b) { return if (b) { 1 } else { 0 }; }
 Int fio_empty() { return bl_from_bytes(0, 0); }
 Int fio_tag() { return 12; }   // sys.resid's file_tag
-Int fio_fail(Int h) { return st64(h + 24, 1); }   // sys.resid's handle_fail
+Int fio_fail(Int h) { return st64(h + 24, file_meta(h) | 1); }   // sys.resid's handle_fail
 
 Int fio_fd(Int h) {
     if (h == 0 || ld32(h) != fio_tag() || ld32(h + 4) < 1) { return 0 - 1; }
@@ -56,6 +56,13 @@ Int fs_handle(Int fd) {
     return st64(h + 16, if (fd < 0) { 0 - 1 } else { fd }) * 0 + h;
 }
 
+// fs_handle for a File opened by `path`, which the box keeps a hint of
+// (sys.resid's path_hint) for the short-end check of its reads.
+Int fs_handle_p(Int fd, Int path) {
+    Int h = fs_handle(fd);
+    return st64(h + 24, file_meta(h) | (path_hint(path) << 1)) * 0 + h;
+}
+
 // O_WRONLY | O_CREAT | O_TRUNC, as write_bytes opens (sys.resid's o_write).
 Int o_trunc_w() { return 524288 | 1 | 64 | 512; }
 
@@ -66,11 +73,11 @@ Int o_create_new() { return 524288 | 1 | 64 | 128; }
 // Created, or an existing file truncated (a symbolic link is followed, as
 // write_bytes does).
 @export("resid_fs_create", "ptr(ptr)")
-pub Int rt_fs_create(Int path) { return fs_handle(if (fio_path_ok(path)) { sys_open(path, o_trunc_w(), 438) } else { 0 - 1 }); }
+pub Int rt_fs_create(Int path) { return fs_handle_p(if (fio_path_ok(path)) { sys_open(path, o_trunc_w(), 438) } else { 0 - 1 }, path); }
 
 // Created only when nothing is at the path (EEXIST otherwise).
 @export("resid_fs_create_new", "ptr(ptr)")
-pub Int rt_fs_create_new(Int path) { return fs_handle(if (fio_path_ok(path)) { sys_open(path, o_create_new(), 438) } else { 0 - 1 }); }
+pub Int rt_fs_create_new(Int path) { return fs_handle_p(if (fio_path_ok(path)) { sys_open(path, o_create_new(), 438) } else { 0 - 1 }, path); }
 
 // The handle holds an open file (held by a read in another thread counts).
 @export("resid_fs_is_open", "i8(ptr)")
@@ -147,7 +154,7 @@ Int read_piece(Int h, Int at, Int n) {
     // A regular file that ends before the size it had (on a file system
     // whose sizes are its contents, and not because it shrank: fs_short_ok)
     // has failed too: the bytes read, and the File marked.
-    Bool cut = r >= 0 && reg && sz > 0 && got < want && !fs_short_ok(fd, pos + got);
+    Bool cut = r >= 0 && reg && sz > 0 && got < want && !fs_short_ok(fd, pos + got, file_hint(h));
     _ = if (r < 0 || cut) { fio_fail(h) } else { 0 };
     _ = st64(h + 16, fd);
     if (got <= 0) { return fio_empty(); }
@@ -374,12 +381,12 @@ Bool moded_cut(Int fd, Int mode, Int old) {
 // create(path, mode): created, or an existing file of the user's cut, with
 // exactly that mode.
 @export("resid_fs_create_mode", "ptr(ptr,i64)")
-pub Int rt_fs_create_mode(Int path, Int mode) { return fs_handle(open_moded(path, mode, false)); }
+pub Int rt_fs_create_mode(Int path, Int mode) { return fs_handle_p(open_moded(path, mode, false), path); }
 
 // create_new(path, mode): only when nothing is at the path, with exactly
 // that mode.
 @export("resid_fs_create_new_mode", "ptr(ptr,i64)")
-pub Int rt_fs_create_new_mode(Int path, Int mode) { return fs_handle(open_moded(path, mode, true)); }
+pub Int rt_fs_create_new_mode(Int path, Int mode) { return fs_handle_p(open_moded(path, mode, true), path); }
 
 // open_rw(path): an existing regular file open for reading and writing,
 // neither created nor cut, never through a symbolic link anywhere on the
@@ -394,5 +401,5 @@ pub Int rt_fs_open_rw(Int path) {
     if (fd < 0) { return fs_handle(0 - 1); }
     Int b = fio_stat();
     Bool ok = sc(5, fd, b, 0) == 0 && fio_reg(ld32(b + st_mode_at())) && fio_blocking(fd);
-    return fs_handle(if (ok) { fd } else { sys_close(fd) * 0 - 1 });
+    return fs_handle_p(if (ok) { fd } else { sys_close(fd) * 0 - 1 }, path);
 }
