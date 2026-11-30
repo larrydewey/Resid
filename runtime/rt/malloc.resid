@@ -241,6 +241,12 @@ Int mem_retry(Int n, Int lim) {
 // the big-block cache had kept readable.
 pub Bool mem_limited() { return limit_bytes() > 0; }
 
+// Bytes the budget has left (-1: no budget).
+pub Int mem_room() {
+    Int lim = limit_bytes();
+    return if (lim > 0) { lim - ld64(mem_used()) } else { 0 - 1 };
+}
+
 // This thread's cached big blocks given back (pool_main).
 pub Int heap_cache_flush() { return cache_flush(heap_tls()); }
 
