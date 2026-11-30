@@ -1,0 +1,6 @@
+// A spawn region returns values, not handles: a File inside an Option too.
+@requires(filesystem)
+Int main() {
+    Result(Option(File), RegionError) r = spawn (filesystem) { return Some(filesystem.open("@TMP@/in.txt")); };
+    return 0;
+}

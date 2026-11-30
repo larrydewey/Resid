@@ -1,0 +1,7 @@
+// A spawn region returns values, not handles: a File in a record field too.
+type Holder = { File f; };
+@requires(filesystem)
+Int main() {
+    Result(Holder, RegionError) r = spawn (filesystem) { return Holder {.f = filesystem.open("@TMP@/in.txt")}; };
+    return 0;
+}
