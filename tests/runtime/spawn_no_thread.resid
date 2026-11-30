@@ -1,0 +1,12 @@
+// Red team T1 (fix-r5, round 4): when no thread can start (run.sh sets
+// RESID_SPAWN_STACK_MB to its maximum), a job a tail loop lets run on is
+// refused, its Err said once on stderr, rather than run inline on the
+// loop's thread, where a server never let the loop go on.
+import "clock.resid";
+@requires(clock) Int forever(Int id, Bool first) { _ = if (first) { println(f"up {id}") } else { true }; _ = clock_sleep_ms(1000); return forever(id, false); }
+@requires(clock) Int start(Int i, Int n) {
+    if (i >= n) { println("main done"); _ = clock_sleep_ms(3000); return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return forever(i, true); };
+    return start(i + 1, n);
+}
+@requires(clock, args) Int main() { return start(0, str_parse_int(args.get(1))); }

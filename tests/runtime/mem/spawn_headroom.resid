@@ -1,0 +1,36 @@
+// Red team H1/H2 (fix-r5, round 4). `false N` under RESID_MEM_LIMIT=64:
+// the program holds most of its budget in one live list, then a tail
+// loop starts 50 unread jobs capturing an Int: all 50 run (the capture
+// headroom counts only copies that took memory). `jobs`: unread jobs each
+// allocate 2 MB of their own for 200 ms while the step makes 64 KB: the
+// step waits for its jobs to give memory back instead of aborting
+// (malloc.resid, mem_wait_retry).
+import "clock.resid";
+@requires(clock) Int small(Int i) { println(f"ran {i}"); return i; }
+@requires(clock) Int hog(Int i) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(200); return b[7]; }
+@requires(clock) Int lp_small(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(1000, i);
+    Result(Int, RegionError) r = spawn (clock) { return small(i); };
+    return lp_small(i + 1, n);
+}
+@requires(clock) Int lp_hog(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(8000, i);
+    Result(Int, RegionError) r = spawn (clock) { return hog(i); };
+    return lp_hog(i + 1, n);
+}
+@requires(clock, args) Int main() {
+    Str m = args.get(1);
+    if (m == "false") {
+        List(Int) z = [];
+        List(Int) live = z.grow(str_parse_int(args.get(2)), 3);
+        _ = lp_small(0, 50);
+        println(f"held {live.len()}");
+        return 0;
+    }
+    println(f"steps {lp_hog(0, 200)}");
+    return 0;
+}

@@ -620,12 +620,12 @@ fi
 # (152 s and 1055 threads while the pool's and the region range's locks
 # were spins; futex locks now, ctl.resid Worker pool).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_unread.resid -o "$W/spawn_unread") > "$W/spawn_unread.log" 2>&1 \
-    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" mem > "$W/spawn_unread.out" 2>&1 \
-    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" many >> "$W/spawn_unread.out" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" mem > "$W/spawn_unread.out" 2> "$W/spawn_unread.err" \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" many >> "$W/spawn_unread.out" 2>> "$W/spawn_unread.err" \
     && [ "$(tr '\n' ' ' < "$W/spawn_unread.out")" = "3999 3999 300000 " ]; then
     pass=$((pass + 1))
 else
-    fail=$((fail + 1)); echo "FAIL unread spawns in tail loops: $(tail -1 "$W/spawn_unread.out" "$W/spawn_unread.log" 2>/dev/null | tr '\n' ' ')"
+    fail=$((fail + 1)); echo "FAIL unread spawns in tail loops: $(tail -1 "$W/spawn_unread.out" "$W/spawn_unread.err" "$W/spawn_unread.log" 2>/dev/null | tr '\n' ' ')"
 fi
 # A job reading values the loop's old generation held when it started
 # (red team F0: the first fix freed them under it), a List(Int) and a
@@ -705,6 +705,22 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_abort_child.resid -o "$W/spawn
 else
     fail=$((fail + 1)); echo "FAIL aborting jobs with children, generic spawns: $(cat "$W/spawn_abort_child.out" 2>/dev/null) $(tr '\n' '|' < "$W/spawn_generic.out" 2>/dev/null) $(grep -m1 -i error "$W/spawn_generic.log" 2>/dev/null)"
 fi
+# Round 4 of the review: under a budget, jobs capturing only an Int are
+# not refused by the capture headroom (H1: 50 of 50 run with 90% of the
+# budget live); a step waits for its jobs to give memory back rather than
+# abort (H2); a loop job no thread can start is refused, not run inline
+# where it held the loop for ever (T1).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_headroom.resid -o "$W/spawn_headroom") > "$W/spawn_headroom.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_headroom" false 7300000 > "$W/spawn_headroom.out" 2> "$W/spawn_headroom.err" \
+    && [ "$(grep -c '^ran ' "$W/spawn_headroom.out")" = 50 ] && grep -q "^held 7300000$" "$W/spawn_headroom.out" \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_headroom" jobs > "$W/spawn_headroom2.out" 2>> "$W/spawn_headroom.err" \
+    && [ "$(cat "$W/spawn_headroom2.out")" = "steps 200" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_no_thread.resid -o "$W/spawn_no_thread") > "$W/spawn_no_thread.log" 2>&1; then
+    RESID_SPAWN_STACK_MB=1048576 timeout 20 "$W/spawn_no_thread" 400 > "$W/spawn_no_thread.out" 2>&1
+    if grep -q "^main done$" "$W/spawn_no_thread.out"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL a loop job no thread can start: $(grep -v '^up' "$W/spawn_no_thread.out" | head -3 | tr '\n' ' ')"; fi
+else
+    fail=$((fail + 1)); echo "FAIL the budget's headroom for loop jobs: $(grep -c '^ran ' "$W/spawn_headroom.out" 2>/dev/null) ran; $(tail -1 "$W/spawn_headroom2.out" "$W/spawn_headroom.err" 2>/dev/null | tr '\n' ' ')"
+fi
 # Fixed-capacity captures of a loop job (red team G1): their staged copies
 # lie in the loop's region; their bytes move into the job's own.
 for t in spawn_fixed_list spawn_fixed_str; do
@@ -716,7 +732,8 @@ for t in spawn_fixed_list spawn_fixed_str; do
     fi
 done
 # A loop job's capture moves refused (G3, RESID_FAULT=4: every other one):
-# the spawn's Err, never an abort.
+# the spawn's Err, never an abort (the refusals fall on the steps that
+# read their job, so nothing is said on stderr).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_caps_refused.resid -o "$W/spawn_caps_refused") > "$W/spawn_caps_refused.log" 2>&1 \
     && timeout 60 "$W/spawn_caps_refused" > "$W/spawn_caps_refused.out" 2>&1 \
     && RESID_FAULT=4 RESID_FAULT_EVERY=2 timeout 60 "$W/spawn_caps_refused" >> "$W/spawn_caps_refused.out" 2>&1 \
