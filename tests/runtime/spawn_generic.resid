@@ -1,0 +1,22 @@
+// Red team X1 (fix-r5, round 3): unread spawns in a generic tail loop
+// instantiated twice (its spawn's worker was defined twice: a clang
+// redefinition), and in a plain one: the jobs overlap.
+import "clock.resid";
+@requires(clock) Int job(Int i) { _ = clock_sleep_ms(400); return i; }
+@requires(clock) Int gen_lp(T x, Int i, Int n) {
+    if (i >= n) { return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return job(i); };
+    return gen_lp(x, i + 1, n);
+}
+@requires(clock) Int plain_lp(Int i, Int n) {
+    if (i >= n) { return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return job(i); };
+    return plain_lp(i + 1, n);
+}
+@requires(clock(readonly)) Str how(Int t0) { Int ms = (clock_monotonic_ns() - t0) / 1000000; return if (ms < 1100) { "overlapped" } else { f"one at a time ({ms} ms)" }; }
+@requires(clock(readonly), clock) Int main() {
+    Int a = clock_monotonic_ns(); _ = plain_lp(0, 4); println("plain: " + how(a));
+    Int b = clock_monotonic_ns(); _ = gen_lp("s", 0, 4); println("generic over Str: " + how(b));
+    Int c = clock_monotonic_ns(); _ = gen_lp(7, 0, 4); println("generic over Int: " + how(c));
+    return 0;
+}

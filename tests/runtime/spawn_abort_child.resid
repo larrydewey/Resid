@@ -1,0 +1,21 @@
+// Red team D1 (fix-r5, round 3): jobs that start a child and abort while
+// it runs: the abort's discard waits for the child (it was queued under
+// a worker cap, and every worker was waiting). run.sh: 300 jobs under
+// RESID_MEM_LIMIT=1024, each an Err.
+import "clock.resid";
+@requires(clock) Int child(Int i) { _ = clock_sleep_ms(10); return i; }
+@requires(clock) Int job(Int i, List(Int) e) {
+    Result(Int, RegionError) c = spawn (clock) { return child(i); };
+    _ = clock_sleep_ms(300);
+    Int boom = e[i];
+    Int v = c else { 0 };
+    return v + boom;
+}
+@requires(clock) Int fan(Int i, Int n, List(Int) e, Int errs) {
+    if (i >= n) { return errs; }
+    Result(Int, RegionError) a = spawn (clock) { return job(i, e); };
+    Int x = fan(i + 1, n, e, errs);
+    Int y = match (a) { Ok(_) => 0, Err(_) => 1 };
+    return x + y;
+}
+@requires(clock) Int main() { List(Int) e = []; println(f"errs {fan(0, 300, e, 0)}"); return 0; }

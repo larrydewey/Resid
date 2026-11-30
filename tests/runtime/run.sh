@@ -617,8 +617,8 @@ fi
 # ctl.resid, Loop jobs: captures moved into the job's own region, so the
 # loop compacts without joining): 4000 steps dropping 160 KB and one job
 # running through 4000 steps of garbage, and 300k steps, under a budget
-# (the workers capped and jobs queued, a worker keeping its caches between
-# queued jobs: 152 s and 1055 threads before, ctl.resid Worker pool).
+# (152 s and 1055 threads while the pool's and the region range's locks
+# were spins; futex locks now, ctl.resid Worker pool).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_unread.resid -o "$W/spawn_unread") > "$W/spawn_unread.log" 2>&1 \
     && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" mem > "$W/spawn_unread.out" 2>&1 \
     && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" many >> "$W/spawn_unread.out" 2>&1 \
@@ -673,8 +673,7 @@ else
 fi
 # A server's tail loop with 1000 live connections and 1.6 GB of garbage
 # made while they run (F4): the connections hold their jobs, not the
-# garbage (base: 3.9 GB). With no budget, so all of them run at once (a
-# budget caps the workers); the program reports its resident memory.
+# garbage (base: 3.9 GB). The program reports its resident memory.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_pin.resid -o "$W/spawn_pin") > "$W/spawn_pin.log" 2>&1 \
     && timeout 120 "$W/spawn_pin" 100000 100 16 > "$W/spawn_pin.out" 2>&1 \
     && [ "$(tail -1 "$W/spawn_pin.out")" = "99999" ] \
@@ -682,6 +681,29 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_pin.resid -o "$W/spawn_pin
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL live connections pinning garbage: $(tr '\n' ' ' < "$W/spawn_pin.out" 2>/dev/null)"
+fi
+# Round 3 of the review: 300 servers a tail loop starts all run under a
+# budget (L1: a worker cap queued all but 129 until joined); jobs aborting
+# while their children run finish (D1: the abort's discard waited for a
+# child queued behind them); a generic tail loop's spawns, instantiated
+# twice, compile and overlap (X1).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_servers.resid -o "$W/spawn_servers") > "$W/spawn_servers.log" 2>&1; then
+    RESID_MEM_LIMIT=64 timeout 4 "$W/spawn_servers" 300 > "$W/spawn_servers.out" 2>&1
+fi
+if [ "$(grep '^task [0-9]* running$' "$W/spawn_servers.out" 2>/dev/null | sort -u | wc -l)" = 300 ] && grep -q "^main done$" "$W/spawn_servers.out"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL 300 servers under a budget: $(sort -u "$W/spawn_servers.out" 2>/dev/null | grep -c running) ran $(grep -m1 -i error "$W/spawn_servers.log" 2>/dev/null)"
+fi
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_abort_child.resid -o "$W/spawn_abort_child") > "$W/spawn_abort_child.log" 2>&1 \
+    && RESID_MEM_LIMIT=1024 timeout 120 "$W/spawn_abort_child" > "$W/spawn_abort_child.out" 2>&1 \
+    && [ "$(cat "$W/spawn_abort_child.out")" = "errs 300" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_generic.resid -o "$W/spawn_generic") > "$W/spawn_generic.log" 2>&1 \
+    && timeout 60 "$W/spawn_generic" > "$W/spawn_generic.out" 2>&1 \
+    && [ "$(tr '\n' '|' < "$W/spawn_generic.out")" = "plain: overlapped|generic over Str: overlapped|generic over Int: overlapped|" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL aborting jobs with children, generic spawns: $(cat "$W/spawn_abort_child.out" 2>/dev/null) $(tr '\n' '|' < "$W/spawn_generic.out" 2>/dev/null) $(grep -m1 -i error "$W/spawn_generic.log" 2>/dev/null)"
 fi
 # Fixed-capacity captures of a loop job (red team G1): their staged copies
 # lie in the loop's region; their bytes move into the job's own.
