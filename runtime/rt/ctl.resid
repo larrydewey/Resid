@@ -412,8 +412,9 @@ Int sp_join_scan(Int i, Int lo, Bool lm_too) {
 // with sched_yield made hundreds of threads take turns at a held lock.
 // No cap: a job nobody waits for (a server a tail loop let run on) must
 // run, and a cap that queued it until joined brought back 0.15.0's
-// regression at scale (round 3 of the review); under a budget a spawn is
-// refused instead when it would leave its thread no room (sp_headroom).
+// regression at scale (round 3 of the review); under a budget a loop job's
+// capture copies are refused instead when they would leave the loop no
+// room (sp_headroom).
 Int pool() { return resid_raw_global("rt_pool", 16); }
 
 // A futex lock on word w (0 free, 1 held, 2 held with waiters).
@@ -563,7 +564,7 @@ Int sp_start_h() { return resid_raw_tls("rt_spawn_start_h", 56); }
 // a whole program, when that was main.
 pub Int sp_start_in(Int h) {
     _ = sp_room(spawn_pending() + 1);
-    _ = rt_fault(1) + sp_headroom();
+    _ = rt_fault(1);
     Bool inr = ag_scope_depth() > 0;
     // A loop job (resid_spawn_caps_run made the region its captures moved
     // into): its block and captures array go on the heap, its Result's
@@ -912,14 +913,14 @@ pub Int sp_caps_in(Int h) {
 @export("resid_spawn_caps", "ptr(i64)")
 pub Int rt_spawn_caps_old(Int d0) { return 0; }
 
-// Under a memory budget a spawn's own work (its start, a loop job's
-// capture moves) is refused, as the budget refuses it (the spawn's
-// Err(RegionError)), while less than an eighth of the budget (4 MB at
-// least) is left: the spawning thread keeps room to go on. Unread jobs
-// each holding a copy of a 2 MB capture filled a 64 MB budget, and the
-// loop's own next list was refused, an abort (capabort, round 3 of the
-// review); with no cap on the workers, spawns that cannot be afforded are
-// refused rather than queued.
+// Under a memory budget a loop job's capture moves are refused, as the
+// budget refuses them (the spawn's Err(RegionError)), while less than an
+// eighth of the budget (4 MB at least) is left: the loop keeps room to go
+// on. Unread jobs each holding a copy of a 2 MB capture filled a 64 MB
+// budget, and the loop's own next list was refused, an abort (capabort,
+// round 3 of the review). Only the copies: refusing every start at that
+// point made jobs that spawn until the budget runs out finish instead of
+// aborting, and keep memory (spawn_refused).
 Int sp_headroom() {
     Int lim = limit_bytes();
     if (lim <= 0) { return 0; }
