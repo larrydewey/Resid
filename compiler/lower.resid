@@ -4687,7 +4687,7 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
     // `R r = spawn (...) { ... };`: the region runs while the function goes
     // on; `r` names the running region until its first use waits for it.
     if (vk == "spawn") {
-        GT sp = lw_spawn_mode(w, ve, env, gt_of_st(g), true, env_lookup(env, f"__spread_{id}") == "");
+        GT sp = lw_spawn_mode(w, ve, env, gt_of_st(g), true, env_lookup(env, f"__spread_{id}") == "", env_lookup(env, f"__spinl_{id}") != "");
         if (sp.err != "") { return st_err(sp.err, g); }
         return ST {.pos = 0, .dead = g.dead, .err = "", .env = env_add(env, "__fut_" + name + ":" + sp.val + ":" + dtyb), .glines = sp.glines, .hlines = g.hlines, .lines = sp.lines, .tmp = sp.tmp, .lbl = sp.lbl, .rety = g.rety};
     }
@@ -4860,7 +4860,10 @@ ST lw_stmts(LW w, Int id, Int i, List(Str) env, Bool in_main, ST g) {
     // (or joins at its end) is no loop job: it needs no capture moves
     // (lw_spawn_mode; lw_spawn_read_after).
     Bool spb = (lw_kind(w, sid) == "bind" || lw_kind(w, sid) == "rbind") && w.g.ns[sid].nk > 0 && lw_kind(w, lw_kid(w, sid, w.g.ns[sid].nk - 1)) == "spawn";
-    List(Str) env1 = if (spb && lw_spawn_read_after(w.g, w.fname, id, i + 1, lw_text(w, sid))) { env_add(env, f"__spread_{sid}:1:Marker") } else { env };
+    List(Str) env0 = if (spb && lw_spawn_read_after(w.g, w.fname, id, i + 1, lw_text(w, sid))) { env_add(env, f"__spread_{sid}:1:Marker") } else { env };
+    // One that nothing can come between its start and its read may run on
+    // this thread when no thread can be started for it (lw_spawn_inline_ok).
+    List(Str) env1 = if (spb && lw_spawn_inline_ok(w.g, id, i + 1, lw_text(w, sid))) { env_add(env0, f"__spinl_{sid}:1:Marker") } else { env0 };
     ST r0 = if (fused) { ST {.pos = 0, .dead = g2.dead, .err = "", .env = env_add(env, "__fuse_" + lw_text(w, sid) + f":{sid}"), .glines = g2.glines, .hlines = g2.hlines, .lines = g2.lines, .tmp = g2.tmp, .lbl = g2.lbl, .rety = g2.rety} } else { lw_stmt(w, sid, env1, in_main, g2) };
     if (r0.err != "" || r0.dead) { return r0; }
     ST r = if (w.dbg) { lw_dbv(w, sid, r0) } else { r0 };
@@ -5773,11 +5776,14 @@ List(Str) lw_lam_env(LW w, Int id, Int i, Int n, List(Str) pl, List(Str) acc) {
 }
 
 // cg_spawn: the body becomes a worker function run on its own thread.
-GT lw_spawn(LW w, Int id, List(Str) env, GT c) { return lw_spawn_mode(w, id, env, c, false, false); }
+GT lw_spawn(LW w, Int id, List(Str) env, GT c) { return lw_spawn_mode(w, id, env, c, false, false, true); }
 
 // A spawn bound to a name starts its region and yields the running region
-// (a future); anywhere else the region is started and joined at once.
-GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave) {
+// (a future); anywhere else the region is started and joined at once. A
+// bound one that may run on this thread when no thread can be started for
+// it (inl: lw_spawn_inline_ok) starts through resid_spawn_start_ci; one
+// joined at once always may (resid_spawn_c).
+GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave, Bool inl) {
     LamC cap0 = lam_captured_at(env, 0, LamC {.ids = nil_list(), .tys = nil_list(), .vals = nil_list(), .n = 0});
     Int ncap = cap0.n;
     // Its source position (offset per lowered copy, w.base) and its node
@@ -5822,7 +5828,7 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave) {
     CapMv cm = if (start && mayleave && !resid_rtmod()) { lw_cap_moves(w, fnm, sc0.vals, cap0.tys, cap0.ids, lw_sub_words(w.g, id, lw_nowords()), arr, tn0) } else { CapMv {.lines = nil_list(), .glines = nil_list(), .tmp = tn0} };
     Int tn = cm.tmp + 1;
     Str r = f"%t{tn}";
-    Str rtf = if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" };
+    Str rtf = if (start && inl) { "@resid_spawn_start_ci" } else { if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" } };
     return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]).concat(cm.glines), .lines = cl5.concat(cm.lines).concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + f", i64 {(ncap + 1) * 8})"]), .tmp = tn, .lbl = body.lbl, .tail = false};
 }
 
@@ -5857,6 +5863,57 @@ Bool lw_spawn_read_after(Kg g, Str fname, Int blk, Int j, Str name) {
     if (reads && (!leaves || k == "ret" || cond)) { return true; }
     if (leaves) { return false; }
     return lw_spawn_read_after(g, fname, blk, j + 1, name);
+}
+
+// Whether spawn `name`, bound before statement j of block blk, may run on
+// the spawning thread when no thread can be started for it (ctl.resid,
+// sp_start): nothing the spawner does comes between the job's start and
+// its read, so the job cannot wait for any of it (a job waiting for a send
+// its spawner makes after the spawn hung when it ran there: red team I1,
+// round 5). The statements up to the one that reads it are other spawns
+// bound here, or pure (lw_pure: names, literals, operators, and matches
+// and else-defaults over them, which wait for nothing), and that statement
+// reads it before it does anything else (lw_ref_first); or the block or
+// function ends there, which joins it. A job that waits for a sibling
+// spawned after it is the one case this lets hang where threads would
+// not: two jobs of one fork-join that talk to each other.
+Bool lw_spawn_inline_ok(Kg g, Int blk, Int j, Str name) {
+    if (j >= g.ns[blk].nk) { return true; }
+    Int st = kg_kid(g, blk, j);
+    Str k = g.ns[st].kind;
+    Int nk = g.ns[st].nk;
+    Bool simple = k == "bind" || k == "rbind" || k == "estmt" || k == "discard" || k == "ret";
+    if (!simple || nk == 0) { return false; }
+    Int ve = kg_kid(g, st, nk - 1);
+    if (lw_ref_first(g, ve, name)) { return true; }
+    Bool sib = (k == "bind" || k == "rbind") && g.ns[ve].kind == "spawn";
+    if (k == "ret") { return lw_pure(g, ve); }
+    if (sib || lw_pure(g, ve)) { return lw_spawn_inline_ok(g, blk, j + 1, name); }
+    return false;
+}
+
+// Whether evaluating e reads `name` before anything else: e is the name,
+// or its first operand (a match's or an else's subject, an operator's
+// left side, ...) is.
+Bool lw_ref_first(Kg g, Int e, Str name) {
+    Str k = g.ns[e].kind;
+    if (k == "ref") { return g.ns[e].text == name; }
+    Bool first = k == "paren" || k == "orelse" || k == "match" || k == "try" || k == "ifx" || k == "tern" || k == "bin" || k == "un" || k == "field" || k == "index";
+    return first && g.ns[e].nk > 0 && lw_ref_first(g, kg_kid(g, e, 0), name);
+}
+
+// Whether e calls, spawns or builds nothing: names, literals, operators,
+// matches, else-defaults and blocks of those. Such an expression cannot
+// wait for anything (it may abort: an overflow).
+Bool lw_pure(Kg g, Int e) {
+    Str k = g.ns[e].kind;
+    Bool ok = k == "ref" || k == "lit" || k == "paren" || k == "un" || k == "bin" || k == "orelse" || k == "match" || k == "arm" || k == "pat" || k == "pint" || k == "try" || k == "ifx" || k == "tern" || k == "block" || k == "bexpr" || k == "estmt" || k == "ret" || k == "name" || k == "ident" || k == "ty";
+    return ok && lw_pure_kids(g, e, 0);
+}
+
+Bool lw_pure_kids(Kg g, Int e, Int i) {
+    if (i >= g.ns[e].nk) { return true; }
+    return lw_pure(g, kg_kid(g, e, i)) && lw_pure_kids(g, e, i + 1);
 }
 
 // Whether the subtree holds `return f(...)`, f the function itself.

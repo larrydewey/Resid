@@ -1260,6 +1260,25 @@ Rules:
     native module's 16 MB Bytes, §47) needs room for
     them: a stack overflow is a fault of the process,
     not the region's Err.
+  - When no thread can be created, a region whose
+    result the parent reads with nothing in between
+    (only other spawns, or computations that call
+    nothing, before the read, which comes first in its
+    statement; or the block's end) runs in the parent
+    at the spawn. Any other waits up to about 60 ms for
+    a thread (back-off from 1 ms), then is
+    Err(RegionError) and does not run; after one such
+    failure later spawns try once until one of the
+    thread's regions ends.
+  - Under a memory budget (RESID_MEM_LIMIT) short of
+    room, a region a tail loop lets run on waits to
+    start while the thread's running regions keep
+    ending; with none ending for 10 s it is
+    Err(RegionError), and later ones at once until one
+    ends. A parent allocation past the budget waits
+    the same way before the process aborts.
+  - A refused region whose Err nobody reads is reported
+    once per process on stderr.
 
 
 ==================================================
