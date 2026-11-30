@@ -1,8 +1,8 @@
 // Red-team F4 (fix-r5 review): a server-shaped tail loop handing every
 // 100th step's connection to a job that runs 4 s, each step making 16 KB
 // of garbage: 1000 live connections hold only their jobs, not the
-// garbage made while they run. run.sh: RESID_MEM_LIMIT=64 (0.15.0's base
-// kept 3.9 GB; the first fix pinned 183 MB).
+// garbage made while they run. run.sh: no budget, 96 MB resident at most
+// (0.15.0's base kept 3.9 GB; the first fix pinned 183 MB).
 import "clock.resid";
 @requires(filesystem(readonly))
 Int rss_mb() { List(Str) f = str_split(str_trim(filesystem.read_all("/proc/self/statm")), " "); return if (f.len() >= 2 && str_is_int(f[1])) { str_parse_int(f[1]) * 4 / 1024 } else { 0 }; }

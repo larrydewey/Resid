@@ -616,10 +616,12 @@ fi
 # Tail loops whose spawns no step reads (tests/runtime/mem/spawn_unread.resid;
 # ctl.resid, Loop jobs: captures moved into the job's own region, so the
 # loop compacts without joining): 4000 steps dropping 160 KB and one job
-# running through 4000 steps of garbage under a budget, and 300k steps.
+# running through 4000 steps of garbage, and 300k steps, under a budget
+# (the workers capped and jobs queued, a worker keeping its caches between
+# queued jobs: 152 s and 1055 threads before, ctl.resid Worker pool).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_unread.resid -o "$W/spawn_unread") > "$W/spawn_unread.log" 2>&1 \
     && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" mem > "$W/spawn_unread.out" 2>&1 \
-    && timeout 120 "$W/spawn_unread" many >> "$W/spawn_unread.out" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_unread" many >> "$W/spawn_unread.out" 2>&1 \
     && [ "$(tr '\n' ' ' < "$W/spawn_unread.out")" = "3999 3999 300000 " ]; then
     pass=$((pass + 1))
 else
@@ -671,13 +673,35 @@ else
 fi
 # A server's tail loop with 1000 live connections and 1.6 GB of garbage
 # made while they run (F4): the connections hold their jobs, not the
-# garbage (base: 3.9 GB).
+# garbage (base: 3.9 GB). With no budget, so all of them run at once (a
+# budget caps the workers); the program reports its resident memory.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_pin.resid -o "$W/spawn_pin") > "$W/spawn_pin.log" 2>&1 \
-    && RESID_MEM_LIMIT=160 timeout 120 "$W/spawn_pin" 100000 100 16 > "$W/spawn_pin.out" 2>&1 \
-    && grep -q "^live connections 1000: " "$W/spawn_pin.out" && [ "$(tail -1 "$W/spawn_pin.out")" = "99999" ]; then
+    && timeout 120 "$W/spawn_pin" 100000 100 16 > "$W/spawn_pin.out" 2>&1 \
+    && [ "$(tail -1 "$W/spawn_pin.out")" = "99999" ] \
+    && [ "$(sed -n 's/^live connections 1000: rss \([0-9]*\) MB$/\1/p' "$W/spawn_pin.out")" -le 96 ] 2> /dev/null; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL live connections pinning garbage: $(tr '\n' ' ' < "$W/spawn_pin.out" 2>/dev/null)"
+fi
+# Fixed-capacity captures of a loop job (red team G1): their staged copies
+# lie in the loop's region; their bytes move into the job's own.
+for t in spawn_fixed_list spawn_fixed_str; do
+    if (cd "$ROOT" && "$COMPILER" tests/runtime/$t.resid -o "$W/$t") > "$W/$t.log" 2>&1 \
+        && timeout 120 "$W/$t" > "$W/$t.out" 2>&1 && [ "$(cat "$W/$t.out")" = "300000" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL a fixed-capacity capture ($t): $(sort "$W/$t.out" 2>/dev/null | uniq -c | head -3 | tr '\n' ' ') $(grep -m1 -i error "$W/$t.log" 2>/dev/null)"
+    fi
+done
+# A loop job's capture moves refused (G3, RESID_FAULT=4: every other one):
+# the spawn's Err, never an abort.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_caps_refused.resid -o "$W/spawn_caps_refused") > "$W/spawn_caps_refused.log" 2>&1 \
+    && timeout 60 "$W/spawn_caps_refused" > "$W/spawn_caps_refused.out" 2>&1 \
+    && RESID_FAULT=4 RESID_FAULT_EVERY=2 timeout 60 "$W/spawn_caps_refused" >> "$W/spawn_caps_refused.out" 2>&1 \
+    && [ "$(tr '\n' '|' < "$W/spawn_caps_refused.out")" = "read 100, all Ok or Err: true|refused some: false|main went on|read 100, all Ok or Err: true|refused some: true|main went on|" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL refused capture moves: $(tr '\n' '|' < "$W/spawn_caps_refused.out" 2>/dev/null)"
 fi
 if grep -q "^task 0 running$" "$W/spawn_tail_servers.out" 2>/dev/null && grep -q "^task 1 running$" "$W/spawn_tail_servers.out" && grep -q "^main done$" "$W/spawn_tail_servers.out"; then
     pass=$((pass + 1))

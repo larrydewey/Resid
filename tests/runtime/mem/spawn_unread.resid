@@ -5,9 +5,10 @@
 // sweep, and the rest when the function returns. `mem` (run.sh sets
 // RESID_MEM_LIMIT=64): 4000 steps dropping 160 KB with a job capturing
 // that step's list, and one job running through 4000 steps of garbage.
-// `many`: 300k steps spawning, with no budget (under one, every worker
-// gives its pages back after each job and a loop that outruns its jobs
-// starts a thread for each: 0.15.0's base took minutes the same way).
+// `many`: 300k steps spawning, under the same budget (the workers are
+// capped and a worker keeps its caches between queued jobs: before, every
+// worker gave its pages back after each job and a loop that outran its
+// jobs started a thread for nearly each, 152 s; 0.15.0's base likewise).
 // Before (0.15.0) each step joined its job; with the first fix a running
 // job's region kept the loop's garbage.
 import "clock.resid";
