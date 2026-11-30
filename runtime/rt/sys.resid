@@ -101,20 +101,42 @@ pub Int rt_fs_read_range(Int path, Int off, Int n) {
     if (!path_ok(path) || off < 0 || n <= 0) { return empty_bytes(); }
     Int fd = sys_open(path, o_rdonly(), 0);
     if (fd < 0) { return empty_bytes(); }
-    Int b = stat_buf();
-    Bool reg = sc(5, fd, b, 0) == 0 && mode_reg(ld32(b + st_mode_at()));
-    Int sz = if (reg) { ld64(b + 48) } else { 0 };
     Int buf = xmalloc(n);
     // A read that fails gives nothing, never the part read before it; and
-    // so does a regular file that ends inside the range before the size it
-    // had (fs_short_ok: it did not shrink, on a file system whose sizes are
-    // its contents), as a whole-file read does.
-    Int got0 = max(pread_n(fd, buf, off, 0, n), 0);
-    Int got = if (reg && got0 < n && off + got0 < sz && !fs_short_ok(fd, off + got0)) { 0 } else { got0 };
+    // so does a file that ends inside the range before the size fstat gives
+    // it now (fs_short_ok, asked only on such a short end: one fstat then,
+    // none on a range that was read whole), on a file system whose sizes
+    // are its contents, as a whole-file read does.
+    _ = st64(range_sized(), 0);
+    Int got0 = max(pread_range(fd, buf, off, 0, n), 0);
+    Bool sized = ld64(range_sized()) == 1;
+    Int got = if (got0 < n && !sized && !fs_short_ok(fd, off + got0)) { 0 } else { got0 };
     _ = sys_close(fd);
     Int out = bytes_list(buf, got);
     return c_free(buf) * 0 + out;
 }
+
+// read_range's reads: bytes read at off until want or the end of the file,
+// -1 when a read fails. A read that comes back short asks fstat once
+// whether the file ends there (then range_sized is set and no read is made
+// to find the end: the fstat costs what that read would); else reading
+// goes on, and an empty read is the end the caller checks (fs_short_ok).
+Int pread_range(Int fd, Int buf, Int off, Int n, Int want) {
+    if (n >= want) { return n; }
+    Int r = pread_once(fd, buf + n, want - n, off + n);
+    if (r < 0) { return 0 - 1; }
+    if (r == 0) { return n; }
+    Int n2 = n + r;
+    if (n2 < want && ld64(range_sized()) == 0) {
+        Int b = stat_buf();
+        Bool at_end = sc(5, fd, b, 0) == 0 && mode_reg(ld32(b + st_mode_at())) && ld64(b + 48) <= off + n2;
+        if (at_end) { return st64(range_sized(), 1) * 0 + n2; }
+        _ = st64(range_sized(), 2);
+    }
+    return pread_range(fd, buf, off, n2, want);
+}
+
+Int range_sized() { return resid_raw_tls("range_sized", 8); }
 
 // Bytes read at off until want or the end of the file; -1 when a read fails.
 Int pread_n(Int fd, Int buf, Int off, Int n, Int want) {
