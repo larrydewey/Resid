@@ -471,11 +471,11 @@ type PRes = { Int pos; Str ty; Str err; };
 // identically-named fields exactly (sun[i] = a declared sum type's name,
 // suv[i] = "Variant:Payload|..." encoded as "names;types", both "|"-joined
 // and index-aligned — see typecheck.resid for the full comment).
-type Funcs = { List(Int) fpos; Map(Str, Int) leaf; List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) growable; List(Str) sun; List(Str) suv; };
+type Funcs = { List(Int) fpos; Map(Str, Int) leaf; List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) growable; List(Str) sun; List(Str) suv; CTM ctm; };
 
 Funcs funcs_empty() {
     Map(Str, Int) empty = {"__EMPTY__": -1};
-    return Funcs {.fpos = [], .leaf = empty, .names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .ctn = [], .ctb = [], .ctc = [], .growable = empty, .sun = [], .suv = []};
+    return Funcs {.fpos = [], .leaf = empty, .names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .ctn = [], .ctb = [], .ctc = [], .ctm = ctm_none(), .growable = empty, .sun = [], .suv = []};
 }
 
 // Behavior declaration probe: `Ord(Point) = by_y;` starting at an ident
@@ -574,53 +574,145 @@ Str ct_scalar_end(List(Str) ctn, List(Str) ctb, Str t) {
     return if (scal_ll(ll) && !str_starts_with(ll, "<")) { e } else { "" };
 }
 
-// The identifiers of t from i that name an alias replaced by what its
-// chain ends at, itself erased (`type Pins = List(Pin)` is `List(Int)`).
-Str ct_erase_in(List(Str) ctn, List(Str) ctb, Str t, Int i, Str acc, Int depth) {
-    if (i >= str_len(t)) { return acc; }
-    Int c = str_char_at(t, i);
-    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
-    if (!id0) { return ct_erase_in(ctn, ctb, t, i + 1, acc + str_from_code(c), depth); }
-    Int e = ct_ident_end(t, i + 1);
-    Str w = str_slice(t, i, e);
-    // A type's name starts with a capital (E0222); a field's or a
-    // parameter's name in the same text does not.
-    Bool skip = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90 || ct_rank(ctn, w) < 0;
-    Str end = if (skip) { w } else { str_trim(ct_chain(ctn, ctb, w, 0)) };
-    // 64 deep is refused by the checker (ct_too_deep, gm_unknown_types),
-    // so the limit is never reached in a program that checked.
-    Str r = if (skip || end == w || depth >= 64) { w } else { ct_erase_in(ctn, ctb, end, 0, "", depth + 1) };
-    return ct_erase_in(ctn, ctb, t, e, acc + r, depth);
+// The alias table indexed once, with each alias's full expansion
+// memoised (RB-46): `ix` names each alias's first entry, `use` the aliases
+// to replace (all of them, the plain ones, or those hiding a secret or a
+// handle), `full` what each in use erases to, `cost` how many aliases its
+// expansion replaced, or -1 when it names itself (`type A = List(A)`,
+// directly or through others) or expands more than 4096 aliases (`type
+// A2 = Map(A1, A1)` doubles at each step): the checker refuses such an
+// alias (gm_unknown_types), and its name is left as it is. Erasing a text
+// (ct_erase_m) is then one pass, whatever the chains and nesting.
+type CTM = { Map(Str, Int) ix; List(Bool) use; List(Str) full; List(Int) cost; };
+type CTS = { Map(Int, Str) txt; Map(Int, Int) cost; Map(Int, Int) busy; };
+type CTE = { Str acc; Int cost; CTS s; };
+
+pub CTM ctm_none() {
+    Map(Str, Int) e = {};
+    return CTM {.ix = e, .use = [], .full = [], .cost = []};
 }
 
-// Whether erasing t (ct_erase_in) nests aliases 64 deep (a cycle, `type A
-// = List(A)`, does) or expands more than 4096 of them (`type A2 =
-// Map(A1, A1)` doubles at each step): the checker refuses such an alias
-// rather than leave one unerased, compiled as something it is not.
-pub Bool ct_too_deep(List(Str) ctn, List(Str) ctb, Str t) { return ctn.len() > 0 && ct_erase_budget(ctn, ctb, t, 0, 0, 4096) < 0; }
+// The memo of aliases ns (named bs) with those in `use` replaced.
+pub CTM ct_memo(List(Str) ns, List(Str) bs, List(Bool) use) {
+    if (ns.len() == 0) { return ctm_none(); }
+    Map(Str, Int) e = {};
+    Map(Str, Int) ix = ct_ix(ns, 0, e);
+    Map(Int, Str) t0 = {};
+    Map(Int, Int) c0 = {};
+    CTS s = ct_mx_all(ns, bs, ix, use, 0, CTS {.txt = t0, .cost = c0, .busy = c0});
+    return CTM {.ix = ix, .use = use, .full = ct_m_full(ns, s, 0, ListBuf()), .cost = ct_m_cost(ns, s, 0, ListBuf())};
+}
 
-// The expansions left of `budget` after erasing t from i, or -1.
-Int ct_erase_budget(List(Str) ctn, List(Str) ctb, Str t, Int i, Int depth, Int budget) {
-    if (budget < 0 || i >= str_len(t)) { return budget; }
+// Every alias in use (all true).
+pub List(Bool) ct_all_use(List(Str) ns, Int i, ListBuf(Bool) acc) {
+    if (i >= ns.len()) { return acc.finish(); }
+    return ct_all_use(ns, i + 1, acc.push(true));
+}
+
+Map(Str, Int) ct_ix(List(Str) ns, Int i, Map(Str, Int) m) {
+    if (i >= ns.len()) { return m; }
+    // A name two modules declare is the first one's (ct_rank's answer).
+    return ct_ix(ns, i + 1, if (m.contains(ns[i])) { m } else { m.insert(ns[i], i) });
+}
+
+CTS ct_mx_all(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Int i, CTS s) {
+    if (i >= ns.len()) { return s; }
+    return ct_mx_all(ns, bs, ix, use, i + 1, if (use[i]) { ct_mx(ns, bs, ix, use, i, s) } else { s });
+}
+
+List(Str) ct_m_full(List(Str) ns, CTS s, Int i, ListBuf(Str) acc) {
+    if (i >= ns.len()) { return acc.finish(); }
+    return ct_m_full(ns, s, i + 1, acc.push(s.txt.get(i) else { ns[i] }));
+}
+
+List(Int) ct_m_cost(List(Str) ns, CTS s, Int i, ListBuf(Int) acc) {
+    if (i >= ns.len()) { return acc.finish(); }
+    return ct_m_cost(ns, s, i + 1, acc.push(s.cost.get(i) else { 0 }));
+}
+
+// Alias i's expansion, memoised in s.
+CTS ct_mx(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Int i, CTS s) {
+    if (s.cost.contains(i)) { return s; }
+    if (s.busy.contains(i)) { return CTS {.txt = s.txt.insert(i, ns[i]), .cost = s.cost.insert(i, 0 - 1), .busy = s.busy}; }
+    CTE e = ct_mtext(ns, bs, ix, use, str_trim(bs[i]), 0, 0, "", 1, CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy.insert(i, 1)});
+    Bool bad = e.cost < 0 || e.cost > 4096;
+    return CTS {.txt = e.s.txt.insert(i, if (bad) { ns[i] } else { str_trim(e.acc) }), .cost = e.s.cost.insert(i, if (bad) { 0 - 1 } else { e.cost }), .busy = e.s.busy};
+}
+
+// Text t from i with each alias in use replaced by its expansion; `from`
+// is where the text not yet copied to acc starts.
+CTE ct_mtext(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Str t, Int i, Int from, Str acc, Int cost, CTS s) {
+    Int n = str_len(t);
+    if (i >= n) { return CTE {.acc = acc + str_slice(t, from, n), .cost = cost, .s = s}; }
     Int c = str_char_at(t, i);
     Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
-    if (!id0) { return ct_erase_budget(ctn, ctb, t, i + 1, depth, budget); }
+    if (!id0) { return ct_mtext(ns, bs, ix, use, t, i + 1, from, acc, cost, s); }
     Int e = ct_ident_end(t, i + 1);
-    Str w = str_slice(t, i, e);
-    Bool skip = (e < str_len(t) && str_char_at(t, e) == 40) || c < 65 || c > 90 || ct_rank(ctn, w) < 0;
-    Str end = if (skip) { w } else { str_trim(ct_chain(ctn, ctb, w, 0)) };
-    Int b2 = if (skip || end == w) { budget } else { if (depth >= 63) { 0 - 1 } else { ct_erase_budget(ctn, ctb, end, 0, depth + 1, budget - 1) } };
-    return ct_erase_budget(ctn, ctb, t, e, depth, b2);
+    Int j = ct_word_at(ix, use, t, i, e, c);
+    if (j < 0) { return ct_mtext(ns, bs, ix, use, t, e, from, acc, cost, s); }
+    CTS s2 = ct_mx(ns, bs, ix, use, j, s);
+    Int cj = s2.cost.get(j) else { 0 - 1 };
+    Int c2 = if (cost < 0 || cj < 0) { 0 - 1 } else { cost + cj };
+    return ct_mtext(ns, bs, ix, use, t, e, e, acc + str_slice(t, from, i) + (s2.txt.get(j) else { ns[j] }), c2, s2);
 }
+
+// The alias in use that the identifier t[i..e) names, or -1. A type's name
+// starts with a capital (E0222); a field's or a parameter's in the same
+// text does not, and a name before `(` is a generic type's.
+Int ct_word_at(Map(Str, Int) ix, List(Bool) use, Str t, Int i, Int e, Int c) {
+    if (c < 65 || c > 90 || (e < str_len(t) && str_char_at(t, e) == 40)) { return 0 - 1; }
+    Int j = ix.get(str_slice(t, i, e)) else { 0 - 1 };
+    return if (j >= 0 && j < use.len() && use[j]) { j } else { 0 - 1 };
+}
+
+// Text t with every alias the memo uses replaced by what it names, in one
+// pass; t itself when it names none.
+pub Str ct_erase_m(CTM m, Str t) {
+    if (m.full.len() == 0 || !ct_m_any(m, t, 0)) { return t; }
+    return ct_m_in(m, t, 0, 0, "");
+}
+
+Bool ct_m_any(CTM m, Str t, Int i) {
+    Int n = str_len(t);
+    if (i >= n) { return false; }
+    Int c = str_char_at(t, i);
+    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (!id0) { return ct_m_any(m, t, i + 1); }
+    Int e = ct_ident_end(t, i + 1);
+    return ct_word_at(m.ix, m.use, t, i, e, c) >= 0 || ct_m_any(m, t, e);
+}
+
+Str ct_m_in(CTM m, Str t, Int i, Int from, Str acc) {
+    Int n = str_len(t);
+    if (i >= n) { return acc + str_slice(t, from, n); }
+    Int c = str_char_at(t, i);
+    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (!id0) { return ct_m_in(m, t, i + 1, from, acc); }
+    Int e = ct_ident_end(t, i + 1);
+    Int j = ct_word_at(m.ix, m.use, t, i, e, c);
+    if (j < 0) { return ct_m_in(m, t, e, from, acc); }
+    return ct_m_in(m, t, e, e, acc + str_slice(t, from, i) + m.full[j]);
+}
+
+// Whether alias `name` names itself or expands too far (ct_memo).
+pub Bool ct_memo_bad(CTM m, Str name) {
+    Int j = m.ix.get(name) else { 0 - 1 };
+    return j >= 0 && j < m.cost.len() && m.use[j] && m.cost[j] < 0;
+}
+
+// Lowering's erasure through its signatures' memo (Funcs.ctm).
+Str ct_erase_f(Funcs fs, Str t) { return ct_erase_m(fs.ctm, str_trim(t)); }
+Str ct_erase_fx(Funcs fs, Str t) { return ct_erase_m(fs.ctm, t); }
 
 // A text of types (one type, a record's "name:Type,..." fields, a
 // function's parameter list, a sum's payloads) with every alias, of a
 // scalar, a record, a list or any type, replaced by what it names: the
 // type lowering compiles (RB-46). No alias has instances of its own
-// (E0266), so nothing is dispatched on an alias's name.
+// (E0266), so nothing is dispatched on an alias's name. It builds the
+// memo for one text; a pass erasing many uses one memo (ct_erase_m).
 Str ct_erase_text(List(Str) ctn, List(Str) ctb, Str t) {
     if (ctn.len() == 0) { return t; }
-    return ct_erase_in(ctn, ctb, t, 0, "", 0);
+    return ct_erase_m(ct_memo(ctn, ctb, ct_all_use(ctn, 0, ListBuf())), t);
 }
 
 Int ct_ident_end(Str t, Int i) {
@@ -7047,11 +7139,11 @@ DiagAt diag_where_at(List(Str) es, Int i, Int line, DiagAt best) {
 // with "which parameter" (both integers, same list) and let an unrelated
 // function's parameter at a coincidentally-matching index get treated as
 // growable — see PLAN-resid-only.md's E.1 self-hosted-port notes.
-type Sigs = { List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) bods; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) exp_tys; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) fns; Map(Str, Int) growable; List(Str) sun; List(Str) suv; };
+type Sigs = { List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) bods; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) exp_tys; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) fns; Map(Str, Int) growable; List(Str) sun; List(Str) suv; CTM ctm; CTM ctp; };
 
 Sigs sigs_empty() {
     Map(Str, Int) empty = {"__EMPTY__": -1};
-    return Sigs {.names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .bods = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .exp_tys = [], .ctn = [], .ctb = [], .ctc = [], .fns = empty, .growable = empty, .sun = [], .suv = []};
+    return Sigs {.names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .bods = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .exp_tys = [], .ctn = [], .ctb = [], .ctc = [], .ctm = ctm_none(), .ctp = ctm_none(), .fns = empty, .growable = empty, .sun = [], .suv = []};
 }
 
 // Build a "funcname:paramidx" lookup key for the `growable` map.

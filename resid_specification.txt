@@ -889,7 +889,8 @@ under exactly the rules of Secret(Int) (E0253 to E0258),
 and an Fh is moved into a spawn region as a File is. A
 constraint type of a secret or a handle is refused
 (E0255): its predicate would branch on the value. An
-alias that names itself, or nests aliases 64 deep, is
+alias that names itself, directly or through other
+aliases, or expands to more than 4096 aliases, is
 refused.
 
 Bounded gives a type's least and greatest value, and takes

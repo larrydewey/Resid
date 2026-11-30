@@ -1710,11 +1710,11 @@ DiagAt diag_where_at(List(Str) es, Int i, Int line, DiagAt best) {
 // with "which parameter" (both integers, same list) and let an unrelated
 // function's parameter at a coincidentally-matching index get treated as
 // growable — see PLAN-resid-only.md's E.1 self-hosted-port notes.
-type Funcs = { List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) bods; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) exp_tys; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) fns; Map(Str, Int) growable; List(Str) sun; List(Str) suv; };
+type Funcs = { List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) bods; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) exp_tys; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) fns; Map(Str, Int) growable; List(Str) sun; List(Str) suv; CTM ctm; CTM ctp; };
 
 Funcs funcs_empty() {
     Map(Str, Int) empty = {"__EMPTY__": -1};
-    return Funcs {.names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .bods = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .exp_tys = [], .ctn = [], .ctb = [], .ctc = [], .fns = empty, .growable = empty, .sun = [], .suv = []};
+    return Funcs {.names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .bods = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .exp_tys = [], .ctn = [], .ctb = [], .ctc = [], .ctm = ctm_none(), .ctp = ctm_none(), .fns = empty, .growable = empty, .sun = [], .suv = []};
 }
 
 // Build a "funcname:paramidx" lookup key for the `growable` map.

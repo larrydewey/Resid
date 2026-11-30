@@ -389,32 +389,24 @@ Bool gm_needs_covered(GK k, List(Str) ns, Int i, GU ui, Int depth) {
     return gm_needs_covered(k, ns, i + 1, ui, depth);
 }
 
-// args with every plain alias resolved (gm_plain_erase).
+// args with every plain alias resolved (the plain aliases: `type Pin =
+// Int`; not constraint types, whose values an instance of the named type,
+// a decoder say, would make unchecked).
 List(Str) gm_plain_args(GK k, List(Str) args) {
     if (k.fs.ctn.len() == 0) { return args; }
-    GAT pt = gm_plain_tab(k.fs, 0, GAT {.ns = [], .bs = [], .plain = []});
-    if (pt.ns.len() == 0) { return args; }
-    return gm_plain_args_at(pt, args, 0, ListBuf());
+    return gm_plain_args_at(k.fs.ctp, args, 0, ListBuf());
 }
 
-List(Str) gm_plain_args_at(GAT pt, List(Str) args, Int i, ListBuf(Str) acc) {
+List(Str) gm_plain_args_at(CTM pt, List(Str) args, Int i, ListBuf(Str) acc) {
     if (i >= args.len()) { return acc.finish(); }
-    return gm_plain_args_at(pt, args, i + 1, acc.push(ct_erase_text(pt.ns, pt.bs, args[i])));
-}
-
-// The plain aliases (`type Pin = Int`; not constraint types, whose values
-// an instance of the named type, a decoder say, would make unchecked).
-GAT gm_plain_tab(Sigs fs, Int i, GAT a) {
-    if (i >= fs.ctn.len()) { return a; }
-    Bool p = i < fs.ctc.len() && fs.ctc[i] == "";
-    return gm_plain_tab(fs, i + 1, if (p) { GAT {.ns = a.ns.concat([fs.ctn[i]]), .bs = a.bs.concat([fs.ctb[i]]), .plain = a.plain.concat([true])} } else { a });
+    return gm_plain_args_at(pt, args, i + 1, acc.push(ct_erase_m(pt, args[i])));
 }
 
 // The built-in instances (gm_builtin_inst), a plain alias as what it names.
 Bool gm_builtin_inst_k(GK k, Str b, List(Str) args) {
     // A need written with an alias of a secret (@needs(Show(SK))) is
     // a need of the secret's (gk_resolve_hidden resolves type nodes only).
-    Bool sec = k.fs.ctn.len() > 0 && gm_builtin_behavior(b) && str_contains(ct_erase_text(k.fs.ctn, k.fs.ctb, list_join(args, 0, ",", "")), "Secret(");
+    Bool sec = k.fs.ctn.len() > 0 && gm_builtin_behavior(b) && str_contains(ct_erase_m(k.fs.ctm, list_join(args, 0, ",", "")), "Secret(");
     if (sec) { return false; }
     if (gm_builtin_inst(b, args)) { return true; }
     List(Str) pa = gm_plain_args(k, args);
@@ -433,7 +425,11 @@ Str gm_inst_tys(GK k, Str b, List(Str) bvals, Str tys) {
 // holds an alias (which takes none, E0266), what to do instead.
 Str gm_decl_hint(GK k, Str b, List(Str) args) {
     Str al = gm_scalar_alias_in(k, args, 0);
-    if (al != "") { return " (" + al + " is or holds an alias, which takes no instances of its own (E0266): give " + b + " for the type it names, " + ct_erase_text(k.fs.ctn, k.fs.ctb, al) + ", or declare a record such as type Card = { Raw inner; } in place of the alias)"; }
+    // A constraint type is not given the named type's instances (one could
+    // make values its predicate never checked, a decoder's): a record.
+    Str pe = if (al == "") { "" } else { ct_erase_m(k.fs.ctp, al) };
+    if (al != "" && ct_erase_m(k.fs.ctm, pe) != pe) { return " (" + al + " is or holds a constraint type, which takes no instances of its own (E0266) nor those of the type it names, since they could make values its predicate never checked: declare a record such as type Small = { Int value; } and give " + b + " for it)"; }
+    if (al != "") { return " (" + al + " is or holds an alias, which takes no instances of its own (E0266): give " + b + " for the type it names, " + ct_erase_m(k.fs.ctm, al) + ", or declare a record such as type Card = { Raw inner; } in place of the alias)"; }
     return " (declare " + b + "(" + list_join(args, 0, ", ", "") + ") = f;)";
 }
 
@@ -445,7 +441,7 @@ Bool gm_builtin_behavior(Str b) { return b == "Show" || b == "Serialize" || b ==
 Str gm_scalar_alias_in(GK k, List(Str) ts, Int i) {
     if (i >= ts.len()) { return ""; }
     Str t = str_trim(ts[i]);
-    if (ct_erase_text(k.fs.ctn, k.fs.ctb, t) != t) { return t; }
+    if (ct_erase_m(k.fs.ctm, t) != t) { return t; }
     return gm_scalar_alias_in(k, ts, i + 1);
 }
 
@@ -896,7 +892,7 @@ Str gm_inst_err(GK k, Int i, List(Int) nls, Str smap, Int prel, List(Str) pk) {
     List(Str) bps = gm_bparams(g, bd);
     if (bps.len() != ts.len()) { return "behavior " + b + f" takes {bps.len()} type(s), " + inst + f" gives {ts.len()}"; }
     Int lev = k.gx.ilev[i];
-    if (gm_builtin_behavior(b) && str_contains(ct_erase_text(k.fs.ctn, k.fs.ctb, inst), "Secret(")) { return "E0257: " + inst + ": Show, Serialize, Hash, Eq and Ord cannot be given for a secret; a public result would reveal it"; }
+    if (gm_builtin_behavior(b) && str_contains(ct_erase_m(k.fs.ctm, inst), "Secret(")) { return "E0257: " + inst + ": Show, Serialize, Hash, Eq and Ord cannot be given for a secret; a public result would reveal it"; }
     // E0266: an alias, of any type (a scalar, a record, a list, another
     // alias), is what it names where it is compiled (ct_erase), so an
     // instance of it, or of a type holding one, would hold in some places
@@ -1080,7 +1076,7 @@ GU gm_unify_all(List(Str) ps, Str t, Int i, GU u) {
 // instance Show(Sealed(Int)), the one a Sealed(Pin) value, compiled as a
 // Sealed(Int), is dispatched to.
 GK gm_synth_inst(GK k, Str b, Str t0) {
-    Str t = ct_erase_text(k.fs.ctn, k.fs.ctb, t0);
+    Str t = ct_erase_m(k.fs.ctm, t0);
     if (gm_has_var(t) || ck_b_index(k.fs, b, t) >= 0) { return k; }
     List(Str) ts = [t];
     Int n = gm_find_inst(k, b, ts);
@@ -1947,7 +1943,7 @@ GKT gk_sort(GK k0, Int id) {
     if (u < 0) {
         // An alias of a number sorts as the number (it is compiled as one,
         // and E0266 refuses it an Ord of its own).
-        Str ee = ct_erase(k.fs.ctn, k.fs.ctb, elem);
+        Str ee = ct_erase_m(k.fs.ctm, elem);
         Bool dflt = (is_num(ee) && !is_dec_ty(ee)) || num_norm(ee) == "Str";
         if (dflt) { return gt(k, v.ty, id); }
         // The element type's own Ord instance is inserted automatically;
@@ -1985,7 +1981,7 @@ GKT gk_sort_inst(GK k, Int id, Str lty, Str elem, Str o) {
     Bool builtin_ord = bi < 0 && head == "Ord" && ((is_num(param) && !is_dec_ty(param)) || param == "Str");
     if (builtin_ord) {
         // Compared as compiled: Ord(Int) orders a list of `type Pin = Int`.
-        Bool same = ty_same(param, elem) || ty_same(ct_erase(k.fs.ctn, k.fs.ctb, param), ct_erase(k.fs.ctn, k.fs.ctb, elem));
+        Bool same = ty_same(param, elem) || ty_same(ct_erase_m(k.fs.ctm, param), ct_erase_m(k.fs.ctm, elem));
         if (!same) { return gterr(k, "behavior Ord(" + param + ") orders " + param + ", but the list holds " + elem, id); }
         return gt(k, v.ty, id);
     }
@@ -4546,28 +4542,28 @@ GKSig gk_sigs_at(Kg g, Int id, Int i, Str ceil, GKSig a) {
         Int n = g.ns[d].nk;
         Str nm = g.ns[d].text;
         Int idx = fs.names.len();
-        Sigs f2 = Sigs {.names = fs.names.concat([nm]), .pts = fs.pts.concat([gk_join_kids_ty(g, d, 1, n - 1, "")]), .pns = fs.pns.concat([gk_join_kids_name(g, d, 1, n - 1, "")]), .rets = fs.rets.concat([g.ns[kg_kid(g, d, 0)].text]), .reqs = fs.reqs.concat([gk_requires(g.ns[d].aux)]), .ceils = fs.ceils.concat([ceil]), .bods = fs.bods.concat([""]), .stn = fs.stn, .stf = fs.stf, .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .fns = fs.fns.insert(nm, idx), .growable = fs.growable};
+        Sigs f2 = Sigs {.names = fs.names.concat([nm]), .pts = fs.pts.concat([gk_join_kids_ty(g, d, 1, n - 1, "")]), .pns = fs.pns.concat([gk_join_kids_name(g, d, 1, n - 1, "")]), .rets = fs.rets.concat([g.ns[kg_kid(g, d, 0)].text]), .reqs = fs.reqs.concat([gk_requires(g.ns[d].aux)]), .ceils = fs.ceils.concat([ceil]), .bods = fs.bods.concat([""]), .stn = fs.stn, .stf = fs.stf, .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .ctm = fs.ctm, .ctp = fs.ctp, .fns = fs.fns.insert(nm, idx), .growable = fs.growable};
         return gk_sigs_at(g, id, i + 1, ceil, GKSig {.fs = f2, .fnode = a.fnode.concat([d]), .sd = a.sd});
     }
     if (kind == "struct_t") {
-        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn.concat([g.ns[d].text]), .stf = fs.stf.concat([gk_fields(g, d, 0, "")]), .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .fns = fs.fns, .growable = fs.growable};
+        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn.concat([g.ns[d].text]), .stf = fs.stf.concat([gk_fields(g, d, 0, "")]), .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .ctm = fs.ctm, .ctp = fs.ctp, .fns = fs.fns, .growable = fs.growable};
         return gk_sigs_at(g, id, i + 1, ceil, GKSig {.fs = f2, .fnode = a.fnode, .sd = a.sd.insert(g.ns[d].text, d)});
     }
     if (kind == "sum_t") {
         Str gp = gk_type_params(g.ns[d].aux);
         Str suv = gk_variant_names(g, d, 0, "") + ";" + gk_variant_types(g, d, 0, "") + if (gp == "") { "" } else { ";" + gp };
-        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn, .stf = fs.stf, .sun = fs.sun.concat([g.ns[d].text]), .suv = fs.suv.concat([suv]), .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .fns = fs.fns, .growable = fs.growable};
+        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn, .stf = fs.stf, .sun = fs.sun.concat([g.ns[d].text]), .suv = fs.suv.concat([suv]), .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .ctm = fs.ctm, .ctp = fs.ctp, .fns = fs.fns, .growable = fs.growable};
         return gk_sigs_at(g, id, i + 1, ceil, GKSig {.fs = f2, .fnode = a.fnode, .sd = a.sd});
     }
     if (kind == "alias_t" || kind == "ctype_t" || kind == "cwhere_t") {
         Str base = g.ns[kg_kid(g, d, 0)].text;
         Str ctext = if (kind == "alias_t") { "" } else { kg_print(g, kg_kid(g, d, 1)) };
-        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn, .stf = fs.stf, .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn.concat([g.ns[d].text]), .ctb = fs.ctb.concat([base]), .ctc = fs.ctc.concat([ctext]), .fns = fs.fns, .growable = fs.growable};
+        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn, .stf = fs.stf, .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn.concat([g.ns[d].text]), .ctb = fs.ctb.concat([base]), .ctc = fs.ctc.concat([ctext]), .ctm = fs.ctm, .ctp = fs.ctp, .fns = fs.fns, .growable = fs.growable};
         return gk_sigs_at(g, id, i + 1, ceil, GKSig {.fs = f2, .fnode = a.fnode, .sd = a.sd});
     }
     if (kind == "behavior") {
         Str aux = g.ns[d].aux;
-        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn, .stf = fs.stf, .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames.concat([g.ns[d].text]), .bparams = fs.bparams.concat([kg_part(aux, 1)]), .bfns = fs.bfns.concat([kg_part(aux, 2)]), .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .fns = fs.fns, .growable = fs.growable};
+        Sigs f2 = Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn, .stf = fs.stf, .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames.concat([g.ns[d].text]), .bparams = fs.bparams.concat([kg_part(aux, 1)]), .bfns = fs.bfns.concat([kg_part(aux, 2)]), .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .ctm = fs.ctm, .ctp = fs.ctp, .fns = fs.fns, .growable = fs.growable};
         return gk_sigs_at(g, id, i + 1, ceil, GKSig {.fs = f2, .fnode = a.fnode, .sd = a.sd});
     }
     return gk_sigs_at(g, id, i + 1, ceil, a);
@@ -4593,13 +4589,17 @@ pub KP gk_resolve_hidden(KP p) {
 
 pub Kg gk_resolve_hidden_g(Kg g, Int unit) {
     GAT all = gk_alias_tab(g, unit, 0, GAT {.ns = [], .bs = [], .plain = []});
-    // An alias nested too deep is refused (gm_unknown_types) before any
-    // rule reads a type.
-    if (all.ns.len() == 0 || gk_any_deep(all, 0)) { return g; }
-    GAT hid = gk_hidden_tab(all, 0, GAT {.ns = [], .bs = [], .plain = []});
-    if (hid.ns.len() == 0) { return g; }
-    return Kg {.ns = gk_rh_nodes(g.ns, hid, 0, ListBuf()), .kids = g.kids, .docs = g.docs};
+    if (all.ns.len() == 0) { return g; }
+    CTM full = ct_memo(all.ns, all.bs, ct_all_use(all.ns, 0, ListBuf()));
+    // An alias that names itself or expands too far is refused
+    // (gm_unknown_types) before any rule reads a type.
+    if (gk_any_deep(full, 0)) { return g; }
+    List(Bool) hu = gk_hidden_use(all, full, 0, ListBuf());
+    if (!gk_any_true(hu, 0)) { return g; }
+    return Kg {.ns = gk_rh_nodes(g.ns, ct_memo(all.ns, all.bs, hu), 0, ListBuf()), .kids = g.kids, .docs = g.docs};
 }
+
+Bool gk_any_true(List(Bool) xs, Int i) { return i < xs.len() && (xs[i] || gk_any_true(xs, i + 1)); }
 
 // Alias declarations (plain, constraint) as gk_sigs_at finds them.
 type GAT = { List(Str) ns; List(Str) bs; List(Bool) plain; };
@@ -4614,31 +4614,32 @@ GAT gk_alias_tab(Kg g, Int id, Int i, GAT a) {
     return gk_alias_tab(g, id, i + 1, GAT {.ns = a.ns.concat([g.ns[d].text]), .bs = a.bs.concat([g.ns[kg_kid(g, d, 0)].text]), .plain = a.plain.concat([kind == "alias_t"])});
 }
 
-Bool gk_any_deep(GAT all, Int i) {
-    if (i >= all.ns.len()) { return false; }
-    return ct_too_deep(all.ns, all.bs, all.ns[i]) || gk_any_deep(all, i + 1);
+Bool gk_any_deep(CTM m, Int i) {
+    if (i >= m.cost.len()) { return false; }
+    return m.cost[i] < 0 || gk_any_deep(m, i + 1);
 }
 
-// Whether type text t, every alias in it resolved, holds a secret or a handle.
-pub Bool gk_hides(List(Str) ctn, List(Str) ctb, Str t) {
-    Str e = ct_erase_text(ctn, ctb, t);
+// Whether type text t, every alias in it resolved (memo m), holds a secret
+// or a handle.
+pub Bool gk_hides(CTM m, Str t) {
+    Str e = ct_erase_m(m, t);
     return str_contains(e, "Secret(") || ty_names(e, "File");
 }
 
 // The plain aliases that hide a secret or a handle.
-GAT gk_hidden_tab(GAT all, Int i, GAT a) {
-    if (i >= all.ns.len()) { return a; }
-    Bool h = all.plain[i] && gk_hides(all.ns, all.bs, all.ns[i]);
-    return gk_hidden_tab(all, i + 1, if (h) { GAT {.ns = a.ns.concat([all.ns[i]]), .bs = a.bs.concat([all.bs[i]]), .plain = a.plain.concat([true])} } else { a });
+List(Bool) gk_hidden_use(GAT all, CTM full, Int i, ListBuf(Bool) acc) {
+    if (i >= all.ns.len()) { return acc.finish(); }
+    Str e = full.full[i];
+    return gk_hidden_use(all, full, i + 1, acc.push(all.plain[i] && (str_contains(e, "Secret(") || ty_names(e, "File"))));
 }
 
-List(KN) gk_rh_nodes(List(KN) ns, GAT hid, Int i, ListBuf(KN) acc) {
+List(KN) gk_rh_nodes(List(KN) ns, CTM hid, Int i, ListBuf(KN) acc) {
     if (i >= ns.len()) { return acc.finish(); }
     KN n = ns[i];
     Bool typed = n.kind == "ty" || ((n.kind == "struct" || n.kind == "destr") && str_contains(n.text, "("));
-    Str e = if (typed) { ct_erase_text(hid.ns, hid.bs, n.text) } else { n.text };
+    Str e = if (typed) { ct_erase_m(hid, n.text) } else { n.text };
     // A variant's payload types are its aux (graph.resid), not type nodes.
-    Str ea = if (n.kind == "variant" && n.aux != "") { ct_erase_text(hid.ns, hid.bs, n.aux) } else { n.aux };
+    Str ea = if (n.kind == "variant" && n.aux != "") { ct_erase_m(hid, n.aux) } else { n.aux };
     KN m = if (e == n.text && ea == n.aux) { n } else { KN {.kind = n.kind, .text = e, .aux = ea, .a0 = n.a0, .nk = n.nk, .sp = n.sp, .ep = n.ep, .kc = kg_kcx(n.kind, e, ea)} };
     return gk_rh_nodes(ns, hid, i + 1, acc.push(m));
 }
@@ -4646,7 +4647,22 @@ List(KN) gk_rh_nodes(List(KN) ns, GAT hid, Int i, ListBuf(KN) acc) {
 pub GKSig gk_sigs(Kg g, Int unit) {
     List(Int) none = [];
     Map(Str, Int) sd = {};
-    return gk_sigs_at(g, unit, 0, "", GKSig {.fs = sigs_empty(), .fnode = none, .sd = sd});
+    GKSig a = gk_sigs_at(g, unit, 0, "", GKSig {.fs = sigs_empty(), .fnode = none, .sd = sd});
+    return GKSig {.fs = sigs_memo(a.fs), .fnode = a.fnode, .sd = a.sd};
+}
+
+// The alias table's memos, made once per program (ct_memo; RB-46): every
+// alias (ctm) and the plain ones, constraint types kept (ctp).
+Sigs sigs_memo(Sigs fs) {
+    CTM m = ct_memo(fs.ctn, fs.ctb, ct_all_use(fs.ctn, 0, ListBuf()));
+    CTM p = ct_memo(fs.ctn, fs.ctb, gm_plain_use(fs.ctc, 0, ListBuf()));
+    return Sigs {.names = fs.names, .pts = fs.pts, .pns = fs.pns, .rets = fs.rets, .reqs = fs.reqs, .ceils = fs.ceils, .bods = fs.bods, .stn = fs.stn, .stf = fs.stf, .sun = fs.sun, .suv = fs.suv, .bnames = fs.bnames, .bparams = fs.bparams, .bfns = fs.bfns, .exp_tys = fs.exp_tys, .ctn = fs.ctn, .ctb = fs.ctb, .ctc = fs.ctc, .ctm = m, .ctp = p, .fns = fs.fns, .growable = fs.growable};
+}
+
+// The plain aliases: no constraint text.
+List(Bool) gm_plain_use(List(Str) ctc, Int i, ListBuf(Bool) acc) {
+    if (i >= ctc.len()) { return acc.finish(); }
+    return gm_plain_use(ctc, i + 1, acc.push(ctc[i] == ""));
 }
 
 // ─── Capability passes on the graph (spec §21.3) ────────────────────
@@ -5420,14 +5436,14 @@ Bool gm_unknown_types(Kg g, Int id, Map(Str, Int) known, Sigs fs, Str src, Str s
     Bool mk = g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "" && sw == "" && (str_contains(g.ns[id].text, "Map(") || str_contains(g.ns[id].text, "Set("));
     Str ke = if (mk) { key_type_err(fs, g.ns[id].text, 0) } else { "" };
     if (ke != "") { gk_diag("E0302", ke, g, id, src, smap); }
-    Bool deep = (g.ns[id].kind == "alias_t" || g.ns[id].kind == "ctype_t" || g.ns[id].kind == "cwhere_t") && ct_too_deep(fs.ctn, fs.ctb, g.ns[id].text);
-    if (deep) { gk_diag("E0001", "type error: alias " + g.ns[id].text + " names aliases nested 64 deep, or more than 4096 of them, or itself; spell part of it as a record", g, id, src, smap); }
+    Bool deep = (g.ns[id].kind == "alias_t" || g.ns[id].kind == "ctype_t" || g.ns[id].kind == "cwhere_t") && ct_memo_bad(fs.ctm, g.ns[id].text);
+    if (deep) { gk_diag("E0001", "type error: alias " + g.ns[id].text + " names itself (directly or through other aliases) or expands more than 4096 aliases; spell part of it as a record", g, id, src, smap); }
     // A constraint type keeps its name through checking (its predicate is
     // checked by it), so one that holds a secret or a handle would hide it
     // from the rules that know them by their text (gk_resolve_hidden);
     // and its predicate is a branch on the value.
-    Bool cth = !deep && (g.ns[id].kind == "ctype_t" || g.ns[id].kind == "cwhere_t") && g.ns[id].nk > 0 && gk_hides(fs.ctn, fs.ctb, g.ns[kg_kid(g, id, 0)].text);
-    if (cth) { gk_diag("E0255", "constraint type " + g.ns[id].text + " holds a secret or a handle (" + ct_erase_text(fs.ctn, fs.ctb, g.ns[kg_kid(g, id, 0)].text) + "): its predicate would decide on the value; check the public value before secret(...), and use a plain alias or a record for a handle", g, id, src, smap); }
+    Bool cth = !deep && (g.ns[id].kind == "ctype_t" || g.ns[id].kind == "cwhere_t") && g.ns[id].nk > 0 && gk_hides(fs.ctm, g.ns[kg_kid(g, id, 0)].text);
+    if (cth) { gk_diag("E0255", "constraint type " + g.ns[id].text + " holds a secret or a handle (" + ct_erase_m(fs.ctm, g.ns[kg_kid(g, id, 0)].text) + "): its predicate would decide on the value; check the public value before secret(...), and use a plain alias or a record for a handle", g, id, src, smap); }
     Bool rsv = (g.ns[id].kind == "fn" || g.ns[id].kind == "proto") && sec_reserved(g.ns[id].text);
     if (rsv) { gk_diag("E0259", "`" + g.ns[id].text + "` is a builtin of secret values (spec §48) and cannot be redefined: a function by that name would replace it in every module, libraries included", g, id, src, smap); }
     Str bi = gm_builtin_redecl(g, id);
@@ -5787,7 +5803,7 @@ SP sec_walk(GK k, Str b, Str t, Str at, Str seen) {
     // An alias (a constraint type, `type KP = KeyPair`) is walked as what
     // it names; aliases hiding a secret were resolved in the graph
     // (gk_resolve_hidden), this covers a record or a sum named by one.
-    Str named = if (sd < 0) { ct_erase_text(k.fs.ctn, k.fs.ctb, t) } else { t };
+    Str named = if (sd < 0) { ct_erase_m(k.fs.ctm, t) } else { t };
     if (named != t) { return sec_walk(k, b, named, at, seen1); }
     if (!str_contains(t, "Secret(") && sd < 0 && sumtype_index(k.fs, t) < 0) { return SP {.path = "", .seen = seen1}; }
     if (sd >= 0) { return sec_fields(k, b, t, sd, 0, at, seen1); }
