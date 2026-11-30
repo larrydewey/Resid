@@ -1019,6 +1019,12 @@ pub Int sp_caps_in(Int h) {
     return resid_raw_call2(ld64(h), ld64(h + 8), 0);
 }
 
+// The capture moves' entry point of compilers before resid_spawn_caps_run
+// (one reseeding from such a seed still calls it): no context, so their
+// spawns move nothing and are no loop jobs (a leave joins them).
+@export("resid_spawn_caps", "ptr(i64)")
+pub Int rt_spawn_caps_old(Int d0) { return 0; }
+
 // The capture moves' context (the helper's).
 @export("resid_spawn_caps_ctx", "ptr()")
 pub Int rt_spawn_caps_ctx() { return resid_raw_tls("rg_mv_caps", 24); }
