@@ -337,9 +337,9 @@ Str gm_need_err(GK k, Str nd) {
     }
     Str b = ty_head(nd);
     List(Str) args = ty_args(nd);
-    if (gm_builtin_inst(b, args)) { return ""; }
+    if (gm_builtin_inst(k, b, args)) { return ""; }
     if (gm_find_inst(k, b, args) >= 0) { return ""; }
-    if (sec_obs(b, args)) { return sec_obs_msg(b, args); }
+    if (sec_obs(k, b, args)) { return sec_obs_msg(b, args); }
     return "no behavior instance " + nd + gm_inst_reject(k, b, args) + " (declare " + b + "(" + list_join(args, 0, ", ", "") + ") = f;)";
 }
 
@@ -355,7 +355,7 @@ Bool gm_inst_covers(GK k, Str nd, Int depth) {
     Str b = ty_head(nd);
     List(Str) args = ty_args(nd);
     Int inst = gm_find_inst(k, b, args);
-    if (inst < 0) { return gm_builtin_inst(b, args) && !gm_has_var(list_join(args, 0, ",", "")); }
+    if (inst < 0) { return gm_builtin_inst(k, b, args) && !gm_has_var(list_join(args, 0, ",", "")); }
     GU ui = gm_unify_args(gm_inst_types(k.g, inst), args, 0, gu_new(), b, b);
     if (!ui.ok) { return false; }
     return gm_impl_needs_met(k, gm_impl_fns(kg_part(k.g.ns[inst].aux, 2)), 0, ui, depth);
@@ -391,10 +391,14 @@ Bool gm_needs_covered(GK k, List(Str) ns, Int i, GU ui, Int depth) {
 
 Bool gm_builtin_behavior(Str b) { return b == "Show" || b == "Serialize" || b == "Eq" || b == "Ord" || b == "Hash"; }
 
-// Behaviors the language supplies for built-in types.
-Bool gm_builtin_inst(Str b, List(Str) args) {
+// Behaviors the language supplies for built-in types. None is given for
+// a secret or a container or alias of one (sec_direct_path). A record or
+// sum holding one meets a need of Show here; showing it is checked where
+// it happens (gk_fstr, gm_find_inst: sec_path), which also keeps the need
+// of the prelude's structural instance from asking for itself.
+Bool gm_builtin_inst(GK k, Str b, List(Str) args) {
     if (args.len() != 1) { return false; }
-    if (gm_builtin_behavior(b) && str_contains(args[0], "Secret(")) { return false; }
+    if (gm_builtin_behavior(b) && k.tl.on && sec_direct_path(k.fs, args[0]) != "") { return false; }
     Str t = num_norm(args[0]);
     Bool num = is_num(t) && !is_dec_ty(t);
     if (b == "Show" || b == "Serialize") { return true; }
@@ -423,12 +427,14 @@ pub List(Str) gm_inst_types(Kg g, Int n) { return ty_args("B(" + kg_part(g.ns[n]
 // -1. A need left open by the substitution is not this pass's business:
 // the copy made for the call resolves it (instance-covered needs).
 pub Int gm_find_inst(GK k, Str b, List(Str) args) {
-    // No observation behavior is given for a secret (E0257), and the
-    // prelude's structural Show / Serialize never reach one (E0256).
-    if (gm_builtin_behavior(b) && str_contains(list_join(args, 0, ",", ""), "Secret(")) { return 0 - 1; }
+    // No observation behavior is given for a secret, or for a container
+    // or alias of one (E0257), and the prelude's structural Show /
+    // Serialize never reach one (E0256). A record or sum holding a secret
+    // may have its own instance: its function is flow-checked.
+    if (gm_builtin_behavior(b) && k.tl.on && sec_direct_path(k.fs, list_join(args, 0, ",", "")) != "") { return 0 - 1; }
     Int i = gm_find_inst_at(k, b, args, 0, -1, 0, 0);
     Bool structural = i >= 0 && (b == "Show" || b == "Serialize") && args.len() == 1 && sec_default_impl(kg_part(k.g.ns[i].aux, 2));
-    if (structural && sec_path(k, b, args[0], args[0]) != "") { return 0 - 1; }
+    if (structural && sec_path(k, b, args[0]) != "") { return 0 - 1; }
     return i;
 }
 
@@ -490,7 +496,7 @@ Bool gm_needs_open_ok(GK k, List(Str) ns, Int i, GU ui, Int depth) {
 // Why no instance applies: the highest-level match, and the need inside
 // its body that the types leave unmet ("" when there is no such match).
 Str gm_inst_reject(GK k, Str b, List(Str) args) {
-    if (sec_obs(b, args)) { return ""; }
+    if (sec_obs(k, b, args)) { return ""; }
     Int best = -1;
     Int blev = 0;
     Int bi = gm_inst_best_at(k, b, args, 0, best, blev);
@@ -823,7 +829,10 @@ Str gm_inst_err(GK k, Int i, List(Int) nls, Str smap, Int prel, List(Str) pk) {
     List(Str) bps = gm_bparams(g, bd);
     if (bps.len() != ts.len()) { return "behavior " + b + f" takes {bps.len()} type(s), " + inst + f" gives {ts.len()}"; }
     Int lev = k.gx.ilev[i];
-    if (gm_builtin_behavior(b) && str_contains(inst, "Secret(")) { return "E0257: " + inst + ": Show, Serialize, Hash, Eq and Ord cannot be given for a secret; a public result would reveal it"; }
+    // A secret, or a container or alias of one (a record or sum holding
+    // one may have its own instance: its function is flow-checked).
+    Str dsec = if (gm_builtin_behavior(b)) { sec_direct_path(k.fs, list_join(ts, 0, ",", "")) } else { "" };
+    if (dsec != "") { return "E0257: " + inst + ": Show, Serialize, Hash, Eq and Ord cannot be given for a secret (" + dsec + "); a public result would reveal it"; }
     Bool scalar = b == "Show" && ts.len() == 1 && (is_num(ts[0]) || ts[0] == "Bool" || ts[0] == "Str");
     if (scalar && lev == 3) { return "behavior Show(" + ts[0] + "): numbers, Bool and Str have a fixed display; wrap the value in a record to give it its own format"; }
     Str dup = gm_dup_err(k, i, 0, inst);
@@ -1116,7 +1125,7 @@ GKT gk_vcall_r(GK k0, Int id, Str verb, Str exp, Str recv) {
             return gk_mcall0(gk_gcall(k, id, ov0, fi, "", 0, false, rty), id);
         }
         Int inst = gm_find_inst(k, g.ns[bd].text, bvals);
-        if (inst < 0 && sec_obs(g.ns[bd].text, bvals)) { return gterr(k, sec_obs_msg(g.ns[bd].text, bvals), id); }
+        if (inst < 0 && sec_obs(k, g.ns[bd].text, bvals)) { return gterr(k, sec_obs_msg(g.ns[bd].text, bvals), id); }
         if (inst < 0) { return gterr(k, "E0226: " + verb + ": no behavior instance " + nd + gm_inst_reject(k, g.ns[bd].text, bvals) + " (declare " + g.ns[bd].text + "(" + list_join(bvals, 0, ", ", "") + ") = f;)", id); }
         Str f = gm_impl_for(g, inst, verb);
         Int fi = ck_fn_index(k.fs, f);
@@ -1154,7 +1163,7 @@ GKT gk_vcall_r(GK k0, Int id, Str verb, Str exp, Str recv) {
     Str ov0 = if (uk >= 0) { gk_inst(g, kg_kid(g, uk, 0)) } else { gm_use(k, b) };
     if (ov0 != "") { return gm_vcall_over(k, id, verb, b, bvals, ov0, a); }
     Int inst = gm_find_inst(k, b, bvals);
-    if (inst < 0 && sec_obs(b, bvals)) { return gterr(k, sec_obs_msg(b, bvals), id); }
+    if (inst < 0 && sec_obs(k, b, bvals)) { return gterr(k, sec_obs_msg(b, bvals), id); }
     if (inst < 0) { return gterr(k, "E0226: " + verb + ": no behavior instance " + nd + gm_inst_reject(k, b, bvals) + " (declare " + b + "(" + list_join(bvals, 0, ", ", "") + ") = f;)", id); }
     Str f = gm_impl_for(g, inst, verb);
     Int fi = ck_fn_index(k.fs, f);
@@ -1265,10 +1274,20 @@ GKT gk_expr0(GK k, Int id, Str exp) {
         Bool has = ty_is(exp, "Result(") && str_ends_with(exp, ", RegionError)");
         if (!has) { return gterr(k, "a spawn's Result needs a declared type: Result(T, RegionError) r = spawn (...) { ... };", id); }
         Str vt = str_slice(exp, 7, str_len(exp) - 14);
-        if (vt == "File") { return gterr(k, "a spawn region returns values, not handles (spec §19)", id); }
-        if (str_contains(vt, "Secret(")) { return gterr(k, "E0255: a spawn region cannot return a secret (" + vt + "): its Result crosses the region boundary; keep the secret inside the region, or declassify it", id); }
+        // Neither a handle nor a secret crosses the boundary, at any depth
+        // of the result (an Option, a record, a list, an alias of one).
+        Str fp = gk_file_path(k.fs, [vt], [vt], 0, []);
+        if (fp != "") { return gterr(k, "a spawn region returns values, not handles (spec §19): its result type " + (if (fp == "File") { "is File" } else { "reaches a File: " + fp }) + "; close the file inside the region and return what was read", id); }
+        Str sp = gk_secret_path(k.fs, vt);
+        if (sp != "") { return gterr(k, "E0255: a spawn region cannot return a secret (" + (if (sp == vt) { vt } else { vt + " holds one: " + sp }) + "): its Result crosses the region boundary; keep the secret inside the region, or declassify it", id); }
+        Int tl0 = k.tl.tys.len();
         GKS b = gk_stmt(k, gk_kid(k, id, 0), vt);
         if (b.err != "") { return gt_of(b); }
+        // A closure's captures are not in its type: a region that returns
+        // one may not handle a secret at all (conservative).
+        Bool clo = b.k.tl.on && gk_reach_path(k.fs, "closure", [vt], [vt], 0, []) != "";
+        Str cs = if (clo) { sec_logged(b.k, b.k.tl.tys, tl0) } else { "" };
+        if (cs != "") { return gterr(b.k, "E0255: a spawn region that returns a closure (" + vt + ") cannot handle a secret (" + cs + "): the closure could capture it across the region boundary; declassify it first, or return no closure", id); }
         Int svc = gv_captured(b.k, id, id);
         if (svc >= 0) { return gterr(b.k, "E0411: a spawn region cannot capture the vector " + k.g.ns[svc].text + " (spec §46)", svc); }
         Int sfc = gf_captured(b.k, id, id);
@@ -1329,8 +1348,8 @@ GKT gk_fstr(GK k, Int id, Int i) {
     GKT h = gk_expr(k, c, "");
     if (h.err != "") { return h; }
     if (gv_is(h.ty)) { return gterr(h.k, "a vector is not shown directly; interpolate v.to_list() (spec §46)", c); }
-    Str shp = sec_path(h.k, "Show", h.ty, h.ty);
-    if (shp != "") { return gterr(h.k, "E0256: " + (if (shp == h.ty) { "a secret (" + h.ty + ") cannot be shown" } else { h.ty + " holds a secret at " + shp + " and has no Show of its own, so the structural Show cannot show it" }) + "; declassify it first", c); }
+    Str shp = sec_path(h.k, "Show", h.ty);
+    if (shp != "") { return gterr(h.k, "E0256: " + (if (shp == h.ty && sec_is(h.ty)) { "a secret (" + h.ty + ") cannot be shown" } else { h.ty + " holds a secret (" + shp + ") and has no Show of its own, so the structural Show cannot show it" }) + "; declassify it first", c); }
     Int fs = gk_fspec_at(k, id, i);
     if (fs >= 0) {
         Str fe = fs_check(fs_parse_compat(k.g.ns[fs].text), h.ty);
@@ -2155,7 +2174,7 @@ GKT gk_cast(GK k0, Int id) {
     Bool lneg = lc >= 0 && gv_lit_neg(k0.g, gk_cast_unrt(k0.g, gk_kid(k0, id, 1)));
     Str lerr = if (lc >= 0 && is_int_ty(to) && !gm_has_var(to)) { lit_range_err(k0.g.ns[lc].text, lneg, num_norm(to)) } else { "" };
     if (lerr != "") { return gterr(e.k, lerr, id); }
-    if (sec_is(e.ty)) { return sec_cast(e.k, id, to, e.ty); }
+    if (sec_is(sec_res(e.k, e.ty))) { return sec_cast(e.k, id, to, sec_res(e.k, e.ty)); }
     Bool bothint = is_int_ty(to) && is_int_ty(e.ty);
     Bool bothnum = is_num(to) && is_num(e.ty) && !is_dec_ty(to) && !is_dec_ty(e.ty);
     Bool todec = is_dec_ty(to) && (is_int_ty(e.ty) || is_dec_ty(e.ty));
@@ -2188,7 +2207,9 @@ GKT gk_bin(GK k0, Int id, Str exp) {
     GKT rt = gk_expr(lt.k, r, "");
     if (rt.err != "") { return rt; }
     GK k = rt.k;
-    if (sec_is(lt.ty) || sec_is(rt.ty)) { return sec_bin(k, id, op, l, r, lt.ty, rt.ty); }
+    Str lts = sec_res(k, lt.ty);
+    Str rts = sec_res(k, rt.ty);
+    if (sec_is(lts) || sec_is(rts)) { return sec_bin(k, id, op, l, r, lts, rts); }
     Bool lhs_lit = gk_lit_flag(g, l);
     Bool rhs_lit = gk_bare_int(g, r);
     Bool shift = op == "<<" || op == ">>";
@@ -2339,7 +2360,7 @@ GKT gk_tern(GK k, Int id, Str exp) {
 GKT gk_ifx(GK k, Int id, Str exp) {
     GKT c = gk_expr(k, gk_kid(k, id, 0), "");
     if (c.err != "") { return c; }
-    if (sec_is(c.ty)) { return gterr(c.k, "E0255: a secret (" + c.ty + ") cannot decide the condition of `if`: control flow would reveal it; use ct_select, or declassify it", c.at); }
+    if (sec_is(sec_res(c.k, c.ty))) { return gterr(c.k, "E0255: a secret (" + c.ty + ") cannot decide the condition of `if`: control flow would reveal it; use ct_select, or declassify it", c.at); }
     if (c.ty != "Bool") { return gterr(c.k, "if condition must be Bool, got " + c.ty, c.at); }
     // An expected sized number reaches the branches, so a literal arm
     // adopts it (`Int(8) y = if (c) { 0 } else { x }`), and so does any
@@ -2399,7 +2420,7 @@ GKT gk_match(GK k0, Int id, Str exp0) {
     }
     Int sidx = sumtype_index(k.fs, sc.ty);
     if (sidx >= 0) { return gk_arms(k, id, 1, sumv_names(k.fs.suv[sidx]), sum_payloads(k.fs, sidx, sc.ty), "", "", exp); }
-    if (sec_is(sc.ty)) { return gterr(k, "E0255: a secret (" + sc.ty + ") cannot be matched: the arm taken would reveal it; declassify it first", id); }
+    if (sec_is(sec_res(k, sc.ty))) { return gterr(k, "E0255: a secret (" + sc.ty + ") cannot be matched: the arm taken would reveal it; declassify it first", id); }
     return gterr(k, "match scrutinee must be an Option or a declared sum type, got " + sc.ty, id);
 }
 
@@ -2567,9 +2588,9 @@ GKT gk_index(GK k0, Int id) {
     if (b.err != "") { return b; }
     GKT ix = gk_expr(b.k, gk_kid(k0, id, 1), "");
     if (ix.err != "") { return ix; }
-    if (sec_is(ix.ty)) { return gterr(ix.k, "E0255: a secret index (" + ix.ty + ") decides which memory is read; index with a public value, or select with ct_select", id); }
-    if (sec_is(b.ty)) {
-        GKT si = gk_index_on(ix.k, id, sec_inner(b.ty), ix.ty);
+    if (sec_is(sec_res(ix.k, ix.ty))) { return gterr(ix.k, "E0255: a secret index (" + ix.ty + ") decides which memory is read; index with a public value, or select with ct_select", id); }
+    if (sec_is(sec_res(ix.k, b.ty))) {
+        GKT si = gk_index_on(ix.k, id, sec_inner(sec_res(ix.k, b.ty)), ix.ty);
         return if (si.err != "") { si } else { gt(si.k, "Secret(" + si.ty + ")", id) };
     }
     return gk_index_on(ix.k, id, b.ty, ix.ty);
@@ -2686,7 +2707,8 @@ GKT gk_provider(GK kp, Int id, Str fam, Str m) {
     GKA a = gk_args(k0, id, 1, wl, 0, "", 0);
     if (a.err != "") { return gterr(a.k, a.err, a.at); }
     GK k = a.k;
-    if (str_contains(a.tys, "Secret(")) { return gterr(k, "E0255: " + fam + "." + m + " takes public values, got (" + a.tys + "); declassify the secret first" + (if (m == "write_secret") { " (write_secret keeps the file readable by its owner only)" } else { "" }), id); }
+    Str psec = gk_secret_path(k.fs, a.tys);
+    if (psec != "") { return gterr(k, "E0255: " + fam + "." + m + " takes public values, got (" + a.tys + (if (str_contains(a.tys, "Secret(")) { "" } else { ", holding " + psec }) + "); declassify the secret first" + (if (m == "write_secret") { " (write_secret keeps the file readable by its owner only)" } else { "" }), id); }
     // Bytes to write may be packed, one to a byte (read_bytes_u8).
     Bool packed = fam == "filesystem" && (((m == "write_bytes" || m == "write_secret" || m == "append_bytes") && a.tys == "Str,List(UInt(8))") || (m == "write_handle" && a.tys == "File,List(UInt(8))")
         || (m == "write_at" && (a.tys == "Str,Int,List(UInt(8))" || a.tys == "Str,Int(64),List(UInt(8))")));
@@ -2751,7 +2773,7 @@ GKM gk_mcall_r(GK k0, Int id, Str exp) {
     if (b.err != "") { return gkm(b, false); }
     GK k = b.k;
     Str bt = b.ty;
-    if (sec_is(bt)) { return gkm(sec_method(k, id, bt, m, na), true); }
+    if (sec_is(sec_res(k, bt))) { return gkm(sec_method(k, id, sec_res(k, bt), m, na), true); }
     if (gk_is_builder(bt)) { return gkm(gk_builder_method(k, id, bt, m, na), true); }
     if (gv_is(bt)) { return gkm(gv_method(k, id, bt, m, na), true); }
     if (m == "len") {
@@ -3392,8 +3414,8 @@ GKT gk_expect_method(GK k, Int id, Str bt, Str m, Int na) {
     // it) and print it when it fails: only a length is public (E0255).
     // Every secret counts, even under a type with its own Show: the
     // comparison would be of that text, not of the value.
-    Str shp = if (m == "toHaveLength") { "" } else { sec_path(k, "Expect", et, et) };
-    if (shp != "") { return gterr(k, "E0255: expect(...)." + m + " on " + (if (shp == et) { "a secret (" + et + ")" } else { et + ", which holds a secret at " + shp }) + " would compare it and print it on failure; compare with ct_eq and expect the Bool, or declassify it", id); }
+    Str shp = if (m == "toHaveLength") { "" } else { sec_path(k, "Expect", et) };
+    if (shp != "") { return gterr(k, "E0255: expect(...)." + m + " on " + (if (shp == et && sec_is(et)) { "a secret (" + et + ")" } else { et + ", which holds a secret (" + shp + ")" }) + " would compare it and print it on failure; compare with ct_eq and expect the Bool, or declassify it", id); }
     if (m == "toEqual" || m == "toBe" || m == "toNotEqual") {
         GKT a = gk_marg(k, id, 0);
         if (a.err != "") { return a; }
@@ -3503,7 +3525,7 @@ GKS gk_cond(GK k, Int c, Str what) {
     }
     GKT e = gk_expr(k, c, "");
     if (e.err != "") { return gs_of(e); }
-    if (sec_is(e.ty)) { return gs_err(e.k, "E0255: a secret (" + e.ty + ") cannot decide the condition of `" + what + "`: control flow would reveal it; use ct_select, or declassify it", c); }
+    if (sec_is(sec_res(e.k, e.ty))) { return gs_err(e.k, "E0255: a secret (" + e.ty + ") cannot decide the condition of `" + what + "`: control flow would reveal it; use ct_select, or declassify it", c); }
     if (e.ty != "Bool") { return gs_err(e.k, what + " condition must be Bool, got " + e.ty, c); }
     return gs_ok(e.k);
 }
@@ -3784,7 +3806,7 @@ Int gk_moved_by(GK k, Int root, Int s, Int id) {
     Int d = if (n.kind == "ref") { kg_def(k.rs, id) } else { -1 };
     Bool outside = d >= 0 && (g.ns[d].sp < g.ns[s].sp || g.ns[d].sp > g.ns[s].ep);
     // A handle binding or parameter declares its type as its first kid.
-    Bool handle = outside && g.ns[d].nk > 0 && g.ns[kg_kid(g, d, 0)].text == "File";
+    Bool handle = outside && g.ns[d].nk > 0 && gk_file_path(k.fs, [g.ns[kg_kid(g, d, 0)].text], [g.ns[kg_kid(g, d, 0)].text], 0, []) != "";
     Int later = if (handle) { gk_use_after(k, root, d, g.ns[s].ep) } else { -1 };
     if (later >= 0) { return later; }
     return gk_moved_by_kids(k, root, s, id, 0, n.nk);
@@ -4734,12 +4756,13 @@ GKFs gk_all_facts(GK k, List(Int) fnode, Int i, GKFs a) {
     return gk_all_facts(k, fnode, i + 1, a2);
 }
 
-// File-typed parameter names of fn node `d`.
-List(Str) gk_file_params(Kg g, Int d, Int i, ListBuf(Str) acc) {
+// The names of fn node `d`'s parameters whose type reaches a File (a File,
+// or an Option, list, record, sum or alias holding one: gk_file_path).
+List(Str) gk_file_params(Sigs fs, Kg g, Int d, Int i, ListBuf(Str) acc) {
     if (i >= g.ns[d].nk - 1) { return acc.finish(); }
     Int p = kg_kid(g, d, i);
-    Bool file = g.ns[p].kind == "param" && g.ns[kg_kid(g, p, 0)].text == "File";
-    return gk_file_params(g, d, i + 1, if (file) { acc.push(g.ns[p].text) } else { acc });
+    Bool file = g.ns[p].kind == "param" && gk_file_path(fs, [g.ns[kg_kid(g, p, 0)].text], [g.ns[kg_kid(g, p, 0)].text], 0, []) != "";
+    return gk_file_params(fs, g, d, i + 1, if (file) { acc.push(g.ns[p].text) } else { acc });
 }
 
 // Does the body pass a File parameter as the sole argument of another user fn?
@@ -4784,7 +4807,7 @@ Str gk_enforce_func(GK k, List(Int) fnode, List(Str) eff, List(GKF) facts, Int f
     }
     Str effc = eff[fi];
     List(Str) none = [];
-    List(Str) fps = gk_file_params(k.g, fnode[fi], 1, ListBuf());
+    List(Str) fps = gk_file_params(k.fs, k.g, fnode[fi], 1, ListBuf());
     if (fps.len() > 0 && effc != "" && !caps_contain_family(effc, "filesystem")) {
         if (gk_file_passed(k, fnode[fi], fnode[fi], fps)) {
             return "call passes a File handle value as an argument into a region whose capability set [" + fmt_caps(effc) + "] does not grant `filesystem`";
@@ -5251,11 +5274,11 @@ Map(Str, Int) gm_add_names(List(Str) ns, Int i, Map(Str, Int) m) {
 Bool gm_unknown_types(Kg g, Int id, Map(Str, Int) known, Sigs fs, Str src, Str smap, Bool acc) {
     if (id >= kg_count(g)) { return acc; }
     Str u = if (g.ns[id].kind == "ty") { gm_unknown_in(g.ns[id].text, 0, known) } else { "" };
-    Str sk = if (g.ns[id].kind == "ty" && u == "") { sec_key_err(g.ns[id].text) } else { "" };
+    Str sk = if (g.ns[id].kind == "ty" && u == "") { sec_key_err(fs, g.ns[id].text) } else { "" };
     if (sk != "") { gk_diag("E0253", sk, g, id, src, smap); }
-    Str sb = if (g.ns[id].kind == "ty" && u == "" && sk == "") { sec_bytes_err(g.ns[id].text) } else { "" };
+    Str sb = if (g.ns[id].kind == "ty" && u == "" && sk == "") { sec_bytes_err(sec_unalias(fs, g.ns[id].text)) } else { "" };
     if (sb != "") { gk_diag("E0253", sb, g, id, src, smap); }
-    Str sw = if (g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "") { sec_wide_err(g.ns[id].text) } else { "" };
+    Str sw = if (g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "") { sec_wide_err(sec_unalias(fs, g.ns[id].text)) } else { "" };
     if (sw != "") { gk_diag("E0258", sw, g, id, src, smap); }
     Bool mk = g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "" && sw == "" && (str_contains(g.ns[id].text, "Map(") || str_contains(g.ns[id].text, "Set("));
     Str ke = if (mk) { key_type_err(fs, g.ns[id].text, 0) } else { "" };
@@ -5450,6 +5473,11 @@ pub Str gk_dump_types(Kg g, GKR r, Int id, Str sb, Int lim) {
 
 pub Bool sec_is(Str t) { return ty_is(str_trim(t), "Secret("); }
 
+// t with its aliases resolved when it is not a secret itself, so an alias
+// of a secret (type SK = Secret(Int)) is one wherever a value's own type
+// decides a rule (sec_unalias).
+Str sec_res(GK k, Str t) { return if (k.fs.ctn.len() == 0 || sec_is(t)) { t } else { sec_unalias(k.fs, t) }; }
+
 pub Str sec_inner(Str t) {
     Str c = str_trim(t);
     return if (sec_is(c)) { str_trim(str_slice(c, 7, str_len(c) - 1)) } else { c };
@@ -5592,45 +5620,44 @@ GKT sec_bin(GK k, Int id, Str op, Int l, Int r, Str lt0, Str rt0) {
     return gt(kb, "Secret(" + bt + ")", id);
 }
 
-// The path from a type to a secret it holds ("" when none): the type
-// itself, a record field, a list, option, result, map or set element, or
-// a variant payload, at any depth (E0256). Each type is explored once.
-type SP = { Str path; Str seen; };
+// The path from a type to a secret it holds ("" when none), through every
+// container, record field, sum payload, alias and generic argument
+// (gk_secret_path), for E0256 and the matchers of E0255. `b` is the
+// behavior being reached: for Show or Serialize, a type with its own
+// instance of it is shown by that instance, which is flow-checked, so the
+// walk does not look into it; any other `b` (Expect) counts every secret.
+pub Str sec_path(GK k, Str b, Str t) {
+    Str p = sec_path_k(k, t);
+    if (p == "" || !(b == "Show" || b == "Serialize")) { return p; }
+    if (!sec_is(t) && sec_own_inst(k, b, t)) { return ""; }
+    // Every declared type the value reaches, then the walk again without
+    // looking into those with their own instance.
+    SRW w = sec_reach(k.fs, [t], [t], 0, [], true);
+    List(Str) stop = sec_own_names(k, b, w.seen, 0, []);
+    if (stop.len() == 0) { return p; }
+    return sec_reach(k.fs, [t], [t], 0, stop, false).path;
+}
 
-// `b` is the behavior being reached (Show or Serialize): a type with its
-// own instance of it is shown by that instance, which is flow-checked, so
-// the walk stops there.
-pub Str sec_path(GK k, Str b, Str t, Str at) { return sec_walk(k, b, t, at, ",").path; }
+// The declared types among ns (records, sums, aliases) with their own
+// instance of b.
+List(Str) sec_own_names(GK k, Str b, List(Str) ns, Int i, List(Str) acc) {
+    if (i >= ns.len()) { return acc; }
+    Str d = sec_decl_text(k.fs, ns[i]);
+    Bool own = sec_own_inst(k, b, d) || (d != ns[i] && sec_own_inst(k, b, ns[i]));
+    return sec_own_names(k, b, ns, i + 1, if (own) { acc.concat([ns[i]]) } else { acc });
+}
+
+// A declared type's text as declared (Box(T) for a generic record), or n.
+Str sec_decl_text(Sigs fs, Str n) {
+    Int ri = key_index(fs.stn, n, 0);
+    if (ri >= 0) { return fs.stn[ri]; }
+    Int si = key_index(fs.sun, n, 0);
+    return if (si >= 0) { fs.sun[si] } else { n };
+}
 
 Bool sec_own_inst(GK k, Str b, Str t) {
     Int i = gm_find_inst_at(k, b, [t], 0, -1, 0, 0);
     return i >= 0 && !sec_default_impl(kg_part(k.g.ns[i].aux, 2));
-}
-
-SP sec_walk(GK k, Str b, Str t, Str at, Str seen) {
-    if (t == "") { return SP {.path = "", .seen = seen}; }
-    if (sec_is(t)) { return SP {.path = at, .seen = seen}; }
-    if (str_contains(seen, "," + t + ",") || sec_own_inst(k, b, t)) { return SP {.path = "", .seen = seen}; }
-    Str seen1 = seen + t + ",";
-    Str h = ty_head(t);
-    Int sd = k.sd.get(h) else { -1 };
-    if (!str_contains(t, "Secret(") && sd < 0 && sumtype_index(k.fs, t) < 0) { return SP {.path = "", .seen = seen1}; }
-    if (sd >= 0) { return sec_fields(k, b, t, sd, 0, at, seen1); }
-    return sec_parts(k, b, gm_components(k, t), 0, at + "[...]", seen1);
-}
-
-SP sec_fields(GK k, Str b, Str t, Int sd, Int i, Str at, Str seen) {
-    if (i >= k.g.ns[sd].nk) { return SP {.path = "", .seen = seen}; }
-    Str fname = k.g.ns[kg_kid(k.g, sd, i)].text;
-    Str ft = gk_field_type(k, t, fname);
-    SP p = if (ft == "") { SP {.path = "", .seen = seen} } else { sec_walk(k, b, ft, at + "." + fname, seen) };
-    return if (p.path != "") { p } else { sec_fields(k, b, t, sd, i + 1, at, p.seen) };
-}
-
-SP sec_parts(GK k, Str b, List(Str) ps, Int i, Str at, Str seen) {
-    if (i >= ps.len()) { return SP {.path = "", .seen = seen}; }
-    SP p = sec_walk(k, b, ps[i], at, seen);
-    return if (p.path != "") { p } else { sec_parts(k, b, ps, i + 1, at, p.seen) };
 }
 
 // ─── Erasing secrets before lowering ────────────────────────────────
@@ -5951,7 +5978,20 @@ Bool sec_default_impl(Str impl) { return impl == "resid_show" || impl == "resid_
 
 // An observation behavior (Show, Serialize, Hash, Eq, Ord) asked of a
 // secret, directly or through the prelude's structural instances.
-Bool sec_obs(Str b, List(Str) args) { return gm_builtin_behavior(b) && str_contains(list_join(args, 0, ",", ""), "Secret("); }
+// An observation behavior asked of a type that holds a secret anywhere
+// (gk_secret_path), when no instance of the program's own applies.
+Bool sec_obs(GK k, Str b, List(Str) args) { return gm_builtin_behavior(b) && sec_path_k(k, list_join(args, 0, ",", "")) != ""; }
+
+// gk_secret_path, at once "" in a program that writes no secret (the
+// type log is on whenever one does: gk_analyze, sec_graph_has).
+Str sec_path_k(GK k, Str t) { return if (k.tl.on) { gk_secret_path(k.fs, t) } else { "" }; }
+
+// The first type logged from index i on that holds a secret, as a path, or "".
+Str sec_logged(GK k, List(Str) tys, Int i) {
+    if (i >= tys.len()) { return ""; }
+    Str p = gk_secret_path(k.fs, tys[i]);
+    return if (p != "") { p } else { sec_logged(k, tys, i + 1) };
+}
 
 Str sec_obs_msg(Str b, List(Str) args) {
     return "E0257: " + b + "(" + list_join(args, 0, ", ", "") + "): " + b + " is never given for a secret, since its result would reveal it; declassify the value first";
@@ -6185,18 +6225,28 @@ Bool sec_body_kids(Kg g, Int id, Int i, Map(Str, Int) cand, Map(Str, Int) fns, I
     return sec_body_pure(g, kg_kid(g, id, i), cand, fns, depth + 1) && sec_body_kids(g, id, i + 1, cand, fns, depth);
 }
 
-// E0253 in a written type: a secret as a Map key or a Set element, where it
-// would decide where lookups and inserts go.
-Str sec_key_err(Str t) {
-    Int m = sec_find_head(t, "Map(", 0);
-    Int st = sec_find_head(t, "Set(", 0);
-    Bool mk = m >= 0 && str_starts_with(str_trim(str_slice(t, m + 4, str_len(t))), "Secret(");
-    Bool se = st >= 0 && str_starts_with(str_trim(str_slice(t, st + 4, str_len(t))), "Secret(");
-    if (mk) { return "a secret cannot be a Map key: keys decide where lookups go (" + t + ")"; }
-    if (se) { return "a secret cannot be a Set element: elements decide where lookups go (" + t + ")"; }
-    if (m >= 0 && sec_key_err(str_slice(t, m + 4, str_len(t))) != "") { return sec_key_err(str_slice(t, m + 4, str_len(t))); }
-    if (st >= 0 && sec_key_err(str_slice(t, st + 4, str_len(t))) != "") { return sec_key_err(str_slice(t, st + 4, str_len(t))); }
-    return "";
+// E0253 in a written or inferred type: a Map key or Set element that holds
+// a secret anywhere (gk_secret_path: a List, Option, Result, record, sum or
+// alias of one, not only a Secret(...) itself), where its value would
+// decide where lookups and inserts go: membership, a get or the map's
+// length would reveal it.
+Str sec_key_err(Sigs fs, Str t) { return sec_key_at(fs, t, 0); }
+
+Str sec_key_at(Sigs fs, Str t, Int from) {
+    Int m = sec_find_head(t, "Map(", from);
+    Int st = sec_find_head(t, "Set(", from);
+    Int at = if (m < 0) { st } else { if (st < 0 || m < st) { m } else { st } };
+    if (at < 0) { return ""; }
+    Int close = key_close(t, at + 4, 1);
+    List(Str) as = ty_args(str_slice(t, at, close + 1));
+    Str kt = if (as.len() > 0) { str_trim(as[0]) } else { "" };
+    Str p = if (kt == "") { "" } else { gk_secret_path(fs, kt) };
+    if (p != "") {
+        Str what = if (at == m) { "a Map key: keys decide" } else { "a Set element: elements decide" };
+        Str via = if (sec_is(kt)) { "" } else { if (p == kt) { "; " + kt + " holds one" } else { "; " + p } };
+        return "a secret cannot be " + what + " where lookups go (" + t + via + ")";
+    }
+    return sec_key_at(fs, t, at + 4);
 }
 
 // ─── Map keys (E0302) ───────────────────────────────────────────────
@@ -6302,6 +6352,154 @@ Int key_comma(Str t, Int i, Int depth) {
     Int c = str_char_at(t, i);
     if (c == 44 && depth == 0) { return i; }
     return key_comma(t, i + 1, if (c == 40) { depth + 1 } else { if (c == 41) { depth - 1 } else { depth } });
+}
+
+
+// How a spawn region's result type reaches a File, as a path, or "" when
+// it holds none (spec §19: a region returns values, not open files). A
+// breadth-first walk over the type texts the result reaches, as
+// lr_reach_buf in lower.resid walks a loop's carried types: each record,
+// sum and alias is expanded once (one visited list for every path), and
+// a type names another only as a whole identifier, so List, Map, Option,
+// Result and a generic type's arguments are seen in the text itself. A
+// generic type is taken to hold its arguments, used or not (fail closed).
+// ws: the texts still to look at, from i; ps: the path to each.
+Str gk_file_path(Sigs fs, List(Str) ws, List(Str) ps, Int i, List(Str) seen) { return gk_reach_path(fs, "File", ws, ps, i, seen); }
+
+// The same walk for any identifier `tok` ("closure": a closure type).
+Str gk_reach_path(Sigs fs, Str tok, List(Str) ws, List(Str) ps, Int i, List(Str) seen) {
+    if (i >= ws.len()) { return ""; }
+    List(Str) toks = gk_ty_idents(ws[i], 0, 0, []);
+    if (toks.contains(tok)) { return ps[i]; }
+    GFP n = gk_fp_more(fs, toks, ps[i], 0, GFP {.ws = [], .ps = [], .seen = seen});
+    return gk_reach_path(fs, tok, ws.concat(n.ws), ps.concat(n.ps), i + 1, n.seen);
+}
+
+// ─── Where a type holds a secret ────────────────────────────────────
+// How type text `t` reaches a `Secret(...)`, as a path, or "" when it holds
+// none: gk_file_path's walk with `Secret` as the token, so every
+// container (List, ListBuf, Set, Map keys and values, Option, Result,
+// fixed-capacity lists, closures' parameter and result types), every
+// record field, sum payload and alias, and a generic type's arguments are
+// followed, at any depth (List(Login) -> Login.pass: Secret(Str)). A
+// secret is never recognized by a type's head text: a container, record,
+// sum or alias holding one holds it. A closure's captures are not in its
+// type; callers that let a closure out (a spawn result) are conservative.
+pub Str gk_secret_path(Sigs fs, Str t) {
+    if (str_trim(t) == "") { return ""; }
+    return sec_reach(fs, [t], [t], 0, [], false).path;
+}
+
+// The same, not looking into records and sums: the types whose secret is
+// reached through containers and aliases only (an instance head: a
+// record's or sum's own instance is checked as the function it names).
+Str sec_direct_path(Sigs fs, Str t) {
+    if (str_trim(t) == "") { return ""; }
+    return sec_reach(fs, [t], [t], 0, sec_decl_heads(fs.sun, 0, sec_decl_heads(fs.stn, 0, [])), false).path;
+}
+
+List(Str) sec_decl_heads(List(Str) ns, Int i, List(Str) acc) {
+    if (i >= ns.len()) { return acc; }
+    return sec_decl_heads(ns, i + 1, acc.concat([ty_head(ns[i])]));
+}
+
+// The walk's result: the path to the first secret ("" when none) and the
+// declared types expanded on the way. `all`: walk everything, so `seen`
+// lists every record, sum and alias the type reaches.
+type SRW = { Str path; List(Str) seen; };
+
+SRW sec_reach(Sigs fs, List(Str) ws, List(Str) ps, Int i, List(Str) seen, Bool all) {
+    if (i >= ws.len()) { return SRW {.path = "", .seen = seen}; }
+    List(Str) toks = gk_ty_idents(ws[i], 0, 0, []);
+    if (toks.contains("Secret") && !all) { return SRW {.path = ps[i], .seen = seen}; }
+    GFP n = gk_fp_more(fs, toks, ps[i], 0, GFP {.ws = [], .ps = [], .seen = seen});
+    return sec_reach(fs, ws.concat(n.ws), ps.concat(n.ps), i + 1, n.seen, all);
+}
+
+// Every alias in type text t replaced by what it names (a plain or
+// constraint alias without parameters), to a depth of 16, so the checks
+// that look at a value's own type (a condition, an operand, an index, a
+// method's receiver, a wide secret in a list) see an alias of a secret as
+// the secret.
+pub Str sec_unalias(Sigs fs, Str t) {
+    if (fs.ctn.len() == 0) { return t; }
+    return sec_unalias_n(fs, t, 0);
+}
+
+Str sec_unalias_n(Sigs fs, Str t, Int depth) {
+    if (depth > 16) { return t; }
+    Str u = sec_unalias_at(fs, t, 0, 0, StrBuf());
+    return if (u == t) { t } else { sec_unalias_n(fs, u, depth + 1) };
+}
+
+// t from i, a token starting at b, with each alias token replaced.
+Str sec_unalias_at(Sigs fs, Str t, Int i, Int b, StrBuf acc) {
+    Int n = str_len(t);
+    Bool tok = i < n && (is_alnum(str_char_at(t, i)) || str_char_at(t, i) == 95);
+    if (tok) { return sec_unalias_at(fs, t, i + 1, b, acc); }
+    Str w = str_slice(t, b, i);
+    Int ci = if (i > b) { sec_alias_index(fs.ctn, w, 0) } else { 0 - 1 };
+    Str rep = if (ci >= 0 && ci < fs.ctb.len()) { fs.ctb[ci] } else { w };
+    StrBuf a1 = acc.push(rep);
+    if (i >= n) { return a1.finish(); }
+    return sec_unalias_at(fs, t, i + 1, i + 1, a1.push(str_slice(t, i, i + 1)));
+}
+
+// The alias named exactly w (no type parameters), or -1.
+Int sec_alias_index(List(Str) ns, Str w, Int i) {
+    if (i >= ns.len()) { return 0 - 1; }
+    return if (ns[i] == w) { i } else { sec_alias_index(ns, w, i + 1) };
+}
+
+
+// The texts a step of gk_file_path queues, their paths and the names seen.
+type GFP = { List(Str) ws; List(Str) ps; List(Str) seen; };
+
+// Queue the fields, variants or target of each declared type among toks.
+GFP gk_fp_more(Sigs fs, List(Str) toks, Str path, Int j, GFP a) {
+    if (j >= toks.len()) { return a; }
+    Str t = toks[j];
+    if (a.seen.contains(t)) { return gk_fp_more(fs, toks, path, j + 1, a); }
+    Int ri = key_index(fs.stn, t, 0);
+    Int si = key_index(fs.sun, t, 0);
+    Int ci = key_index(fs.ctn, t, 0);
+    Bool decl = ri >= 0 || si >= 0 || ci >= 0;
+    GFP a1 = GFP {.ws = a.ws, .ps = a.ps, .seen = if (decl) { a.seen.concat([t]) } else { a.seen }};
+    GFP a2 = if (ri >= 0 && ri < fs.stf.len()) { gk_fp_fields(fs.stf[ri], t, path, 0, a1) } else { a1 };
+    GFP a3 = if (si >= 0 && si < fs.suv.len()) { gk_fp_variants(sumv_names(fs.suv[si]), sumv_types(fs.suv[si]), t, path, 0, a2) } else { a2 };
+    GFP a4 = if (ci >= 0 && ci < fs.ctb.len()) { gk_fp_add(a3, fs.ctb[ci], path + " -> " + t + " = " + fs.ctb[ci]) } else { a3 };
+    return gk_fp_more(fs, toks, path, j + 1, a4);
+}
+
+GFP gk_fp_add(GFP a, Str w, Str p) { return GFP {.ws = a.ws.concat([w]), .ps = a.ps.concat([p]), .seen = a.seen}; }
+
+// Each field of a record's "name:Type,name:Type" table, as R.name: Type.
+GFP gk_fp_fields(Str fields, Str r, Str path, Int i, GFP a) {
+    Int n = str_len(fields);
+    if (i >= n) { return a; }
+    Int e = key_comma(fields, i, 0);
+    Str ent = str_slice(fields, i, e);
+    Int co = str_find_char(ent, 58, 0);
+    Str ty = if (co < 0) { "" } else { str_trim(str_slice(ent, co + 1, str_len(ent))) };
+    GFP a2 = if (co < 0) { a } else { gk_fp_add(a, ty, path + " -> " + r + "." + str_trim(str_slice(ent, 0, co)) + ": " + ty) };
+    return gk_fp_fields(fields, r, path, e + 1, a2);
+}
+
+// Each variant of a sum with a payload, as S.Variant(Payload).
+GFP gk_fp_variants(List(Str) vn, List(Str) vt, Str s, Str path, Int i, GFP a) {
+    if (i >= vn.len() || i >= vt.len()) { return a; }
+    Str ty = str_trim(vt[i]);
+    GFP a2 = if (ty == "") { a } else { gk_fp_add(a, ty, path + " -> " + s + "." + vn[i] + "(" + ty + ")") };
+    return gk_fp_variants(vn, vt, s, path, i + 1, a2);
+}
+
+// The identifiers of a type's text; a token starts at b.
+List(Str) gk_ty_idents(Str t, Int i, Int b, List(Str) acc) {
+    if (i >= str_len(t)) { return if (i > b) { acc.concat([str_slice(t, b, i)]) } else { acc }; }
+    Int c = str_char_at(t, i);
+    if (is_alnum(c) || c == 95) { return gk_ty_idents(t, i + 1, b, acc); }
+    List(Str) a2 = if (i > b) { acc.concat([str_slice(t, b, i)]) } else { acc };
+    return gk_ty_idents(t, i + 1, i + 1, a2);
 }
 
 Bool key_unresolved(Str t) { return t == "_" || ty_names(t, "Unknown") || str_contains(t, "(_") || str_contains(t, "_)") || str_contains(t, " _"); }
@@ -6493,7 +6691,12 @@ Bool sec_wide_int(Str t) {
 // types and generic copies are covered as well as written ones.
 Bool sec_wide_scan(GK k, List(Int) keys, List(Str) tys, Int i, Str src, Str smap) {
     if (i >= keys.len()) { return false; }
-    Str t = tys[keys[i] % 4294967296];
+    Str t = sec_unalias(k.fs, tys[keys[i] % 4294967296]);
+    Str ek = if (str_contains(t, "Map(") || str_contains(t, "Set(")) { sec_key_err(k.fs, t) } else { "" };
+    if (ek != "") {
+        gk_diag("E0253", ek, k.g, keys[i] / 4294967296, src, smap);
+        return true;
+    }
     Str eb = if (str_contains(t, "Secret(")) { sec_bytes_err(t) } else { "" };
     if (eb != "") {
         gk_diag("E0253", eb, k.g, keys[i] / 4294967296, src, smap);
@@ -6564,7 +6767,7 @@ GKT dv_gk_verb(GK k, Int id, Str m) {
     if (want == 1) { return gt(d.k, "Result(List(" + outt + "), " + errt + ")", id); }
     GKT a = gk_expr(d.k, gk_kid(d.k, id, 2), second);
     if (a.err != "") { return a; }
-    if (str_contains(a.ty, "Secret(")) { return gterr(a.k, "E0255: device." + m + " takes public inputs, got " + a.ty + "; declassify the secret first", id); }
+    if (gk_secret_path(a.k.fs, a.ty) != "") { return gterr(a.k, "E0255: device." + m + " takes public inputs, got " + a.ty + "; declassify the secret first", id); }
     if (!ty_same(a.ty, second) && !params_accept(second, a.ty, 1)) { return gterr(a.k, "device." + m + " expects (" + dt + ", " + second + "), got (" + d.ty + ", " + a.ty + ")", id); }
     if (want == 2) { return gt(a.k, "Result(List(" + outt + "), " + errt + ")", id); }
     // The third input: a chain's links, or the access to a PCI function's
@@ -6572,7 +6775,7 @@ GKT dv_gk_verb(GK k, Int id, Str m) {
     Str third = if (m == "mmio_pci" || m == "mmio_win") { dv_role_ty(k.g, "mmio_access") } else if (m == "driver_open") { "Int" } else { "List(Int)" };
     GKT l = gk_expr(a.k, gk_kid(a.k, id, 3), third);
     if (l.err != "") { return l; }
-    if (str_contains(l.ty, "Secret(")) { return gterr(l.k, "E0255: device." + m + " takes public inputs, got " + l.ty + "; declassify the secret first", id); }
+    if (gk_secret_path(l.k.fs, l.ty) != "") { return gterr(l.k, "E0255: device." + m + " takes public inputs, got " + l.ty + "; declassify the secret first", id); }
     if (!ty_same(l.ty, third)) { return gterr(l.k, "device." + m + " takes its " + (if (m == "driver_open") { "driver's number" } else if (m != "transact_chain") { "access" } else { "links" }) + " as " + third + ", got " + l.ty, id); }
     return gt(l.k, "Result(List(" + outt + "), " + errt + ")", id);
 }

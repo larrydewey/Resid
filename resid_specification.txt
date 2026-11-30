@@ -3444,8 +3444,12 @@ an && / || operand; be compared, divided or taken a remainder
 of; be cast to a type that cannot hold every value; be an
 index, a range bound or a shift amount, have a
 method called on it other than .len(), be a provider
-argument, or be a spawn region's result (E0255); be a Map
-key or Set element in any written type (E0253); go
+argument, or be held at any depth by a spawn region's result
+(E0255); be held at any depth by a Map key or Set element --
+the secret itself, or a list, option, result, record, sum or
+alias holding one -- in any written or inferred type (E0253),
+since membership, a lookup or the map's length would reveal
+it; go
 through checked + - *, whose overflow abort is a branch on the
 value (E0254); wrap Option, Result, a sum type, Map, Set, a
 handle, a function or another secret (E0253); or wrap a Bytes
@@ -3454,9 +3458,19 @@ Bytes ends at its first zero byte, so its .len() and its
 conversions scan the bytes, a branch on each. Secret byte
 strings are List(Secret(UInt(8))).
 
+Whether a type holds a secret is decided by its structure, never
+by its head: every container (List, ListBuf, Set, Map keys and
+values, Option, Result, fixed-capacity lists), record field,
+sum payload, alias and generic argument is followed, and an
+alias of a secret is a secret. A spawn region's result also
+may not hold a File at any depth (§19), and a region that
+returns a closure may not handle a secret, since a closure's
+captures are not in its type.
+
 No observation behavior reaches a secret. The structural Show
-and Serialize refuse a type that holds one at any depth and
-name the field path (E0256). Show, Serialize, Hash, Eq and Ord
+and Serialize refuse a type that holds one at any depth, inside
+a List, Option or Map as much as in a record, and name the path
+to it, e.g. List(Login) -> Login.pass: Secret(Str) (E0256). Show, Serialize, Hash, Eq and Ord
 are never given for a type whose arguments contain a secret,
 whether declared, asked for by a verb, or needed by a generic
 function's copy (E0257); a generic function is checked per
