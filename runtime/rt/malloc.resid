@@ -219,9 +219,25 @@ pub Int mem_take(Int n) {
 Int mem_retry(Int n, Int lim) {
     Int big = ld64(heap_tls() + 408);
     _ = cache_flush(heap_tls());
-    if (rg_cache_flush() + big == 0) { return over_budget(lim); }
+    if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, 0); }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    if (now > lim) { return mem_give(n) + over_budget(lim); }
+    if (now > lim) { return mem_give(n) + mem_wait_retry(n, lim, 0); }
+    return 0;
+}
+
+// Still past the budget. A refusal no catch takes ends the process, so a
+// thread with no catch active (main, outside a spawn's start) that has
+// jobs of its own running first waits for them to give memory back: up
+// to 100 waits of 10 ms for one of them to end (ctl.resid, sp_wait_child),
+// each followed by another try. Jobs a loop let run on, each holding
+// memory of its own, filled the budget, and the loop's next 64 KB was
+// refused, an abort (red team H2, round 4). Under a catch (a job, a
+// spawn's start) the refusal is the spawn's Err as before.
+@cold
+Int mem_wait_retry(Int n, Int lim, Int k) {
+    if (k >= 100 || !sp_wait_child(10)) { return over_budget(lim); }
+    Int now = resid_raw_fetch_add(mem_used(), n) + n;
+    if (now > lim) { return mem_give(n) + mem_wait_retry(n, lim, k + 1); }
     return 0;
 }
 
