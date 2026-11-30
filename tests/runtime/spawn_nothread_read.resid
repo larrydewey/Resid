@@ -1,0 +1,23 @@
+// Red team R1 (fix-r5, round 6): spawns when no thread can be started
+// (run.sh sets RESID_FAULT=5 RESID_FAULT_EVERY=1; as under a pids limit).
+// A fork-join whose results are read with nothing in between runs on the
+// spawning thread (the compiler's lw_spawn_inline_ok), as before round 5,
+// where both were Err; so does a spawn at the end of a for body (the
+// block's end joins it). One followed by a statement that does something
+// (a print) is refused after a short wait, its Err said once on stderr
+// because nobody reads it: before, only a loop job's was said.
+Int sum(Int a, Int b) { if (a >= b) { return 0; } return a + sum(a + 1, b); }
+Int say(Int i) { println(f"job {i} ran"); return i; }
+Int main() {
+    Result(Int, RegionError) x = spawn () { return sum(0, 5000); };
+    Result(Int, RegionError) y = spawn () { return sum(5000, 10000); };
+    Int a = match (x) { Ok(v) => v, Err(e) => 0 - 1 };
+    Int b = match (y) { Ok(v) => v, Err(e) => 0 - 1 };
+    println(f"{a} {b}");
+    for (Int i in 0..3) {
+        Result(Int, RegionError) r = spawn () { return say(i); };
+    }
+    Result(Int, RegionError) s = spawn () { return say(99); };
+    println("main done");
+    return 0;
+}

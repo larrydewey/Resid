@@ -1,0 +1,31 @@
+// Red team R2 (fix-r5, round 6): a stuck program under a budget. A tail
+// loop starts 100 jobs that each hold 1 MB and run 16 s (servers, as far
+// as the loop can tell) under RESID_MEM_LIMIT=40. Once the budget is short
+// of room a start waits for a job to end; none does, so after 10 s with
+// none ending (sp_stall_ns) the start is refused, and the starts after it
+// at once: the loop ends, its unread Errs said once on stderr. Prints
+// whether the loop's last step came at least 10 s and under 15 s in (its
+// return then joins the jobs, at 16 s).
+import "clock.resid";
+@requires(clock) Int hold(Int i, Int until) {
+    List(Int) z = [];
+    List(Int) b = z.grow(125000, i);
+    _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000);
+    return b[3];
+}
+@requires(clock) Int lp(Int i, Int n, Int t0, Int until) {
+    if (i >= n) {
+        Int ms = clock_monotonic_ns() / 1000000 - t0;
+        println(f"stalled then refused: {ms >= 10000 && ms < 15000}");
+        return i;
+    }
+    List(Int) z = [];
+    List(Int) g = z.grow(100, i);
+    Result(Int, RegionError) r = spawn (clock) { return hold(g[1], until); };
+    return lp(i + 1, n, t0, until);
+}
+@requires(clock) Int main() {
+    Int t0 = clock_monotonic_ns() / 1000000;
+    _ = lp(0, 100, t0, t0 + 16000);
+    return 0;
+}

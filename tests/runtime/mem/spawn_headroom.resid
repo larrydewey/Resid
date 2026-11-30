@@ -2,12 +2,15 @@
 // the program holds most of its budget in one live list, then a tail
 // loop starts 50 unread jobs capturing an Int: all 50 run (the capture
 // headroom counts only copies that took memory). `jobs`: unread jobs each
-// allocate 2 MB of their own for 200 ms while the step makes 64 KB: the
-// step waits for its jobs to give memory back instead of aborting
-// (malloc.resid, mem_wait_retry).
+// allocate 2 MB of their own for 200 ms (`jobs 200`; `jobs 1500`: 1.5 s) while the
+// step makes 64 KB: the step waits for its jobs to give memory back
+// instead of aborting (malloc.resid, mem_wait_retry), and loop job starts
+// wait for room while jobs keep ending (ctl.resid, sp_pace). With jobs
+// living 1.5 s the step's wait, bounded at 1 s in all, aborted (red team
+// R2, round 6).
 import "clock.resid";
 @requires(clock) Int small(Int i) { println(f"ran {i}"); return i; }
-@requires(clock) Int hog(Int i) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(200); return b[7]; }
+@requires(clock) Int hog(Int i, Int ms) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(ms); return b[7]; }
 @requires(clock) Int lp_small(Int i, Int n) {
     if (i >= n) { return i; }
     List(Int) z = [];
@@ -15,12 +18,12 @@ import "clock.resid";
     Result(Int, RegionError) r = spawn (clock) { return small(i); };
     return lp_small(i + 1, n);
 }
-@requires(clock) Int lp_hog(Int i, Int n) {
+@requires(clock) Int lp_hog(Int i, Int n, Int ms) {
     if (i >= n) { return i; }
     List(Int) z = [];
     List(Int) g = z.grow(8000, i);
-    Result(Int, RegionError) r = spawn (clock) { return hog(i); };
-    return lp_hog(i + 1, n);
+    Result(Int, RegionError) r = spawn (clock) { return hog(i, ms); };
+    return lp_hog(i + 1, n, ms);
 }
 @requires(clock, args) Int main() {
     Str m = args.get(1);
@@ -31,6 +34,6 @@ import "clock.resid";
         println(f"held {live.len()}");
         return 0;
     }
-    println(f"steps {lp_hog(0, 200)}");
+    println(f"steps {lp_hog(0, 200, str_parse_int(args.get(2)))}");
     return 0;
 }
