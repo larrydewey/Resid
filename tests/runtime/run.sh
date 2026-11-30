@@ -717,9 +717,44 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_headroom.resid -o "$W/spaw
     && [ "$(cat "$W/spawn_headroom2.out")" = "steps 200" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_no_thread.resid -o "$W/spawn_no_thread") > "$W/spawn_no_thread.log" 2>&1; then
     RESID_SPAWN_STACK_MB=1048576 timeout 20 "$W/spawn_no_thread" 400 > "$W/spawn_no_thread.out" 2>&1
-    if grep -q "^main done$" "$W/spawn_no_thread.out"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL a loop job no thread can start: $(grep -v '^up' "$W/spawn_no_thread.out" | head -3 | tr '\n' ' ')"; fi
+    RESID_FAULT=5 RESID_FAULT_EVERY=1 timeout 20 "$W/spawn_no_thread" 400 >> "$W/spawn_no_thread.out" 2>&1
+    if [ "$(grep -c "^main done$" "$W/spawn_no_thread.out")" = 2 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL a loop job no thread can start: $(grep -v '^up' "$W/spawn_no_thread.out" | head -3 | tr '\n' ' ')"; fi
 else
     fail=$((fail + 1)); echo "FAIL the budget's headroom for loop jobs: $(grep -c '^ran ' "$W/spawn_headroom.out" 2>/dev/null) ran; $(tail -1 "$W/spawn_headroom2.out" "$W/spawn_headroom.err" 2>/dev/null | tr '\n' ' ')"
+fi
+# Round 5 of the review: a loop job's start under a budget with room does
+# not wait on a server (P1: 3000 starts behind 10 servers took 6.5 s under
+# 1024 MB); a refused loop job left unread is said even when the step reads
+# other refused jobs, or one twice (N1); a spawn no thread can start is
+# Err, never run inline where its job waited for the spawner for ever, and
+# 16 GB thread stacks start (I1).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_pace.resid -o "$W/spawn_pace") > "$W/spawn_pace.log" 2>&1 \
+    && RESID_MEM_LIMIT=1024 timeout 60 "$W/spawn_pace" 10 > "$W/spawn_pace.out" 2>&1 \
+    && [ "$(tr '\n' '|' < "$W/spawn_pace.out")" = "fast|main done|" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loop job starts behind servers under a budget: $(tr '\n' ' ' < "$W/spawn_pace.out" 2>/dev/null) $(grep -m1 -i error "$W/spawn_pace.log" 2>/dev/null)"
+fi
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_note.resid -o "$W/spawn_note") > "$W/spawn_note.log" 2>&1; then
+    ok=1
+    for m in alone:0 withread:5 twice:10; do
+        RESID_FAULT=1 RESID_FAULT_EVERY=1 timeout 60 "$W/spawn_note" "${m%%:*}" > "$W/spawn_note.out" 2> "$W/spawn_note.err"
+        [ "$(cat "$W/spawn_note.out")" = "read errs ${m##*:}" ] \
+            && [ "$(cat "$W/spawn_note.err")" = "resid: a spawn its step did not wait for was refused (memory budget, or no thread could start); its job did not run" ] \
+            || { ok=0; echo "FAIL the note for an unread refused loop job (${m%%:*}): $(cat "$W/spawn_note.out" "$W/spawn_note.err" | tr '\n' ' ')"; }
+    done
+    if [ $ok = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
+else
+    fail=$((fail + 1)); echo "FAIL the note for an unread refused loop job: $(grep -m1 -i error "$W/spawn_note.log")"
+fi
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_inline_wait.resid -o "$W/spawn_inline_wait") > "$W/spawn_inline_wait.log" 2>&1 \
+    && RESID_SPAWN_STACK_MB=16384 timeout 20 "$W/spawn_inline_wait" > "$W/spawn_inline_wait.out" 2>&1 \
+    && [ "$(cat "$W/spawn_inline_wait.out")" = "received 5 bytes, sent true" ] \
+    && RESID_FAULT=5 RESID_FAULT_EVERY=1 timeout 20 "$W/spawn_inline_wait" > "$W/spawn_inline_wait.out" 2>&1 \
+    && [ "$(cat "$W/spawn_inline_wait.out")" = "received -1 bytes, sent true" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a spawn no thread can start, 16 GB stacks: $(cat "$W/spawn_inline_wait.out" 2>/dev/null) $(grep -m1 -i error "$W/spawn_inline_wait.log" 2>/dev/null)"
 fi
 # Fixed-capacity captures of a loop job (red team G1): their staged copies
 # lie in the loop's region; their bytes move into the job's own.

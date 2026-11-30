@@ -1,0 +1,26 @@
+// Red team N1 (fix-r5, round 5): the note for a refused loop job its step
+// let go of unread. Run with every start refused (RESID_FAULT=1,
+// RESID_FAULT_EVERY=1). Mode "alone": each step's loop job is refused.
+// Mode "withread": each step also starts a job it reads (no loop job),
+// refused too; reading that Err used up the loop job's count and the note
+// never came. Mode "twice": the step reads its loop job's Err twice on
+// some paths, and lets another go unread.
+import "clock.resid";
+@requires(clock) Int lp(Str mode, Int i, Int n, Int errs) {
+    if (i >= n) { return errs; }
+    List(Int) z = [];
+    List(Int) g = z.grow(1000, i);
+    Result(Int, RegionError) a = spawn (clock) { return g[1]; };
+    if (mode == "withread") {
+        Result(Int, RegionError) b = spawn (clock) { return i; };
+        Int e = match (b) { Ok(_) => 0, Err(_) => 1 };
+        return lp(mode, i + 1, n, errs + e);
+    }
+    if (mode == "twice") {
+        Result(Int, RegionError) c = spawn (clock) { return g[2]; };
+        Int e = if (i >= 0) { (match (c) { Ok(_) => 0, Err(_) => 1 }) + (match (c) { Ok(_) => 0, Err(_) => 1 }) } else { 0 };
+        return lp(mode, i + 1, n, errs + e);
+    }
+    return lp(mode, i + 1, n, errs);
+}
+@requires(clock, args) Int main() { println(f"read errs {lp(args.get(1), 0, 5, 0)}"); return 0; }

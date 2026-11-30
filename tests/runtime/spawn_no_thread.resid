@@ -1,5 +1,6 @@
 // Red team T1 (fix-r5, round 4): when no thread can start (run.sh sets
-// RESID_SPAWN_STACK_MB to its maximum), a job a tail loop lets run on is
+// RESID_SPAWN_STACK_MB to its maximum, then RESID_FAULT=5), a job a tail
+// loop lets run on is
 // refused, its Err said once on stderr, rather than run inline on the
 // loop's thread, where a server never let the loop go on.
 import "clock.resid";
