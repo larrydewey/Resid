@@ -1,0 +1,2 @@
+a spawn region returns values, not open files (spec §19)
+Reader -> Reader.rd: Int closure(File)

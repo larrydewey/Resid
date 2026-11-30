@@ -1,0 +1,12 @@
+// A conservative refusal (spec §19): a closure that takes a File as a
+// parameter holds none, but the result type names File, so the check,
+// which reads types, refuses it.
+type Reader = { Int closure(File) rd; Str name; };
+@requires(filesystem)
+Int main() {
+    Result(Reader, RegionError) r = spawn (filesystem) {
+        Int closure(File) c = lambda(f) { filesystem.size(f) };
+        return Reader {.rd = c, .name = "x"};
+    };
+    return 0;
+}

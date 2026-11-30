@@ -3463,9 +3463,18 @@ by its head: every container (List, ListBuf, Set, Map keys and
 values, Option, Result, fixed-capacity lists), record field,
 sum payload, alias and generic argument is followed, and an
 alias of a secret is a secret. A spawn region's result also
-may not hold a File at any depth (§19), and a region that
-returns a closure may not handle a secret, since a closure's
-captures are not in its type.
+may not hold a File at any depth (§19). A closure's captures
+are not in its type: when a region's result can hold a closure,
+no lambda the region may return -- one in its body, or in a
+function it calls or names whose result can hold a closure,
+transitively -- may capture a variable whose type reaches a
+File or a secret, or is a type parameter; a closure brought in
+from outside the region, or a call of a behavior verb, is
+refused because its captures cannot be known (E0255 for a
+secret). A program is taken to have secrets when it writes
+Secret( or calls a builtin that makes one (secret, classify,
+ct_select, ct_nonzero, ...); a secret made anywhere else stops
+the compile rather than skip these checks.
 
 No observation behavior reaches a secret. The structural Show
 and Serialize refuse a type that holds one at any depth, inside

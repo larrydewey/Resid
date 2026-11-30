@@ -1,0 +1,11 @@
+// A spawn region returns values, not open files (spec §19): a closure it
+// returns may not capture a File the region opened.
+@requires(filesystem)
+Int main() {
+    Result(Int closure(Int), RegionError) r = spawn (filesystem) {
+        File g = filesystem.open("@TMP@/in.txt");
+        Int closure(Int) c = lambda(k) { filesystem.size(g) + k };
+        return c;
+    };
+    return 0;
+}

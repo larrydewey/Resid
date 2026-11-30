@@ -1,0 +1,9 @@
+// A closure from outside the region, returned by it: what it captures
+// cannot be known at the spawn, so the check fails closed (spec §19).
+@requires(filesystem)
+Int main() {
+    Int n = rt 3;
+    Int closure(Int) c = lambda(k) { k + n };
+    Result(Int closure(Int), RegionError) r = spawn () { return c; };
+    return 0;
+}

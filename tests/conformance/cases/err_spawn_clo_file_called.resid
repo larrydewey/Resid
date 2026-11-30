@@ -1,0 +1,12 @@
+// A closure made by a function the region calls, capturing the File it
+// was given (spec §19): the called function's lambdas are checked too.
+@requires(filesystem)
+Int closure(Int) sizer(File f) { return lambda(k) { filesystem.size(f) + k }; }
+
+@requires(filesystem)
+Int main() {
+    Result(List(Int closure(Int)), RegionError) r = spawn (filesystem) {
+        return [sizer(filesystem.open("@TMP@/in.txt"))];
+    };
+    return 0;
+}

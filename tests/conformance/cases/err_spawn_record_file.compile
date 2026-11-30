@@ -1,2 +1,2 @@
-returns values, not handles
+returns values, not open files (spec §19)
 Holder -> Holder.f: File

@@ -1,0 +1,11 @@
+// A closure capturing a File, returned inside a Map (spec §19).
+@requires(filesystem)
+Int main() {
+    Result(Map(Str, Int closure(Int)), RegionError) r = spawn (filesystem) {
+        File g = filesystem.open("@TMP@/in.txt");
+        Int closure(Int) c = lambda(k) { filesystem.size(g) + k };
+        Map(Str, Int closure(Int)) m = {"a": c};
+        return m;
+    };
+    return 0;
+}

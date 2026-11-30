@@ -1,0 +1,13 @@
+// A spawn region opens a File and returns a closure capturing it, made
+// by a function it calls (spec §19).
+@requires(filesystem)
+Int closure() mk(File f) { return lambda() { filesystem.size(f) }; }
+@requires(filesystem)
+Int main() {
+    Result(Int closure(), RegionError) r = spawn (filesystem) {
+        File f = filesystem.open("@TMP@/in.txt");
+        Int closure() g = mk(f);
+        return g;
+    };
+    return 0;
+}

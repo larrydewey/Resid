@@ -1,0 +1,2 @@
+a spawn region returns values, not open files (spec §19)
+brings one in from outside the region

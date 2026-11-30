@@ -1,0 +1,24 @@
+// A spawn returning a closure over an Int calls a helper that makes a
+// File-capturing lambda for its own use and returns an Int: no closure
+// leaves a function whose result cannot hold one, so the helper's lambdas
+// are not the region's (spec §19) and the spawn is allowed.
+@requires(filesystem)
+Int count_size(Str p) {
+    File g = filesystem.open(p);
+    Int closure(Int) sz = lambda(k) { filesystem.size(g) + k };
+    Int n = sz(0);
+    Bool c = filesystem.close(g);
+    return n;
+}
+
+@requires(filesystem)
+Int main() {
+    Result(Int closure(Int), RegionError) r = spawn (filesystem) {
+        Int n = count_size("@TMP@/in.txt");
+        Int closure(Int) c = lambda(k) { n + k };
+        return c;
+    };
+    Int closure(Int) z = lambda(k) { -1 };
+    println(f"{(match (r) { Ok(x) => x, Err(e) => z })(1)}");
+    return 0;
+}
