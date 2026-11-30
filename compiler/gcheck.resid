@@ -3835,7 +3835,7 @@ Int gk_moved_by(GK k, Int root, Int s, Int id) {
     Int d = if (n.kind == "ref") { kg_def(k.rs, id) } else { -1 };
     Bool outside = d >= 0 && (g.ns[d].sp < g.ns[s].sp || g.ns[d].sp > g.ns[s].ep);
     // A handle binding or parameter declares its type as its first kid.
-    Bool handle = outside && g.ns[d].nk > 0 && gk_file_path(k.fs, [g.ns[kg_kid(g, d, 0)].text], [g.ns[kg_kid(g, d, 0)].text], 0, []) != "";
+    Bool handle = outside && g.ns[d].nk > 0 && gk_tok_path(k.fs, k.secd, "File", g.ns[kg_kid(g, d, 0)].text) != "";
     Int later = if (handle) { gk_use_after(k, root, d, g.ns[s].ep) } else { -1 };
     if (later >= 0) { return later; }
     return gk_moved_by_kids(k, root, s, id, 0, n.nk);
@@ -4787,11 +4787,11 @@ GKFs gk_all_facts(GK k, List(Int) fnode, Int i, GKFs a) {
 
 // The names of fn node `d`'s parameters whose type reaches a File (a File,
 // or an Option, list, record, sum or alias holding one: gk_file_path).
-List(Str) gk_file_params(Sigs fs, Kg g, Int d, Int i, ListBuf(Str) acc) {
+List(Str) gk_file_params(Sigs fs, SIX x, Kg g, Int d, Int i, ListBuf(Str) acc) {
     if (i >= g.ns[d].nk - 1) { return acc.finish(); }
     Int p = kg_kid(g, d, i);
-    Bool file = g.ns[p].kind == "param" && gk_file_path(fs, [g.ns[kg_kid(g, p, 0)].text], [g.ns[kg_kid(g, p, 0)].text], 0, []) != "";
-    return gk_file_params(fs, g, d, i + 1, if (file) { acc.push(g.ns[p].text) } else { acc });
+    Bool file = g.ns[p].kind == "param" && gk_tok_path(fs, x, "File", g.ns[kg_kid(g, p, 0)].text) != "";
+    return gk_file_params(fs, x, g, d, i + 1, if (file) { acc.push(g.ns[p].text) } else { acc });
 }
 
 // Does the body pass a File parameter as the sole argument of another user fn?
@@ -4836,7 +4836,7 @@ Str gk_enforce_func(GK k, List(Int) fnode, List(Str) eff, List(GKF) facts, Int f
     }
     Str effc = eff[fi];
     List(Str) none = [];
-    List(Str) fps = gk_file_params(k.fs, k.g, fnode[fi], 1, ListBuf());
+    List(Str) fps = gk_file_params(k.fs, k.secd, k.g, fnode[fi], 1, ListBuf());
     if (fps.len() > 0 && effc != "" && !caps_contain_family(effc, "filesystem")) {
         if (gk_file_passed(k, fnode[fi], fnode[fi], fps)) {
             return "call passes a File handle value as an argument into a region whose capability set [" + fmt_caps(effc) + "] does not grant `filesystem`";
@@ -5306,9 +5306,9 @@ Bool gm_unknown_types(Kg g, Int id, Map(Str, Int) known, Sigs fs, SIX x, Str src
     Str u = if (g.ns[id].kind == "ty") { gm_unknown_in(g.ns[id].text, 0, known) } else { "" };
     Str sk = if (g.ns[id].kind == "ty" && u == "") { sec_key_err(fs, x, g.ns[id].text) } else { "" };
     if (sk != "") { gk_diag("E0253", sk, g, id, src, smap); }
-    Str sb = if (g.ns[id].kind == "ty" && u == "" && sk == "") { sec_bytes_err(sec_unalias(fs, g.ns[id].text)) } else { "" };
+    Str sb = if (g.ns[id].kind == "ty" && u == "" && sk == "") { sec_bytes_err(sec_unalias_x(fs, x, g.ns[id].text)) } else { "" };
     if (sb != "") { gk_diag("E0253", sb, g, id, src, smap); }
-    Str sw = if (g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "") { sec_wide_err(sec_unalias(fs, g.ns[id].text)) } else { "" };
+    Str sw = if (g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "") { sec_wide_err(sec_unalias_x(fs, x, g.ns[id].text)) } else { "" };
     if (sw != "") { gk_diag("E0258", sw, g, id, src, smap); }
     Bool mk = g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "" && sw == "" && (str_contains(g.ns[id].text, "Map(") || str_contains(g.ns[id].text, "Set("));
     Str ke = if (mk) { key_type_err(fs, g.ns[id].text, 0) } else { "" };
@@ -5506,7 +5506,7 @@ pub Bool sec_is(Str t) { return ty_is(str_trim(t), "Secret("); }
 // t with its aliases resolved when it is not a secret itself, so an alias
 // of a secret (type SK = Secret(Int)) is one wherever a value's own type
 // decides a rule (sec_unalias).
-Str sec_res(GK k, Str t) { return if (k.fs.ctn.len() == 0 || sec_is(t)) { t } else { sec_unalias(k.fs, t) }; }
+Str sec_res(GK k, Str t) { return if (k.fs.ctn.len() == 0 || sec_is(t)) { t } else { sec_unalias_x(k.fs, k.secd, t) }; }
 
 pub Str sec_inner(Str t) {
     Str c = str_trim(t);
@@ -5662,10 +5662,10 @@ pub Str sec_path(GK k, Str b, Str t) {
     if (!sec_is(t) && sec_own_inst(k, b, t)) { return ""; }
     // Every declared type the value reaches, then the walk again without
     // looking into those with their own instance.
-    SRW w = sec_reach(k.fs, k.secd, [t], [t], 0, sec_nomap(), [], true);
+    SRW w = sec_reach(k.fs, k.secd, "Secret", [t], [t], 0, sec_nomap(), [], true);
     List(Str) stop = sec_own_names(k, b, w.seen, 0, []);
     if (stop.len() == 0) { return p; }
-    return sec_reach(k.fs, k.secd, [t], [t], 0, sec_decl_heads(stop, 0, sec_nomap()), [], false).path;
+    return sec_reach(k.fs, k.secd, "Secret", [t], [t], 0, sec_decl_heads(stop, 0, sec_nomap()), [], false).path;
 }
 
 // The declared types among ns (records, sums, aliases) with their own
@@ -6414,7 +6414,7 @@ Str gk_lam_file(GK k, Int root, Int id) {
         Int d = kg_def(k.rs, id);
         Bool outside = d >= 0 && (k.g.ns[d].sp < k.g.ns[root].sp || k.g.ns[d].sp >= k.g.ns[root].ep);
         Str ty = if (outside) { k.tys.get(d) else { "" } } else { "" };
-        Str fp = if (ty == "") { "" } else { gk_file_path(k.fs, [ty], [ty], 0, []) };
+        Str fp = if (ty == "") { "" } else { gk_tok_path(k.fs, k.secd, "File", ty) };
         if (fp != "") { return n.text + ": " + fp; }
         Str sp = if (ty == "") { "" } else { sec_path_x(k.fs, k.secd, ty) };
         if (sp != "") { return n.text + ": " + sp; }
@@ -6437,7 +6437,7 @@ Int gk_out_clo(GK k, Int root, Int id) {
         Int d = kg_def(k.rs, id);
         Bool outside = d >= 0 && (k.g.ns[d].sp < k.g.ns[root].sp || k.g.ns[d].sp >= k.g.ns[root].ep);
         Str ty = if (outside) { k.tys.get(d) else { "" } } else { "" };
-        if (ty != "" && gk_reach_path(k.fs, "closure", [ty], [ty], 0, []) != "") { return id; }
+        if (ty != "" && gk_tok_path(k.fs, k.secd, "closure", ty) != "") { return id; }
     }
     return gk_out_clo_kids(k, root, id, 0);
 }
@@ -6500,7 +6500,7 @@ List(Str) gk_sc_new(GK k, List(Str) cs, Int i, List(Str) done, List(Str) acc) {
     if (i >= cs.len()) { return acc; }
     Int fi = ck_fn_index(k.fs, cs[i]);
     Str rt = if (fi >= 0 && fi < k.fs.rets.len()) { k.fs.rets[fi] } else { "closure" };
-    Bool out = gm_has_var(rt) || gk_reach_path(k.fs, "closure", [rt], [rt], 0, []) != "";
+    Bool out = gm_has_var(rt) || gk_tok_path(k.fs, k.secd, "closure", rt) != "";
     Bool add = out && !done.contains(cs[i]) && !acc.contains(cs[i]);
     return gk_sc_new(k, cs, i + 1, done, if (add) { acc.concat([cs[i]]) } else { acc });
 }
@@ -6562,22 +6562,49 @@ pub Str gk_secret_path(Sigs fs, Str t) { return sec_path_x(fs, sec_noindex(), t)
 
 // The same with the declared types indexed (a check's GK.secd), so a
 // program with thousands of types is walked without a scan per type.
+// gk_reach_path for token `tok` ("File", "closure") through the index.
+Str gk_tok_path(Sigs fs, SIX x, Str tok, Str t) {
+    if (str_trim(t) == "") { return ""; }
+    return sec_reach(fs, x, tok, [t], [t], 0, sec_nomap(), [], false).path;
+}
+
 Str sec_path_x(Sigs fs, SIX x, Str t) {
     if (str_trim(t) == "") { return ""; }
-    return sec_reach(fs, x, [t], [t], 0, sec_nomap(), [], false).path;
+    return sec_reach(fs, x, "Secret", [t], [t], 0, sec_nomap(), [], false).path;
 }
 
 // Each record's, sum's and alias's first declaration by name, and the
 // record and sum names (`dh`, the stops of sec_direct_path). `on` false:
 // no index, the tables are searched (key_index).
-type SIX = { Bool on; Map(Str, Int) st; Map(Str, Int) su; Map(Str, Int) ct; Map(Str, Int) dh; };
+// `sa`: the aliases whose target holds a secret (sec_unalias_x).
+type SIX = { Bool on; Map(Str, Int) st; Map(Str, Int) su; Map(Str, Int) ct; Map(Str, Int) dh; List(Str) sa; };
 
-SIX sec_noindex() { return SIX {.on = false, .st = sec_nomap(), .su = sec_nomap(), .ct = sec_nomap(), .dh = sec_nomap()}; }
+SIX sec_noindex() { List(Str) none = []; return SIX {.on = false, .st = sec_nomap(), .su = sec_nomap(), .ct = sec_nomap(), .dh = sec_nomap(), .sa = none}; }
 
 SIX sec_index(Sigs fs) {
     Map(Str, Int) st = sec_index_of(fs.stn, 0, sec_nomap());
     Map(Str, Int) su = sec_index_of(fs.sun, 0, sec_nomap());
-    return SIX {.on = true, .st = st, .su = su, .ct = sec_index_of(fs.ctn, 0, sec_nomap()), .dh = sec_decl_heads(fs.sun, 0, sec_decl_heads(fs.stn, 0, sec_nomap()))};
+    SIX x = SIX {.on = true, .st = st, .su = su, .ct = sec_index_of(fs.ctn, 0, sec_nomap()), .dh = sec_decl_heads(fs.sun, 0, sec_decl_heads(fs.stn, 0, sec_nomap())), .sa = []};
+    return SIX {.on = true, .st = x.st, .su = x.su, .ct = x.ct, .dh = x.dh, .sa = sec_alias_secrets(fs, x, 0, [])};
+}
+
+List(Str) sec_alias_secrets(Sigs fs, SIX x, Int i, List(Str) acc) {
+    if (i >= fs.ctn.len()) { return acc; }
+    Str n = ty_head(fs.ctn[i]);
+    return sec_alias_secrets(fs, x, i + 1, if (sec_path_x(fs, x, n) != "") { acc.concat([n]) } else { acc });
+}
+
+// sec_unalias, skipped (t as it is) when it cannot change a check: t
+// writes no Secret( and names no alias of a secret.
+Str sec_unalias_x(Sigs fs, SIX x, Str t) {
+    if (fs.ctn.len() == 0) { return t; }
+    if (x.on && !str_contains(t, "Secret(") && !sec_names_any(t, x.sa, 0)) { return t; }
+    return sec_unalias(fs, t);
+}
+
+Bool sec_names_any(Str t, List(Str) ns, Int i) {
+    if (i >= ns.len()) { return false; }
+    return str_contains(t, ns[i]) || sec_names_any(t, ns, i + 1);
 }
 
 Map(Str, Int) sec_index_of(List(Str) ns, Int i, Map(Str, Int) m) {
@@ -6599,7 +6626,7 @@ Map(Str, Int) sec_nomap() { Map(Str, Int) m = {}; return m; }
 // record's or sum's own instance is checked as the function it names).
 Str sec_direct_path(GK k, Str t) {
     if (str_trim(t) == "") { return ""; }
-    return sec_reach(k.fs, k.secd, [t], [t], 0, k.secd.dh, [], false).path;
+    return sec_reach(k.fs, k.secd, "Secret", [t], [t], 0, k.secd.dh, [], false).path;
 }
 
 Map(Str, Int) sec_decl_heads(List(Str) ns, Int i, Map(Str, Int) acc) {
@@ -6614,12 +6641,12 @@ Map(Str, Int) sec_decl_heads(List(Str) ns, Int i, Map(Str, Int) acc) {
 // thousands of types walks in linear time).
 type SRW = { Str path; List(Str) seen; };
 
-SRW sec_reach(Sigs fs, SIX x, List(Str) ws, List(Str) ps, Int i, Map(Str, Int) stop, List(Str) seen, Bool all) {
+SRW sec_reach(Sigs fs, SIX x, Str tok, List(Str) ws, List(Str) ps, Int i, Map(Str, Int) stop, List(Str) seen, Bool all) {
     if (i >= ws.len()) { return SRW {.path = "", .seen = seen}; }
     List(Str) toks = gk_ty_idents(ws[i], 0, 0, []);
-    if (toks.contains("Secret") && !all) { return SRW {.path = ps[i], .seen = seen}; }
+    if (toks.contains(tok) && !all) { return SRW {.path = ps[i], .seen = seen}; }
     SFP n = sec_fp_more(fs, x, toks, ps[i], 0, SFP {.ws = [], .ps = [], .stop = stop, .seen = seen});
-    return sec_reach(fs, x, ws.concat(n.ws), ps.concat(n.ps), i + 1, n.stop, n.seen, all);
+    return sec_reach(fs, x, tok, ws.concat(n.ws), ps.concat(n.ps), i + 1, n.stop, n.seen, all);
 }
 
 // gk_fp_more with a Map of the names not to expand.
@@ -6916,7 +6943,7 @@ Bool sec_wide_int(Str t) {
 // types and generic copies are covered as well as written ones.
 Bool sec_wide_scan(GK k, List(Int) keys, List(Str) tys, Int i, Str src, Str smap) {
     if (i >= keys.len()) { return false; }
-    Str t = sec_unalias(k.fs, tys[keys[i] % 4294967296]);
+    Str t = sec_unalias_x(k.fs, k.secd, tys[keys[i] % 4294967296]);
     Str ek = if (str_contains(t, "Map(") || str_contains(t, "Set(")) { sec_key_err(k.fs, k.secd, t) } else { "" };
     if (ek != "") {
         gk_diag("E0253", ek, k.g, keys[i] / 4294967296, src, smap);
