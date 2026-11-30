@@ -1,0 +1,4 @@
+// Records and sums too.
+type Rec = { Int a; };
+type Rec = { Str b; };
+Int main() { return 0; }

@@ -1,0 +1,15 @@
+// An alias expanding more than 4096 aliases (a doubling, 12 deep) is refused, and named as such.
+type A0 = Int;
+type A1 = Result(A0, A0);
+type A2 = Result(A1, A1);
+type A3 = Result(A2, A2);
+type A4 = Result(A3, A3);
+type A5 = Result(A4, A4);
+type A6 = Result(A5, A5);
+type A7 = Result(A6, A6);
+type A8 = Result(A7, A7);
+type A9 = Result(A8, A8);
+type A10 = Result(A9, A9);
+type A11 = Result(A10, A10);
+type A12 = Result(A11, A11);
+Int main() { return 0; }

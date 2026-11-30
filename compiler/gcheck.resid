@@ -4601,6 +4601,36 @@ pub Kg gk_resolve_hidden_g(Kg g, Int unit) {
 
 Bool gk_any_true(List(Bool) xs, Int i) { return i < xs.len() && (xs[i] || gk_any_true(xs, i + 1)); }
 
+// A type name declared twice in one module, at its top level or in a
+// sandbox block (which narrows authority, not names: its declarations
+// are the module's). The rest of the compiler takes the first, so the
+// second would be silently ignored where it is not misread. The same
+// declaration repeated word for word is the one type.
+type GDT = { Map(Str, Int) seen; Bool bad; };
+
+GDT gk_dup_types(Kg g, Int id, Int i, Str src, Str smap, List(Int) nls, Map(Str, Int) seen) {
+    if (i >= g.ns[id].nk) { return GDT {.seen = seen, .bad = false}; }
+    Int d = kg_kid(g, id, i);
+    Str kind = g.ns[d].kind;
+    if (kind == "sandbox") {
+        GDT r = gk_dup_types(g, d, 0, src, smap, nls, seen);
+        GDT r2 = gk_dup_types(g, id, i + 1, src, smap, nls, r.seen);
+        return GDT {.seen = r2.seen, .bad = r.bad || r2.bad};
+    }
+    Bool ty = kind == "struct_t" || kind == "sum_t" || kind == "alias_t" || kind == "ctype_t" || kind == "cwhere_t";
+    if (!ty) { return gk_dup_types(g, id, i + 1, src, smap, nls, seen); }
+    Str file = diag_where(smap, gk_line_of(nls, g.ns[d].sp, 0, nls.len()) + 1).path;
+    Str key = file + "|" + g.ns[d].text;
+    Int first0 = seen.get(key) else { 0 - 1 };
+    // The same declaration again (a merged source, the compiler's own
+    // driver.resid) is one type, as the rest of the compiler reads it.
+    Bool alike = first0 >= 0 && g.ns[first0].kind == kind && kg_print(g, first0) == kg_print(g, d);
+    Int first = if (alike) { 0 - 1 } else { first0 };
+    if (first >= 0) { gk_diag("E0001", "type error: type " + g.ns[d].text + " is declared more than once in this module (a sandbox block is not a scope for names); give one of them another name", g, d, src, smap); }
+    GDT r = gk_dup_types(g, id, i + 1, src, smap, nls, if (first0 >= 0) { seen } else { seen.insert(key, d) });
+    return GDT {.seen = r.seen, .bad = r.bad || first >= 0};
+}
+
 // Alias declarations (plain, constraint) as gk_sigs_at finds them.
 type GAT = { List(Str) ns; List(Str) bs; List(Bool) plain; };
 
@@ -5436,8 +5466,12 @@ Bool gm_unknown_types(Kg g, Int id, Map(Str, Int) known, Sigs fs, Str src, Str s
     Bool mk = g.ns[id].kind == "ty" && u == "" && sk == "" && sb == "" && sw == "" && (str_contains(g.ns[id].text, "Map(") || str_contains(g.ns[id].text, "Set("));
     Str ke = if (mk) { key_type_err(fs, g.ns[id].text, 0) } else { "" };
     if (ke != "") { gk_diag("E0302", ke, g, id, src, smap); }
-    Bool deep = (g.ns[id].kind == "alias_t" || g.ns[id].kind == "ctype_t" || g.ns[id].kind == "cwhere_t") && ct_memo_bad(fs.ctm, g.ns[id].text);
-    if (deep) { gk_diag("E0001", "type error: alias " + g.ns[id].text + " names itself (directly or through other aliases) or expands more than 4096 aliases; spell part of it as a record", g, id, src, smap); }
+    // Refused aliases (ct_memo): one naming itself, one expanding more than
+    // 4096 aliases; one that names such an alias is refused with it.
+    Int dc = if (g.ns[id].kind == "alias_t" || g.ns[id].kind == "ctype_t" || g.ns[id].kind == "cwhere_t") { ct_memo_code(fs.ctm, g.ns[id].text) } else { 0 };
+    Bool deep = dc < 0;
+    if (dc == 0 - 1) { gk_diag("E0001", "type error: alias " + g.ns[id].text + " names itself, directly or through other aliases; spell part of it as a record", g, id, src, smap); }
+    if (dc == 0 - 2) { gk_diag("E0001", "type error: alias " + g.ns[id].text + " expands more than 4096 aliases; spell part of it as a record", g, id, src, smap); }
     // A constraint type keeps its name through checking (its predicate is
     // checked by it), so one that holds a secret or a handle would hide it
     // from the rules that know them by their text (gk_resolve_hidden);
@@ -5535,9 +5569,11 @@ pub GKR gk_analyze_m(Kg g, Int unit, Str src, Str smap0, Bool log, Bool fin, Str
     // A program with secrets logs every expression's type, so E0258 is
     // checked on inferred types and generic copies too (sec_wide_scan).
     TL tl = TL {.on = log || sec_graph_has(g, 0), .keys = e, .tys = es, .mem = e, .bm = e, .sh = es};
+    List(Int) nls = if (nls0.len() > 0) { nls0 } else { gk_newlines(src, 0, ListBuf()) };
+    Map(Str, Int) dt0 = {};
+    if (!lite && gk_dup_types(g, unit, 0, src, smap, nls, dt0).bad) { return GKR {.status = 1, .ty = es, .def = e, .rs = rs, .fs = sg.fs, .log = es}; }
     Map(Str, Int) m0 = {};
     if (!lite && gm_unknown_types(g, 0, gm_known_types(sg, m0), sg.fs, src, smap, false)) { return GKR {.status = 1, .ty = es, .def = e, .rs = rs, .fs = sg.fs, .log = es}; }
-    List(Int) nls = if (nls0.len() > 0) { nls0 } else { gk_newlines(src, 0, ListBuf()) };
     GX gx = gm_gx_init(g, unit, sg, src, smap0, nls);
     Map(Str, Int) vo0 = {};
     GK k = GK {.g = g, .rs = rs, .fs = sg.fs, .tys = gk_notys(), .tl = tl, .sd = sg.sd, .fnode = sg.fnode, .gx = gx, .vo = gk_vown(sg.fs.suv, 0, vo0), .only = only, .nls = nls, .oset = oset};

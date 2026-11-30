@@ -1442,7 +1442,10 @@ An attenuated import compiles the module inside
 `sandbox (caps)`. A module already imported without that
 bound cannot take it afterwards (E0216): import it
 attenuated first. Nested sandboxes meet (only narrow),
-and `sandbox ()` grants nothing.
+and `sandbox ()` grants nothing. A sandbox block narrows
+authority, not names: its declarations are the module's,
+and a type declared both inside and outside it, or twice
+anywhere in one module, is refused.
 
 A manifest dependency is compiled inside the ceiling its
 consumer's manifest lists (the driver's -depmap lines

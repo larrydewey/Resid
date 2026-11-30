@@ -578,14 +578,18 @@ Str ct_scalar_end(List(Str) ctn, List(Str) ctb, Str t) {
 // memoised (RB-46): `ix` names each alias's first entry, `use` the aliases
 // to replace (all of them, the plain ones, or those hiding a secret or a
 // handle), `full` what each in use erases to, `cost` how many aliases its
-// expansion replaced, or -1 when it names itself (`type A = List(A)`,
-// directly or through others) or expands more than 4096 aliases (`type
-// A2 = Map(A1, A1)` doubles at each step): the checker refuses such an
-// alias (gm_unknown_types), and its name is left as it is. Erasing a text
-// (ct_erase_m) is then one pass, whatever the chains and nesting.
+// expansion replaced, or a refusal: -1 for an alias that names itself
+// (`type A = List(A)`, directly or through others), -2 for one expanding
+// more than 4096 aliases (`type A2 = Map(A1, A1)` doubles at each step;
+// a chain 4097 long), -3 for one naming such an alias. The checker refuses
+// them (gm_unknown_types, which reports -1 and -2 at the alias itself),
+// and the name is left as it is. Erasing a text (ct_erase_m) is then one
+// pass, whatever the chains and nesting.
 type CTM = { Map(Str, Int) ix; List(Bool) use; List(Str) full; List(Int) cost; };
-type CTS = { Map(Int, Str) txt; Map(Int, Int) cost; Map(Int, Int) busy; };
-type CTE = { Str acc; Int cost; CTS s; };
+// The walk: memoised text and cost, the aliases being expanded (at their
+// depth), and the lowest such depth the last expansion reached back to.
+type CTS = { Map(Int, Str) txt; Map(Int, Int) cost; Map(Int, Int) busy; Int low; };
+type CTE = { Str acc; Int cost; Bool bad; Int low; CTS s; };
 
 pub CTM ctm_none() {
     Map(Str, Int) e = {};
@@ -599,9 +603,11 @@ pub CTM ct_memo(List(Str) ns, List(Str) bs, List(Bool) use) {
     Map(Str, Int) ix = ct_ix(ns, 0, e);
     Map(Int, Str) t0 = {};
     Map(Int, Int) c0 = {};
-    CTS s = ct_mx_all(ns, bs, ix, use, 0, CTS {.txt = t0, .cost = c0, .busy = c0});
+    CTS s = ct_mx_all(ns, bs, ix, use, 0, CTS {.txt = t0, .cost = c0, .busy = c0, .low = ct_nolow()});
     return CTM {.ix = ix, .use = use, .full = ct_m_full(ns, s, 0, ListBuf()), .cost = ct_m_cost(ns, s, 0, ListBuf())};
 }
+
+Int ct_nolow() { return 1 << 40; }
 
 // Every alias in use (all true).
 pub List(Bool) ct_all_use(List(Str) ns, Int i, ListBuf(Bool) acc) {
@@ -617,7 +623,7 @@ Map(Str, Int) ct_ix(List(Str) ns, Int i, Map(Str, Int) m) {
 
 CTS ct_mx_all(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Int i, CTS s) {
     if (i >= ns.len()) { return s; }
-    return ct_mx_all(ns, bs, ix, use, i + 1, if (use[i]) { ct_mx(ns, bs, ix, use, i, s) } else { s });
+    return ct_mx_all(ns, bs, ix, use, i + 1, if (use[i]) { ct_mx(ns, bs, ix, use, i, 0, s) } else { s });
 }
 
 List(Str) ct_m_full(List(Str) ns, CTS s, Int i, ListBuf(Str) acc) {
@@ -630,30 +636,35 @@ List(Int) ct_m_cost(List(Str) ns, CTS s, Int i, ListBuf(Int) acc) {
     return ct_m_cost(ns, s, i + 1, acc.push(s.cost.get(i) else { 0 }));
 }
 
-// Alias i's expansion, memoised in s.
-CTS ct_mx(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Int i, CTS s) {
-    if (s.cost.contains(i)) { return s; }
-    if (s.busy.contains(i)) { return CTS {.txt = s.txt.insert(i, ns[i]), .cost = s.cost.insert(i, 0 - 1), .busy = s.busy}; }
-    CTE e = ct_mtext(ns, bs, ix, use, str_trim(bs[i]), 0, 0, "", 1, CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy.insert(i, 1)});
-    Bool bad = e.cost < 0 || e.cost > 4096;
-    return CTS {.txt = e.s.txt.insert(i, if (bad) { ns[i] } else { str_trim(e.acc) }), .cost = e.s.cost.insert(i, if (bad) { 0 - 1 } else { e.cost }), .busy = e.s.busy};
+// Alias i's expansion at walk depth `depth`, memoised in s; s.low is the
+// lowest depth of an alias still being expanded that it reached (a cycle
+// through it), or ct_nolow().
+CTS ct_mx(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Int i, Int depth, CTS s) {
+    if (s.cost.contains(i)) { return CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy, .low = ct_nolow()}; }
+    Int bd = s.busy.get(i) else { 0 - 1 };
+    if (bd >= 0) { return CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy, .low = bd}; }
+    CTE e = ct_mtext(ns, bs, ix, use, str_trim(bs[i]), 0, 0, "", 1, false, ct_nolow(), depth, CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy.insert(i, depth), .low = ct_nolow()});
+    Bool cyc = e.low <= depth;
+    Int code = if (cyc) { 0 - 1 } else { if (e.bad) { 0 - 3 } else { if (e.cost > 4096) { 0 - 2 } else { e.cost } } };
+    return CTS {.txt = e.s.txt.insert(i, if (code < 0) { ns[i] } else { str_trim(e.acc) }), .cost = e.s.cost.insert(i, code), .busy = e.s.busy.remove(i), .low = if (e.low < depth) { e.low } else { ct_nolow() }};
 }
 
 // Text t from i with each alias in use replaced by its expansion; `from`
-// is where the text not yet copied to acc starts.
-CTE ct_mtext(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Str t, Int i, Int from, Str acc, Int cost, CTS s) {
+// is where the text not yet copied to acc starts; `bad`: a named alias is
+// refused; `low`: the lowest depth reached back to.
+CTE ct_mtext(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Str t, Int i, Int from, Str acc, Int cost, Bool bad, Int low, Int depth, CTS s) {
     Int n = str_len(t);
-    if (i >= n) { return CTE {.acc = acc + str_slice(t, from, n), .cost = cost, .s = s}; }
+    if (i >= n) { return CTE {.acc = acc + str_slice(t, from, n), .cost = cost, .bad = bad, .low = low, .s = s}; }
     Int c = str_char_at(t, i);
     Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
-    if (!id0) { return ct_mtext(ns, bs, ix, use, t, i + 1, from, acc, cost, s); }
+    if (!id0) { return ct_mtext(ns, bs, ix, use, t, i + 1, from, acc, cost, bad, low, depth, s); }
     Int e = ct_ident_end(t, i + 1);
     Int j = ct_word_at(ix, use, t, i, e, c);
-    if (j < 0) { return ct_mtext(ns, bs, ix, use, t, e, from, acc, cost, s); }
-    CTS s2 = ct_mx(ns, bs, ix, use, j, s);
-    Int cj = s2.cost.get(j) else { 0 - 1 };
-    Int c2 = if (cost < 0 || cj < 0) { 0 - 1 } else { cost + cj };
-    return ct_mtext(ns, bs, ix, use, t, e, e, acc + str_slice(t, from, i) + (s2.txt.get(j) else { ns[j] }), c2, s2);
+    if (j < 0) { return ct_mtext(ns, bs, ix, use, t, e, from, acc, cost, bad, low, depth, s); }
+    CTS s2 = ct_mx(ns, bs, ix, use, j, depth + 1, s);
+    // An alias still being expanded (a cycle) has no cost yet.
+    Int cj = if (s2.cost.contains(j)) { s2.cost.get(j) else { 0 - 1 } } else { 0 };
+    return ct_mtext(ns, bs, ix, use, t, e, e, acc + str_slice(t, from, i) + (s2.txt.get(j) else { ns[j] }), if (cj > 0) { cost + cj } else { cost }, bad || cj < 0, min(low, s2.low), depth, s2);
 }
 
 // The alias in use that the identifier t[i..e) names, or -1. A type's name
@@ -694,10 +705,12 @@ Str ct_m_in(CTM m, Str t, Int i, Int from, Str acc) {
     return ct_m_in(m, t, e, e, acc + str_slice(t, from, i) + m.full[j]);
 }
 
-// Whether alias `name` names itself or expands too far (ct_memo).
-pub Bool ct_memo_bad(CTM m, Str name) {
+// Whether alias `name` is refused (ct_memo), and why: its cost code.
+pub Bool ct_memo_bad(CTM m, Str name) { return ct_memo_code(m, name) < 0; }
+
+pub Int ct_memo_code(CTM m, Str name) {
     Int j = m.ix.get(name) else { 0 - 1 };
-    return j >= 0 && j < m.cost.len() && m.use[j] && m.cost[j] < 0;
+    return if (j >= 0 && j < m.cost.len() && m.use[j]) { m.cost[j] } else { 0 };
 }
 
 // Lowering's erasure through its signatures' memo (Funcs.ctm).
