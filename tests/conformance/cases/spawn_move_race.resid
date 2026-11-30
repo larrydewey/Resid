@@ -1,0 +1,27 @@
+// A File a spawn captures moves into its job (spec §19, at run time): the
+// job reads it from the start and closes it; the spawner's copy of the
+// record holding it no longer shares the open file or its offset: its
+// reads, in a region of their own, fail with the moved error, before and
+// after the join.
+type Keep = { File f; Int n; };
+Str txt(List(UInt(8)) b) { return if (b.len() == 0) { "" } else { str_from_code((Int) b[0]) + txt(b[1..]) }; }
+Str report(Str what, Result(Str, RegionError) r) {
+    return match r { Ok(s) => f"{what}: {s}", Err(e) => what + ": failed: " + e.message };
+}
+@requires(filesystem)
+Int main() {
+    Bool w = filesystem.write_all("@TMP@/race.txt", "0123456789abcdefghijklmnopqrstuvwxyz");
+    Keep k1 = Keep {.f = filesystem.open("@TMP@/race.txt"), .n = 1};
+    Keep k2 = k1;
+    Result(Str, RegionError) r = spawn (filesystem) {
+        Str a = txt(filesystem.read_some(k1.f, 6));
+        Str b = txt(filesystem.read_some(k1.f, 6));
+        Bool c = filesystem.close(k1.f);
+        return a + "/" + b + (if (c) { " closed" } else { "" });
+    };
+    File f2 = k2.f;
+    println(f"spawner: open {filesystem.is_open(f2)} read_failed {filesystem.read_failed(f2)}");
+    println(report("job", r));
+    println(report("spawner reads", spawn (filesystem) { return txt(filesystem.read_some(f2, 6)); }));
+    return 0;
+}

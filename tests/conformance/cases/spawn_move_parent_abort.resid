@@ -1,0 +1,14 @@
+// The spawning code itself using a copy of a File after a spawn took it
+// (spec §19, at run time): the program stops with the moved error, and
+// the File's descriptor is not touched (the job read it first).
+type Keep = { File f; Int n; };
+@requires(filesystem)
+Int main() {
+    Bool w = filesystem.write_all("@TMP@/h4.txt", "0123456789");
+    Keep k1 = Keep {.f = filesystem.open("@TMP@/h4.txt"), .n = 1};
+    Keep k2 = k1;
+    Result(Int, RegionError) r = spawn (filesystem) { return filesystem.read_some(k1.f, 4).len(); };
+    println(f"job {match (r) { Ok(n) => n, Err(e) => -1 }}");
+    println(f"spawner reads {filesystem.read_some(k2.f, 4).len()}");
+    return 0;
+}

@@ -509,10 +509,11 @@ Int dir_chunk(Int fd, Int buf, Int p, Int end, Int arr0, Int n, Int cap) {
 // after its slot a word outside the box's slots (file_meta): bit 0 set
 // once a read through the File has failed (handle_fail; read_failed);
 // bits 1-2 where the path it was opened by lies (path_hint: 1 under /proc
-// or /sys, 2 elsewhere, 0 not known: no path, or a relative one). Every
-// copy of the File is the same box, so every copy sees all of it; the
-// failed flag stays set until the process ends (a closed File keeps it
-// too).
+// or /sys, 2 elsewhere, 0 not known: no path, or a relative one); bits
+// 8 and up the region that owns it (file_owner_now when it was opened, or
+// the spawn's job it was moved into: resid_file_move). Every copy of the
+// File is the same box, so every copy sees all of it; the failed flag stays
+// set until the process ends (a closed File keeps it too).
 
 Int file_tag() { return 12; }
 
@@ -523,8 +524,28 @@ pub Int rt_fs_open(Int path) {
     _ = st32(h, file_tag());
     _ = st32(h + 4, 1);
     _ = st64(h + 8, resid_raw_addr("File"));
-    _ = st64(h + 24, path_hint(path) << 1);
+    _ = st64(h + 24, (file_owner_now() << 8) | (path_hint(path) << 1));
     return st64(h + 16, if (fd < 0) { 0 - 1 } else { fd }) * 0 + h;
+}
+
+// The region this thread is running: 0 for the program's own, a spawn's
+// job id (resid_job_new) while its job runs (spawn_entry sets and restores
+// it, inline or on its own thread).
+pub Int file_owner_now() { return ld64(resid_raw_tls("rt_file_owner", 8)); }
+pub Int file_owner_set(Int j) { return st64(resid_raw_tls("rt_file_owner", 8), j); }
+
+pub Int file_meta(Int h) { return ld64(h + 24); }
+
+// The File belongs to another region than the running one: it was moved
+// into a spawn's job (spec §19), or (seen from a job) it is the spawner's
+// and the job did not take it.
+pub Bool file_moved(Int h) { return h != 0 && ld32(h) == file_tag() && (file_meta(h) >> 8) != file_owner_now(); }
+
+// Every verb that acts on a File (reads, writes, size, close, locks,
+// modes) asks this first: a File another region owns is never acted on.
+pub Int file_check(Int h) {
+    if (!file_moved(h)) { return 0; }
+    return rt_abort_at(resid_raw_addr("this File was moved into a spawn region and cannot be used here (spec §19: a File a spawn captures moves into it, and its other copies cannot be used; a region uses only Files it opened or captured)"));
 }
 
 // Where path lies, for fs_sizes_true: 1 under /proc/ or /sys/, 2 elsewhere
@@ -534,19 +555,50 @@ pub Int path_hint(Int p) {
     return if (fs_prefix(p, resid_raw_addr("/proc/")) || fs_prefix(p, resid_raw_addr("/sys/"))) { 1 } else { 2 };
 }
 
-pub Int file_meta(Int h) { return ld64(h + 24); }
-
 pub Int file_hint(Int h) { return (file_meta(h) >> 1) & 3; }
 
 // A read through File h failed: the flag every copy sees.
 Int handle_fail(Int h) { return st64(h + 24, file_meta(h) | 1); }
 
 // Whether a read through the File has failed since it was opened (sticky:
-// a later read that works does not clear it). A read of the flag only.
+// a later read that works does not clear it). A read of the flag only. A
+// File moved into a spawn reports true to the region it left (no read
+// there can work); is_open reports false there.
 @export("resid_fs_read_failed", "i8(ptr)")
 pub Int rt_fs_read_failed(Int h) {
     if (h == 0 || ld32(h) != file_tag()) { return 0; }
-    return if ((file_meta(h) & 1) != 0) { 1 } else { 0 };
+    return if ((file_meta(h) & 1) != 0 || file_moved(h)) { 1 } else { 0 };
+}
+
+// A spawn takes File h (resid_job_new's job j, before the job can run, on
+// the spawning thread): the box now belongs to j, so every other copy of
+// the File the spawner holds, through any alias, fails (file_check). A File
+// this region does not own (moved into an earlier spawn already) stays
+// with its owner, and the new job's uses of it fail.
+@export("resid_file_move", "void(ptr,i64)")
+pub Int rt_file_move(Int h, Int j) {
+    if (h == 0 || ult(h, 4096) || ld32(h) != file_tag() || file_moved(h)) { return 0; }
+    return st64(h + 24, (j << 8) | (file_meta(h) & 255));
+}
+
+// The visitors' walk of a list's elements and a map's values (the
+// compiler's resid.fmv.T, lr_fmv_fns): fn(element, job) for each.
+@export("resid_fmv_list", "void(ptr,ptr,i64)")
+pub Int rt_fmv_list(Int l, Int fn, Int j) {
+    if (l == 0 || ult(l, 4096)) { return 0; }
+    return fmv_each(l, fn, j, 0, c_list_len(l));
+}
+
+Int fmv_each(Int l, Int fn, Int j, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = resid_raw_call2(fn, rt_list_get(l, i), j);
+    return fmv_each(l, fn, j, i + 1, n);
+}
+
+@export("resid_fmv_map", "void(ptr,ptr,i64)")
+pub Int rt_fmv_map(Int m, Int fn, Int j) {
+    if (m == 0 || ult(m, 4096)) { return 0; }
+    return rt_fmv_list(rt_map_values(m), fn, j);
 }
 
 Int handle_fd(Int h) {
@@ -573,6 +625,7 @@ Int handle_take(Int h, Int mark) {
 // for the read, so a close in another thread waits instead of freeing it.
 @export("resid_fs_read_handle", "ptr(ptr)")
 pub Int rt_fs_read_handle(Int h) {
+    _ = file_check(h);
     Int fd = handle_take(h, 0 - 2);
     if (fd < 0) { return xempty(); }
     // From the start (a FIFO or a socket, which cannot seek, from where it
@@ -590,13 +643,14 @@ pub Int rt_fs_read_handle(Int h) {
 // Only the thread whose swap took the fd closes it.
 @export("resid_fs_close", "i8(ptr)")
 pub Int rt_fs_close(Int h) {
+    _ = file_check(h);
     Int fd = handle_take(h, 0 - 1);
     if (fd < 0) { return 0; }
     return if (sys_close(fd) == 0) { 1 } else { 0 };
 }
 
 @export("resid_handle_release", "void(ptr)")
-pub Int rt_handle_release(Int h) { return rt_fs_close(h); }
+pub Int rt_handle_release(Int h) { return if (file_moved(h)) { 0 } else { rt_fs_close(h) }; }
 
 // ─── Environment, arguments, processes ────────────────────────────────
 

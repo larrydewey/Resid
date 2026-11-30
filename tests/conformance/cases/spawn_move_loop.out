@@ -1,0 +1,3 @@
+0: read 2
+1: failed: this File was moved into a spawn region and cannot be used here (spec §19: a File a spawn captures moves into it, and its other copies cannot be used; a region uses only Files it opened or captured)
+2: failed: this File was moved into a spawn region and cannot be used here (spec §19: a File a spawn captures moves into it, and its other copies cannot be used; a region uses only Files it opened or captured)

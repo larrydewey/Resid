@@ -24,6 +24,10 @@ Int fio_fd(Int h) {
 // The handle's fd, swapped atomically for `mark` (-1 closed, -2 held by a
 // call); -1 once closed. A slot held by a call is waited for, sleeping.
 Int fio_take(Int h, Int mark) {
+    // A File moved into a spawn region (or another region's) is never
+    // acted on here (sys.resid's file_check: the program stops, or the
+    // spawn's region fails).
+    _ = file_check(h);
     Int fd = fio_fd(h);
     if (fd == 0 - 2) {
         Int ts = resid_raw_tls("fio_ts", 16);
@@ -82,6 +86,8 @@ pub Int rt_fs_create_new(Int path) { return fs_handle_p(if (fio_path_ok(path)) {
 // The handle holds an open file (held by a read in another thread counts).
 @export("resid_fs_is_open", "i8(ptr)")
 pub Int rt_fs_is_open(Int h) {
+    // A File moved into a spawn region is not open for the region it left.
+    if (file_moved(h)) { return 0; }
     Int fd = fio_fd(h);
     return fio_b8(fd >= 0 || fd == 0 - 2);
 }

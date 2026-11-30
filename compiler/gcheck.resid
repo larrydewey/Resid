@@ -6409,6 +6409,18 @@ Bool gk_moved_more(GK k, List(Str) fc, Int i, Str src, Str smap) {
     Int s = str_parse_int(f[1]);
     Int d = str_parse_int(f[2]);
     List(Int) ds = if (f[0] == "M") { [d] } else { gk_clo_moved(k, fc, d, 0) };
+    // A closure that carries a File cannot be captured at all: a File moves
+    // into the job at run time only as (part of) a value the region
+    // captures (lw_spawn_mode's visitors do not walk closures). Refused
+    // only when its value is written where it is bound and is seen to
+    // carry one; one of unknown origin (a parameter, a pattern) is still
+    // refused a later use, and a File it carries fails in the job at run
+    // time (file_check).
+    Bool known = k.g.ns[d].kind == "bind" || k.g.ns[d].kind == "rbind";
+    if (f[0] == "C" && known && ds.len() > 0) {
+        gk_diag("E0001", "type error: a spawn region cannot capture the closure " + k.g.ns[d].text + ": it carries a File, and a File moves into a region only as a value the region captures (spec §19); capture the File, or the value holding it, and make the closure inside the region", k.g, s, src, smap);
+        return true;
+    }
     Int fnn = gk_fn_of(k, s, 0);
     Int later = if (fnn < 0 || ds.len() == 0) { -1 } else { gk_uses_after(k, fnn, ds, 0, k.g.ns[s].ep) };
     if (later >= 0) {

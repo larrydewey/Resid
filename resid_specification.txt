@@ -1268,14 +1268,39 @@ Rules:
     A variable the region captures whose type reaches
     File (a File, or a record, sum, Option, Result,
     List, Map or generic holding one, through aliases)
-    is moved into it, and so is a closure that carries
-    one (one of its lambdas, or a function its value
-    calls that can return a closure, captures a value
-    reaching File, or another such closure) together
-    with what it captures: the spawning code may not
-    use any of them after the spawn. A closure whose
-    value is not written where it is bound (a
-    parameter, a pattern) counts as carrying one.
+    is moved into it: the spawning code may not use it
+    after the spawn (refused when the checker sees the
+    use by that variable's name). A closure that
+    carries a File (one of its lambdas, or a function
+    its value calls that can return a closure, captures
+    a value reaching File, or another such closure)
+    cannot be captured at all: make it inside the
+    region from the value holding the File. A closure
+    of unknown origin (a parameter, a pattern) may be
+    captured, but is refused a later use, and a File
+    it carries is not moved: the job's uses of it fail
+    as below.
+    The move is enforced at run time, whatever name or
+    value a copy went through (File g = f, a list
+    element, a record copy, a function's or a closure's
+    result, a loop's next iteration): when the spawn
+    starts, on the spawning thread and before its job
+    can run, every File the captured values hold
+    becomes the job's. Copies of a File share one box,
+    so every copy in the spawning code, through any
+    alias, then belongs to the job too: a verb that
+    acts on it (a read, a write, size, close, a lock,
+    a mode) stops the spawning code with "this File
+    was moved into a spawn region" (in a spawn region
+    of its own, that region's Err), without touching
+    the descriptor; is_open reports false and
+    read_failed true there, and the end of a `with`
+    over it does nothing. A File held in several places
+    of the captured values moves once, and the job's
+    references all reach it. A File a second spawn
+    captures after an earlier one took it stays with
+    the first job: the second job's uses of it fail
+    with the same error (that region's Err).
   - Child failure → Err(RegionError) to parent.
   - Nested spawn permitted.
   - Scheduler implementation-defined.

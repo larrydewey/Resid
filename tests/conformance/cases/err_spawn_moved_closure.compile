@@ -1,1 +1,1 @@
-handle h was moved into a spawn region and cannot be used after it (spec §19: mutable handles are moved; the closure c it captured carries a File)
+a spawn region cannot capture the closure

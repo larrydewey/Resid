@@ -5785,7 +5785,17 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     LSC sc0 = lw_share_caps(w, cap0.vals, cap0.tys, 0, LSC {.g = lw_step(c, "", "", c.lines, imax(c.tmp, body.tmp)), .vals = nil_list()});
     Int tf0 = sc0.g.tmp + 1;
     Str arr = f"%t{tf0}";
-    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat([arr + f" = call ptr @resid_gmalloc(i64 {(ncap + 1) * 8})"]));
+    // Spec §19, at run time: every File the region captures, directly or
+    // inside a captured value, moves into its job before the job can run
+    // (resid_job_new, then each File's box marked the job's: the
+    // resid.fmv.T visitors, lr_fmv_fns), so the spawner's other copies of
+    // it, through any alias, can no longer act on it.
+    Str jreg = f"%fmj{tf0}";
+    // Only what the region names: every variable in scope is captured.
+    Map(Str, Int) used = lw_names_used(w.g, lw_kid(w, id, 0), {});
+    List(Str) fmv = lw_fmv_calls(w.fs, sc0.vals, cap0.tys, cap0.ids, used, 0, jreg, []);
+    List(Str) fmv2 = if (fmv.len() == 0) { fmv } else { [jreg + " = call i64 @resid_job_new()"].concat(fmv) };
+    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat(fmv2).concat([arr + f" = call ptr @resid_gmalloc(i64 {(ncap + 1) * 8})"]));
     Int tn = tf0 + 1 + ncap * 2;
     Str r = f"%t{tn}";
     Str rtf = if (start) { "@resid_spawn_start" } else { "@resid_spawn" };
@@ -5794,6 +5804,169 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
 
 // Captured values made shared (frozen maps, shared records), in order.
 type LSC = { GT g; List(Str) vals; };
+
+// The visitor call moving into the job the Files capture i holds, for
+// each capture the region names (a spawn captures every variable in
+// scope: one it does not name keeps its Files). A name the region also
+// binds counts as named (the outer one may be meant): moving a File the
+// job then does not use only fails the spawner's later uses of it.
+List(Str) lw_fmv_calls(Funcs fs, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i, Str j, List(Str) acc) {
+    if (i >= vals.len()) { return acc; }
+    Str t = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(tys[i]));
+    Bool go = i < ids.len() && used.contains(ids[i]) && lr_fmv_ok(fs, t);
+    List(Str) one = if (go) { ["call void @" + lr_fmv_fn(t) + "(ptr " + vals[i] + ", i64 " + j + ")"] } else { [] };
+    return lw_fmv_calls(fs, vals, tys, ids, used, i + 1, j, acc.concat(one));
+}
+
+// The names node id's subtree reads: refs, and calls (a closure variable
+// called by its name).
+Map(Str, Int) lw_names_used(Kg g, Int id, Map(Str, Int) acc) {
+    KN n = g.ns[id];
+    Map(Str, Int) a2 = if (n.kind == "ref" || n.kind == "call") { acc.insert(n.text, 1) } else { acc };
+    return lw_names_used_kids(g, id, 0, a2);
+}
+
+Map(Str, Int) lw_names_used_kids(Kg g, Int id, Int i, Map(Str, Int) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    return lw_names_used_kids(g, id, i + 1, lw_names_used(g, kg_kid(g, id, i), acc));
+}
+
+// ─── Moving Files into a spawn's job (spec §19) ─────────────────────
+// `resid.fmv.T`(value, job) marks every File value of type T holds as the
+// job's (resid_file_move): records by their fields, sums, Option and
+// Result by their payloads, lists and maps by their elements and values
+// (resid_fmv_list, resid_fmv_map). A closure is not walked: one that
+// carries a File cannot be captured by a spawn (the checker refuses it,
+// gk_moved_more). Nor is a fixed-capacity value (it is a frame's).
+
+Str lr_fmv_fn(Str t) { return "\"resid.fmv." + t + "\""; }
+
+// Whether a value of type t can hold a File the visitor reaches.
+Bool lr_fmv_ok(Funcs fs, Str t) {
+    if (t == "File") { return true; }
+    if (ll_ty(t) != "ptr" || lr_is_clo(t) || lw_fx_size(t) > 0) { return false; }
+    return lr_reach_tok(fs, [t], 0, [], "File");
+}
+
+// lr_reach_buf's walk for an identifier tok.
+Bool lr_reach_tok(Funcs fs, List(Str) ws, Int i, List(Str) seen, Str tok) {
+    if (i >= ws.len()) { return false; }
+    List(Str) toks = lr_idents(ws[i], 0, 0, []);
+    if (toks.contains(tok)) { return true; }
+    List(Str) n1 = lr_named_in(fs.stn, toks, seen, 0, []);
+    List(Str) seen1 = seen.concat(n1);
+    List(Str) n2 = lr_named_in(fs.sun, toks, seen1, 0, []);
+    List(Str) seen2 = seen1.concat(n2);
+    List(Str) n3 = lr_named_in(fs.ctn, toks, seen2, 0, []);
+    List(Str) more = lr_texts(fs, n1, true, 0, lr_texts(fs, n2, false, 0, lr_alias_texts(fs, n3, 0, [])));
+    return lr_reach_tok(fs, ws.concat(more), i + 1, seen2.concat(n3), tok);
+}
+
+// Every visitor the lines call, defined once; a visitor calls others, so
+// to a fixed point.
+List(Str) lr_fmv_fns(Funcs fs, List(Str) ls) {
+    Map(Str, Int) e0 = {};
+    Map(Str, Int) done = {};
+    return lr_fmv_fns_at(fs, lr_fmv_refs(ls, 0, e0).keys(), done, []);
+}
+
+List(Str) lr_fmv_fns_at(Funcs fs, List(Str) todo, Map(Str, Int) done, List(Str) acc) {
+    List(Str) fresh = lr_sum_new(todo, done, 0, []);
+    if (fresh.len() == 0) { return acc; }
+    List(Str) defs = lr_fmv_defs(fs, fresh, 0, []);
+    Map(Str, Int) e0 = {};
+    return lr_fmv_fns_at(fs, lr_fmv_refs(defs, 0, e0).keys(), lr_set_add(done, fresh, 0), acc.concat(defs));
+}
+
+List(Str) lr_fmv_defs(Funcs fs, List(Str) ts, Int i, List(Str) acc) {
+    if (i >= ts.len()) { return acc; }
+    return lr_fmv_defs(fs, ts, i + 1, acc.concat(lr_fmv_def(fs, ts[i])));
+}
+
+// Every `@"resid.fmv.T"` in the lines: its T.
+Map(Str, Int) lr_fmv_refs(List(Str) ls, Int i, Map(Str, Int) acc) {
+    if (i >= ls.len()) { return acc; }
+    Str l = ls[i];
+    Map(Str, Int) a2 = if (str_contains(l, "@\"resid.fmv.")) { lr_fmv_refs_in(l, 0, acc) } else { acc };
+    return lr_fmv_refs(ls, i + 1, a2);
+}
+
+Map(Str, Int) lr_fmv_refs_in(Str l, Int from, Map(Str, Int) acc) {
+    Int at = str_index_of(l, "@\"resid.fmv.", from);
+    if (at < 0) { return acc; }
+    Int b = at + 12;
+    Int e = str_find_char(l, 34, b);
+    if (e < 0) { return acc; }
+    return lr_fmv_refs_in(l, e + 1, acc.insert(str_slice(l, b, e), 1));
+}
+
+List(Str) lr_fmv_def(Funcs fs, Str t) {
+    List(Str) head = ["define internal void @" + lr_fmv_fn(t) + "(ptr %v, i64 %j) {", "entry:", "%vi = ptrtoint ptr %v to i64", "%sm = icmp ult i64 %vi, 4096", "br i1 %sm, label %done, label %go", "go:"];
+    List(Str) body = lr_fmv_body(fs, t);
+    return head.concat(body).concat(["br label %done", "done:", "ret void", "}"]);
+}
+
+List(Str) lr_fmv_body(Funcs fs, Str t) {
+    if (t == "File") { return ["call void @resid_file_move(ptr %v, i64 %j)"]; }
+    Int si = struct_index(fs, t);
+    if (si >= 0) { return lr_fmv_fields(fs, fs.stf[si], "%v", "f", 0, 0, []); }
+    if (lr_is_sum(fs, t)) {
+        List(Str) vs = lr_sum_vars(fs, t);
+        if (vs.len() == 0) { return []; }
+        Str sw = str_join(lr_sum_cases(vs, 0, []), " ");
+        return ["%tg = load i32, ptr %v", "switch i32 %tg, label %done [ " + sw + " ]"].concat(lr_fmv_arms(fs, vs, 0, []));
+    }
+    if (lr_wraps(t, "List(") && !is_list_fixed(t)) {
+        Str et = ct_base_of(fs.ctn, fs.ctb, elem_type(t));
+        return if (lr_fmv_ok(fs, et)) { ["call void @resid_fmv_list(ptr %v, ptr @" + lr_fmv_fn(et) + ", i64 %j)"] } else { [] };
+    }
+    if (lr_wraps(t, "Map(")) {
+        Str vt = ct_base_of(fs.ctn, fs.ctb, strip_owned_cg(map_val_type_cg(t)));
+        return if (lr_fmv_ok(fs, vt)) { ["call void @resid_fmv_map(ptr %v, ptr @" + lr_fmv_fn(vt) + ", i64 %j)"] } else { [] };
+    }
+    return [];
+}
+
+// Each field of a record (its "name:Type" table) at base that can hold a
+// File: loaded from its slot and visited.
+List(Str) lr_fmv_fields(Funcs fs, Str fields, Str base, Str pre, Int i, Int k, List(Str) acc) {
+    Int fl = str_len(fields);
+    if (i >= fl) { return acc; }
+    Int ce = _find_comma_at_depth_cg(fields, i, 0, 0);
+    Int end = if (ce >= 0) { ce } else { fl };
+    Str ent = str_slice(fields, i, end);
+    Int co = str_find_char(ent, 58, 0);
+    Str nm = str_slice(ent, 0, co);
+    Str ty = ct_base_of(fs.ctn, fs.ctb, str_trim(str_slice(ent, co + 1, str_len(ent))));
+    Int off = field_slot(fields, nm) * 8;
+    Str g = f"%{pre}g{k}";
+    Str f = f"%{pre}f{k}";
+    List(Str) one = if (lr_fmv_ok(fs, ty)) { [g + " = getelementptr i8, ptr " + base + f", i64 {off}", f + " = load ptr, ptr " + g, "call void @" + lr_fmv_fn(ty) + "(ptr " + f + ", i64 %j)"] } else { [] };
+    return lr_fmv_fields(fs, fields, base, pre, end + 1, k + 1, acc.concat(one));
+}
+
+// A sum's arms: an inline record payload by its fields at the slots, else
+// each slot that can hold a File.
+List(Str) lr_fmv_arms(Funcs fs, List(Str) vs, Int i, List(Str) acc) {
+    if (i >= vs.len()) { return acc; }
+    List(Str) q = str_split(vs[i], "|");
+    List(Str) pays = str_split(q[3], "\x1f");
+    Str slots = f"%s{i}";
+    List(Str) base = [f"v{i}:", slots + " = getelementptr i8, ptr %v, i64 16"];
+    Int si = if (str_parse_int(q[1]) >= 0) { struct_index(fs, ct_base_of(fs.ctn, fs.ctb, pays[0])) } else { -1 };
+    List(Str) body = if (si >= 0) { lr_fmv_fields(fs, fs.stf[si], slots, f"a{i}", 0, 0, []) } else { lr_fmv_slots(fs, pays, lr_kinds(q[2]), slots, i, 0, []) };
+    return lr_fmv_arms(fs, vs, i + 1, acc.concat(base).concat(body).concat(["br label %done"]));
+}
+
+List(Str) lr_fmv_slots(Funcs fs, List(Str) pays, List(Int) rk, Str slots, Int v, Int i, List(Str) acc) {
+    if (i >= pays.len()) { return acc; }
+    Bool raw = i < rk.len() && rk[i] > 0;
+    Str pt = ct_base_of(fs.ctn, fs.ctb, str_trim(pays[i]));
+    Str g = f"%a{v}g{i}";
+    Str f = f"%a{v}f{i}";
+    List(Str) one = if (!raw && lr_fmv_ok(fs, pt)) { [g + " = getelementptr i8, ptr " + slots + f", i64 {i * 8}", f + " = load ptr, ptr " + g, "call void @" + lr_fmv_fn(pt) + "(ptr " + f + ", i64 %j)"] } else { [] };
+    return lr_fmv_slots(fs, pays, rk, slots, v, i + 1, acc.concat(one));
+}
 
 LSC lw_share_caps(LW w, List(Str) vals, List(Str) tys, Int i, LSC acc) {
     if (i >= vals.len()) { return acc; }
@@ -11968,8 +12141,10 @@ pub PG lw_program(Kg g, Int unit, Funcs fs, PG g0, Bool dbg, GAF df, Bool facts,
     List(Str) ffs = if (r0.err != "") { [] } else { lo_freeze_fns(fs, lo, 0, []) };
     // Closure movers (lw_lambda) are in the global lines.
     List(Str) sfs = if (r0.err != "" || resid_rtmod()) { [] } else { lr_mv_sum_fns(fs, r0.lines.concat(rfs).concat(r0.glines)) };
+    // The visitors moving captured Files into spawns' jobs (lw_spawn_mode).
+    List(Str) vfs = if (r0.err != "" || resid_rtmod()) { [] } else { lr_fmv_fns(fs, r0.lines.concat(r0.glines)) };
     Str lost = if (r0.err != "") { "" } else { lr_lost_err(rfs.concat(sfs), 0) };
-    PG r = PG {.pos = r0.pos, .err = if (lost != "") { lost } else { r0.err }, .glines = r0.glines, .hlines = r0.hlines, .lines = r0.lines.concat(rfs).concat(ffs).concat(sfs), .tmp = r0.tmp, .lbl = r0.lbl};
+    PG r = PG {.pos = r0.pos, .err = if (lost != "") { lost } else { r0.err }, .glines = r0.glines, .hlines = r0.hlines, .lines = r0.lines.concat(rfs).concat(ffs).concat(sfs).concat(vfs), .tmp = r0.tmp, .lbl = r0.lbl};
     PG r1 = r;
     if (r1.err != "" || dbg || resid_rtmod()) { return r1; }
     return PG {.pos = r1.pos, .err = r1.err, .glines = r1.glines, .hlines = r1.hlines, .lines = rz_module(vl_module(ol_module(r1.lines))), .tmp = r1.tmp, .lbl = r1.lbl};
