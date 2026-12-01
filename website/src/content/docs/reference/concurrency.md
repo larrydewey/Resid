@@ -55,9 +55,13 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   to end and give memory back, for as long as they keep ending; it is
   refused only when none has ended for 10 seconds, and later ones at once
   until one ends. The parent's own allocation past the budget waits the
-  same way before it aborts the program. The 10 seconds bound a stuck
+  same way before it aborts the program, and so does an allocation of
+  such a region's own: it waits for other regions to end rather than
+  fail at once. The 10 seconds bound a stuck
   program (regions that never end holding the budget); a normal wait ends
   when a region ends.
 - A refused region whose result nobody reads is reported once per
   process on stderr: `resid: a spawn whose result nobody read was refused
-  (memory budget, or no thread could start); its job did not run`.
+  (memory budget, or no thread could start); its job did not run`. So is
+  a region that failed and whose result nobody read: `resid: a spawn
+  whose result nobody read failed: ` and its message.

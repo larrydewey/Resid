@@ -1276,9 +1276,11 @@ Rules:
     ending; with none ending for 10 s it is
     Err(RegionError), and later ones at once until one
     ends. A parent allocation past the budget waits
-    the same way before the process aborts.
+    the same way before the process aborts, as does
+    such a region's own allocation before it fails.
   - A refused region whose Err nobody reads is reported
-    once per process on stderr.
+    once per process on stderr, and so is a region that
+    failed and whose result nobody read.
 
 
 ==================================================

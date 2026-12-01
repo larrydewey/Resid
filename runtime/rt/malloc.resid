@@ -229,9 +229,9 @@ pub Int mem_take(Int n) {
 Int mem_retry(Int n, Int lim) {
     Int big = ld64(heap_tls() + 408);
     _ = cache_flush(heap_tls());
-    if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, sp_ended(), rt_clock_monotonic_ns()); }
+    if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, sp_ended_all(), rt_clock_monotonic_ns()); }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    if (now > lim) { return mem_give(n) + mem_wait_retry(n, lim, sp_ended(), rt_clock_monotonic_ns()); }
+    if (now > lim) { return mem_give(n) + mem_wait_retry(n, lim, sp_ended_all(), rt_clock_monotonic_ns()); }
     return 0;
 }
 
@@ -239,9 +239,11 @@ Int mem_retry(Int n, Int lim) {
 // thread with no catch active (main, outside a spawn's start) that has
 // jobs of its own running first waits for them to give memory back:
 // waits of up to 10 ms for any of them to end (ctl.resid, sp_wait_child),
-// each followed by another try, for as long as they keep ending; it gives
-// up when none has ended for sp_stall_ns (10 s; seen: the count of ended
-// jobs at t0), or none runs. Jobs a loop let run on, each holding memory
+// each followed by another try, for as long as jobs keep ending; it gives
+// up when none has ended for sp_stall_ns (10 s; seen: the count of jobs
+// ended process-wide at t0), or none runs. A loop job's own allocation
+// (directly under its catch) waits the same way for any other job: it
+// failed at once, an Err nobody read (red team A, round 7). Jobs a loop let run on, each holding memory
 // of its own, filled the budget, and the loop's next 64 KB was refused,
 // an abort (red team H2, round 4); a bound of 1 s in all still aborted
 // a loop whose jobs held their memory for 1.5 s (R2, round 6). Under a
@@ -252,7 +254,7 @@ Int mem_wait_retry(Int n, Int lim, Int seen, Int t0) {
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
     if (now <= lim) { return 0; }
     _ = mem_give(n);
-    Int e = sp_ended();
+    Int e = sp_ended_all();
     Int t = rt_clock_monotonic_ns();
     if (e != seen) { return mem_wait_retry(n, lim, e, t); }
     if (t - t0 >= sp_stall_ns()) { return over_budget(lim); }
