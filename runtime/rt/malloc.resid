@@ -220,8 +220,17 @@ pub Int mem_take(Int n) {
     // Refused: the bytes were never taken, so they are not counted (an
     // abort caught by a spawned region leaves the budget as it was). A
     // loop job's own allocation stops at the reserve (mem_cap).
-    if (lim > 0 && now > lim - mem_reserve(lim) && now > mem_cap(lim)) { return mem_unget(n) + mem_retry(n, lim); }
-    return if (lim > 0) { sp_job_mem(n) } else { 0 };
+    if (lim > 0) { return mem_take_lim(n, now, lim); }
+    return 0;
+}
+
+// mem_take under a budget (kept apart: with no budget the take stays as
+// small as it was: inlined, it kept page_charge from being inlined into
+// region_grow, AWFY's CD 0.3% more instructions).
+@cold
+Int mem_take_lim(Int n, Int now, Int lim) {
+    if (now > lim - mem_reserve(lim) && now > mem_cap(lim)) { return mem_unget(n) + mem_retry(n, lim); }
+    return sp_job_mem(n);
 }
 
 // What a loop job leaves its spawner's step: an eighth of the budget, 4 MB
@@ -303,7 +312,11 @@ pub Int mem_room() {
 // This thread's cached big blocks given back (pool_main).
 pub Int heap_cache_flush() { return cache_flush(heap_tls()); }
 
-pub Int mem_give(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0 + sp_job_mem(0 - n); }
+pub Int mem_give(Int n) {
+    _ = resid_raw_fetch_add(mem_used(), 0 - n);
+    // Only a budget's waits read a job's net charge (ctl.resid, sp_job_mem).
+    return if (ld64(mem_lim()) > 0) { sp_job_mem(0 - n) } else { 0 };
+}
 
 // A refused charge taken back (it was never handed out: no give).
 Int mem_unget(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0; }
