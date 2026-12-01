@@ -1,0 +1,13 @@
+// Red team A (fix-r5, round 7): a tail loop lets go of jobs that fail (an
+// index out of range). Nobody reads their Results, so the first failure
+// is said once on stderr with its message; before, only refused starts
+// were said, and a failed job nobody read vanished without a word.
+Int pick(List(Int) xs, Int i) { return xs[i]; }
+Int lp(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(10, i);
+    Result(Int, RegionError) r = spawn () { return pick(g, 20 + i); };
+    return lp(i + 1, n);
+}
+Int main() { println(f"steps {lp(0, 50)}"); return 0; }

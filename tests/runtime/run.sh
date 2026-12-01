@@ -713,16 +713,16 @@ fi
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_headroom.resid -o "$W/spawn_headroom") > "$W/spawn_headroom.log" 2>&1 \
     && RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_headroom" false 7300000 > "$W/spawn_headroom.out" 2> "$W/spawn_headroom.err" \
     && [ "$(grep -c '^ran ' "$W/spawn_headroom.out")" = 50 ] && grep -q "^held 7300000$" "$W/spawn_headroom.out" \
-    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_headroom" jobs 200 > "$W/spawn_headroom2.out" 2>> "$W/spawn_headroom.err" \
-    && [ "$(cat "$W/spawn_headroom2.out")" = "steps 200" ] \
-    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_headroom" jobs 1500 > "$W/spawn_headroom2.out" 2>> "$W/spawn_headroom.err" \
-    && [ "$(cat "$W/spawn_headroom2.out")" = "steps 200" ] \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_headroom" jobs 200 > "$W/spawn_headroom2.out" 2> "$W/spawn_headroom2.err" \
+    && [ "$(tail -1 "$W/spawn_headroom2.out")" = "steps 200" ] && [ "$(grep -c '^hog ' "$W/spawn_headroom2.out")" = 200 ] && [ ! -s "$W/spawn_headroom2.err" ] \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_headroom" jobs 1500 > "$W/spawn_headroom2.out" 2> "$W/spawn_headroom2.err" \
+    && [ "$(tail -1 "$W/spawn_headroom2.out")" = "steps 200" ] && [ "$(grep -c '^hog ' "$W/spawn_headroom2.out")" = 200 ] && [ ! -s "$W/spawn_headroom2.err" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_no_thread.resid -o "$W/spawn_no_thread") > "$W/spawn_no_thread.log" 2>&1; then
     RESID_SPAWN_STACK_MB=1048576 timeout 20 "$W/spawn_no_thread" 400 > "$W/spawn_no_thread.out" 2>&1
     RESID_FAULT=5 RESID_FAULT_EVERY=1 timeout 20 "$W/spawn_no_thread" 400 >> "$W/spawn_no_thread.out" 2>&1
     if [ "$(grep -c "^main done$" "$W/spawn_no_thread.out")" = 2 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL a loop job no thread can start: $(grep -v '^up' "$W/spawn_no_thread.out" | head -3 | tr '\n' ' ')"; fi
 else
-    fail=$((fail + 1)); echo "FAIL the budget's headroom for loop jobs: $(grep -c '^ran ' "$W/spawn_headroom.out" 2>/dev/null) ran; $(tail -1 "$W/spawn_headroom2.out" "$W/spawn_headroom.err" 2>/dev/null | tr '\n' ' ')"
+    fail=$((fail + 1)); echo "FAIL the budget's headroom for loop jobs: $(grep -c '^ran ' "$W/spawn_headroom.out" 2>/dev/null) ran; $(grep -c '^hog ' "$W/spawn_headroom2.out" 2>/dev/null) hogs; $(tail -1 "$W/spawn_headroom2.out" "$W/spawn_headroom.err" "$W/spawn_headroom2.err" 2>/dev/null | tr '\n' ' ')"
 fi
 # Round 5 of the review: a loop job's start under a budget with room does
 # not wait on a server (P1: 3000 starts behind 10 servers took 6.5 s under
@@ -779,6 +779,24 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stall.resid -o "$W/spawn_s
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL a stuck loop under a budget: $(cat "$W/spawn_stall.out" "$W/spawn_stall.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stall.log" 2>/dev/null)"
+fi
+# Round 7 of the review: a loop job that fails and that nobody reads is
+# said on stderr (A); jobs an abort's pop joins are freed, so a job that
+# aborts with many jobs let go leaks nothing (B).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_failed_note.resid -o "$W/spawn_failed_note") > "$W/spawn_failed_note.log" 2>&1 \
+    && timeout 60 "$W/spawn_failed_note" > "$W/spawn_failed_note.out" 2> "$W/spawn_failed_note.err" \
+    && [ "$(cat "$W/spawn_failed_note.out")" = "steps 50" ] && [ "$(wc -l < "$W/spawn_failed_note.err")" = 1 ] \
+    && grep -q "^resid: a spawn whose result nobody read failed: list index out of bounds: index [0-9]*, length 10$" "$W/spawn_failed_note.err"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL the note for a failed job nobody read: $(cat "$W/spawn_failed_note.out" "$W/spawn_failed_note.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_failed_note.log" 2>/dev/null)"
+fi
+if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_abort_mem.resid -o "$W/spawn_abort_mem") > "$W/spawn_abort_mem.log" 2>&1 \
+    && timeout 120 "$W/spawn_abort_mem" > "$W/spawn_abort_mem.out" 2>&1 \
+    && [ "$(cat "$W/spawn_abort_mem.out")" = "oks 0, grew under 8 MB: true" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL memory of jobs an abort joins: $(cat "$W/spawn_abort_mem.out" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_abort_mem.log" 2>/dev/null)"
 fi
 # Fixed-capacity captures of a loop job (red team G1): their staged copies
 # lie in the loop's region; their bytes move into the job's own.
