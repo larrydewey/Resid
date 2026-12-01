@@ -1277,7 +1277,10 @@ Rules:
     Err(RegionError), and later ones at once until one
     ends. A parent allocation past the budget waits
     the same way before the process aborts, as does
-    such a region's own allocation before it fails.
+    such a region's own allocation before it fails;
+    that allocation leaves the parent an eighth of the
+    budget. Only the end of a region that held memory
+    restarts the 10 s.
   - A refused region whose Err nobody reads is reported
     once per process on stderr, and so is a region that
     failed and whose result nobody read.

@@ -57,7 +57,11 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   until one ends. The parent's own allocation past the budget waits the
   same way before it aborts the program, and so does an allocation of
   such a region's own: it waits for other regions to end rather than
-  fail at once. The 10 seconds bound a stuck
+  fail at once, and it never takes the parent's last eighth of the
+  budget. Only the end of a region that held memory counts as progress:
+  regions that end having used little keep no one waiting. Once such a
+  region has given up waiting, the tail loop's next regions are refused at
+  once until a region holding memory ends. The 10 seconds bound a stuck
   program (regions that never end holding the budget); a normal wait ends
   when a region ends.
 - A refused region whose result nobody reads is reported once per
