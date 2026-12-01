@@ -531,11 +531,7 @@ Int run_job(Int a) {
     // free here put it on this worker's free lists: a loop of spawns kept
     // taking heap memory).
     _ = if (sp_lm(a)) { 0 } else { sp_snap_free(a) };
-    // Counted running on a worker (sp_wait_all) until it is done.
-    Int g = sp_all();
-    _ = resid_raw_fetch_add(g + 16, 1);
     _ = spawn_entry(a);
-    _ = resid_raw_fetch_add(g + 16, 0 - 1);
     return str_index_reset();
 }
 
@@ -548,7 +544,7 @@ Int job_done(Int a) {
     _ = resid_raw_fetch_add(e, 1);
     _ = if (resid_raw_fetch_add(e + 8, 0) != 0) { futex_wake(e) } else { 0 };
     Int g = sp_all();
-    _ = resid_raw_fetch_add(g, 1);
+    _ = resid_raw_fetch_add(g + 16, 0 - 1) + resid_raw_fetch_add(g, 1);
     _ = if (resid_raw_fetch_add(g + 8, 0) != 0) { futex_wake(g) } else { 0 };
     _ = resid_raw_fetch_add(a + 32, 1);
     return futex_wake(a + 32);
@@ -751,14 +747,14 @@ Bool sp_thread_try(Int h, Int a) {
     Int idle = pool_pop();
     if (idle != 0) {
         _ = c_free(ld64(h + 24)) + st64(h + 24, 0);
-        _ = st64(h + 32, idle) + st64(e + 16, ld64(e + 16) + 1);
+        _ = st64(h + 32, idle) + st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
         _ = st64(idle + 8, a);
         _ = resid_raw_fetch_add(idle + 16, 1);
         return futex_wake(idle + 16) * 0 == 0;
     }
-    _ = st64(e + 16, ld64(e + 16) + 1);
+    _ = st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
     Int t = if (rt_fault_hit(5)) { 0 } else { thread_spawn(resid_raw_fn("pool_main"), ld64(h + 24), spawn_stack_mb() * 1048576) };
-    if (t == 0) { _ = st64(e + 16, ld64(e + 16) - 1); return false; }
+    if (t == 0) { _ = st64(e + 16, ld64(e + 16) - 1) + sp_all_run(0 - 1); return false; }
     _ = st64(h + 32, t) + st64(h + 24, 0);
     return true;
 }
@@ -826,7 +822,7 @@ pub Int sp_start_in(Int h) {
     Int idle = pool_pop();
     Int e = sp_ends();
     if (idle != 0) {
-        _ = sp_list(a) + st64(h + 32, idle) + st64(e + 16, ld64(e + 16) + 1);
+        _ = sp_list(a) + st64(h + 32, idle) + st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
         _ = st64(idle + 8, a);
         _ = resid_raw_fetch_add(idle + 16, 1);
         return futex_wake(idle + 16);
@@ -837,9 +833,9 @@ pub Int sp_start_in(Int h) {
     // come before its clone, so a refusal there finds the block unstarted.
     _ = sp_list(a);
     // Counted started before the thread can end it (sp_running).
-    _ = st64(e + 16, ld64(e + 16) + 1);
+    _ = st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
     Int t = if (rt_fault_hit(5)) { 0 } else { thread_spawn(resid_raw_fn("pool_main"), w, spawn_stack_mb() * 1048576) };
-    return st64(h + 32, t) + (if (t != 0) { st64(h + 24, 0) } else { st64(e + 16, ld64(e + 16) - 1) });
+    return st64(h + 32, t) + (if (t != 0) { st64(h + 24, 0) } else { st64(e + 16, ld64(e + 16) - 1) + sp_all_run(0 - 1) });
 }
 
 // This thread's sandbox frames, copied for the job: into the block's
@@ -1170,9 +1166,14 @@ Int sp_failed_note(Int msg) {
 }
 
 // Jobs on workers, process-wide: 0 how many have ended (job_done), 8
-// threads waiting for one to end (sp_wait_all), 16 how many run (run_job),
-// 24 how many of those wait for room (sp_wait_all).
+// threads waiting for one to end (sp_wait_all), 16 how many run, counted
+// from their hand-off to a worker (with the spawning thread's word 16 of
+// sp_ends) to job_done: counted only once on the worker, jobs not yet
+// there let a job find none to wait for and fail at once (spawn_stall,
+// under load), 24 how many of those wait for room (sp_wait_all).
 Int sp_all() { return resid_raw_global("rt_spawn_all", 32); }
+
+Int sp_all_run(Int d) { return resid_raw_fetch_add(sp_all() + 16, d) * 0; }
 
 // How many jobs have ended, process-wide.
 pub Int sp_ended_all() { return resid_raw_fetch_add(sp_all(), 0); }

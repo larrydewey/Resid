@@ -775,7 +775,7 @@ fi
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stall.resid -o "$W/spawn_stall") > "$W/spawn_stall.log" 2>&1 \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_stall" > "$W/spawn_stall.out" 2> "$W/spawn_stall.err" \
     && [ "$(cat "$W/spawn_stall.out")" = "stalled then refused: true" ] \
-    && [ "$(cat "$W/spawn_stall.err")" = "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" ]; then
+    && grep -qx "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" "$W/spawn_stall.err"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL a stuck loop under a budget: $(cat "$W/spawn_stall.out" "$W/spawn_stall.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stall.log" 2>/dev/null)"
