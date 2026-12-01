@@ -317,8 +317,22 @@ pub Int mem_room() {
     return if (lim > 0) { lim - ld64(mem_used()) } else { 0 - 1 };
 }
 
-// This thread's cached big blocks given back (pool_main).
-pub Int heap_cache_flush() { return cache_flush(heap_tls()); }
+// This thread's cached big blocks given back (pool_main, pool_park), and
+// the charge of its slab's tail past the bump (charged ahead, never handed
+// out; slab_step charges it again when the bump gets there). Parked
+// workers' tails, a slab's whole when it came from a cached big block,
+// stayed charged: 78 idle workers held about 18 MB of a 40 MB budget, and
+// a step under load waited 10 s for room nothing would give back, then
+// aborted (reserve.resid; memory rule 3).
+pub Int heap_cache_flush() {
+    Int t = heap_tls();
+    _ = cache_flush(t);
+    Int bp = ld64(t + 384);
+    Int end = ld64(t + 392);
+    Int keep = (bp + slab_step_size() - 1) & (0 - slab_step_size());
+    if (bp == 0 || end <= keep) { return 0; }
+    return mem_give(end - keep) + st64(t + 392, keep);
+}
 
 pub Int mem_give(Int n) {
     _ = resid_raw_fetch_add(mem_used(), 0 - n);

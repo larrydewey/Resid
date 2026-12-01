@@ -212,8 +212,21 @@ pub Int page_charge(Int pg, Int to) {
     Int have = page_steps(pg);
     // Doubling from the first step: a page that fills takes 5 charges, not 16.
     Int want = min(rg_page() / step_size(), max(have * 2, (to + step_size() - 1) / step_size()));
-    _ = if (want > have) { mem_take((want - have) * step_size()) + st8(step_byte(pg), want) } else { 0 };
+    if (want > have) { return page_charge_to(pg, have, want, to); }
     return pg + want * step_size();
+}
+
+// The charge itself. Under a budget short of room the page takes only
+// the steps it needs, not the doubled ones: a step whose page asked for
+// 512 KB when 128 KB would do waited, and aborted, under load with loop
+// jobs holding the rest (reserve.resid; memory rule 3).
+@cold
+Int page_charge_to(Int pg, Int have, Int want, Int to) {
+    Int need = max(have + 1, (to + step_size() - 1) / step_size());
+    Int lim = limit_bytes();
+    Int w = if (lim > 0 && need < want && mem_room() < mem_reserve(lim)) { need } else { want };
+    _ = mem_take((w - have) * step_size()) + st8(step_byte(pg), w);
+    return pg + w * step_size();
 }
 
 // A single page's charge given back (the page goes back to the kernel).
