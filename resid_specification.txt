@@ -1270,17 +1270,33 @@ Rules:
     Err(RegionError) and does not run; after one such
     failure later spawns try once until one of the
     thread's regions ends.
-  - Under a memory budget (RESID_MEM_LIMIT) short of
-    room, a region a tail loop lets run on waits to
-    start while the thread's running regions keep
-    ending; with none ending for 10 s it is
-    Err(RegionError), and later ones at once until one
-    ends. A parent allocation past the budget waits
-    the same way before the process aborts, as does
-    such a region's own allocation before it fails;
-    that allocation leaves the parent an eighth of the
-    budget. Only the end of a region that held memory
-    and was running before the wait restarts the 10 s.
+  - Under a memory budget (RESID_MEM_LIMIT), four
+    rules:
+    1. An allocation that does not fit waits: the
+       parent's (a step with no catch) and a tail-loop
+       region's own alike. Any other (a spawn's
+       start, a region its parent joins) fails at
+       once: its Err(RegionError).
+    2. A wait gives up after 10 s in which no memory
+       came back to the budget: bytes given back, less
+       bytes taken without a wait, must pass the most
+       they reached in the wait by 256 KB (or by the
+       waiter's want, if smaller). A region that takes
+       memory and gives it back moves nothing. A wait
+       with no running region that could give memory
+       back gives up at once. Giving up aborts the
+       process for the parent, is the Err of a region.
+    3. A tail-loop region's own charges leave the
+       parent an eighth of the budget (4 MB at least);
+       charges of 64 KB or less may use half of it.
+       While the parent waits, regions waiting too
+       give up.
+    4. A new tail-loop region starts when room is at
+       least that eighth and no allocation waits,
+       checked afresh each time, or when no region
+       runs; else it waits as in rule 2, from the last
+       time memory came back or a start went ahead,
+       and is refused (Err) when that wait gives up.
   - A refused region whose Err nobody reads is reported
     once per process on stderr, and so is a region that
     failed and whose result nobody read.

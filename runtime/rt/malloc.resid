@@ -230,7 +230,7 @@ pub Int mem_take(Int n) {
 @cold
 Int mem_take_lim(Int n, Int now, Int lim) {
     if (now > lim - mem_reserve(lim) / 2 && now > mem_cap(lim, n)) { return mem_unget(n) + mem_retry(n, lim); }
-    return sp_job_mem(n);
+    return sp_net_add(0 - n);
 }
 
 // What a loop job leaves its spawner's step: an eighth of the budget, 4 MB
@@ -257,43 +257,43 @@ Int mem_cap(Int lim, Int n) {
 Int mem_retry(Int n, Int lim) {
     Int big = ld64(heap_tls() + 408);
     _ = cache_flush(heap_tls());
-    if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, sp_ring_seq(), rt_clock_monotonic_ns()); }
+    if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, sp_net(), rt_clock_monotonic_ns()); }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    if (now > mem_cap(lim, n)) { return mem_unget(n) + mem_wait_retry(n, lim, sp_ring_seq(), rt_clock_monotonic_ns()); }
-    return sp_job_mem(n);
+    if (now > mem_cap(lim, n)) { return mem_unget(n) + mem_wait_retry(n, lim, sp_net(), rt_clock_monotonic_ns()); }
+    return sp_net_add(0 - n);
 }
 
-// Still past the budget. A refusal no catch takes ends the process, so a
-// thread with no catch active (main, outside a spawn's start) that has
-// jobs of its own running first waits for them to give memory back:
-// waits of up to 10 ms for any of them to end (ctl.resid, sp_wait_child),
-// each followed by another try, for as long as jobs that held memory
-// keep ending, ones running since before the wait (ctl.resid,
-// sp_ring_any); it gives up when none has for sp_stall_ns (10 s; seen:
-// the ends logged when it last looked), or none runs. A loop job's own allocation (directly under its catch) waits the
-// same way for any other job: it failed at once, an Err nobody read (red
-// team A, round 7). Any job's end restarted the clock, so jobs that ended
-// freeing nothing kept a waiter waiting for ever (F, round 8). Jobs a loop let run on, each holding memory
-// of its own, filled the budget, and the loop's next 64 KB was refused,
-// an abort (red team H2, round 4); a bound of 1 s in all still aborted
-// a loop whose jobs held their memory for 1.5 s (R2, round 6). Under a
-// catch (a job, a spawn's start) the refusal is the spawn's Err as before.
+// Still past the budget: rules 1 and 2 (ctl.resid, "Memory under a
+// budget"). The step and a loop job's own allocation wait, in steps of up
+// to 10 ms until a job ends (sp_wait_child), each followed by another try,
+// while memory keeps coming back: the net returned (sp_net) passing the
+// most it reached in the wait (top) by min(256 KB, n) restarts the 10 s
+// (t0). Ten seconds with none, or nothing that could give memory back,
+// gives up: an abort for the step, the job's Err for a loop job (what it
+// gives back from then on is not counted, sp_gave_up). Under another
+// catch (a spawn's start, a job its parent joins) the refusal is the
+// spawn's Err at once. History: an abort at once (H2, round 4); 1 s in
+// all (R2, round 6); a loop job failing at once, unread (A, round 7);
+// progress by job ends that freed nothing (F, F', rounds 8 and 9).
 @cold
-Int mem_wait_retry(Int n, Int lim, Int seen, Int t0) {
-    if (!sp_wait_child(10)) { return sp_gave_up(n) + over_budget(lim); }
+Int mem_wait_retry(Int n, Int lim, Int top, Int t0) {
+    if (!sp_wait_child(10)) { return mem_give_up() + over_budget(lim); }
     // Charged only when it looks as if it fits: a waiter's charge given
     // straight back still counted for a moment, and a hundred jobs each
-    // trying 2 MB every 10 ms made the step look over budget (and so made
-    // waiting jobs give up for it, sp_wait_child).
+    // trying 2 MB every 10 ms made the step look over budget. A take after
+    // a wait is memory handed on: not subtracted from the net returned.
     Int now = if (ld64(mem_used()) + n <= mem_cap(lim, n)) { resid_raw_fetch_add(mem_used(), n) + n } else { lim * 2 };
-    if (now <= mem_cap(lim, n)) { return sp_job_mem(n); }
+    if (now <= mem_cap(lim, n)) { return 0; }
     _ = if (now != lim * 2) { mem_unget(n) } else { 0 };
-    Int e = sp_ring_seq();
+    Int net = sp_net();
     Int t = rt_clock_monotonic_ns();
-    if (sp_ring_any(seen, e, t0)) { return mem_wait_retry(n, lim, e, t); }
-    if (t - t0 >= sp_stall_ns()) { return sp_gave_up(n) + over_budget(lim); }
-    return mem_wait_retry(n, lim, e, t0);
+    if (net >= top + min(262144, n)) { return sp_lp_now() + mem_wait_retry(n, lim, net, t); }
+    if (t - t0 >= sp_stall_ns()) { return mem_give_up() + over_budget(lim); }
+    return mem_wait_retry(n, lim, max(top, net), t0);
 }
+
+// A loop job's wait gave up: what it gives back is not counted.
+Int mem_give_up() { return if (sp_in_loop_job()) { sp_gave_up() } else { 0 }; }
 
 // Whether a budget is set. Memory a thread caches for itself (free region
 // pages, freed big blocks) stays charged, as it is resident, and can
@@ -322,8 +322,9 @@ pub Int heap_cache_flush() { return cache_flush(heap_tls()); }
 
 pub Int mem_give(Int n) {
     _ = resid_raw_fetch_add(mem_used(), 0 - n);
-    // Only a budget's waits read a job's net charge (ctl.resid, sp_job_mem).
-    return if (ld64(mem_lim()) > 0) { sp_job_mem(0 - n) } else { 0 };
+    // Under a budget, counted returned (rule 2) unless this thread gave up
+    // a wait in its job.
+    return if (ld64(mem_lim()) > 0 && !sp_giving_up()) { sp_net_add(n) } else { 0 };
 }
 
 // A refused charge taken back (it was never handed out: no give).
@@ -338,7 +339,7 @@ pub Bool mem_try_take(Int n) {
     if (lim <= 0) { return true; }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
     if (now > lim) { _ = mem_unget(n); return false; }
-    return sp_job_mem(n) == 0;
+    return sp_net_add(0 - n) == 0;
 }
 
 // The message is built in a fixed buffer: allocating here would go past
@@ -380,7 +381,7 @@ pub Int unmap_epoch() { return resid_raw_global("rt_unmap_epoch", 8); }
 
 Int heap_unmap(Int p, Int n) {
     _ = resid_raw_fetch_add(unmap_epoch(), 1);
-    _ = resid_raw_fetch_add(mem_used(), 0 - n);
+    _ = mem_give(n);
     return sys_munmap(p, n);
 }
 

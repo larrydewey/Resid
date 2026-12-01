@@ -781,6 +781,15 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stall.resid -o "$W/spawn_s
 else
     fail=$((fail + 1)); echo "FAIL a stuck loop under a budget: $(cat "$W/spawn_stall.out" "$W/spawn_stall.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stall.log" 2>/dev/null)"
 fi
+# Rule 3 of the memory rules: loop jobs leave the step its reserve, and
+# the step's wait comes first (red team E, round 8).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_reserve.resid -o "$W/spawn_reserve") > "$W/spawn_reserve.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_reserve" > "$W/spawn_reserve.out" 2> "$W/spawn_reserve.err" \
+    && [ "$(cat "$W/spawn_reserve.out")" = "step work done within 8 s: true" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL the step's reserve under loop jobs: $(cat "$W/spawn_reserve.out" "$W/spawn_reserve.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_reserve.log" 2>/dev/null)"
+fi
 # Round 9 of the review: the refusals after a loop job gives up for room
 # end when room comes back (G).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stuck_lift.resid -o "$W/spawn_stuck_lift") > "$W/spawn_stuck_lift.log" 2>&1 \

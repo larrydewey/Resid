@@ -1,0 +1,30 @@
+// Red team E (fix-r5, round 8), rule 3: a loop job's own charges stop at
+// the step's reserve (an eighth of the budget, 4 MB at least; 64 KB or
+// less at half of it), and while the step waits, loop jobs waiting too
+// give up. 100 loop jobs start at once under RESID_MEM_LIMIT=40, each
+// takes 1 MB 50 ms later and keeps it until 12 s in; the step then makes
+// 64 KB of garbage a step for 3000 steps. Before: the jobs took the budget
+// to nothing and the step aborted; with the reserve but jobs waiting
+// beside the step, it took 13 to 23 s. Prints whether the step's work was
+// done within 8 s.
+import "clock.resid";
+@requires(clock) Int hold(Int i, Int until) { _ = clock_sleep_ms(50); List(Int) z = []; List(Int) b = z.grow(125000, i); _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000); return b[3]; }
+@requires(clock) Int work(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(8000, i);
+    _ = clock_sleep_ms(1);
+    return work(i + 1, n, acc + g[i % 8000] % 3);
+}
+@requires(clock) Int lp(Int i, Int n, Int t0) {
+    if (i >= n) {
+        Int w = work(0, 3000, 0);
+        println(f"step work done within 8 s: {clock_monotonic_ns() / 1000000 - t0 < 8000}");
+        return i + w * 0;
+    }
+    List(Int) z = [];
+    List(Int) g = z.grow(100, i);
+    Result(Int, RegionError) r = spawn (clock) { return hold(g[1], t0 + 12000); };
+    return lp(i + 1, n, t0);
+}
+@requires(clock) Int main() { _ = lp(0, 100, clock_monotonic_ns() / 1000000); return 0; }

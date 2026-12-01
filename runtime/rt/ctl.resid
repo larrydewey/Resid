@@ -531,8 +531,7 @@ Int run_job(Int a) {
     // free here put it on this worker's free lists: a loop of spawns kept
     // taking heap memory).
     _ = if (sp_lm(a)) { 0 } else { sp_snap_free(a) };
-    _ = st64(sp_job_mem_w(), 0) + st64(sp_job_mem_w() + 8, 0) + st64(sp_job_mem_w() + 16, 0);
-    _ = if (mem_limited()) { st64(sp_job_mem_w() + 24, rt_clock_monotonic_ns()) } else { 0 };
+    _ = st64(sp_gave_up_w(), 0);
     _ = spawn_entry(a);
     return str_index_reset();
 }
@@ -546,8 +545,6 @@ Int job_done(Int a) {
     _ = resid_raw_fetch_add(e, 1);
     _ = if (resid_raw_fetch_add(e + 8, 0) != 0) { futex_wake(e) } else { 0 };
     Int g = sp_all();
-    Int jm = sp_job_mem_w();
-    _ = if (ld64(jm + 8) >= 262144 && ld64(jm + 16) == 0) { sp_ring_log(ld64(jm + 24), ld64(jm + 8)) } else { 0 };
     _ = resid_raw_fetch_add(g + 16, 0 - 1) + resid_raw_fetch_add(g, 1);
     _ = if (resid_raw_fetch_add(g + 8, 0) != 0) { futex_wake(g) } else { 0 };
     _ = resid_raw_fetch_add(a + 32, 1);
@@ -630,139 +627,91 @@ pub Int rt_spawn_start_c(Int worker, Int staged, Int n) { return sp_start(worker
 @export("resid_spawn_start_ci", "ptr(ptr,ptr,i64)")
 pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worker, staged, n, true); }
 
-// Under a budget short of room (sp_room_short, the capture headroom's
-// test) a loop job's start (a job its step may let run on) waits while
-// this thread's jobs still run and keep ending: until the room is no
-// longer short, or none runs. Other spawns are joined in their scope and
-// do not pile up. A wait with no job ending for sp_stall_ns (10 s) refuses
-// the start (its Err, said once if nobody reads it), and the starts after
-// it are refused at once until one of those jobs ends: servers that never
-// end, holding the budget, cost one stall, not one a start. True: refuse.
-// History: under 64 MB a loop of 300k unread spawns outran its jobs (98%
-// of them failed for want of memory, silently; round 4). Waiting on the
-// oldest job at every start once 64 were listed held a loop that had
-// started servers 2 ms a start (round 5, P1); waiting at most 2 ms and
-// then starting anyway let jobs holding 2 MB for 1.5 s fill the budget
-// until the loop's own step was refused, an abort (round 6, R2).
+// ─── Memory under a budget: four rules ────────────────────────────────
+// (spec §19; AGENTS.md; website concurrency.md.)
+// 1. An allocation that does not fit waits: the step's (no catch) and a
+//    loop job's own (directly under its catch) alike, in one routine
+//    (malloc.resid, mem_wait_retry; sp_mem_wait_one below). Any other
+//    (a spawn's start, a job its parent joins) fails at once: its Err.
+// 2. A wait gives up after sp_stall_ns (10 s) in which no memory came
+//    back to the budget: the net returned (word 40 of rt_spawn_all:
+//    bytes given back, less bytes taken by allocations that did not wait;
+//    sp_net) must pass the most it reached in the wait by min(256 KB, the
+//    waiter's want). A job that takes 320 KB and gives it back moves the
+//    count down and up again and never past its earlier high: churn cannot
+//    keep a waiter waiting (red team F and F', rounds 8 and 9). A take by
+//    a waiter is not subtracted: it is memory handed on, and waiters
+//    taking turns must not starve each other (headroom jobs: 200 of 200).
+//    What a waiter gives back after giving up is not counted (sp_gave_up):
+//    a crowd of waiters giving up together kept each other waiting in 10 s
+//    rounds. A wait with nothing that could give memory back (no job
+//    running but itself and other waiters) gives up at once. A step that
+//    gives up aborts; a job's is its Err (said if unread).
+// 3. A loop job's own charges stop at the step's reserve, an eighth of
+//    the budget and 4 MB at least; a charge of 64 KB or less at half of it
+//    (malloc.resid, mem_cap). While a step waits, loop jobs waiting too
+//    give up (the step comes first: reserve.resid, 100 jobs taking 1 MB
+//    each under 40 MB, finishes its step at 3.4 s with it, 13 s without).
+// 4. A new loop job's start, and its capture copies (sp_headroom), are
+//    checked fresh each time (sp_start_check): with room of the reserve or
+//    more and no allocation waiting, it starts; with no job running, it
+//    starts too (nothing could give room back; its own charges may still
+//    fit, rule 3); else it waits as rule 2's, and is refused when that
+//    wait gives up. A start's wait gives up at 10 s after the last time
+//    memory was seen coming back or a start went ahead (word 48,
+//    sp_lp_now), not 10 s after it began: in a program stuck with servers holding the
+//    budget, one start waits and those after it are refused at once, and a
+//    start that finds room again (the step freed its memory) clears it, as
+//    the check is fresh. Waiting while allocations wait keeps a tight loop
+//    from starting jobs that would only queue behind them (under load it
+//    went through in batches 10 s apart).
+// Rules removed in round 9: a start stalled once refused the next ones
+// until a job ended (rt_spawn_stall); a loop job giving up marked the
+// budget stuck until room or an end came back (lim_stuck: it outlived the
+// shortage, red team G); progress by job ends, by ends of jobs that held
+// 256 KB, and by ends of jobs running before the wait (rt_spawn_ring):
+// replaced by the net returned (rule 2).
 Bool sp_pace() {
     if (ld64(sp_caps_rec() + 64) == 0) { return false; }
-    return sp_room_wait() == 2;
+    return sp_start_check() == 2;
 }
 
-// The wait for room (sp_pace, sp_headroom): 0 the budget's room is not
-// short (or there is no budget), 1 it is and none of this thread's jobs
-// runs, 2 it is and no job that held memory from before the wait has
-// ended for sp_stall_ns (sp_ring_any). Stalled, the next waits return 2
-// at once until such a job ends (rt_spawn_stall: the ring's count plus
-// one, and the time, at the stall).
-Int sp_room_wait() {
-    // A loop job gave up waiting for room, and room has not come back
-    // since (lim_stuck): another job would only wait and give up in its
-    // turn. Starting them while the give-ups' leftovers made room no
-    // longer short sent a tight loop's starts through in batches 10 s
-    // apart (spawn_stall under load: 20 to 30 s).
-    if (lim_stuck()) { return 2; }
-    if (!sp_room_short()) { return 0; }
-    Int st = resid_raw_tls("rt_spawn_stall", 16);
-    Int e = sp_ring_seq();
-    if (ld64(st) != 0 && !sp_ring_any(ld64(st) - 1, e, ld64(st + 8))) { return 2; }
-    _ = st64(st, 0);
-    return sp_room_wait_in(st, e, rt_clock_monotonic_ns());
-}
-
-Int sp_room_wait_in(Int st, Int seen, Int t0) {
-    if (!sp_room_short()) { return 0; }
-    if (!sp_wait_end(10)) { return 1; }
-    Int e = sp_ring_seq();
-    Int t = rt_clock_monotonic_ns();
-    if (sp_ring_any(seen, e, t0)) { return sp_room_wait_in(st, e, t); }
-    if (t - t0 >= sp_stall_ns()) { return st64(st, e + 1) * 0 + st64(st + 8, t) * 0 + 2; }
-    return sp_room_wait_in(st, e, t0);
-}
-
-// Progress for a wait for memory: a job ended that held memory and was
-// already running when the wait (or its last progress) began. job_done
-// logs each end of a job whose thread had charged 256 KB or more net at
-// some point in it, and that did not give up waiting itself, with the
-// job's start time, in a ring of the last 128 (rt_spawn_ring: 0 the count
-// of ends logged; slots of {count, start ns, most held}). A wait reads
-// the ends logged since its last look and counts one that started before
-// its window: what such a job gives back was charged before the wait, so
-// it is memory the budget gets back, whoever takes it next. A job started
-// during the wait gives back only what it took during it (net nothing):
-// jobs that took 320 KB for an instant, read at once, kept a waiter for
-// 10 MB waiting for as long as they came (red team F', round 9; any end
-// counted before round 8, any end of a job that held 256 KB in round 8).
-// Room growing was no measure: other waiters took what an end gave back
-// before it was seen. Ends lost to an overflow of the ring between two
-// looks (10 ms apart) count as none.
-Int sp_ring() { return resid_raw_global("rt_spawn_ring", 3080); }
-
-pub Int sp_ring_seq() { return resid_raw_fetch_add(sp_ring(), 0); }
-
-Int sp_ring_log(Int start, Int held) {
-    Int r = sp_ring();
-    Int i = resid_raw_fetch_add(r, 1);
-    Int slot = r + 8 + (i % 128) * 24;
-    _ = st64(slot + 8, start) + st64(slot + 16, held);
-    return resid_raw_fetch_add(slot, (i + 1) - resid_raw_fetch_add(slot, 0)) * 0;
-}
-
-// Whether an end logged as number from..to-1 is of a job that started
-// before t0.
-pub Bool sp_ring_any(Int from, Int to, Int t0) {
-    Int lo = max(from, to - 128);
-    return sp_ring_scan(lo, to, t0);
-}
-
-Bool sp_ring_scan(Int i, Int to, Int t0) {
-    if (i >= to) { return false; }
-    Int slot = sp_ring() + 8 + (i % 128) * 24;
-    if (resid_raw_fetch_add(slot, 0) == i + 1 && ld64(slot + 8) < t0) { return true; }
-    return sp_ring_scan(i + 1, to, t0);
-}
-
-// This thread's net charge in its current job (word 0), the most it
-// reached (word 8), and whether a wait for room gave up in it (word 16:
-// such a job's end gives back what it held while it waited, its region
-// and slab, and is no progress; counted, the jobs a tight loop started
-// past the budget gave up one after another, each restarting the loop's
-// wait, and the loop started more: spawn_stall without its spacing ran a
-// minute); reset when a worker takes a job (run_job).
-// Word 24: when the job started (under a budget; sp_ring_log).
-Int sp_job_mem_w() { return resid_raw_tls("rt_job_mem", 32); }
-
-// A wait for n bytes gave up. A loop job's marks the budget stuck (words
-// 48, 56 and 64 of rt_spawn_all: the ring's count plus one, the time, n).
-pub Int sp_gave_up(Int n) {
-    Int g = sp_all();
-    _ = if (sp_in_loop_job()) { st64(g + 56, rt_clock_monotonic_ns()) + st64(g + 64, n) + st64(g + 48, sp_ring_seq() + 1) } else { 0 };
-    return st64(sp_job_mem_w() + 16, 1) * 0;
-}
-
-// Whether the budget is stuck: a loop job gave up waiting for room, and
-// since then neither has room come back for what it asked (the reserve
-// and its n bytes), nor has a job that held memory from before ended.
-// Either lifts it. It never lifted with no job running: a step that
-// freed its own memory after one spike had every later loop job refused
-// (red team G, round 9: 0 of 20 jobs ran, r4 20 of 20).
-Bool lim_stuck() {
-    Int g = sp_all();
-    Int m = resid_raw_fetch_add(g + 48, 0);
-    if (m == 0) { return false; }
+// Rule 4: 0 start, 2 refuse.
+Int sp_start_check() {
     Int lim = limit_bytes();
-    Bool lift = mem_room() >= mem_reserve(lim) + ld64(g + 64) || sp_ring_any(m - 1, sp_ring_seq(), ld64(g + 56));
-    if (!lift) { return true; }
-    _ = resid_raw_cas(g + 48, m, 0);
-    return false;
+    if (lim <= 0) { return 0; }
+    Int g = sp_all();
+    Bool ok = mem_room() >= mem_reserve(lim) && resid_raw_fetch_add(g + 24, 0) == 0;
+    if (ok || resid_raw_fetch_add(g + 16, 0) <= 0) { return sp_lp_now(); }
+    return sp_start_wait(lim, sp_net(), 0);
 }
 
-pub Int sp_job_mem(Int d) {
-    Int w = sp_job_mem_w();
-    Int v = ld64(w) + d;
-    _ = st64(w, v);
-    return if (v > ld64(w + 8)) { st64(w + 8, v) * 0 } else { 0 };
+Int sp_start_wait(Int lim, Int top, Int k) {
+    Int g = sp_all();
+    if ((mem_room() >= mem_reserve(lim) && resid_raw_fetch_add(g + 24, 0) == 0) || resid_raw_fetch_add(g + 16, 0) <= 0) { return sp_lp_now(); }
+    Int t = rt_clock_monotonic_ns();
+    if (t - ld64(g + 48) >= sp_stall_ns()) { return 2; }
+    _ = sp_sleep_end(10);
+    Int net = sp_net();
+    _ = if (net >= top + 262144) { st64(g + 48, rt_clock_monotonic_ns()) } else { 0 };
+    return sp_start_wait(lim, max(top, net), k + 1);
 }
+
+// Rule 2's count: bytes given back less bytes taken without a wait.
+pub Int sp_net() { return resid_raw_fetch_add(sp_all() + 40, 0); }
+
+pub Int sp_net_add(Int d) { return resid_raw_fetch_add(sp_all() + 40, d) * 0; }
+
+// Memory came back (rule 2): the last time, for starts (rule 4).
+pub Int sp_lp_now() { return st64(sp_all() + 48, rt_clock_monotonic_ns()) * 0; }
+
+// This thread gave up a wait in its current job: what it gives back from
+// here is not counted (rule 2); reset when a worker takes a job.
+Int sp_gave_up_w() { return resid_raw_tls("rt_gave_up", 8); }
+
+pub Int sp_gave_up() { return st64(sp_gave_up_w(), 1) * 0; }
+
+pub Bool sp_giving_up() { return ld64(sp_gave_up_w()) != 0; }
 
 // Whether this thread runs a loop job's own code, directly under its
 // catch (malloc.resid, mem_cap).
@@ -771,13 +720,7 @@ pub Bool sp_in_loop_job() {
     return c != 0 && c == ld64(sp_job_catch());
 }
 
-// How long a wait for memory goes with no job that held memory from
-// before it ending before it gives up (sp_pace refuses the start;
-// malloc.resid's mem_wait_retry aborts, or fails a loop job): 10 s. Such
-// an end (sp_ring_any) restarts it, so a program whose jobs keep giving memory
-// back waits as long as they do. It bounds a program that is stuck (jobs
-// that never end holding the budget), not a normal run's wait, which ends
-// when a job gives memory back.
+// How long a wait for memory goes with none coming back (rule 2).
 pub Int sp_stall_ns() { return 10000000000; }
 
 // Whether the budget's room is short: less than an eighth of it (4 MB at
@@ -1270,34 +1213,30 @@ Int sp_failed_note(Int msg) {
 }
 
 // Jobs on workers, process-wide: 0 how many have ended (job_done), 8
-// threads waiting for one to end (sp_wait_all), 16 how many run, counted
+// threads waiting for one to end (sp_sleep_end), 16 how many run, counted
 // from their hand-off to a worker (with the spawning thread's word 16 of
 // sp_ends) to job_done: counted only once on the worker, jobs not yet
 // there let a job find none to wait for and fail at once (spawn_stall,
-// under load), 24 how many of those wait for room (sp_wait_all), 32 how
-// many threads with no catch (steps) wait for room (sp_wait_starved), 40
-// unused, 48, 56, 64 the budget stuck since a loop job gave up waiting
-// for room (sp_gave_up, lim_stuck).
-Int sp_all() { return resid_raw_global("rt_spawn_all", 72); }
+// under load), 24 how many of those wait for room (sp_wait_child), 32 how
+// many threads with no catch (steps) wait for room (sp_wait_child), 40
+// the net returned to the budget (rule 2, sp_net), 48 the last time memory
+// came back or a start went ahead (rule 4).
+Int sp_all() { return resid_raw_global("rt_spawn_all", 56); }
 
 Int sp_all_run(Int d) { return resid_raw_fetch_add(sp_all() + 16, d) * 0; }
 
 // How many jobs have ended, process-wide.
 pub Int sp_ended_all() { return resid_raw_fetch_add(sp_all(), 0); }
 
-// A job waits up to ms milliseconds for another job to end; false when
-// none could: the jobs running, less this one and those also waiting for
-// room, are none (a wait only this job could end would wait on itself).
-Bool sp_wait_all(Int ms) {
+// Up to ms milliseconds until any job ends (the wake of rule 1's waits).
+Int sp_sleep_end(Int ms) {
     Int g = sp_all();
-    if (resid_raw_fetch_add(g + 16, 0) - 1 - resid_raw_fetch_add(g + 24, 0) <= 0) { return false; }
-    _ = resid_raw_fetch_add(g + 24, 1) + resid_raw_fetch_add(g + 8, 1);
+    _ = resid_raw_fetch_add(g + 8, 1);
     Int seen = ld32(g);
     Int ts = resid_raw_tls("rt_spawn_wait_ts", 16);
     _ = st64(ts, 0) + st64(ts + 8, ms * 1000000);
     _ = resid_raw_syscall(202, g, 128, seen, ts, 0, 0);   // FUTEX_WAIT_PRIVATE, timed
-    _ = resid_raw_fetch_add(g + 24, 0 - 1) + resid_raw_fetch_add(g + 8, 0 - 1);
-    return true;
+    return resid_raw_fetch_add(g + 8, 0 - 1) * 0;
 }
 
 // This thread's jobs' ends: 0 how many have ended (their workers count
@@ -1331,32 +1270,26 @@ Bool sp_wait_end(Int ms) {
     return true;
 }
 
-// This thread waits up to ms milliseconds for a job to end and give
-// memory back (malloc.resid, mem_wait_retry): with no catch active, for
-// one of the jobs it started; directly under a loop job's own catch (an
-// allocation of the job's body), for any other job (sp_wait_all). False
-// when there is none to wait for, or under another catch (a refusal there
-// is a spawn's Err: a start, or a job its parent joins).
+// One step of rule 1's wait (malloc.resid, mem_wait_retry): up to ms
+// milliseconds until a job ends; false when this thread may not wait, or
+// nothing could give memory back. A step (no catch) waits while jobs run
+// that are not themselves waiting for room; a loop job's own allocation
+// (directly under its catch) while others run, less itself and those
+// waiting, and no step waits (rule 3: the step comes first). Under any
+// other catch the refusal is a spawn's Err at once.
 pub Bool sp_wait_child(Int ms) {
     Int c = ld64(catch_slot());
-    if (c == 0) { return sp_wait_starved(ms); }
-    if (c != ld64(sp_job_catch())) { return false; }
-    // A step waiting for room comes first: a loop job waiting too gives up
-    // (its Err, said if unread), giving back what it holds (its region,
-    // its thread's slab). Waiting jobs held the step's reserve that way
-    // until they gave up, 10 s (red team E, round 8).
-    if (resid_raw_fetch_add(sp_all() + 32, 0) != 0) { return false; }
-    return sp_wait_all(ms);
-}
-
-// The step's wait (sp_wait_end), counted in word 32 of rt_spawn_all while
-// it lasts.
-Bool sp_wait_starved(Int ms) {
     Int g = sp_all();
-    _ = resid_raw_fetch_add(g + 32, 1);
-    Bool r = sp_wait_end(ms);
-    _ = resid_raw_fetch_add(g + 32, 0 - 1);
-    return r;
+    Bool step = c == 0;
+    if (!step && c != ld64(sp_job_catch())) { return false; }
+    if (!step && resid_raw_fetch_add(g + 32, 0) != 0) { return false; }
+    Int others = resid_raw_fetch_add(g + 16, 0) - resid_raw_fetch_add(g + 24, 0) - (if (step) { 0 } else { 1 });
+    if (others <= 0) { return false; }
+    Int w = if (step) { g + 32 } else { g + 24 };
+    _ = resid_raw_fetch_add(w, 1);
+    _ = sp_sleep_end(ms);
+    _ = resid_raw_fetch_add(w, 0 - 1);
+    return true;
 }
 
 // Leaves since the last sweep, and what that sweep left running.
@@ -1459,10 +1392,10 @@ pub Int rt_spawn_caps_old(Int d0) { return 0; }
 // Under a memory budget a loop job's capture copies are refused, as the
 // budget refuses them (the spawn's Err(RegionError)), when less than an
 // eighth of the budget (4 MB at least) is left after them and stays so:
-// the loop keeps room to go on. First the start waits for room while the
-// thread's jobs keep ending (sp_room_wait): refused only when none runs,
-// or none has ended for sp_stall_ns (red team R2, round 6: refusing at
-// once refused a loop whose jobs were about to give memory back). A job whose captures moved nothing is not refused (with
+// the loop keeps room to go on. The check is rule 4's (sp_start_check):
+// the start waits while memory keeps coming back (red team R2, round 6:
+// refusing at once refused a loop whose jobs were about to give memory
+// back). A job whose captures moved nothing is not refused (with
 // 90% of the budget live, 50 jobs capturing an Int all ran on r4 and none
 // here: red team H1, round 4). Unread jobs each holding a copy of a 2 MB capture filled a 64 MB
 // budget, and the loop's own next list was refused, an abort (capabort,
@@ -1470,7 +1403,7 @@ pub Int rt_spawn_caps_old(Int d0) { return 0; }
 // point made jobs that spawn until the budget runs out finish instead of
 // aborting, and keep memory (spawn_refused).
 Int sp_headroom() {
-    if (sp_room_wait() == 0) { return 0; }
+    if (sp_start_check() == 0) { return 0; }
     return rt_fail(resid_raw_addr("memory budget exceeded (a spawn leaves its thread room to go on)"), 0);
 }
 
