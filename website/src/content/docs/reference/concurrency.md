@@ -59,10 +59,12 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   such a region's own: it waits for other regions to end rather than
   fail at once, and it never takes the parent's last eighth of the
   budget (small allocations, 64 KB or less, may use half of that
-  eighth). Only the end of a region that held memory counts as progress:
-  regions that end having used little keep no one waiting. Once such a
-  region has given up waiting, the tail loop's next regions are refused at
-  once until a region holding memory ends. The 10 seconds bound a stuck
+  eighth). Only the end of a region that held memory and was already
+  running when the wait began counts as progress: regions that start and
+  end during the wait give back only what they took, and keep no one
+  waiting. Once such a region has given up waiting, the tail loop's next
+  regions are refused at once until room comes back or a region holding
+  memory ends. The 10 seconds bound a stuck
   program (regions that never end holding the budget); a normal wait ends
   when a region ends.
 - A refused region whose result nobody reads is reported once per

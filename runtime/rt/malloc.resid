@@ -257,9 +257,9 @@ Int mem_cap(Int lim, Int n) {
 Int mem_retry(Int n, Int lim) {
     Int big = ld64(heap_tls() + 408);
     _ = cache_flush(heap_tls());
-    if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, sp_big_ends(), rt_clock_monotonic_ns()); }
+    if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, sp_ring_seq(), rt_clock_monotonic_ns()); }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    if (now > mem_cap(lim, n)) { return mem_unget(n) + mem_wait_retry(n, lim, sp_big_ends(), rt_clock_monotonic_ns()); }
+    if (now > mem_cap(lim, n)) { return mem_unget(n) + mem_wait_retry(n, lim, sp_ring_seq(), rt_clock_monotonic_ns()); }
     return sp_job_mem(n);
 }
 
@@ -268,8 +268,9 @@ Int mem_retry(Int n, Int lim) {
 // jobs of its own running first waits for them to give memory back:
 // waits of up to 10 ms for any of them to end (ctl.resid, sp_wait_child),
 // each followed by another try, for as long as jobs that held memory
-// keep ending (ctl.resid, sp_big_ends); it gives up when none has for
-// sp_stall_ns (10 s; seen: their count at t0), or none runs. A loop job's own allocation (directly under its catch) waits the
+// keep ending, ones running since before the wait (ctl.resid,
+// sp_ring_any); it gives up when none has for sp_stall_ns (10 s; seen:
+// the ends logged when it last looked), or none runs. A loop job's own allocation (directly under its catch) waits the
 // same way for any other job: it failed at once, an Err nobody read (red
 // team A, round 7). Any job's end restarted the clock, so jobs that ended
 // freeing nothing kept a waiter waiting for ever (F, round 8). Jobs a loop let run on, each holding memory
@@ -279,7 +280,7 @@ Int mem_retry(Int n, Int lim) {
 // catch (a job, a spawn's start) the refusal is the spawn's Err as before.
 @cold
 Int mem_wait_retry(Int n, Int lim, Int seen, Int t0) {
-    if (!sp_wait_child(10)) { return sp_gave_up() + over_budget(lim); }
+    if (!sp_wait_child(10)) { return sp_gave_up(n) + over_budget(lim); }
     // Charged only when it looks as if it fits: a waiter's charge given
     // straight back still counted for a moment, and a hundred jobs each
     // trying 2 MB every 10 ms made the step look over budget (and so made
@@ -287,11 +288,11 @@ Int mem_wait_retry(Int n, Int lim, Int seen, Int t0) {
     Int now = if (ld64(mem_used()) + n <= mem_cap(lim, n)) { resid_raw_fetch_add(mem_used(), n) + n } else { lim * 2 };
     if (now <= mem_cap(lim, n)) { return sp_job_mem(n); }
     _ = if (now != lim * 2) { mem_unget(n) } else { 0 };
-    Int e = sp_big_ends();
+    Int e = sp_ring_seq();
     Int t = rt_clock_monotonic_ns();
-    if (e != seen) { return mem_wait_retry(n, lim, e, t); }
-    if (t - t0 >= sp_stall_ns()) { return sp_gave_up() + over_budget(lim); }
-    return mem_wait_retry(n, lim, seen, t0);
+    if (sp_ring_any(seen, e, t0)) { return mem_wait_retry(n, lim, e, t); }
+    if (t - t0 >= sp_stall_ns()) { return sp_gave_up(n) + over_budget(lim); }
+    return mem_wait_retry(n, lim, e, t0);
 }
 
 // Whether a budget is set. Memory a thread caches for itself (free region

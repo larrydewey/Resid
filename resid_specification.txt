@@ -1280,7 +1280,7 @@ Rules:
     such a region's own allocation before it fails;
     that allocation leaves the parent an eighth of the
     budget. Only the end of a region that held memory
-    restarts the 10 s.
+    and was running before the wait restarts the 10 s.
   - A refused region whose Err nobody reads is reported
     once per process on stderr, and so is a region that
     failed and whose result nobody read.
