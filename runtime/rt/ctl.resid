@@ -554,6 +554,17 @@ Int job_done(Int a) {
 pub Int pool_main(Int w) {
     Int a = ld64(w + 8);
     _ = run_job(a);
+    // A loop job its step has let go of (cell word cleared: rt_spawn_leave
+    // clears it only while the job runs, and never sets it back) has its
+    // captures' region, with whatever result went there, freed here: nobody
+    // can read it. It waited for a sweep on the spawning thread (at a start
+    // or a leave): a step busy in other work held each ended job's region
+    // charged, 75 ended jobs about 8 MB of a 40 MB budget, and waited for
+    // room until it aborted (reserve.resid under load). spawn_finish's let-go
+    // path finds the record empty. Under a budget only: without one the
+    // pages went into each worker's cache (up to 64 pages, kept until it
+    // idles), and abortjob's peak rose from 56 to 76 MB.
+    _ = if (sp_lm(a) && ld64(a + 976) == 0 && mem_limited()) { sp_drop_region(a + 352) } else { 0 };
     _ = st64(w + 8, 0);
     _ = st64(w + 16, 0);
     // A new region starts outside any sandbox frame.

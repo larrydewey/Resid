@@ -612,7 +612,18 @@ Int loop_push() { return rt_scope_push(); }
 // Pages a loop region may grow past twice its live size before it is
 // compacted: a loop carrying a structure that keeps growing copies it
 // again at every compaction, so a small live set is copied less often.
-Int rg_slack() { return 4; }
+// None while a budget is short of room (set by malloc.resid's
+// mem_take_lim at each charge under a budget): four 1 MB pages of
+// garbage were most of a loop's 5 to 6 MB, more than the step's reserve
+// (an eighth of a 40 MB budget), so a step that built its loop's pages
+// after its loop jobs had taken the rest waited and aborted
+// (reserve.resid under load; memory rule 3).
+Int rg_slack() { return 4 - ld64(rg_slack_w()); }
+
+// What the slack is cut by (0, or 4 while tight): a word read rather than
+// a test on the path that keeps the due word (AWFY's CD ran 0.12% more
+// instructions with the test there).
+pub Int rg_slack_w() { return resid_raw_global("rg_slack_cut", 8); }
 
 // Pages O may hold past twice its live size before a full compaction.
 Int rg_old_slack() { return 8; }
