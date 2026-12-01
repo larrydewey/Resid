@@ -2,11 +2,14 @@
 // memory back end. Under RESID_MEM_LIMIT=64, 26 loop jobs each hold 2 MB
 // until 27 s in; a waiter job's loop job asks for 20 MB a second in, which
 // cannot fit; meanwhile main starts tiny jobs it reads at once, one every
-// 2 ms, for 25 s. Their ends gave back nothing, but each restarted the
-// waiter's 10 s clock: it waited as long as they came. Now only the end
-// of a job that held memory counts, so the waiter gives up about 10 s
-// after it asked (its Err said once on stderr). Prints whether the waiter
-// was done within 15 s.
+// 2 ms, for 25 s, each taking 320 KB and giving it back at its end. Their
+// ends gave back nothing the waiter could use, but each restarted the
+// waiter's 10 s clock: it waited as long as they came (F, round 8, with
+// jobs taking nothing; F', round 9, with jobs taking 320 KB, which round
+// 8's rule counted as holding memory). Now only the end of a job that held
+// memory and was running before the wait began counts, so the waiter gives
+// up about 10 s after it asked (its Err said once on stderr). Prints
+// whether the waiter was done within 15 s.
 import "clock.resid";
 @requires(clock) Int holder(Int i, Int until) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000); return b[3]; }
 @requires(clock) Int hog(Int i) { _ = clock_sleep_ms(1000); List(Int) z = []; List(Int) b = z.grow(2500000, i); return b[3]; }
@@ -18,7 +21,7 @@ import "clock.resid";
     return hogs(i + 1);
 }
 @requires(clock(readonly), clock) Int waiter(Int t0) { _ = hogs(0); Int ms = clock_monotonic_ns() / 1000000 - t0; println(f"waiter done within 15 s: {ms < 15000}"); return ms; }
-Int tiny(Int i) { return i * 2; }
+Int tiny(Int i) { List(Int) z = []; List(Int) t = z.grow(40000, i); return t[5]; }
 // One tail loop (a returning loop joins the jobs it let go): the waiter,
 // then the holders, then the churn.
 @requires(clock(readonly), clock) Int lp(Int i, Int t0) {

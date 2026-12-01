@@ -781,6 +781,15 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stall.resid -o "$W/spawn_s
 else
     fail=$((fail + 1)); echo "FAIL a stuck loop under a budget: $(cat "$W/spawn_stall.out" "$W/spawn_stall.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stall.log" 2>/dev/null)"
 fi
+# Round 9 of the review: the refusals after a loop job gives up for room
+# end when room comes back (G).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stuck_lift.resid -o "$W/spawn_stuck_lift") > "$W/spawn_stuck_lift.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_stuck_lift" > "$W/spawn_stuck_lift.out" 2> "$W/spawn_stuck_lift.err" \
+    && [ "$(grep -c '^phase 2 job ' "$W/spawn_stuck_lift.out")" = 20 ] && grep -qx "phase 2 over" "$W/spawn_stuck_lift.out"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loop jobs after the budget was stuck once: $(grep -c '^phase 2 job ' "$W/spawn_stuck_lift.out" 2>/dev/null) ran; $(cat "$W/spawn_stuck_lift.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stuck_lift.log" 2>/dev/null)"
+fi
 # Round 8 of the review: a wait for memory ends only with jobs that gave
 # memory back; tiny jobs ending keep no waiter waiting (F).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_starve.resid -o "$W/spawn_starve") > "$W/spawn_starve.log" 2>&1 \
