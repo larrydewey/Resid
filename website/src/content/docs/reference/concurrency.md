@@ -58,7 +58,8 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   same way before it aborts the program, and so does an allocation of
   such a region's own: it waits for other regions to end rather than
   fail at once, and it never takes the parent's last eighth of the
-  budget. Only the end of a region that held memory counts as progress:
+  budget (small allocations, 64 KB or less, may use half of that
+  eighth). Only the end of a region that held memory counts as progress:
   regions that end having used little keep no one waiting. Once such a
   region has given up waiting, the tail loop's next regions are refused at
   once until a region holding memory ends. The 10 seconds bound a stuck

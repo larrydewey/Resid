@@ -229,7 +229,7 @@ pub Int mem_take(Int n) {
 // region_grow, AWFY's CD 0.3% more instructions).
 @cold
 Int mem_take_lim(Int n, Int now, Int lim) {
-    if (now > lim - mem_reserve(lim) && now > mem_cap(lim)) { return mem_unget(n) + mem_retry(n, lim); }
+    if (now > lim - mem_reserve(lim) / 2 && now > mem_cap(lim, n)) { return mem_unget(n) + mem_retry(n, lim); }
     return sp_job_mem(n);
 }
 
@@ -241,8 +241,15 @@ pub Int mem_reserve(Int lim) { return max(4194304, lim / 8); }
 // job's own allocation (directly under its catch, ctl.resid
 // sp_in_loop_job). Only its captures' copies kept the reserve; jobs that
 // each took 1 MB of their own took the budget down to nothing, and the
-// step that started them waited, then aborted (red team E, round 8).
-Int mem_cap(Int lim) { return if (sp_in_loop_job()) { lim - mem_reserve(lim) } else { lim }; }
+// step that started them waited, then aborted (red team E, round 8). A
+// small charge (64 KB or less: a region page's step, a slab's) may go into
+// half the reserve: with 90% of the budget held by the step itself, jobs
+// that make a line and a page must still run (H1, round 4), and the step
+// keeps half its eighth.
+Int mem_cap(Int lim, Int n) {
+    if (!sp_in_loop_job()) { return lim; }
+    return lim - (if (n <= 65536) { mem_reserve(lim) / 2 } else { mem_reserve(lim) });
+}
 
 // Past the budget: this thread's cached free pages and big blocks
 // (charged while cached) go back first, then the charge is tried once more.
@@ -252,7 +259,7 @@ Int mem_retry(Int n, Int lim) {
     _ = cache_flush(heap_tls());
     if (rg_cache_flush() + big == 0) { return mem_wait_retry(n, lim, sp_big_ends(), rt_clock_monotonic_ns()); }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    if (now > mem_cap(lim)) { return mem_unget(n) + mem_wait_retry(n, lim, sp_big_ends(), rt_clock_monotonic_ns()); }
+    if (now > mem_cap(lim, n)) { return mem_unget(n) + mem_wait_retry(n, lim, sp_big_ends(), rt_clock_monotonic_ns()); }
     return sp_job_mem(n);
 }
 
@@ -277,8 +284,8 @@ Int mem_wait_retry(Int n, Int lim, Int seen, Int t0) {
     // straight back still counted for a moment, and a hundred jobs each
     // trying 2 MB every 10 ms made the step look over budget (and so made
     // waiting jobs give up for it, sp_wait_child).
-    Int now = if (ld64(mem_used()) + n <= mem_cap(lim)) { resid_raw_fetch_add(mem_used(), n) + n } else { lim * 2 };
-    if (now <= mem_cap(lim)) { return sp_job_mem(n); }
+    Int now = if (ld64(mem_used()) + n <= mem_cap(lim, n)) { resid_raw_fetch_add(mem_used(), n) + n } else { lim * 2 };
+    if (now <= mem_cap(lim, n)) { return sp_job_mem(n); }
     _ = if (now != lim * 2) { mem_unget(n) } else { 0 };
     Int e = sp_big_ends();
     Int t = rt_clock_monotonic_ns();
