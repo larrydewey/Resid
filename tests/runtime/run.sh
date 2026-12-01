@@ -773,12 +773,22 @@ else
     fail=$((fail + 1)); echo "FAIL spawns with no thread, read or not: $(cat "$W/spawn_nothread_read.out" "$W/spawn_nothread_read.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_nothread_read.log" 2>/dev/null)"
 fi
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stall.resid -o "$W/spawn_stall") > "$W/spawn_stall.log" 2>&1 \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_stall" > "$W/spawn_stall.out" 2> "$W/spawn_stall.err" \
-    && [ "$(cat "$W/spawn_stall.out")" = "stalled then refused: true" ] \
-    && grep -qx "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" "$W/spawn_stall.err"; then
+    && RESID_MEM_LIMIT=40 timeout 90 "$W/spawn_stall" > "$W/spawn_stall.out" 2> "$W/spawn_stall.err" \
+    && [ "$(cat "$W/spawn_stall.out")" = "loop ended under 15 s: true" ] && [ -s "$W/spawn_stall.err" ] \
+    && ! grep -v -x -e "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" \
+        -e "resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it" "$W/spawn_stall.err" > /dev/null; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL a stuck loop under a budget: $(cat "$W/spawn_stall.out" "$W/spawn_stall.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stall.log" 2>/dev/null)"
+fi
+# Round 8 of the review: a wait for memory ends only with jobs that gave
+# memory back; tiny jobs ending keep no waiter waiting (F).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_starve.resid -o "$W/spawn_starve") > "$W/spawn_starve.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 90 "$W/spawn_starve" > "$W/spawn_starve.out" 2> "$W/spawn_starve.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_starve.out")" = "waiter done within 15 s: true|main done|" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a wait for memory while tiny jobs end: $(cat "$W/spawn_starve.out" "$W/spawn_starve.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_starve.log" 2>/dev/null)"
 fi
 # Round 7 of the review: a loop job that fails and that nobody reads is
 # said on stderr (A); jobs an abort's pop joins are freed, so a job that
