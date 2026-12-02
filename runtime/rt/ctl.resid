@@ -655,14 +655,15 @@ pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worke
 //    taking turns must not starve each other (headroom jobs: 200 of 200).
 //    What a waiter gives back after giving up is not counted (sp_gave_up):
 //    a crowd of waiters giving up together kept each other waiting in 10 s
-//    rounds. A wait with nothing that could give memory back (no job
-//    running but itself and other waiters) gives up at once. A step that
-//    gives up aborts; a job's is its Err (said if unread).
+//    rounds. A step's wait with no job running at all gives up at once:
+//    nothing else alive could give memory back. A loop job's always runs
+//    its 10 s (the step that started it is alive). A step that gives up
+//    aborts; a job's is its Err (said if unread).
 // 3. A loop job's own charges stop at the step's reserve, an eighth of
 //    the budget and 4 MB at least; a charge of 64 KB or less at half of it
-//    (malloc.resid, mem_cap). While a step waits, loop jobs waiting too
-//    give up (the step comes first: reserve.resid, 100 jobs taking 1 MB
-//    each under 40 MB, finishes its step at 3.4 s with it, 13 s without).
+//    (malloc.resid, mem_cap). While the budget is short of room, loop
+//    regions compact with no slack (region.resid, rg_slack), so a step's
+//    own loop fits its reserve.
 // 4. A new loop job's start, and its capture copies (sp_headroom), are
 //    checked fresh each time (sp_start_check): with room of the reserve or
 //    more and no allocation waiting, it starts; with no job running, it
@@ -692,14 +693,14 @@ Int sp_start_check() {
     Int lim = limit_bytes();
     if (lim <= 0) { return 0; }
     Int g = sp_all();
-    Bool ok = mem_room() >= mem_reserve(lim) && resid_raw_fetch_add(g + 24, 0) == 0;
+    Bool ok = mem_room() >= mem_reserve(lim);
     if (ok || resid_raw_fetch_add(g + 16, 0) <= 0) { return sp_lp_now(); }
     return sp_start_wait(lim, sp_net(), 0);
 }
 
 Int sp_start_wait(Int lim, Int top, Int k) {
     Int g = sp_all();
-    if ((mem_room() >= mem_reserve(lim) && resid_raw_fetch_add(g + 24, 0) == 0) || resid_raw_fetch_add(g + 16, 0) <= 0) { return sp_lp_now(); }
+    if (mem_room() >= mem_reserve(lim) || resid_raw_fetch_add(g + 16, 0) <= 0) { return sp_lp_now(); }
     Int t = rt_clock_monotonic_ns();
     if (t - ld64(g + 48) >= sp_stall_ns()) { return 2; }
     _ = sp_sleep_end(10);
@@ -707,6 +708,9 @@ Int sp_start_wait(Int lim, Int top, Int k) {
     _ = if (net >= top + 262144) { st64(g + 48, rt_clock_monotonic_ns()) } else { 0 };
     return sp_start_wait(lim, max(top, net), k + 1);
 }
+
+// How many loop jobs wait for room (rule 1).
+pub Int sp_waiting_jobs() { return resid_raw_fetch_add(sp_all() + 24, 0); }
 
 // Rule 2's count: bytes given back less bytes taken without a wait.
 pub Int sp_net() { return resid_raw_fetch_add(sp_all() + 40, 0); }
@@ -1228,8 +1232,8 @@ Int sp_failed_note(Int msg) {
 // from their hand-off to a worker (with the spawning thread's word 16 of
 // sp_ends) to job_done: counted only once on the worker, jobs not yet
 // there let a job find none to wait for and fail at once (spawn_stall,
-// under load), 24 how many of those wait for room (sp_wait_child), 32 how
-// many threads with no catch (steps) wait for room (sp_wait_child), 40
+// under load), 24 how many of those wait for room (sp_wait_child), 32
+// unused, 40
 // the net returned to the budget (rule 2, sp_net), 48 the last time memory
 // came back or a start went ahead (rule 4).
 Int sp_all() { return resid_raw_global("rt_spawn_all", 56); }
@@ -1282,24 +1286,26 @@ Bool sp_wait_end(Int ms) {
 }
 
 // One step of rule 1's wait (malloc.resid, mem_wait_retry): up to ms
-// milliseconds until a job ends; false when this thread may not wait, or
-// nothing could give memory back. A step (no catch) waits while jobs run
-// that are not themselves waiting for room; a loop job's own allocation
-// (directly under its catch) while others run, less itself and those
-// waiting, and no step waits (rule 3: the step comes first). Under any
-// other catch the refusal is a spawn's Err at once.
+// milliseconds until a job ends; false when this thread may not wait (any
+// catch but a loop job's own: the refusal is a spawn's Err at once), or
+// when nothing else is alive that could give memory back: a step (no
+// catch) with no job running at all. A loop job always waits: the step
+// that started it is alive (its loop's compactions give memory back), and
+// rule 2's 10 s ends a real deadlock. Before, a loop job gave up at once
+// when no other job ran but itself and waiters, though the step was
+// giving memory back (red team H, round 10: a lone job asking 4 MB, and
+// 14 of 20 jobs of 2 MB, failed within 1.6 s where r4 ran them), and a
+// loop job gave up while a step waited ("the step comes first", removed:
+// no test needs it since loop regions compact without slack when short).
 pub Bool sp_wait_child(Int ms) {
     Int c = ld64(catch_slot());
     Int g = sp_all();
     Bool step = c == 0;
     if (!step && c != ld64(sp_job_catch())) { return false; }
-    if (!step && resid_raw_fetch_add(g + 32, 0) != 0) { return false; }
-    Int others = resid_raw_fetch_add(g + 16, 0) - resid_raw_fetch_add(g + 24, 0) - (if (step) { 0 } else { 1 });
-    if (others <= 0) { return false; }
-    Int w = if (step) { g + 32 } else { g + 24 };
-    _ = resid_raw_fetch_add(w, 1);
+    if (step && resid_raw_fetch_add(g + 16, 0) <= 0) { return false; }
+    _ = if (step) { 0 } else { resid_raw_fetch_add(g + 24, 1) };
     _ = sp_sleep_end(ms);
-    _ = resid_raw_fetch_add(w, 0 - 1);
+    _ = if (step) { 0 } else { resid_raw_fetch_add(g + 24, 0 - 1) };
     return true;
 }
 
@@ -1387,11 +1393,10 @@ pub Int rt_spawn_caps_run(Int d0, Int helper, Int arr) {
 
 pub Int sp_caps_in(Int h) {
     _ = rt_fault(4);
-    _ = resid_raw_call2(ld64(h), ld64(h + 8), 0);
-    // The headroom counts only a copy that took memory: a job whose
-    // captures moved nothing is never refused by it.
-    Int pc = sp_caps_rec();
-    return if (ld64(pc + 8) != 0 || ld64(pc + 56) != 0) { sp_headroom() } else { 0 };
+    // Rule 4's check, before the copies: a start that waits holds none of
+    // them while it waits (sp_headroom).
+    _ = if (sp_start_check() == 2) { sp_headroom() } else { 0 };
+    return resid_raw_call2(ld64(h), ld64(h + 8), 0) * 0;
 }
 
 // The capture moves' entry point of compilers before resid_spawn_caps_run
@@ -1400,21 +1405,18 @@ pub Int sp_caps_in(Int h) {
 @export("resid_spawn_caps", "ptr(i64)")
 pub Int rt_spawn_caps_old(Int d0) { return 0; }
 
-// Under a memory budget a loop job's capture copies are refused, as the
-// budget refuses them (the spawn's Err(RegionError)), when less than an
-// eighth of the budget (4 MB at least) is left after them and stays so:
-// the loop keeps room to go on. The check is rule 4's (sp_start_check):
-// the start waits while memory keeps coming back (red team R2, round 6:
-// refusing at once refused a loop whose jobs were about to give memory
-// back). A job whose captures moved nothing is not refused (with
-// 90% of the budget live, 50 jobs capturing an Int all ran on r4 and none
-// here: red team H1, round 4). Unread jobs each holding a copy of a 2 MB capture filled a 64 MB
-// budget, and the loop's own next list was refused, an abort (capabort,
-// round 3 of the review). Only the copies: refusing every start at that
-// point made jobs that spawn until the budget runs out finish instead of
-// aborting, and keep memory (spawn_refused).
+// A loop job's start refused by rule 4 before its capture copies are made
+// (sp_caps_in): the copies' move is refused, the spawn's Err(RegionError).
+// The check came after the copies before, and waited holding them: the
+// copies held the room the loop's own jobs needed, and they waited for
+// it, 10 s at a time (capabort: 24 to 54 s, before 4 s); and a check
+// after them that refused at once lost a job of 20 (stepfirst2 512, r4
+// 20). Copies a start makes may take it below the reserve; the next start
+// waits for room, and the step's own allocation waits (rule 1). Before
+// the four rules the copies were refused when they left less than the
+// reserve (capabort, round 3: the loop's own next list was refused, an
+// abort; that allocation now waits).
 Int sp_headroom() {
-    if (sp_start_check() == 0) { return 0; }
     return rt_fail(resid_raw_addr("memory budget exceeded (a spawn leaves its thread room to go on)"), 0);
 }
 

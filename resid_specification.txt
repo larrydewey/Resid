@@ -1282,21 +1282,20 @@ Rules:
        bytes taken without a wait, must pass the most
        they reached in the wait by 256 KB (or by the
        waiter's want, if smaller). A region that takes
-       memory and gives it back moves nothing. A wait
-       with no running region that could give memory
-       back gives up at once. Giving up aborts the
-       process for the parent, is the Err of a region.
+       memory and gives it back moves nothing. The
+       parent's wait gives up at once when no region
+       runs at all. Giving up aborts the process for
+       the parent, is the Err of a region.
     3. A tail-loop region's own charges leave the
        parent an eighth of the budget (4 MB at least);
        charges of 64 KB or less may use half of it.
-       While the parent waits, regions waiting too
-       give up.
     4. A new tail-loop region starts when room is at
-       least that eighth and no allocation waits,
-       checked afresh each time, or when no region
-       runs; else it waits as in rule 2, from the last
-       time memory came back or a start went ahead,
-       and is refused (Err) when that wait gives up.
+       least that eighth, checked afresh each time
+       before its captures are copied, or when no
+       region runs; else it waits as in rule 2, from
+       the last time memory came back or a start went
+       ahead, and is refused (Err) when that wait gives
+       up.
   - A refused region whose Err nobody reads is reported
     once per process on stderr, and so is a region that
     failed and whose result nobody read.

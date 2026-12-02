@@ -1,7 +1,10 @@
 // Red team E (fix-r5, round 8), rule 3: a loop job's own charges stop at
 // the step's reserve (an eighth of the budget, 4 MB at least; 64 KB or
-// less at half of it), and while the step waits, loop jobs waiting too
-// give up. 100 loop jobs start at once under RESID_MEM_LIMIT=40, each
+// less at half of it), and the step's loop compacts without slack while
+// room is short or a job waits (region.resid, rg_slack). It fails with
+// either broken: with no reserve for loop jobs, and with the slack kept,
+// the step's work takes over 12 s (checked on builds made so, round 10).
+// 100 loop jobs start at once under RESID_MEM_LIMIT=40, each
 // takes 1 MB 50 ms later and keeps it until 20 s in; the step then makes
 // 64 KB of garbage a step for 3000 steps. Before: the jobs took the budget
 // to nothing and the step aborted; with the reserve but jobs waiting

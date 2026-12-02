@@ -58,16 +58,16 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      allocations that did not wait, and it must pass the most it reached
      during the wait by 256 KB (or by what the waiter wants, if less):
      regions that take memory and give it back, however often, do not
-     keep anyone waiting. A wait with nothing running that could give
-     memory back gives up at once. Giving up aborts the program for the
-     parent, and is the region's `Err(RegionError)` for a region.
+     keep anyone waiting. The parent's wait gives up at once when no
+     region runs at all (nothing else could give memory back). Giving up
+     aborts the program for the parent, and is the region's
+     `Err(RegionError)` for a region.
   3. A tail-loop region never takes the parent's last eighth of the
      budget (4 MB at least); allocations of 64 KB or less may use half of
-     it. While the parent waits, such regions that are waiting too give
-     up.
-  4. A new tail-loop region starts when at least that eighth is free and
-     no allocation waits, checked afresh at each start, or when no region
-     runs. Otherwise the start waits as in rule 2, counted from the last
+     it.
+  4. A new tail-loop region starts when at least that eighth is free,
+     checked afresh at each start before its captures are copied, or when
+     no region runs. Otherwise the start waits as in rule 2, counted from the last
      time memory came back or a start went ahead, and the region is
      refused (`Err(RegionError)`) if that wait gives up. Nothing is
      remembered from an earlier shortage: once room is back, regions

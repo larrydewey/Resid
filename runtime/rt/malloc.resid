@@ -229,9 +229,12 @@ pub Int mem_take(Int n) {
 // region_grow, AWFY's CD 0.3% more instructions).
 @cold
 Int mem_take_lim(Int n, Int now, Int lim) {
-    // Loop regions compact without slack while room is short (region.resid,
-    // rg_slack).
-    Int cut = if (now > lim - mem_reserve(lim)) { 4 } else { 0 };
+    // Loop regions compact without slack while room is short, or while a
+    // loop job waits for room (region.resid, rg_slack): jobs stop at the
+    // reserve, so a step whose loop kept its slack of garbage just above it
+    // left them waiting with no memory ever coming back (red team H, round
+    // 10: 14 of 20 jobs of 2 MB lost, r4 20).
+    Int cut = if (now > lim - mem_reserve(lim) || sp_waiting_jobs() > 0) { 4 } else { 0 };
     _ = if (ld64(rg_slack_w()) != cut) { st64(rg_slack_w(), cut) } else { 0 };
     if (now > lim - mem_reserve(lim) / 2 && now > mem_cap(lim, n)) { return mem_unget(n) + mem_retry(n, lim); }
     return sp_net_add(0 - n);
@@ -272,7 +275,7 @@ Int mem_retry(Int n, Int lim) {
 // to 10 ms until a job ends (sp_wait_child), each followed by another try,
 // while memory keeps coming back: the net returned (sp_net) passing the
 // most it reached in the wait (top) by min(256 KB, n) restarts the 10 s
-// (t0). Ten seconds with none, or nothing that could give memory back,
+// (t0). Ten seconds with none (or, for a step, no job running at all)
 // gives up: an abort for the step, the job's Err for a loop job (what it
 // gives back from then on is not counted, sp_gave_up). Under another
 // catch (a spawn's start, a job its parent joins) the refusal is the
