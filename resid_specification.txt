@@ -1287,11 +1287,15 @@ Rules:
        would take room a waiter needs queues behind
        it (or, if it may not wait, fails as in rule
        1). Charges of more than 64 KB are served
-       first come, first served, the parent's too, so
-       the parent may pause while its regions are
-       served; a charge of 64 KB or less goes ahead
-       when no waiter ahead of it could take that room
-       as things stand. A waiter gives up only after
+       first come, first served; a charge of 64 KB or
+       less goes ahead when no waiter ahead of it
+       could take that room as things stand. The
+       thread a tail loop belongs to (its parent)
+       never waits on that loop's regions: their
+       waits never hold back its own allocations or
+       its own wait. A tail-loop region asking for
+       more than it could ever get (rule 3) fails at
+       once. A waiter gives up only after
        10 s in which it was never offered enough
        (room for its bytes, taken or left to waiters
        ahead). Giving up aborts the process for the

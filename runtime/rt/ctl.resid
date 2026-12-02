@@ -119,10 +119,23 @@ Int sp_size() { return 1024; }
 // fail the job at once. spawn_entry puts the word back after.
 pub Int spawn_run(Int a) {
     _ = st64(sp_job_catch(), if (sp_lm(a)) { ld64(catch_slot()) } else { 0 });
+    _ = st64(sp_job_owner_w(), if (sp_lm(a)) { ld64(a + 1008) } else { 0 });
     return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0));
 }
 
 Int sp_job_catch() { return resid_raw_tls("rt_job_catch", 8); }
+
+// The thread a running loop job's loop belongs to (its spawner's sp_ends,
+// the job block's +1008), set with rt_job_catch: memory rule 2 never makes
+// that thread wait for this job (malloc.resid, mem_wq_ahead).
+Int sp_job_owner_w() { return resid_raw_tls("rt_job_owner", 8); }
+
+// This thread, as mem_wq names it (its sp_ends record).
+pub Int sp_self_id() { return sp_ends(); }
+
+// The thread whose loop this thread's running loop job belongs to; 0 when
+// it runs none (malloc.resid, mem_wait).
+pub Int sp_loop_owner() { return if (sp_in_loop_job()) { ld64(sp_job_owner_w()) } else { 0 }; }
 
 // The running job's words (sp_job): 0 the id of its region, whose values
 // its result moves out of; 1 set once its return asked for that move
@@ -143,9 +156,10 @@ pub Int spawn_entry(Int a) {
     _ = st64(j, 0) + st64(j + 8, 0) + st64(j + 16, 0);
     Int m = sp_rl_mark();
     Int oc = ld64(sp_job_catch());
+    Int oo = ld64(sp_job_owner_w());
     _ = st64(sp_job_catch(), 0);
     _ = spawn_entry_in(a, j);
-    _ = sp_rl_drop_since(m) + st64(sp_job_catch(), oc);
+    _ = sp_rl_drop_since(m) + st64(sp_job_catch(), oc) + st64(sp_job_owner_w(), oo);
     return st64(j, o0) + st64(j + 8, o1) + st64(j + 16, o2);
 }
 
@@ -388,6 +402,7 @@ Int sp_trim(Int arr, Int n) { return if (n > 0 && ld64(arr + (n - 1) * 8) == 0) 
 // A loop job's push waits for room as its body does (spawn_run).
 pub Int sp_push(Int a) {
     _ = st64(sp_job_catch(), if (sp_lm(a)) { ld64(catch_slot()) } else { 0 });
+    _ = st64(sp_job_owner_w(), if (sp_lm(a)) { ld64(a + 1008) } else { 0 });
     _ = rt_fault(3);
     return rt_scope_push() * 0;
 }
@@ -650,12 +665,18 @@ pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worke
 //    needs queues behind it (malloc.resid, mem_wq_blocks; one that may not
 //    wait is refused, rule 1). Charges of more than 64 KB are served first
 //    come, first served; one of 64 KB or less goes ahead when no waiter
-//    ahead of it could take the room as things stand. A waiter gives up
-//    only after 10 s (sp_stall_ns) in which it was never offered enough:
-//    each look that finds room for its bytes, taken or left to waiters
-//    ahead, restarts the 10 s. The step may pause while its jobs are
-//    served. Giving up is the step's abort, a loop job's Err (said if
-//    unread). Churn cannot keep a waiter waiting (red team F, F',
+//    ahead of it could take the room as things stand. Main never waits on
+//    its jobs (round 12, owner decision): the waits of a loop's jobs never
+//    hold back the thread that loop belongs to (its step, which may itself
+//    be a job running its own loop), in its own charges or its own wait
+//    (sp_job_owner_w, mem_wq_ahead); the reserve is the step's (rule 3).
+//    A loop job asking for more than it could ever get (its cap, rule 3)
+//    fails at once. While anyone waits, a thread's caches (charged) go
+//    back (malloc.resid, mem_caches_back). A waiter gives up only after
+//    10 s (sp_stall_ns) in which it was never offered enough: each look
+//    that finds room for its bytes, taken or left to waiters ahead,
+//    restarts the 10 s. Giving up is the step's abort, a loop job's Err
+//    (said if unread). Churn cannot keep a waiter waiting (red team F, F',
 //    rounds 8 and 9; stepfirst2, round 11).
 // 3. A loop job's own charges stop at the step's reserve, an eighth of
 //    the budget and 4 MB at least; a charge of 64 KB or less at half of it

@@ -143,7 +143,8 @@ Int rg_cache() { return resid_raw_tls("rg_cache", 16); }   // head, count
 
 Int cache_cap() {
     Int lim = limit_bytes();
-    return if (lim > 0) { min(64, max(1, lim >> 23)) } else { 64 };
+    // None while an allocation waits (malloc.resid, mem_caches_back).
+    return if (lim > 0) { if (mem_wanted() > 0) { 0 } else { min(64, max(1, lim >> 23)) } } else { 64 };
 }
 
 // This thread's cached pages given back (to the kernel, the shared free

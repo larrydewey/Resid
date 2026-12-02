@@ -1,0 +1,43 @@
+// Memory rule 2, "main never waits on its jobs" (red team cycle, round
+// 12; owner decision). Under RESID_MEM_LIMIT=40 (run.sh) a tail loop
+// carries `live` MB and makes 1 MB of garbage a step, which its loop
+// region gives back at a back edge. A loop job started at step 5 asks for
+// `want` MB 30 ms later. With `4 28` the request is within a loop job's
+// cap (the budget less the step's reserve) but does not fit beside the
+// step's memory: the job waits, and its step goes on, every step in
+// milliseconds; the job gives up after 10 s, its Err said on stderr.
+// Before, the step's next 1 MB queued behind its own job's request and
+// never reached the back edge that would free its garbage: one step took
+// 10 s. With `5 26` the request fits beside the step: the job gets it.
+// With `1 60` the request is more than a loop job could ever get: it
+// fails at once instead of waiting 10 s, and the loop, which joins its
+// job at its return, ends within 5 s. Prints whether the job got its
+// memory, whether no step took a second or more, and whether the loop
+// ended within 5 s.
+import "clock.resid";
+@requires(clock) Int hog(Int want) {
+    _ = clock_sleep_ms(30);
+    List(Int) z = [];
+    List(Int) b = z.grow(want * 131072, 1);
+    println(f"job got {want} MB");
+    return b[3];
+}
+List(Int) junk(Int i) { List(Int) z = []; List(Int) a = z.grow(131072, i); return a.concat([i]); }
+@requires(clock(readonly), clock) Int lp(Int i, Int n, Int want, List(Int) carry, Int worst, Int last) {
+    Int now = clock_monotonic_ns() / 1000000;
+    Int gap = if (i == 0) { 0 } else { now - last };
+    Int w = if (gap > worst) { gap } else { worst };
+    if (i >= n) { println(f"no step took 1 s: {w < 1000}"); return carry[1]; }
+    List(Int) g = junk(i);
+    if (i == 5) { Result(Int, RegionError) r = spawn (clock) { return hog(want); }; return lp(i + 1, n, want, carry, w, now); }
+    _ = clock_sleep_ms(1);
+    return lp(i + 1, n, want, carry, w + g[3] * 0, now);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    Int live = str_parse_int(args.get(1));
+    Int t0 = clock_monotonic_ns() / 1000000;
+    _ = lp(0, 300, str_parse_int(args.get(2)), z.grow(live * 131072, 1), 0, 0);
+    println(f"loop ended within 5 s: {clock_monotonic_ns() / 1000000 - t0 < 5000}");
+    return 0;
+}

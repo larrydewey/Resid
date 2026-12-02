@@ -59,10 +59,12 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      waiters before any allocation that did not wait: while someone
      waits, an allocation that did not wait and would take room a waiter
      needs queues behind it (or fails, if it may not wait). Allocations
-     of more than 64 KB are served first come, first served, the
-     parent's too, so the parent may pause while its regions are served;
-     one of 64 KB or less goes ahead when no waiter ahead of it could
-     use that room yet. A waiter gives up only after 10 seconds in which
+     of more than 64 KB are served first come, first served; one of
+     64 KB or less goes ahead when no waiter ahead of it could use that
+     room yet. The parent never waits on its own tail-loop regions:
+     their waits never hold back the parent's allocations (the last
+     eighth is the parent's, rule 3). A tail-loop region asking for more
+     than it could ever get fails at once. A waiter gives up only after 10 seconds in which
      it was never offered enough room: regions that take memory and give
      it back, however often, do not keep anyone waiting. Giving up aborts
      the program for the parent, and is the region's `Err(RegionError)`

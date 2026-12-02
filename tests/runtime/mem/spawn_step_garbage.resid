@@ -1,0 +1,29 @@
+// Red team stepfirst2 (rounds 10 to 12), memory rule 2: under
+// RESID_MEM_LIMIT=32 (run.sh) a tail loop makes `kb` KB of garbage every
+// 2 ms for 200 steps and, in its first 20, starts loop jobs (the ones
+// started while room is below the reserve are refused at once, rule 4)
+// that sleep 50 ms, then take 2 MB for 100 ms. Each job prints "start"
+// and "done": every job that starts finishes. Before (round 12), the step,
+// which never waits for its own jobs, kept the lists it freed in its
+// thread's cache (charged) and held most of the budget at its return,
+// where it joins its jobs: the jobs waiting for 2 MB gave up after 10 s.
+// Now a thread's caches go back while any allocation waits.
+import "clock.resid";
+@requires(clock) Int hog(Int i) {
+    println("start");
+    _ = clock_sleep_ms(50);
+    List(Int) z = [];
+    List(Int) b = z.grow(250000, i);
+    _ = clock_sleep_ms(100);
+    println("done");
+    return b[7];
+}
+List(Int) junk(Int i, Int kb) { List(Int) z = []; List(Int) a = z.grow(kb * 128, i); return a.concat([i]); }
+@requires(clock) Int lp(Int i, Int n, Int kb) {
+    if (i >= n) { return i; }
+    List(Int) g = junk(i, kb);
+    _ = clock_sleep_ms(2);
+    if (i < 20) { Result(Int, RegionError) r = spawn (clock) { return hog(g[1]); }; return lp(i + 1, n, kb); }
+    return lp(i + 1, n, kb);
+}
+@requires(clock, args) Int main() { println(f"steps {lp(0, 200, str_parse_int(args.get(1)))}"); return 0; }
