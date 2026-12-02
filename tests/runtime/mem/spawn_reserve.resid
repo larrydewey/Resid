@@ -10,11 +10,13 @@
 // to nothing and the step aborted; with the reserve but jobs waiting
 // beside the step, it took 13 to 23 s; under heavy load it aborted in
 // about half the runs while its loop kept four 1 MB pages of garbage
-// (region.resid, rg_slack). Prints whether the step's work was done
-// within 12 s: 3.4 s idle; under the suites plus 12 busy processes on 4
-// cores (load 12 to 28) 4.2 to 9.8 s over 20 runs, its 3000 sleeps of
-// 1 ms stretched by the CPU, not by memory; a 10 s wait for memory would
-// pass 12 s.
+// (region.resid, rg_slack). Prints whether the step's work, timed from
+// its first step (not the starts: under load the loop's later starts may
+// wait for room, rule 4, up to 10 s, then be refused), was done within
+// 12 s: 3.4 s idle; under the suites plus 12 busy processes on 4 cores
+// (load 12 to 28) 4.2 to 9.8 s over 20 runs, its 3000 sleeps of 1 ms
+// stretched by the CPU, not by memory; a 10 s wait for memory passes
+// 12 s.
 import "clock.resid";
 @requires(clock) Int hold(Int i, Int until) { _ = clock_sleep_ms(50); List(Int) z = []; List(Int) b = z.grow(125000, i); _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000); return b[3]; }
 @requires(clock) Int work(Int i, Int n, Int acc) {
@@ -26,8 +28,9 @@ import "clock.resid";
 }
 @requires(clock) Int lp(Int i, Int n, Int t0) {
     if (i >= n) {
+        Int tw = clock_monotonic_ns() / 1000000;
         Int w = work(0, 3000, 0);
-        println(f"step work done within 12 s: {clock_monotonic_ns() / 1000000 - t0 < 12000}");
+        println(f"step work done within 12 s: {clock_monotonic_ns() / 1000000 - tw < 12000}");
         return i + w * 0;
     }
     List(Int) z = [];
