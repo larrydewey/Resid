@@ -1,0 +1,30 @@
+// Memory rule 4 ("refuse at once", red team copyres, round 11): a start
+// finding room below the step's reserve is refused at once, with no wait.
+// A server loop under RESID_MEM_LIMIT=40 (run.sh) builds a `kb` KB list
+// each step and hands it to an unread loop job that keeps it until 5 s
+// in. Once the servers hold the budget, every start is refused (said once
+// on stderr) and the loop goes on. Before, each start waited about 10 s
+// for room the servers never gave back, and the loop of 40 starts did not
+// finish. Prints whether the loop ended within 3 s and how many servers
+// came up (at least one: the first starts find room).
+import "clock.resid";
+@requires(clock) Int server(List(Int) xs, Int until) {
+    println("up");
+    _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000);
+    return xs[1];
+}
+@requires(clock) Int lp(Int i, Int n, Int kb, Int t0) {
+    if (i >= n) {
+        println(f"loop done within 3 s: {clock_monotonic_ns() / 1000000 - t0 < 3000}");
+        return i;
+    }
+    List(Int) z = [];
+    List(Int) data = z.grow(kb * 128, i);
+    Result(Int, RegionError) r = spawn (clock) { return server(data, t0 + 5000); };
+    return lp(i + 1, n, kb, t0);
+}
+@requires(clock, args) Int main() {
+    Int t0 = clock_monotonic_ns() / 1000000;
+    _ = lp(0, 40, str_parse_int(args.get(1)), t0);
+    return 0;
+}

@@ -3,18 +3,14 @@
 // it until 30 s in (servers, as far as the loop can tell) under
 // RESID_MEM_LIMIT=40. A loop job's own allocation stops at the step's
 // reserve (an eighth of the budget, 4 MB at least): one that does not fit
-// waits for a job holding memory to end, and after 10 s with none ending
-// gives up, its Err said once on stderr. When the jobs take their memory
-// before the loop's next start, room runs short and a start waits: after
-// 10 s it is refused, and the starts after it at once (said once too).
-// When the loop outruns its jobs (under load), all start and the ones that
-// do not fit give up, and later starts are refused at once (a job gave
-// up for room: ctl.resid, lim_stuck). Either way the loop ends within 15 s,
-// even under load, and the program does not abort: before, a job's own allocation took the budget down to
-// nothing and the step aborted, and jobs giving up restarted the loop's
-// wait, one after another, for a minute (under load, starts went through
-// in batches 10 s apart). Prints whether the loop's last step came under
-// 15 s in.
+// waits, and after 10 s in which it was never offered room gives up, its
+// Err said once on stderr. Once room is below the reserve, starts are
+// refused at once (rule 4, round 11; said once too). The loop ends within
+// 15 s, even under load, and the program does not abort: before, a job's
+// own allocation took the budget down to nothing and the step aborted,
+// and starts waited for room 10 s at a time (under load, starts went
+// through in batches 10 s apart). Prints whether the loop's last step
+// came under 15 s in.
 import "clock.resid";
 @requires(clock) Int hold(Int i, Int until) {
     List(Int) z = [];

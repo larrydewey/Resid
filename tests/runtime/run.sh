@@ -706,17 +706,24 @@ else
     fail=$((fail + 1)); echo "FAIL aborting jobs with children, generic spawns: $(cat "$W/spawn_abort_child.out" 2>/dev/null) $(tr '\n' '|' < "$W/spawn_generic.out" 2>/dev/null) $(grep -m1 -i error "$W/spawn_generic.log" 2>/dev/null)"
 fi
 # Round 4 of the review: under a budget, jobs capturing only an Int are
-# not refused by the capture headroom (H1: 50 of 50 run with 90% of the
+# not refused by the capture headroom (H1: 50 of 50 run with 75% of the
 # budget live); a step waits for its jobs to give memory back rather than
 # abort (H2); a loop job no thread can start is refused, not run inline
-# where it held the loop for ever (T1).
+# where it held the loop for ever (T1). Memory rule 4 (round 11): with
+# room below the reserve, starts are refused at once (90% live: 0 of 50
+# run; before, 50, as a start went ahead whenever no job ran), and jobs
+# holding 2 MB each have the later starts refused (before, they waited
+# for room: 200 of 200 ran); the jobs that start all finish (no "failed").
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_headroom.resid -o "$W/spawn_headroom") > "$W/spawn_headroom.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_headroom" false 6000000 > "$W/spawn_headroom.out" 2> "$W/spawn_headroom.err" \
+    && [ "$(grep -c '^ran ' "$W/spawn_headroom.out")" = 50 ] && grep -q "^held 6000000$" "$W/spawn_headroom.out" && [ ! -s "$W/spawn_headroom.err" ] \
     && RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_headroom" false 7300000 > "$W/spawn_headroom.out" 2> "$W/spawn_headroom.err" \
-    && [ "$(grep -c '^ran ' "$W/spawn_headroom.out")" = 50 ] && grep -q "^held 7300000$" "$W/spawn_headroom.out" \
+    && [ "$(grep -c '^ran ' "$W/spawn_headroom.out")" = 0 ] && grep -q "^held 7300000$" "$W/spawn_headroom.out" \
+    && [ "$(cat "$W/spawn_headroom.err")" = "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" ] \
     && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_headroom" jobs 200 > "$W/spawn_headroom2.out" 2> "$W/spawn_headroom2.err" \
-    && [ "$(tail -1 "$W/spawn_headroom2.out")" = "steps 200" ] && [ "$(grep -c '^hog ' "$W/spawn_headroom2.out")" = 200 ] && [ ! -s "$W/spawn_headroom2.err" ] \
+    && [ "$(tail -1 "$W/spawn_headroom2.out")" = "steps 200" ] && [ "$(grep -c '^hog ' "$W/spawn_headroom2.out")" -ge 1 ] && [ "$(cat "$W/spawn_headroom2.err")" = "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" ] \
     && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_headroom" jobs 1500 > "$W/spawn_headroom2.out" 2> "$W/spawn_headroom2.err" \
-    && [ "$(tail -1 "$W/spawn_headroom2.out")" = "steps 200" ] && [ "$(grep -c '^hog ' "$W/spawn_headroom2.out")" = 200 ] && [ ! -s "$W/spawn_headroom2.err" ] \
+    && [ "$(tail -1 "$W/spawn_headroom2.out")" = "steps 200" ] && [ "$(grep -c '^hog ' "$W/spawn_headroom2.out")" -ge 1 ] && [ "$(cat "$W/spawn_headroom2.err")" = "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_no_thread.resid -o "$W/spawn_no_thread") > "$W/spawn_no_thread.log" 2>&1; then
     RESID_SPAWN_STACK_MB=1048576 timeout 20 "$W/spawn_no_thread" 400 > "$W/spawn_no_thread.out" 2>&1
     RESID_FAULT=5 RESID_FAULT_EVERY=1 timeout 20 "$W/spawn_no_thread" 400 >> "$W/spawn_no_thread.out" 2>&1
@@ -762,8 +769,8 @@ fi
 # nothing in between, and a spawn at a block's end, run on the spawning
 # thread; any other is refused after a short wait, said once on stderr
 # when nobody reads it, whatever its kind (R1). A stuck loop under a
-# budget (jobs that do not end holding it) is refused after 10 s with no
-# job ending, and at once after (R2; jobs living 1.5 s: spawn_headroom).
+# budget (jobs that do not end holding it) ends: its starts are refused
+# at once once room is below the reserve (R2; rule 4, round 11).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/spawn_nothread_read.resid -o "$W/spawn_nothread_read") > "$W/spawn_nothread_read.log" 2>&1 \
     && RESID_FAULT=5 RESID_FAULT_EVERY=1 timeout 20 "$W/spawn_nothread_read" > "$W/spawn_nothread_read.out" 2> "$W/spawn_nothread_read.err" \
     && [ "$(tr '\n' '|' < "$W/spawn_nothread_read.out")" = "12497500 37497500|job 0 ran|job 1 ran|job 2 ran|main done|" ] \
@@ -781,8 +788,8 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stall.resid -o "$W/spawn_s
 else
     fail=$((fail + 1)); echo "FAIL a stuck loop under a budget: $(cat "$W/spawn_stall.out" "$W/spawn_stall.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stall.log" 2>/dev/null)"
 fi
-# Rule 3 of the memory rules: loop jobs leave the step its reserve, and
-# the step's wait comes first (red team E, round 8).
+# Rule 3 of the memory rules: loop jobs leave the step its reserve (red
+# team E, round 8).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_reserve.resid -o "$W/spawn_reserve") > "$W/spawn_reserve.log" 2>&1 \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_reserve" > "$W/spawn_reserve.out" 2> "$W/spawn_reserve.err" \
     && [ "$(cat "$W/spawn_reserve.out")" = "step work done within 12 s: true" ]; then
@@ -790,8 +797,26 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_reserve.resid -o "$W/spawn
 else
     fail=$((fail + 1)); echo "FAIL the step's reserve under loop jobs: $(cat "$W/spawn_reserve.out" "$W/spawn_reserve.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_reserve.log" 2>/dev/null)"
 fi
-# Round 9 of the review: the refusals after a loop job gives up for room
-# end when room comes back (G).
+# Round 11, memory rules 2 and 4: memory given back goes to waiters before
+# allocations that did not wait (a waiter served within 2 s while jobs
+# keep starting; 3.5 s with the rule broken), and a start with room below
+# the reserve is refused at once (a server loop of 40 starts of 4 and 8 MB
+# ends within 3 s; with starts waiting, about 10 s each).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_waiters_first.resid -o "$W/spawn_waiters_first") > "$W/spawn_waiters_first.log" 2>&1 \
+    && RESID_MEM_LIMIT=32 timeout 60 "$W/spawn_waiters_first" > "$W/spawn_waiters_first.out" 2> "$W/spawn_waiters_first.err" \
+    && grep -qx "waiter served within 2 s: true" "$W/spawn_waiters_first.out" && grep -qx "main done" "$W/spawn_waiters_first.out" \
+    && ! grep -v -x -e "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" "$W/spawn_waiters_first.err" > /dev/null \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_refuse_now.resid -o "$W/spawn_refuse_now") > "$W/spawn_refuse_now.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_refuse_now" 4096 > "$W/spawn_refuse_now.out" 2> "$W/spawn_refuse_now.err" \
+    && grep -qx "loop done within 3 s: true" "$W/spawn_refuse_now.out" && grep -qx "up" "$W/spawn_refuse_now.out" && [ "$(cat "$W/spawn_refuse_now.err")" = "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" ] \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_refuse_now" 8192 > "$W/spawn_refuse_now.out" 2> "$W/spawn_refuse_now.err" \
+    && grep -qx "loop done within 3 s: true" "$W/spawn_refuse_now.out" && grep -qx "up" "$W/spawn_refuse_now.out" && [ "$(cat "$W/spawn_refuse_now.err")" = "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL waiters first, starts refused at once: $(cat "$W/spawn_waiters_first.out" "$W/spawn_refuse_now.out" "$W/spawn_waiters_first.err" "$W/spawn_refuse_now.err" 2>/dev/null | grep -v '^ran$\|^up$' | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_waiters_first.log" "$W/spawn_refuse_now.log" 2>/dev/null)"
+fi
+# Round 9 of the review: after a loop job gives up for room, starts go
+# ahead again when room comes back (G).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stuck_lift.resid -o "$W/spawn_stuck_lift") > "$W/spawn_stuck_lift.log" 2>&1 \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_stuck_lift" > "$W/spawn_stuck_lift.out" 2> "$W/spawn_stuck_lift.err" \
     && [ "$(grep -c '^phase 2 job ' "$W/spawn_stuck_lift.out")" = 20 ] && grep -qx "phase 2 over" "$W/spawn_stuck_lift.out"; then
@@ -799,8 +824,8 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_stuck_lift.resid -o "$W/sp
 else
     fail=$((fail + 1)); echo "FAIL loop jobs after the budget was stuck once: $(grep -c '^phase 2 job ' "$W/spawn_stuck_lift.out" 2>/dev/null) ran; $(cat "$W/spawn_stuck_lift.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_stuck_lift.log" 2>/dev/null)"
 fi
-# Round 8 of the review: a wait for memory ends only with jobs that gave
-# memory back; tiny jobs ending keep no waiter waiting (F).
+# Round 8 of the review: tiny jobs taking memory and giving it back keep
+# no waiter waiting past its 10 s (F; rule 2).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_starve.resid -o "$W/spawn_starve") > "$W/spawn_starve.log" 2>&1 \
     && RESID_MEM_LIMIT=64 timeout 90 "$W/spawn_starve" > "$W/spawn_starve.out" 2> "$W/spawn_starve.err" \
     && [ "$(tr '\n' '|' < "$W/spawn_starve.out")" = "waiter done within 15 s: true|main done|" ]; then

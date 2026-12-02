@@ -1,15 +1,17 @@
 // Red team H1/H2 (fix-r5, round 4). `false N` under RESID_MEM_LIMIT=64:
-// the program holds most of its budget in one live list, then a tail
-// loop starts 50 unread jobs capturing an Int: all 50 run (the capture
-// headroom counts only copies that took memory). `jobs`: unread jobs each
-// allocate 2 MB of their own for 200 ms (`jobs 200`; `jobs 1500`: 1.5 s) while the
-// step makes 64 KB: the step waits for its jobs to give memory back
-// instead of aborting (malloc.resid, mem_wait_retry), loop job starts
-// wait for room while jobs keep ending (ctl.resid, sp_pace), and so does
-// each job's own 2 MB: all 200 finish, each printing a line (red team A,
-// round 7: up to 51 of them failed, an Err nobody read, without a word). With jobs
-// living 1.5 s the step's wait, bounded at 1 s in all, aborted (red team
-// R2, round 6).
+// the program holds N Ints in one live list, then a tail loop starts 50
+// unread jobs capturing an Int. Holding 6,000,000 (75% of the budget) all
+// 50 run: the capture headroom counts only copies that took memory.
+// Holding 7,300,000 (90%) room is below the reserve, and rule 4 refuses
+// every start at once (round 11; before, a start went ahead when no job
+// ran, and all 50 ran). `jobs`: unread jobs each allocate 2 MB of their
+// own for 200 ms (`jobs 200`; `jobs 1500`: 1.5 s) while the step makes
+// 64 KB: the step waits for its jobs to give memory back instead of
+// aborting (malloc.resid, mem_wait), starts with room below the reserve
+// are refused at once (said once on stderr), and the jobs that start all
+// finish, each printing a line (red team A, round 7: up to 51 of them
+// failed, an Err nobody read, without a word). With jobs living 1.5 s the
+// step's wait, bounded at 1 s in all, aborted (red team R2, round 6).
 import "clock.resid";
 @requires(clock) Int small(Int i) { println(f"ran {i}"); return i; }
 @requires(clock) Int hog(Int i, Int ms) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(ms); println(f"hog {i} done"); return b[7]; }

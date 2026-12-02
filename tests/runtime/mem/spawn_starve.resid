@@ -6,10 +6,11 @@
 // ends gave back nothing the waiter could use, but each restarted the
 // waiter's 10 s clock: it waited as long as they came (F, round 8, with
 // jobs taking nothing; F', round 9, with jobs taking 320 KB, which round
-// 8's rule counted as holding memory). Now only the end of a job that held
-// memory and was running before the wait began counts, so the waiter gives
-// up about 10 s after it asked (its Err said once on stderr). Prints
-// whether the waiter was done within 15 s.
+// 8's rule counted as holding memory). Now (rule 2, round 11) its 10 s
+// restart only when it finds room for its 20 MB, which never comes, and
+// the tiny jobs' 320 KB queue behind it while it waits (they may not wait:
+// their Err, read as 0), so it gives up about 10 s after it asked (its Err
+// said once on stderr). Prints whether the waiter was done within 15 s.
 import "clock.resid";
 @requires(clock) Int holder(Int i, Int until) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000); return b[3]; }
 @requires(clock) Int hog(Int i) { _ = clock_sleep_ms(1000); List(Int) z = []; List(Int) b = z.grow(2500000, i); return b[3]; }

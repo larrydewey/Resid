@@ -1,0 +1,43 @@
+// Memory rule 2 ("waiters first", red team stepfirst2, round 11): memory
+// given back while anyone waits goes to the waiters before any allocation
+// that did not wait. Under RESID_MEM_LIMIT=32 (run.sh) a tail loop starts
+// a loop job that asks for 4 MB half a second in, then for 4 s starts a
+// loop job every 5 ms that takes 1 MB for 200 ms. Starts go ahead while
+// room is the reserve or more (rule 4; the others are refused, said once
+// on stderr), so room hovers at the reserve, 4 MB short of what the
+// waiter needs. Before, each job's 1 MB took what the ending jobs gave
+// back, and the waiter was served only when the starts stopped (with them
+// going on for 10 s, it gave up); now the jobs' takes queue behind it.
+// Prints whether the waiter got its memory within 2 s of asking (about
+// 0.1 s now; 3.5 s with the rule broken), and one line per other job.
+import "clock.resid";
+@requires(clock) Int waiter(Int i, Int t0) {
+    _ = clock_sleep_ms(500);
+    List(Int) z = [];
+    List(Int) b = z.grow(500000, i);
+    println(f"waiter served within 2 s: {clock_monotonic_ns() / 1000000 - t0 < 2500}");
+    return b[7];
+}
+@requires(clock) Int job(Int i) {
+    List(Int) z = [];
+    List(Int) b = z.grow(125000, i);
+    _ = clock_sleep_ms(200);
+    println("ran");
+    return b[7];
+}
+// One tail loop (a returning loop joins the jobs it let go).
+@requires(clock) Int lp(Int i, Int t0) {
+    if (i > 0 && clock_monotonic_ns() / 1000000 - t0 >= 4000) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(10, i);
+    if (i == 0) { Result(Int, RegionError) w = spawn (clock) { return waiter(g[1], t0); }; return lp(i + 1, t0); }
+    _ = clock_sleep_ms(5);
+    Result(Int, RegionError) r = spawn (clock) { return job(g[1]); };
+    return lp(i + 1, t0);
+}
+@requires(clock) Int main() {
+    _ = lp(0, clock_monotonic_ns() / 1000000);
+    _ = clock_sleep_ms(1000);
+    println("main done");
+    return 0;
+}

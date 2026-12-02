@@ -1273,29 +1273,37 @@ Rules:
   - Under a memory budget (RESID_MEM_LIMIT), four
     rules:
     1. An allocation that does not fit waits: the
-       parent's (a step with no catch) and a tail-loop
-       region's own alike. Any other (a spawn's
-       start, a region its parent joins) fails at
-       once: its Err(RegionError).
-    2. A wait gives up after 10 s in which no memory
-       came back to the budget: bytes given back, less
-       bytes taken without a wait, must pass the most
-       they reached in the wait by 256 KB (or by the
-       waiter's want, if smaller). A region that takes
-       memory and gives it back moves nothing. The
+       parent's (a step with no catch, while any
+       region runs) and a tail-loop region's own
+       alike. Any other (a spawn's start and its
+       capture copies, a region its parent joins)
+       fails at once: its Err(RegionError). The
        parent's wait gives up at once when no region
-       runs at all. Giving up aborts the process for
-       the parent, is the Err of a region.
+       runs at all.
+    2. Waiters first: memory given back while any
+       allocation waits goes to the waiters before
+       any allocation that did not wait. While one
+       waits, an allocation that did not wait and
+       would take room a waiter needs queues behind
+       it (or, if it may not wait, fails as in rule
+       1). Charges of more than 64 KB are served
+       first come, first served, the parent's too, so
+       the parent may pause while its regions are
+       served; a charge of 64 KB or less goes ahead
+       when no waiter ahead of it could take that room
+       as things stand. A waiter gives up only after
+       10 s in which it was never offered enough
+       (room for its bytes, taken or left to waiters
+       ahead). Giving up aborts the process for the
+       parent, is the Err of a region.
     3. A tail-loop region's own charges leave the
        parent an eighth of the budget (4 MB at least);
        charges of 64 KB or less may use half of it.
-    4. A new tail-loop region starts when room is at
-       least that eighth, checked afresh each time
-       before its captures are copied, or when no
-       region runs; else it waits as in rule 2, from
-       the last time memory came back or a start went
-       ahead, and is refused (Err) when that wait gives
-       up.
+    4. Refuse at once: a new tail-loop region's start
+       is checked afresh each time, before its
+       captures are copied; with room below that
+       eighth it is refused at once (Err), with no
+       wait.
   - A refused region whose Err nobody reads is reported
     once per process on stderr, and so is a region that
     failed and whose result nobody read.

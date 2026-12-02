@@ -51,27 +51,30 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
 - **Memory budget** (`RESID_MEM_LIMIT`). Four rules:
   1. An allocation that does not fit waits: the parent's, and the own
      allocation of a region a tail loop lets run on. Any other (a spawn's
-     start, a region the parent joins) fails at once: its result is
-     `Err(RegionError)`.
-  2. A wait gives up after 10 seconds in which no memory came back to
-     the budget. What counts is memory given back less memory taken by
-     allocations that did not wait, and it must pass the most it reached
-     during the wait by 256 KB (or by what the waiter wants, if less):
-     regions that take memory and give it back, however often, do not
-     keep anyone waiting. The parent's wait gives up at once when no
-     region runs at all (nothing else could give memory back). Giving up
-     aborts the program for the parent, and is the region's
-     `Err(RegionError)` for a region.
+     start and its capture copies, a region the parent joins) fails at
+     once: its result is `Err(RegionError)`. The parent's wait gives up
+     at once when no region runs at all (nothing else could give memory
+     back).
+  2. Waiters first. Memory given back while anyone waits goes to the
+     waiters before any allocation that did not wait: while someone
+     waits, an allocation that did not wait and would take room a waiter
+     needs queues behind it (or fails, if it may not wait). Allocations
+     of more than 64 KB are served first come, first served, the
+     parent's too, so the parent may pause while its regions are served;
+     one of 64 KB or less goes ahead when no waiter ahead of it could
+     use that room yet. A waiter gives up only after 10 seconds in which
+     it was never offered enough room: regions that take memory and give
+     it back, however often, do not keep anyone waiting. Giving up aborts
+     the program for the parent, and is the region's `Err(RegionError)`
+     for a region.
   3. A tail-loop region never takes the parent's last eighth of the
      budget (4 MB at least); allocations of 64 KB or less may use half of
      it.
-  4. A new tail-loop region starts when at least that eighth is free,
-     checked afresh at each start before its captures are copied, or when
-     no region runs. Otherwise the start waits as in rule 2, counted from the last
-     time memory came back or a start went ahead, and the region is
-     refused (`Err(RegionError)`) if that wait gives up. Nothing is
-     remembered from an earlier shortage: once room is back, regions
-     start.
+  4. Refuse at once. A new tail-loop region's start is checked afresh
+     each time, before its captures are copied: with less than that
+     eighth free, it is refused at once (`Err(RegionError)`), with no
+     wait. Nothing is remembered from an earlier shortage: once room is
+     back, regions start.
 - A refused region whose result nobody reads is reported once per
   process on stderr: `resid: a spawn whose result nobody read was refused
   (memory budget, or no thread could start); its job did not run`. So is

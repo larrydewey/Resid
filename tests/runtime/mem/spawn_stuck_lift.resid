@@ -1,6 +1,6 @@
 // Red team G (fix-r5, round 9): after a loop job gives up waiting for
-// room, loop-job starts are refused at once, but only while the budget
-// stays stuck. Phase 1: the step holds 32 MB of a 40 MB budget (run.sh
+// room, loop-job starts go ahead again once room is back (each start is
+// checked fresh, rule 4). Phase 1: the step holds 32 MB of a 40 MB budget (run.sh
 // sets RESID_MEM_LIMIT=40) and an unread loop job asks for 6 MB: it waits,
 // gives up after 10 s (said on stderr). Phase 2: the step's 32 MB are gone
 // (its function returned), and a new tail loop starts 20 unread jobs that
