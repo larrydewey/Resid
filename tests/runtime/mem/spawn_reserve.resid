@@ -2,11 +2,16 @@
 // the step's reserve (an eighth of the budget, 4 MB at least; 64 KB or
 // less at half of it), and while the step waits, loop jobs waiting too
 // give up. 100 loop jobs start at once under RESID_MEM_LIMIT=40, each
-// takes 1 MB 50 ms later and keeps it until 12 s in; the step then makes
+// takes 1 MB 50 ms later and keeps it until 20 s in; the step then makes
 // 64 KB of garbage a step for 3000 steps. Before: the jobs took the budget
 // to nothing and the step aborted; with the reserve but jobs waiting
-// beside the step, it took 13 to 23 s. Prints whether the step's work was
-// done within 8 s.
+// beside the step, it took 13 to 23 s; under heavy load it aborted in
+// about half the runs while its loop kept four 1 MB pages of garbage
+// (region.resid, rg_slack). Prints whether the step's work was done
+// within 12 s: 3.4 s idle; under the suites plus 12 busy processes on 4
+// cores (load 12 to 28) 4.2 to 9.8 s over 20 runs, its 3000 sleeps of
+// 1 ms stretched by the CPU, not by memory; a 10 s wait for memory would
+// pass 12 s.
 import "clock.resid";
 @requires(clock) Int hold(Int i, Int until) { _ = clock_sleep_ms(50); List(Int) z = []; List(Int) b = z.grow(125000, i); _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000); return b[3]; }
 @requires(clock) Int work(Int i, Int n, Int acc) {
@@ -19,12 +24,12 @@ import "clock.resid";
 @requires(clock) Int lp(Int i, Int n, Int t0) {
     if (i >= n) {
         Int w = work(0, 3000, 0);
-        println(f"step work done within 8 s: {clock_monotonic_ns() / 1000000 - t0 < 8000}");
+        println(f"step work done within 12 s: {clock_monotonic_ns() / 1000000 - t0 < 12000}");
         return i + w * 0;
     }
     List(Int) z = [];
     List(Int) g = z.grow(100, i);
-    Result(Int, RegionError) r = spawn (clock) { return hold(g[1], t0 + 12000); };
+    Result(Int, RegionError) r = spawn (clock) { return hold(g[1], t0 + 20000); };
     return lp(i + 1, n, t0);
 }
 @requires(clock) Int main() { _ = lp(0, 100, clock_monotonic_ns() / 1000000); return 0; }

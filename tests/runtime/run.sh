@@ -785,7 +785,7 @@ fi
 # the step's wait comes first (red team E, round 8).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_reserve.resid -o "$W/spawn_reserve") > "$W/spawn_reserve.log" 2>&1 \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_reserve" > "$W/spawn_reserve.out" 2> "$W/spawn_reserve.err" \
-    && [ "$(cat "$W/spawn_reserve.out")" = "step work done within 8 s: true" ]; then
+    && [ "$(cat "$W/spawn_reserve.out")" = "step work done within 12 s: true" ]; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL the step's reserve under loop jobs: $(cat "$W/spawn_reserve.out" "$W/spawn_reserve.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_reserve.log" 2>/dev/null)"
