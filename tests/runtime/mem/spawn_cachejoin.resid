@@ -1,0 +1,28 @@
+// A step that waits for its loop job at its return holds nothing it could
+// give back (round 14, cachejoin). Under RESID_MEM_LIMIT=40 (run.sh) the
+// step holds `live` MB and makes 880 KB of garbage a step for `n` steps;
+// it starts one loop job, at the first step (`last` 0) or the last (1),
+// that sleeps 500 ms and then asks for `want` MB, by when the loop has
+// returned and waits for it. Before, the step waited holding its cached
+// pages and its loop's regions (the return joined its jobs before the
+// loop's pop), the job's ask did not fit, and rule 2's jam ended it: now
+// the step's caches go back before it waits, and its return pops the loop
+// first, freeing its pages before it waits for a job it let go of. Prints
+// "job got N MB" and the loop's result.
+import "clock.resid";
+@requires(clock) Int job(Int i, Int want) { _ = clock_sleep_ms(500); List(Int) z = []; List(Int) b = z.grow(want * 131072, i); println(f"job got {want} MB"); return b[1]; }
+@requires(clock) Int lp(Int i, Int n, Int want, Int at, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(110000, i);
+    if (i == at) { Result(Int, RegionError) r = spawn (clock) { return job(g[1], want); }; return lp(i + 1, n, want, at, acc + g[2]); }
+    return lp(i + 1, n, want, at, acc + g[2]);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
+    Int n = str_parse_int(args.get(2));
+    Int v = lp(0, n, str_parse_int(args.get(3)), if (str_parse_int(args.get(4)) == 0) { 0 } else { n - 1 }, 0);
+    println(f"loop {v} {keep[1]}");
+    return 0;
+}

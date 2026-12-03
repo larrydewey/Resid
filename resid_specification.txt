@@ -1304,6 +1304,12 @@ Rules:
        a join, no waiter fits, and the waiter is the
        newest tail-loop region waiting (the newest
        gives up first, so the older ones go on).
+       Before a thread waits at a join it gives
+       back what it holds and no longer needs: its
+       cached free memory, and at a function's
+       return the regions the function's loop made
+       (popped before the join of the regions it let
+       run on).
        Giving up aborts the process for the parent,
        is the Err of a region. A region is charged
        the memory it touches, a page at a time, not
@@ -1315,7 +1321,10 @@ Rules:
        is checked afresh each time, before its
        captures are copied; with room below that
        eighth it is refused at once (Err), with no
-       wait.
+       wait. So a program that starts very many
+       tail-loop regions near its budget may see some
+       starts refused while the machine is busy;
+       regions that start do not fail from it.
   - A refused region whose Err nobody reads is reported
     once per process on stderr, and so is a region that
     failed and whose result nobody read.

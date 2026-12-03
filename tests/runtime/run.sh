@@ -856,6 +856,27 @@ if [ $own_ok = 1 ] \
 else
     fail=$((fail + 1)); echo "FAIL a thread never waits on its jobs: $(cat "$W/spawn_side_jobs.out" "$W/spawn_side_jobs.err" "$W/spawn_over_cap.out" 2>/dev/null | tr '\n' ' ') $(grep -c '^start$' "$W/spawn_step_garbage.out" 2>/dev/null)/$(grep -c '^done$' "$W/spawn_step_garbage.out" 2>/dev/null) $(cat "$W/spawn_step_garbage.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_own_jobs.log" "$W/spawn_side_jobs.log" "$W/spawn_over_cap.log" "$W/spawn_step_garbage.log" 2>/dev/null)"
 fi
+# Round 14: a step that waits for its loop job at its return gives back
+# its cached pages first, and its return pops the loop before it waits for
+# a job it let go of, so the job's ask fits (spawn_cachejoin, the job
+# started at the first step and at the last; spawn_joinorder, the other
+# jobs' results in the loop's region). Before, rule 2's jam ended the job.
+# The queue's kept sums leave a step's own job out of what is ahead of it
+# when the job's wait began first (spawn_desc_ahead).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_cachejoin.resid -o "$W/spawn_cachejoin") > "$W/spawn_cachejoin.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_cachejoin" 24 20 6 0 > "$W/spawn_cachejoin.out" 2> "$W/spawn_cachejoin.err" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_cachejoin" 22 20 6 1 >> "$W/spawn_cachejoin.out" 2>> "$W/spawn_cachejoin.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_cachejoin.out")" = "job got 6 MB|loop 190 1|job got 6 MB|loop 190 1|" ] && [ ! -s "$W/spawn_cachejoin.err" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_joinorder.resid -o "$W/spawn_joinorder") > "$W/spawn_joinorder.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_joinorder" 26 20 600 6 > "$W/spawn_joinorder.out" 2> "$W/spawn_joinorder.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_joinorder.out")" = "job 0 got 6 MB|ended 20 1|" ] && [ ! -s "$W/spawn_joinorder.err" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_desc_ahead.resid -o "$W/spawn_desc_ahead") > "$W/spawn_desc_ahead.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_desc_ahead" 19 > "$W/spawn_desc_ahead.out" 2> "$W/spawn_desc_ahead.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_desc_ahead.out")" = "step served within 1.5 s: true|J got 8 MB|ended 3 1|" ] && [ ! -s "$W/spawn_desc_ahead.err" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a step waiting for its job at its return: $(cat "$W/spawn_cachejoin.out" "$W/spawn_cachejoin.err" "$W/spawn_joinorder.out" "$W/spawn_joinorder.err" "$W/spawn_desc_ahead.out" "$W/spawn_desc_ahead.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_cachejoin.log" "$W/spawn_joinorder.log" "$W/spawn_desc_ahead.log" 2>/dev/null)"
+fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
 # them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up

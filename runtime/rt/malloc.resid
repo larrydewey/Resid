@@ -250,7 +250,7 @@ Int mem_take_lim(Int n, Int now, Int lim) {
     return 0;
 }
 
-Int mem_caches_back() {
+pub Int mem_caches_back() {
     Int t = heap_tls();
     return (if (ld64(t + 400) != 0) { cache_flush(t) } else { 0 }) + rg_cache_flush();
 }
@@ -355,16 +355,26 @@ Int mem_wait_retry(Int n, Int lim, Int c, Int r, Int t0) {
 }
 
 // The waiters' queue: 0 the bytes all waiters want, 8 the last ticket
-// given, 16 its lock (fx_lock), 24 the oldest waiter, 32 the newest. A
+// given, 16 its lock (fx_lock), 24 the oldest waiter, 32 the newest, 40
+// and 48 the highest and lowest room mark of any waiter (mem_wr_mark). A
 // waiter is its thread's record (ctl.resid, sp_wait_rec: 0 its ticket, 0
 // when not waiting, 8 the bytes it wants, 16 how far its charge may go, 24
 // the next newer waiter, 32 the next older, 40 how many of its thread's
 // descendants wait, 48 the record of the thread that started its thread's
-// job, 56 1 when it is a loop job's own allocation), linked in ticket
-// order. Every waiter is listed, however many: before, past 256 they
-// waited unlisted, their bytes counted only by loop jobs and their places
-// by nobody (round 13). The queue is read and changed under its lock.
-Int mem_wq() { return resid_raw_global("rt_mem_wq", 40); }
+// job, 56 1 when it is a loop job's own allocation, 64 the bytes the
+// waiters older than it want, 72 those of them that its descendants want,
+// 80 the bytes all its waiting descendants want), linked in ticket order.
+// Every waiter is listed, however many: before, past 256 they waited
+// unlisted, their bytes counted only by loop jobs and their places by
+// nobody (round 13). The queue is read and changed under its lock.
+// The sums (64, 72, 80) are kept as waiters come and go, so a look (a
+// waiter's retry, a charge while anyone waits) costs O(1), or one pass
+// over the queue for a charge of 64 KB or less that lands between the
+// marks (mem_wq_breaks); a join costs O(depth), a leave one pass. Before
+// they were summed at each look: a pass, or one a waiter with waiting
+// descendants (a pass each), on every retry and every charge (red team,
+// round 14: with 360 waiters main's allocation work took 2.9 s, not 1.7).
+Int mem_wq() { return resid_raw_global("rt_mem_wq", 56); }
 
 // The bytes waiting allocations want (0: none waits).
 pub Int mem_wanted() { return resid_raw_fetch_add(mem_wq(), 0); }
@@ -375,8 +385,14 @@ Int mem_wq_join(Int r, Int n, Int c, Bool job) {
     Int t = ld64(q + 8) + 1;
     Int last = ld64(q + 32);
     _ = st64(q + 8, t) + st64(r, t) + st64(r + 8, n) + st64(r + 16, c) + st64(r + 24, 0) + st64(r + 32, last) + st64(r + 56, if (job) { 1 } else { 0 });
+    // Every waiter is older than the newest, its waiting descendants too.
+    _ = st64(r + 64, ld64(q)) + st64(r + 72, ld64(r + 80));
     _ = if (last != 0) { st64(last + 24, r) } else { st64(q + 24, r) };
-    _ = st64(q + 32, r) + mem_wr_count(ld64(r + 48), 1) + resid_raw_fetch_add(q, n) * 0 + sp_blocked(1);
+    _ = st64(q + 32, r) + mem_wr_count(ld64(r + 48), 1, n, t) + resid_raw_fetch_add(q, n) * 0 + sp_blocked(1);
+    // Nobody else's mark moves: the newest is ahead of no one.
+    Int u = mem_wr_mark(r);
+    _ = if (last == 0 || u > ld64(q + 40)) { st64(q + 40, u) } else { 0 };
+    _ = if (last == 0 || u < ld64(q + 48)) { st64(q + 48, u) } else { 0 };
     return fx_unlock(q + 16);
 }
 
@@ -391,18 +407,39 @@ Int mem_wq_out(Int r, Int n) {
     Int q = mem_wq();
     Int nx = ld64(r + 24);
     Int pv = ld64(r + 32);
+    Int t = ld64(r);
     _ = if (pv != 0) { st64(pv + 24, nx) } else { st64(q + 24, nx) };
     _ = if (nx != 0) { st64(nx + 32, pv) } else { st64(q + 32, pv) };
-    _ = st64(r, 0) + st64(r + 24, 0) + st64(r + 32, 0) + mem_wr_count(ld64(r + 48), 0 - 1);
+    _ = st64(r, 0) + st64(r + 24, 0) + st64(r + 32, 0) + mem_wr_count(ld64(r + 48), 0 - 1, n, t);
+    // Each newer waiter has n bytes fewer ahead of it (a waiting ancestor
+    // of r's too, which had them among its descendants': mem_wr_count),
+    // and the marks are taken again.
+    _ = mem_wq_less(nx, n) + mem_wq_marks(ld64(q + 24), 0, 0, true);
     return resid_raw_fetch_add(q, 0 - n) * 0 + sp_blocked(0 - 1);
 }
 
-// Each thread above a waiter (record p up) counts it among its waiting
-// descendants.
-Int mem_wr_count(Int p, Int d) {
+Int mem_wq_less(Int w, Int n) {
+    if (w == 0) { return 0; }
+    _ = st64(w + 64, ld64(w + 64) - n);
+    return mem_wq_less(ld64(w + 24), n);
+}
+
+// The highest and lowest mark of the waiters from w on (hi and lo so far).
+Int mem_wq_marks(Int w, Int hi, Int lo, Bool first) {
+    Int q = mem_wq();
+    if (w == 0) { return st64(q + 40, hi) + st64(q + 48, lo); }
+    Int u = mem_wr_mark(w);
+    return mem_wq_marks(ld64(w + 24), if (first || u > hi) { u } else { hi }, if (first || u < lo) { u } else { lo }, false);
+}
+
+// Each thread above a waiter of n bytes with ticket t (record p up)
+// counts it among its waiting descendants (d 1), or no more (d -1): a
+// waiting one newer than it had it among those older (+72).
+Int mem_wr_count(Int p, Int d, Int n, Int t) {
     if (p == 0) { return 0; }
-    _ = st64(p + 40, ld64(p + 40) + d);
-    return mem_wr_count(ld64(p + 48), d);
+    _ = st64(p + 40, ld64(p + 40) + d) + st64(p + 80, ld64(p + 80) + d * n);
+    _ = if (d < 0 && ld64(p) > t) { st64(p + 72, ld64(p + 72) - n) } else { 0 };
+    return mem_wr_count(ld64(p + 48), d, n, t);
 }
 
 // Whether waiter w's thread descends from thread me (a job of me's, a job
@@ -421,41 +458,40 @@ Bool mem_wr_up(Int p, Int me) {
     return mem_wr_up(ld64(p + 48), me);
 }
 
-// The bytes wanted by waiters older than ticket t (from w on), less those
-// of thread me's descendants: a thread's own jobs, and theirs, never hold
-// it back (round 12, owner decision "main never waits on its jobs"; round
-// 13, the whole tree).
-Int mem_wq_ahead(Int w, Int t, Int me, Int acc) {
-    if (w == 0 || ld64(w) >= t) { return acc; }
-    return mem_wq_ahead(ld64(w + 24), t, me, acc + (if (mem_wr_under(w, me)) { 0 } else { ld64(w + 8) }));
-}
+// The bytes wanted by the waiters older than waiter w, less those of its
+// own descendants: a thread's own jobs, and theirs, never hold it back
+// (round 12, owner decision "main never waits on its jobs"; round 13, the
+// whole tree).
+Int mem_wr_ahead(Int w) { return ld64(w + 64) - ld64(w + 72); }
 
-// What waiter w needs to be served: its bytes and those of the waiters
-// ahead of it (pre: all of them), less its own descendants'.
-Int mem_wr_need(Int w, Int pre) {
-    return ld64(w + 8) + (if (ld64(w + 40) == 0) { pre } else { mem_wq_ahead(ld64(mem_wq() + 24), ld64(w), w, 0) });
-}
+// Waiter w's mark: the most that may be charged with w still served (its
+// bytes and those ahead of it within its cap).
+Int mem_wr_mark(Int w) { return ld64(w + 16) - ld64(w + 8) - mem_wr_ahead(w); }
 
 // Whether a charge of n by thread me (the total charged `now`, n included)
-// takes room a waiter older than ticket t (from w on; pre the bytes of
-// those before w), not one of me's descendants, could take without it.
-Bool mem_wq_breaks(Int w, Int now, Int n, Int t, Int me, Int pre) {
-    if (w == 0 || ld64(w) >= t) { return false; }
-    if (!mem_wr_under(w, me) && mem_wr_broken(now, n, ld64(w + 16), mem_wr_need(w, pre))) { return true; }
-    return mem_wq_breaks(ld64(w + 24), now, n, t, me, pre + ld64(w + 8));
+// takes room a waiter older than ticket t (from w on), not one of me's
+// descendants, could take without it: one whose mark lies in [now - n,
+// now). None when no waiter's mark does (mem_wq's marks), as while the
+// budget is full and every waiter waits.
+Bool mem_wq_breaks(Int w, Int now, Int n, Int t, Int me) {
+    Int q = mem_wq();
+    if (now - n > ld64(q + 40) || now <= ld64(q + 48)) { return false; }
+    return mem_wq_breaks_at(w, now, n, t, me);
 }
 
-// Whether a charge of n (the total `now`, n included) takes room a waiter
-// that needs `need`, up to c, could have taken without it.
-Bool mem_wr_broken(Int now, Int n, Int c, Int need) { return now - n + need <= c && now + need > c; }
+Bool mem_wq_breaks_at(Int w, Int now, Int n, Int t, Int me) {
+    if (w == 0 || ld64(w) >= t) { return false; }
+    Int u = mem_wr_mark(w);
+    if (u >= now - n && u < now && !mem_wr_under(w, me)) { return true; }
+    return mem_wq_breaks_at(ld64(w + 24), now, n, t, me);
+}
 
 // Whether waiter r could take its bytes now (with `used` charged).
 Bool mem_wr_fits(Int r, Int used) {
     Int n = ld64(r + 8);
     Int c = ld64(r + 16);
-    Int h = ld64(mem_wq() + 24);
-    if (n > 65536) { return used + n + mem_wq_ahead(h, ld64(r), r, 0) <= c; }
-    return used + n <= c && !mem_wq_breaks(h, used + n, n, ld64(r), r, 0);
+    if (n > 65536) { return used + n + mem_wr_ahead(r) <= c; }
+    return used + n <= c && !mem_wq_breaks(ld64(mem_wq() + 24), used + n, n, ld64(r), r);
 }
 
 Bool mem_wq_any_fits(Int w, Int used) {
@@ -498,8 +534,9 @@ Bool mem_wq_blocks(Int n, Int now, Int lim) {
     Int q = mem_wq();
     _ = fx_lock(q + 16);
     Int h = ld64(q + 24);
-    Int big = mem_wq_ahead(h, 9223372036854775807, me, 0);
-    Bool b = big != 0 && (if (n > 65536) { now + big > mem_cap(lim, n) } else { mem_wq_breaks(h, now, n, 9223372036854775807, me, 0) });
+    // Every waiter's bytes, less those of this thread's descendants.
+    Int big = ld64(q) - ld64(me + 80);
+    Bool b = big != 0 && (if (n > 65536) { now + big > mem_cap(lim, n) } else { mem_wq_breaks(h, now, n, 9223372036854775807, me) });
     return fx_unlock(q + 16) * 0 == 0 && b;
 }
 

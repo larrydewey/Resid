@@ -71,7 +71,11 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      nothing could give memory back (every running thread waits, for
      memory or for a region to end, and no waiter fits), the newest
      waiting tail-loop region gives up at once, then the next newest, so
-     the older ones go on. Giving up aborts the program for the parent,
+     the older ones go on. Before a thread waits for a region to end it
+     gives back what it holds and no longer needs: its cached free memory,
+     and at a function's return the memory of the function's loop (the
+     loop's regions are freed before the function waits for the regions
+     it let run on). Giving up aborts the program for the parent,
      and is the region's `Err(RegionError)` for a region. A region is
      charged for the memory it touches, a page at a time, so many waiting
      regions hold little.
@@ -82,7 +86,10 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      each time, before its captures are copied: with less than that
      eighth free, it is refused at once (`Err(RegionError)`), with no
      wait. Nothing is remembered from an earlier shortage: once room is
-     back, regions start.
+     back, regions start. So a program starting very many regions near its
+     budget may see some starts refused while the machine is busy (the
+     regions it started hold the room until they end); regions that start
+     do not fail from it.
 - A refused region whose result nobody reads is reported once per
   process on stderr: `resid: a spawn whose result nobody read was refused
   (memory budget, or no thread could start); its job did not run`. So is

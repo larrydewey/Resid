@@ -1,0 +1,32 @@
+// A step whose return waits for a job while it holds the results of
+// others that ended (round 14, joinorder). Under RESID_MEM_LIMIT=40
+// (run.sh) the step holds `live` MB; its loop starts `n` loop jobs, 20 ms
+// apart: job 0 sleeps `ms` ms then asks for `want` MB, each other returns
+// a 512 KB list nobody reads and ends before its step lets it go, so its
+// result goes into the loop's region. The loop has returned by the time
+// job 0 asks, and waits for it. Before, the return waited for job 0
+// holding the loop's regions and its cached pages, the ask did not fit,
+// and rule 2's jam ended job 0; now the loop's pop comes first and the
+// step's caches go back before it waits. Prints "job 0 got N MB" and
+// "ended".
+import "clock.resid";
+@requires(clock) List(Int) job(Int i, Int ms, Int want) {
+    List(Int) z = [];
+    if (i == 0) { _ = clock_sleep_ms(ms); List(Int) b = z.grow(want * 131072, i); println(f"job 0 got {want} MB"); return [b[1]]; }
+    return z.grow(65536, i);
+}
+@requires(clock) Int lp(Int i, Int n, Int ms, Int want) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    Result(List(Int), RegionError) r = spawn (clock) { return job(g[1], ms, want); };
+    _ = if (i > 0) { clock_sleep_ms(20) } else { 0 };
+    return lp(i + 1, n, ms, want);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
+    Int n = lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)), str_parse_int(args.get(4)));
+    println(f"ended {n} {keep[1]}");
+    return 0;
+}

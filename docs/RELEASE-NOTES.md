@@ -1,3 +1,9 @@
+# Unreleased (fix-r5)
+
+## Known limits
+
+- **Memory budget.** A program starting very many jobs near its budget may see some starts refused while the machine is busy; jobs that start do not fail from it.
+
 # Resid v0.15.0
 
 Changes since v0.14.0. Programs drive PCI devices through typed register blocks, sessions, DMA and drivers that run in the device host. There is a CPU ML runtime (Whisper, BERT embeddings and an HNSW index; the index's deletion rules are for Hythe), and there is post-quantum cryptography: a hybrid TLS key exchange, category 5 primitives for Hythe, and ML-DSA, ristretto255 and Merkle logs for the datastore work. Two red-team rounds and memory reports from BurrowDB and inkwarren drove the security fixes and most of the memory work. Symbolon asked for the public name lookup and the descriptors a child inherits, and Pylon for listening while confined.

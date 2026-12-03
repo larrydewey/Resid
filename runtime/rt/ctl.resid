@@ -438,10 +438,27 @@ Int sp_discard(Int a) {
 // index d or deeper on this thread (about to be freed): those whose id is
 // at least that region's, as ids grow with depth.
 // A pop: loop jobs whose home region it frees too (their Result cells lie
-// there, and what they captured without a move lies below it).
+// there, and what they captured without a move lies below it), but for
+// those their step let go of (cell word cleared: rt_spawn_leave): such a
+// job reads nothing the pop frees and has no cell, so the pop frees its
+// pages first and joins them after (spawn_join_after, with the id the
+// region at d had). Joined first, the pop's pages stayed charged while it
+// waited: a loop that returned while its last job ran held its garbage
+// and the ended jobs' results (up to 11 MB of a 40 MB budget) while the
+// job waited for room, and rule 2's jam ended the job (red team, round
+// 14, cachejoin and joinorder). Only the function that started such a job
+// pops a region at or above its home before the job is joined (its
+// return joins the rest: rt_spawn_join_since), and its captures moved out
+// of every region the function pushed (Loop jobs, below). Not while an
+// abort unwinds: a pop then may free the caller's regions too.
 pub Int spawn_join_from(Int d) {
     if (spawn_pending() == 0) { return 0; }
-    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), true);
+    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), if (sp_unwinding()) { 2 } else { 1 });
+}
+
+pub Int spawn_join_after(Int lo) {
+    if (spawn_pending() == 0) { return 0; }
+    return sp_join_scan(spawn_pending() - 1, lo, 3);
 }
 
 // A loop's compaction: only blocks that lie in what it frees. A loop job
@@ -449,8 +466,13 @@ pub Int spawn_join_from(Int d) {
 // let go of runs on: joining it here held the loop until it ended.
 pub Int spawn_join_compact(Int d) {
     if (spawn_pending() == 0) { return 0; }
-    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), false);
+    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), 0);
 }
+
+Bool sp_unwinding() { return ld64(resid_raw_tls("rt_unwinding", 8)) != 0; }
+
+// A loop job its step let go of (rt_spawn_leave cleared its cell word).
+Bool sp_let_go(Int a) { return sp_lm(a) && ld64(a + 976) == 0; }
 
 // One running region joined by a pop. A loop job's block lies on the
 // heap: one its step let go of (cell word cleared), or any while an abort
@@ -460,18 +482,27 @@ pub Int spawn_join_compact(Int d) {
 // frames copy: a job aborting with 150 jobs of its loop let go grew a
 // program 130 KB a time, with or without a budget (red team B, round 7).
 Int sp_join_one(Int a) {
-    Bool free = sp_lm(a) && (ld64(a + 976) == 0 || ld64(resid_raw_tls("rt_unwinding", 8)) != 0);
+    Bool free = sp_let_go(a) || (sp_lm(a) && sp_unwinding());
     return if (free) { rt_spawn_release(a) * 0 } else { sp_wait(a) * 0 };
 }
 
-Int sp_join_scan(Int i, Int lo, Bool lm_too) {
+// Which blocks a scan joins (mode): 0 all but loop jobs (a compaction),
+// 1 all but loop jobs let go of (a pop, before its pages go), 2 all (a
+// pop while an abort unwinds), 3 only loop jobs let go of (a pop, after).
+Bool sp_join_takes(Int a, Int mode) {
+    if (mode == 2) { return true; }
+    if (mode == 0) { return !sp_lm(a); }
+    return sp_let_go(a) == (mode == 3);
+}
+
+Int sp_join_scan(Int i, Int lo, Int mode) {
     if (i < 0) { return 0; }
     Int a = ld64(ld64(sp_tab()) + i * 8);
     Int id = if (a != 0) { sp_key(a) } else { 0 };
     if (a != 0 && id < lo && ld64(sp_unsorted()) == 0) { return 0; }
-    _ = if (a != 0 && id >= lo && (lm_too || !sp_lm(a))) { sp_join_one(a) } else { 0 };
+    _ = if (a != 0 && id >= lo && sp_join_takes(a, mode)) { sp_join_one(a) } else { 0 };
     // A join may drop holes at the end: the scan goes on below i.
-    return sp_join_scan(min(i - 1, spawn_pending() - 1), lo, lm_too);
+    return sp_join_scan(min(i - 1, spawn_pending() - 1), lo, mode);
 }
 
 // ─── Worker pool ───────────────────────────────────────────────────────
@@ -569,6 +600,12 @@ Int job_done(Int a) {
 // job_done counts it running again as it marks the job done.
 Int sp_join_wait(Int a) {
     if (ld32(a + 32) != 0) { return 0; }
+    // Under a budget this thread's caches (charged) go back first: while
+    // it waits nothing else would give them back, and rule 2's jam counts
+    // a thread waiting here as holding nothing it could give (a step that
+    // returned holding 5 MB of cached pages while its job waited for 6 MB,
+    // red team, round 14, cachejoin).
+    _ = if (mem_limited()) { mem_caches_back() } else { 0 };
     Int d = resid_raw_fetch_add(a + 32, 4294967296);
     _ = if ((d & 4294967295) != 0) { resid_raw_fetch_add(a + 32, 0 - 4294967296) } else { sp_blocked(1) };
     return futex_wait0(a + 32);
@@ -702,6 +739,12 @@ pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worke
 //    thread waits, for memory or at a join, and no parked worker holds
 //    caches: sp_all_blocked) and no waiter fits, the newest waiting loop
 //    job gives up (malloc.resid, mem_wq_jam), so the older ones go on.
+//    A thread waiting at a join holds nothing it could give back: its
+//    caches go back before it waits (sp_join_wait), and a function's
+//    return pops its loop's regions before it waits for the jobs it let
+//    go of (spawn_join_from; the compiler's lr_exit): what it still holds
+//    is live, or garbage of a live region only its own run could free
+//    (round 14, cachejoin and joinorder).
 //    Giving up is the step's abort, a loop job's Err (said if unread).
 //    Churn cannot keep a waiter waiting (red team F, F', rounds 8 and 9;
 //    stepfirst2, round 11), and is never a jam.
@@ -1286,7 +1329,7 @@ Int sp_sleep_end(Int ms) {
 // how many it started on a thread. Started less ended is how many run: a
 // job ended but not yet released is not counted (the table holds those
 // too). From 24, its record in memory rule 2's queue (sp_wait_rec).
-Int sp_ends() { return resid_raw_tls("rt_spawn_ends", 88); }
+Int sp_ends() { return resid_raw_tls("rt_spawn_ends", 112); }
 
 // How many of this thread's jobs have ended.
 pub Int sp_ended() { return resid_raw_fetch_add(sp_ends(), 0); }
