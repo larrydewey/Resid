@@ -1066,7 +1066,7 @@ fi
 # main aborted at the first refused start, a job at its own, and the
 # aborted jobs' lost pages and heap left no room.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_refused.resid -o "$W/spawn_refused") > "$W/spawn_refused.log" 2>&1 \
-    && RESID_MEM_LIMIT=40 timeout 300 "$W/spawn_refused" > "$W/spawn_refused.out" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 150 "$W/spawn_refused" > "$W/spawn_refused.out" 2>&1 \
     && [ "$(tr '\n' ' ' < "$W/spawn_refused.out")" = "main: refused some true job: ran true, refused some true aborted 1500: 12 MB before true, after true " ]; then
     pass=$((pass + 1))
 else
