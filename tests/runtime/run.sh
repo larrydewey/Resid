@@ -941,6 +941,29 @@ sys.exit(0 if oa == ob and oa == "started 200\n" and ea == "" and eb == "" and b
 else
     fail=$((fail + 1)); echo "FAIL joiners holding caches sleep: $(cat "$W/spawn_joinsleep.out" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_joinsleep.log" 2>/dev/null)"
 fi
+# Round 16, owner decision "rule 3 covers the whole job tree": every
+# charge for a loop job or a job it started, at any depth (a job's result
+# page on its worker, refused spawns' blocks, starts), stops at the loop
+# job's cap (spawn_treecap: main gets 1600 KB at once while the loop
+# job's tree holds 650 Results, one level down, two and three, with jobs
+# that only return a number or also make a list; before, the tree took
+# the step's reserve up to the budget and main waited until it let go),
+# and such a job waits for room as a loop job does (kind "wait": a job
+# the loop job joins is served once a sibling ends, not refused).
+TC="main got 1600 KB within 1 s: true|ended 2 1|"
+TF="resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it"
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_treecap.resid -o "$W/spawn_treecap") > "$W/spawn_treecap.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 1 650 page 1600 > "$W/spawn_treecap.out1" 2> "$W/spawn_treecap.err1" \
+    && [ "$(tr '\n' '|' < "$W/spawn_treecap.out1")" = "$TC" ] && [ "$(cat "$W/spawn_treecap.err1")" = "$TF" ] \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 2 650 page 1600 > "$W/spawn_treecap.out2" 2> "$W/spawn_treecap.err" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 3 650 page 1600 >> "$W/spawn_treecap.out2" 2>> "$W/spawn_treecap.err" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 2 650 own 1600 >> "$W/spawn_treecap.out2" 2>> "$W/spawn_treecap.err" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 20 1 8 wait 4096 >> "$W/spawn_treecap.out2" 2>> "$W/spawn_treecap.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_treecap.out2")" = "$TC$TC${TC}C got 4096 KB: true|ended 2 1|" ] && [ ! -s "$W/spawn_treecap.err" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a loop job's tree held to its cap: $(cat "$W/spawn_treecap.out1" "$W/spawn_treecap.err1" "$W/spawn_treecap.out2" "$W/spawn_treecap.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_treecap.log" 2>/dev/null)"
+fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
 # them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up

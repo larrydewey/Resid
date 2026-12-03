@@ -3,6 +3,7 @@
 ## Fixes
 
 - **Memory budget.** A tail-loop region's allocations of more than 64 KB stop at the budget less its parent's reserve (an eighth, 4 MB at least) on every try. Before, a first try could go into half of the reserve, which only allocations of 64 KB or less may use, while one that had to wait stopped at the reserve.
+- **Memory budget.** The jobs a tail-loop job starts, and the jobs those start, are held to the same limit as the tail-loop job: they leave the program's last eighth of the budget to the loop that started them, and wait for room as the tail-loop job does. Before, they could take that eighth, and the loop waited until they let it go.
 - **Memory budget.** A thread waiting for a job while it keeps cached memory sleeps until the job ends or something waits for memory. Before, it woke every 10 ms: 300 such threads used 7.3 s of system time in 5 s.
 
 ## Known limits

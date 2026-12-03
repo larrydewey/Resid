@@ -49,8 +49,9 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   without waiting, until one of the thread's regions ends. A region run in
   the parent that waits for a region spawned after it hangs.
 - **Memory budget** (`RESID_MEM_LIMIT`). Four rules:
-  1. An allocation that does not fit waits: the parent's, and the own
-     allocation of a region a tail loop lets run on. Any other (a spawn's
+  1. An allocation that does not fit waits: the parent's, the own
+     allocation of a region a tail loop lets run on, and that of any
+     region such a region started, at any depth. Any other (a spawn's
      start and its capture copies, a region the parent joins) fails at
      once: its result is `Err(RegionError)`. The parent's wait gives up
      at once when no region runs at all (nothing else could give memory
@@ -82,8 +83,10 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      regions hold little.
   3. A tail-loop region never takes the parent's last eighth of the
      budget (4 MB at least); allocations of 64 KB or less may use half of
-     it. This holds on every try: a larger allocation goes no further on
-     its first try than when it has had to wait.
+     it. This covers its whole tree: the regions it starts, the regions
+     those start, and so on, with their results and their starts. It
+     holds on every try: a larger allocation goes no further on its first
+     try than when it has had to wait.
   4. Refuse at once. A new tail-loop region's start is checked afresh
      each time, before its captures are copied: with less than that
      eighth free, it is refused at once (`Err(RegionError)`), with no

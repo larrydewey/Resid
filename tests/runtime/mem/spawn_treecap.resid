@@ -1,0 +1,104 @@
+// Rule 3 covers a loop job's whole tree (owner decision, round 16): every
+// charge made for a loop job or for a job it started, at any depth, stops
+// at the loop job's cap (the budget less the step's reserve; half of it
+// for a charge of 64 KB or less), a job's result page (charged on its
+// worker) and refused spawns' blocks included. Before, only the loop
+// job's own allocation was held: the jobs it started, each holding a
+// result page while its recursion held their Results, took the step's
+// reserve up to the budget and the step waited for it (red team,
+// rlbypass: 10 s for 1 MB). Under RESID_MEM_LIMIT=40 (run.sh) main holds
+// `live` MB and starts a loop job J; J goes `depth` - 1 jobs down (each
+// started and read at once), and that job starts a child that sleeps 3 s
+// (a thread that runs: no jam meanwhile) and recurses `d` deep, each
+// level starting a job whose Result it holds until the recursion
+// unwinds, 1.5 s after it reached the bottom. With `kind` "page" each
+// such job only returns a number (its result page is all it keeps); with
+// "own" it also makes and sums a 16 KB list. Meanwhile main makes 6 MB
+// more and, 400 ms in, asks for `ask` KB (1600 KB: a 2 MB charge, inside
+// the half of its reserve the step keeps against small charges; a 2 MB
+// list, a 3 MB charge, is not). Prints whether main got it within 1 s.
+// J's tree then waits at its cap and gives up when nothing else runs
+// (rule 2's jam): at depth 1 that is J, whose unread failure is said.
+import "clock.resid";
+Int pg(Int i) { return i; }
+Int own(Int i) { List(Int) z = []; List(Int) b = z.grow(2048, i); return b[7] - i + i; }
+@requires(clock) Int rec(Int k, Int d, Bool mine) {
+    if (k >= d) { _ = clock_sleep_ms(1500); return 0; }
+    Result(Int, RegionError) r = spawn () { return if (mine) { own(k) } else { pg(k) }; };
+    Int v = rec(k + 1, d, mine);
+    return v + (r else { 1 });
+}
+@requires(clock) Int slow(Int i) { _ = clock_sleep_ms(3000); return i; }
+// The bottom job: a child that sleeps 3 s keeps a thread running (no jam
+// meanwhile), then the recursion.
+@requires(clock) Int bottom(Int d, Bool mine) {
+    Result(Int, RegionError) c = spawn (clock) { return slow(1); };
+    _ = clock_sleep_ms(100);
+    Int v = rec(0, d, mine);
+    return v + (c else { 0 });
+}
+@requires(clock) Int tree(Int depth, Int d, Bool mine) {
+    if (depth <= 1) { return bottom(d, mine); }
+    Result(Int, RegionError) r = spawn (clock) { return tree(depth - 1, d, mine); };
+    return r else { 0 };
+}
+@requires(clock) Int jj(Int depth, Int d, Bool mine) { return tree(depth, d, mine); }
+@requires(clock(readonly), clock) Int lp(Int i, Int depth, Int d, Bool mine, Int ask) {
+    if (i >= 2) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return jj(depth + g[0], d, mine); }; return lp(i + 1, depth, d, mine, ask); }
+    List(Int) fill = z.grow(6 * 131072, 1);
+    _ = clock_sleep_ms(400);
+    Int t0 = clock_monotonic_ns();
+    List(Int) b = z.grow(ask * 128, 1);
+    println(f"main got {ask} KB within 1 s: {clock_monotonic_ns() - t0 < 1000000000}");
+    return lp(i + 1, depth, d, mine, ask + b[0] - 1 + fill[0] - 1);
+}
+// Kind "wait": J starts H, which holds `d` MB for 500 ms, and then C,
+// which 100 ms later asks for `ask` KB. With H's memory C's charge goes
+// past J's cap; it waits, as J's own would (rule 1), and is served when H
+// ends. Prints whether C got it. (Refused at once, as a job J joins was
+// before, C would fail.)
+@requires(clock) Int holder(Int mb) {
+    List(Int) z = [];
+    List(Int) b = z.grow(mb * 131072, 1);
+    _ = clock_sleep_ms(500);
+    return b[5];
+}
+@requires(clock) Int asker(Int kb) {
+    _ = clock_sleep_ms(100);
+    List(Int) z = [];
+    List(Int) b = z.grow(kb * 128, 1);
+    return b[9];
+}
+@requires(clock) Int jw(Int mb, Int kb) {
+    Result(Int, RegionError) h = spawn (clock) { return holder(mb); };
+    Result(Int, RegionError) c = spawn (clock) { return asker(kb); };
+    Int cv = c else { 0 - 1 };
+    Int hv = h else { 0 - 1 };
+    println(f"C got {kb} KB: {cv == 1}");
+    return cv + hv;
+}
+@requires(clock) Int lw(Int i, Int mb, Int kb) {
+    if (i >= 2) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return jw(mb + g[0], kb); }; return lw(i + 1, mb, kb); }
+    _ = clock_sleep_ms(1500);
+    return lw(i + 1, mb, kb + g[0]);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    if (args.get(4) == "wait") {
+        List(Int) z = [];
+        List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
+        Int n = lw(0, str_parse_int(args.get(3)), str_parse_int(args.get(5)));
+        println(f"ended {n} {keep[1]}");
+        return 0;
+    }
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
+    Int n = lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)), args.get(4) == "own", str_parse_int(args.get(5)));
+    println(f"ended {n} {keep[1]}");
+    return 0;
+}

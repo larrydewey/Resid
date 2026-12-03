@@ -269,9 +269,14 @@ pub Int mem_caches_back() {
 // at least (the capture headroom's room, ctl.resid sp_room_short).
 pub Int mem_reserve(Int lim) { return max(4194304, lim / 8); }
 
-// How far the charge may go: the budget, less the reserve for a loop
-// job's own allocation (directly under its catch, ctl.resid
-// sp_in_loop_job). Only its captures' copies kept the reserve; jobs that
+// How far the charge may go: the budget, less the reserve for a charge
+// in a loop job's tree (ctl.resid, sp_capped): the loop job's own, and
+// that of every job it started, at any depth, a job's result page
+// included (charged on its worker, under its catch), and of their
+// starts and refused-spawn blocks. Before round 16 only a loop job's own
+// allocation directly under its catch was held: its other jobs took the
+// step's reserve up to the budget (red team, rlbypass: the step waited
+// 10 s for 2 MB). Only its captures' copies kept the reserve; jobs that
 // each took 1 MB of their own took the budget down to nothing, and the
 // step that started them waited, then aborted (red team E, round 8). A
 // small charge (64 KB or less: a region page's step, a slab's) may go into
@@ -279,7 +284,7 @@ pub Int mem_reserve(Int lim) { return max(4194304, lim / 8); }
 // that make a line and a page must still run (H1, round 4), and the step
 // keeps half its eighth.
 Int mem_cap(Int lim, Int n) {
-    if (!sp_in_loop_job()) { return lim; }
+    if (!sp_capped()) { return lim; }
     return lim - (if (n <= 65536) { mem_reserve(lim) / 2 } else { mem_reserve(lim) });
 }
 

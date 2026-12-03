@@ -114,11 +114,12 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 Int sp_size() { return 1024; }
 
 // The job's body, under its catch. A loop job's catch is noted
-// (rt_job_catch): an allocation the budget refuses directly under it
-// waits for room as its spawner's step would (sp_wait_child) rather than
-// fail the job at once. spawn_entry puts the word back after.
+// (rt_job_catch), and so is that of any job in a loop job's tree
+// (sp_tree): an allocation the budget refuses directly under it waits for
+// room as its spawner's step would (sp_wait_child) rather than fail the
+// job at once. spawn_entry puts the word back after.
 pub Int spawn_run(Int a) {
-    _ = st64(sp_job_catch(), if (sp_lm(a)) { ld64(catch_slot()) } else { 0 });
+    _ = st64(sp_job_catch(), if (sp_lm(a) || sp_tree()) { ld64(catch_slot()) } else { 0 });
     return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0));
 }
 
@@ -154,9 +155,16 @@ pub Int spawn_entry(Int a) {
     Int pw = sp_wait_rec() + 48;
     Int op = ld64(pw);
     _ = if (ld64(a + 1008) != sp_ends()) { st64(pw, ld64(a + 1008) + 24) } else { 0 };
+    // In a loop job's tree: a loop job, or a job started by a thread in
+    // one (that thread runs the starting job until this one ends: a job
+    // joins its jobs before it ends, and a job run on its starting thread
+    // is no loop job, so the starting thread's flag is the starting job's).
+    Int tw = sp_ends() + 144;
+    Int ot = ld64(tw);
+    _ = st64(tw, if (sp_lm(a)) { 1 } else { if (ld64(a + 1008) != sp_ends()) { ld64(ld64(a + 1008) + 144) } else { ot } });
     _ = st64(sp_job_catch(), 0);
     _ = spawn_entry_in(a, j);
-    _ = sp_rl_drop_since(m) + st64(sp_job_catch(), oc) + st64(pw, op);
+    _ = sp_rl_drop_since(m) + st64(sp_job_catch(), oc) + st64(pw, op) + st64(tw, ot);
     return st64(j, o0) + st64(j + 8, o1) + st64(j + 16, o2);
 }
 
@@ -396,9 +404,10 @@ Int sp_unlist(Int a) {
 
 Int sp_trim(Int arr, Int n) { return if (n > 0 && ld64(arr + (n - 1) * 8) == 0) { sp_trim(arr, n - 1) } else { n }; }
 
-// A loop job's push waits for room as its body does (spawn_run).
+// A loop job's push (or a push of a job in a loop job's tree) waits for
+// room as its body does (spawn_run).
 pub Int sp_push(Int a) {
-    _ = st64(sp_job_catch(), if (sp_lm(a)) { ld64(catch_slot()) } else { 0 });
+    _ = st64(sp_job_catch(), if (sp_lm(a) || sp_tree()) { ld64(catch_slot()) } else { 0 });
     _ = rt_fault(3);
     return rt_scope_push() * 0;
 }
@@ -842,10 +851,13 @@ pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worke
 //    Giving up is the step's abort, a loop job's Err (said if unread).
 //    Churn cannot keep a waiter waiting (red team F, F', rounds 8 and 9;
 //    stepfirst2, round 11), and is never a jam.
-// 3. A loop job's own charges stop at the step's reserve, an eighth of
+// 3. A loop job's charges stop at the step's reserve, an eighth of
 //    the budget and 4 MB at least; a charge of 64 KB or less at half of it
 //    (malloc.resid, mem_cap), on a first try as for a waiter
-//    (mem_past_cap; round 15, owner decision). While room is short or anyone waits, loop
+//    (mem_past_cap; round 15, owner decision). So do those of every job
+//    in its tree (sp_tree, sp_capped; round 16, owner decision "rule 3
+//    covers the whole job tree"), which wait as it does (spawn_run notes
+//    their catch). While room is short or anyone waits, loop
 //    regions compact with no slack (region.resid, rg_slack), so a step's
 //    own loop fits its reserve.
 // 4. Refuse at once. A new loop job's start is checked fresh each time,
@@ -874,10 +886,27 @@ Int sp_start_check() {
 pub Int sp_waiting_jobs() { return resid_raw_fetch_add(sp_all() + 24, 0); }
 
 // Whether this thread runs a loop job's own code, directly under its
-// catch (malloc.resid, mem_cap).
+// catch, or that of a job in a loop job's tree (spawn_run): it waits for
+// room as a loop job does (malloc.resid, mem_wait).
 pub Bool sp_in_loop_job() {
     Int c = ld64(catch_slot());
     return c != 0 && c == ld64(sp_job_catch());
+}
+
+// Whether this thread runs a job in a loop job's tree: the loop job
+// itself, or a job any of those started, at any depth (spawn_entry sets
+// sp_ends word 144).
+pub Bool sp_tree() { return ld64(sp_ends() + 144) != 0; }
+
+// Whether a charge here is held to a loop job's cap (malloc.resid,
+// mem_cap; rule 3 covers the whole job tree, owner decision, round 16):
+// under any catch on a thread running a job in a loop job's tree, or
+// directly under such a job's catch. Under another catch (a spawn's
+// start, its capture copies) a refusal is that spawn's Err at once, as
+// it was at the budget. With no catch (a worker between jobs) none is.
+pub Bool sp_capped() {
+    Int c = ld64(catch_slot());
+    return c != 0 && (c == ld64(sp_job_catch()) || sp_tree());
 }
 
 // How long a wait for memory goes with none coming back (rule 2).
@@ -1447,8 +1476,9 @@ Int sp_sleep_end(Int ms) {
 // how many it started on a thread. Started less ended is how many run: a
 // job ended but not yet released is not counted (the table holds those
 // too). From 24, its record in memory rule 2's queue (sp_wait_rec). From
-// 112, its wait at a join holding caches (sp_join_held, sp_jr).
-Int sp_ends() { return resid_raw_tls("rt_spawn_ends", 144); }
+// 112, its wait at a join holding caches (sp_join_held, sp_jr). 144 1
+// while it runs a job in a loop job's tree (sp_tree).
+Int sp_ends() { return resid_raw_tls("rt_spawn_ends", 152); }
 
 // How many of this thread's jobs have ended.
 pub Int sp_ended() { return resid_raw_fetch_add(sp_ends(), 0); }

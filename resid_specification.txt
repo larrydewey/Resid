@@ -1275,7 +1275,9 @@ Rules:
     1. An allocation that does not fit waits: the
        parent's (a step with no catch, while any
        region runs) and a tail-loop region's own
-       alike. Any other (a spawn's start and its
+       alike, and so does the own allocation of any
+       region a tail-loop region started, at any
+       depth (rule 3). Any other (a spawn's start and its
        capture copies, a region its parent joins)
        fails at once: its Err(RegionError). The
        parent's wait gives up at once when no region
@@ -1317,11 +1319,15 @@ Rules:
        is the Err of a region. A region is charged
        the memory it touches, a page at a time, not
        the steps of memory set aside for it.
-    3. A tail-loop region's own charges leave the
+    3. A tail-loop region's charges leave the
        parent an eighth of the budget (4 MB at least);
        charges of 64 KB or less may use half of it.
-       This holds on every try: a larger charge goes
-       no further on its first try than when it waits.
+       This covers the region's whole tree: the
+       regions it starts, the regions those start,
+       and so on, their results, starts and refused
+       starts included. It holds on every try: a
+       larger charge goes no further on its first try
+       than when it waits.
     4. Refuse at once: a new tail-loop region's start
        is checked afresh each time, before its
        captures are copied; with room below that
