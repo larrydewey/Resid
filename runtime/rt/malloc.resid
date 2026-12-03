@@ -250,21 +250,14 @@ Int mem_take_lim(Int n, Int now, Int lim) {
     return 0;
 }
 
-// Whether a thread that waits at a join gives its caches back now (ctl.resid,
-// sp_join_wait): anyone waits for memory, or room is short (under twice
-// the reserve), when a job's next charge may well have to wait for them:
-// given back now, it need not. Either way a charge is served when it fits
-// its cap with them given back (mem_past_cap holds a first try and a
-// waiter alike): with only the waiter's trigger, 50 runs of cachejoin's
-// shapes ended the same. (Before rule 3 held a first try to the cap too,
-// caches given back only once a job waited came too late: the first try
-// would have fitted, the waiter did not.)
-pub Bool mem_caches_wanted() {
-    Int lim = limit_bytes();
-    return mem_wanted() > 0 || ld64(mem_used()) > lim - 2 * mem_reserve(lim);
-}
-
-// Whether this thread holds caches mem_caches_back would give back.
+// Whether this thread holds caches mem_caches_back would give back. The
+// heap slab's charged tail past its bump (heap_tls words 384, 392) is left
+// out of both: it is charged a step ahead, in steps of at most 64 KB
+// (slab_step), so a thread holds about a step of it (red team, round 16:
+// never over 64 KB anywhere), and taking it back here could run inside
+// slab_step's own charge (mem_take_lim gives caches back while anyone
+// waits), under the slab end slab_step sets just after. A parked worker
+// gives it back (heap_cache_flush), where no carve runs.
 pub Bool mem_caches_held() { return ld64(heap_tls() + 400) != 0 || rg_cache_count() != 0; }
 
 pub Int mem_caches_back() {
@@ -422,7 +415,10 @@ Int mem_wq_join(Int r, Int n, Int c, Bool job) {
     Int u = mem_wr_mark(r);
     _ = if (last == 0 || u > ld64(q + 40)) { st64(q + 40, u) } else { 0 };
     _ = if (last == 0 || u < ld64(q + 48)) { st64(q + 48, u) } else { 0 };
-    return fx_unlock(q + 16);
+    _ = fx_unlock(q + 16);
+    // The first waiter wakes the threads waiting at a join holding caches
+    // (ctl.resid, sp_join_held): they give them back.
+    return if (last == 0) { sp_jr_nudge() } else { 0 };
 }
 
 Int mem_wq_leave(Int r, Int n) {
@@ -576,7 +572,8 @@ Bool mem_wq_blocks(Int n, Int now, Int lim) {
 // its caches back first (mem_retry), and a pooled worker gives its caches
 // back when it finishes a job (ctl.resid, pool_main): nothing else could
 // reach them while it waits. A thread waiting at a join keeps them until
-// anyone waits for memory or room is short (ctl.resid, sp_join_wait). (Giving them back only once half the budget was
+// anyone waits for memory (ctl.resid, sp_join_wait). (Giving them back
+// only once half the budget was
 // charged left up to half of it stranded in parked workers, red team
 // fin-memrt-1.) A running thread keeps its caches: dropping either one
 // under every budget made the compiler, which sets one, much slower (the

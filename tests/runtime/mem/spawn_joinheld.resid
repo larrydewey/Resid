@@ -1,14 +1,15 @@
 // A thread that waits at a join keeps its cached pages while nobody waits
-// for memory and room is not short (round 15: giving them back at every
-// join cost fork-join code a refill each time), counted as holding them,
-// and gives them back once anyone waits. Under RESID_MEM_LIMIT=64
-// (run.sh) the step holds `live` KB and makes `g` pieces of 100 KB of
-// garbage a step for `n` steps (7 pages cached by its return); its last
-// step starts a loop job that sleeps 500 ms and then asks for `want` KB,
-// by when the loop has returned and waits for it with those pages. The
-// ask does not fit with them (a first try's half reserve) and fits
-// without them (the cap). Under RESID_FAULT=7 the step looks only every
-// RESID_FAULT_EVERY ms whether anyone waits: rule 2's jam must not end
+// for memory (round 15: giving them back at every join cost fork-join
+// code a refill each time), counted as holding them, and gives them back
+// once anyone waits: the first waiter wakes it (round 16; it looked every
+// 10 ms before). Under RESID_MEM_LIMIT=64 (run.sh) the step holds `live`
+// KB and makes `g` pieces of 100 KB of garbage a step for `n` steps (7
+// pages cached by its return); its last step starts a loop job that
+// sleeps 500 ms and then asks for `want` KB, by when the loop has
+// returned and waits for it with those pages. The ask (more than 64 KB,
+// so held to the job's cap: the budget less the reserve) does not fit
+// with them and fits without them. Under RESID_FAULT=7 the step, woken,
+// waits RESID_FAULT_EVERY ms before it looks: rule 2's jam must not end
 // the job meanwhile (the step holds caches), and the job is served once
 // the step looks. Prints "job got N KB" and whether within 2 s of its ask.
 import "clock.resid";

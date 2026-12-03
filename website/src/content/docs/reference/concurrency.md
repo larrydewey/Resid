@@ -72,10 +72,9 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      memory or for a region to end, and no waiter fits), the newest
      waiting tail-loop region gives up at once, then the next newest, so
      the older ones go on. A thread waiting for a region to end gives
-     back its cached free memory when anyone waits for memory or less
-     than a quarter of the budget (8 MB at least) is free; otherwise it keeps it for its
-     next step, and gives it back as soon as anyone waits (until then it
-     counts as able to give memory back). At a function's return the
+     back its cached free memory when anyone waits for memory; otherwise
+     it keeps it for its next step, and gives it back as soon as anyone
+     waits (until then it counts as able to give memory back). At a function's return the
      memory of the function's loop is freed before the function waits for
      the regions it let run on. Giving up aborts the program for the parent,
      and is the region's `Err(RegionError)` for a region. A region is

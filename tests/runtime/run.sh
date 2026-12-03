@@ -878,13 +878,14 @@ else
     fail=$((fail + 1)); echo "FAIL a step waiting for its job at its return: $(cat "$W/spawn_cachejoin.out" "$W/spawn_cachejoin.err" "$W/spawn_joinorder.out" "$W/spawn_joinorder.err" "$W/spawn_desc_ahead.out" "$W/spawn_desc_ahead.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_cachejoin.log" "$W/spawn_joinorder.log" "$W/spawn_desc_ahead.log" 2>/dev/null)"
 fi
 # Round 15: a thread waiting at a join keeps its cached pages while
-# nobody waits for memory and room is not short, so fork-join code under a
+# nobody waits for memory, so fork-join code under a
 # budget does not fault its pages in again at every step (spawn_joinkeep:
 # page faults with a budget at most four times those without, plus 10,000,
 # as parked workers' give-backs under load add a few thousand; before,
 # 300,000 against 1,200). It counts as holding them, so rule 2's
 # jam waits for it, and gives them back once anyone waits (spawn_joinheld;
-# RESID_FAULT=7 makes it look only every 300 ms). With RESID_FAULT=6 a
+# the first waiter wakes it, round 16; RESID_FAULT=7 makes it wait 300 ms
+# after a wake before it looks). With RESID_FAULT=6 a
 # memory waiter looks for room only every 2 s, so a small charge racing it
 # for room that came back is decided: it stops at the waiter's mark
 # (spawn_smallrule, with the marks taken again after an older waiter left,
@@ -918,6 +919,27 @@ sys.exit(0 if oa == ob and oa.strip() != "" and ea == "" and eb == "" and b <= 4
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL a join's caches, the small-charge rule and the cap: $(cat "$W/spawn_joinkeep.out" "$W/spawn_joinheld.out" "$W/spawn_joinheld.err" "$W/spawn_smallrule.out" "$W/spawn_smallrule.err" "$W/spawn_bigcap.out" "$W/spawn_bigcap.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_joinkeep.log" "$W/spawn_joinheld.log" "$W/spawn_smallrule.log" "$W/spawn_bigcap.log" 2>/dev/null)"
+fi
+# Round 16: a thread waiting at a join holding caches sleeps until its job
+# ends or a first memory waiter wakes it, with no polling
+# (spawn_joinsleep: 200 such joiners for 2 s make at most twice the
+# voluntary context switches they make with no budget, plus 10,000; with
+# a 10 ms poll, about 42,000 against 5,000).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_joinsleep.resid -o "$W/spawn_joinsleep") > "$W/spawn_joinsleep.log" 2>&1 \
+    && python3 -I -c '
+import os, resource, subprocess, sys
+def run(lim):
+    e = dict(os.environ); e.pop("RESID_MEM_LIMIT", None)
+    if lim: e["RESID_MEM_LIMIT"] = lim
+    b = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
+    o = subprocess.run(sys.argv[1:], env=e, capture_output=True, text=True, timeout=60)
+    return resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - b, o.stdout, o.stderr
+a, oa, ea = run(None); b, ob, eb = run("4096")
+print(a, b, oa.strip())
+sys.exit(0 if oa == ob and oa == "started 200\n" and ea == "" and eb == "" and b <= 2 * a + 10000 else 1)' "$W/spawn_joinsleep" 200 2000 > "$W/spawn_joinsleep.out" 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL joiners holding caches sleep: $(cat "$W/spawn_joinsleep.out" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_joinsleep.log" 2>/dev/null)"
 fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
