@@ -618,13 +618,16 @@ Int mem_unget(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0; }
 // n bytes charged when the budget has room for them (always, with no
 // budget); false, charging nothing, when it has not. Never refuses by
 // aborting: for memory the runtime can do without (ctl.resid,
-// sp_rl_take).
+// sp_rl_take). Held to the same cap as any other charge (mem_past_cap,
+// rule 3): before, only to the budget, so a loop job's refused spawns,
+// each with a block of its own, could take the step's reserve 4 KB at a
+// time (red team, round 16). Refused, the spawn's Err is the shared block.
 pub Bool mem_try_take(Int n) {
     Int lim = limit_bytes();
     if (lim <= 0) { return true; }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
     Int d = mem_wanted();
-    if (now > lim || (d > 0 && mem_wq_blocks(n, now, lim))) { _ = mem_unget(n); return false; }
+    if (mem_past_cap(now, lim, n) || (d > 0 && mem_wq_blocks(n, now, lim))) { _ = mem_unget(n); return false; }
     return true;
 }
 
