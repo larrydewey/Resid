@@ -864,11 +864,11 @@ fi
 # The queue's kept sums leave a step's own job out of what is ahead of it
 # when the job's wait began first (spawn_desc_ahead).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_cachejoin.resid -o "$W/spawn_cachejoin") > "$W/spawn_cachejoin.log" 2>&1 \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_cachejoin" 24 20 6 0 > "$W/spawn_cachejoin.out" 2> "$W/spawn_cachejoin.err" \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_cachejoin" 22 20 6 1 >> "$W/spawn_cachejoin.out" 2>> "$W/spawn_cachejoin.err" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_cachejoin" 18 20 6 0 > "$W/spawn_cachejoin.out" 2> "$W/spawn_cachejoin.err" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_cachejoin" 18 20 6 1 >> "$W/spawn_cachejoin.out" 2>> "$W/spawn_cachejoin.err" \
     && [ "$(tr '\n' '|' < "$W/spawn_cachejoin.out")" = "job got 6 MB|loop 190 1|job got 6 MB|loop 190 1|" ] && [ ! -s "$W/spawn_cachejoin.err" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_joinorder.resid -o "$W/spawn_joinorder") > "$W/spawn_joinorder.log" 2>&1 \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_joinorder" 26 20 600 6 > "$W/spawn_joinorder.out" 2> "$W/spawn_joinorder.err" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_joinorder" 22 20 600 6 > "$W/spawn_joinorder.out" 2> "$W/spawn_joinorder.err" \
     && [ "$(tr '\n' '|' < "$W/spawn_joinorder.out")" = "job 0 got 6 MB|ended 20 1|" ] && [ ! -s "$W/spawn_joinorder.err" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_desc_ahead.resid -o "$W/spawn_desc_ahead") > "$W/spawn_desc_ahead.log" 2>&1 \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_desc_ahead" 19 > "$W/spawn_desc_ahead.out" 2> "$W/spawn_desc_ahead.err" \
@@ -888,7 +888,10 @@ fi
 # memory waiter looks for room only every 2 s, so a small charge racing it
 # for room that came back is decided: it stops at the waiter's mark
 # (spawn_smallrule, with the marks taken again after an older waiter left,
-# and with one waiter).
+# and with one waiter). Rule 3 as written (owner decision): a loop job's
+# charge of more than 64 KB stops at its cap on its first try as when it
+# waits (spawn_bigcap: a first try that went into half the reserve was
+# served at once, past a waiter's cap).
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_joinkeep.resid -o "$W/spawn_joinkeep") > "$W/spawn_joinkeep.log" 2>&1 \
     && python3 -I -c '
 import os, resource, subprocess, sys
@@ -908,10 +911,13 @@ sys.exit(0 if oa == ob and oa.strip() != "" and ea == "" and eb == "" and b <= 4
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_smallrule.resid -o "$W/spawn_smallrule") > "$W/spawn_smallrule.log" 2>&1 \
     && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 12 8 4 14 8400 > "$W/spawn_smallrule.out" 2> "$W/spawn_smallrule.err" \
     && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 20 0 4 10 6400 >> "$W/spawn_smallrule.out" 2>> "$W/spawn_smallrule.err" \
-    && [ "$(tr '\n' '|' < "$W/spawn_smallrule.out")" = "W1 got 8 MB|W2 got 4 MB within 3 s: true|H took 2100 lists|ended 4 1|W2 got 4 MB within 3 s: true|H took 1600 lists|ended 4 1|" ] && [ ! -s "$W/spawn_smallrule.err" ]; then
+    && [ "$(tr '\n' '|' < "$W/spawn_smallrule.out")" = "W1 got 8 MB|W2 got 4 MB within 3 s: true|H took 2100 lists|ended 4 1|W2 got 4 MB within 3 s: true|H took 1600 lists|ended 4 1|" ] && [ ! -s "$W/spawn_smallrule.err" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_bigcap.resid -o "$W/spawn_bigcap") > "$W/spawn_bigcap.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_bigcap" 18 8 5 > "$W/spawn_bigcap.out" 2> "$W/spawn_bigcap.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_bigcap.out")" = "J got 5 MB after G ended: true|ended 2 1|" ] && [ ! -s "$W/spawn_bigcap.err" ]; then
     pass=$((pass + 1))
 else
-    fail=$((fail + 1)); echo "FAIL a join's caches and the small-charge rule: $(cat "$W/spawn_joinkeep.out" "$W/spawn_joinheld.out" "$W/spawn_joinheld.err" "$W/spawn_smallrule.out" "$W/spawn_smallrule.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_joinkeep.log" "$W/spawn_joinheld.log" "$W/spawn_smallrule.log" 2>/dev/null)"
+    fail=$((fail + 1)); echo "FAIL a join's caches, the small-charge rule and the cap: $(cat "$W/spawn_joinkeep.out" "$W/spawn_joinheld.out" "$W/spawn_joinheld.err" "$W/spawn_smallrule.out" "$W/spawn_smallrule.err" "$W/spawn_bigcap.out" "$W/spawn_bigcap.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_joinkeep.log" "$W/spawn_joinheld.log" "$W/spawn_smallrule.log" "$W/spawn_bigcap.log" 2>/dev/null)"
 fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between

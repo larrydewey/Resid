@@ -5,13 +5,19 @@
 // Holding 7,300,000 (90%) room is below the reserve, and rule 4 refuses
 // every start at once (round 11; before, a start went ahead when no job
 // ran, and all 50 ran). `jobs`: unread jobs each allocate 2 MB of their
-// own for 200 ms (`jobs 200`; `jobs 1500`: 1.5 s) while the step makes
-// 64 KB: the step waits for its jobs to give memory back instead of
+// own for 200 ms (`jobs 200`; `jobs 1500`: 1.5 s) while each step makes
+// 2 MB of garbage, and step 100, after 100 ms, 12 MB (later steps 5 ms
+// apart): the step waits for its jobs to give memory back instead of
 // aborting (malloc.resid, mem_wait), starts with room below the reserve
 // are refused at once (said once on stderr), and the jobs that start all
 // finish, each printing a line (red team A, round 7: up to 51 of them
 // failed, an Err nobody read, without a word). With jobs living 1.5 s the
 // step's wait, bounded at 1 s in all, aborted (red team R2, round 6).
+// Round 15, rule 3 as written: a job's 2 MB is held to the cap (the
+// budget less the reserve) on its first try too, so the jobs alone never
+// take room below the reserve or make a step of 64 KB wait. Before, a
+// first try went to half the reserve. So the step's own 2 MB and 12 MB
+// take the room, once its jobs are at their cap.
 import "clock.resid";
 @requires(clock) Int small(Int i) { println(f"ran {i}"); return i; }
 @requires(clock) Int hog(Int i, Int ms) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(ms); println(f"hog {i} done"); return b[7]; }
@@ -25,7 +31,8 @@ import "clock.resid";
 @requires(clock) Int lp_hog(Int i, Int n, Int ms) {
     if (i >= n) { return i; }
     List(Int) z = [];
-    List(Int) g = z.grow(8000, i);
+    Int w = if (i == 100) { clock_sleep_ms(100) } else { if (i > 100) { clock_sleep_ms(5) } else { 0 } };
+    List(Int) g = z.grow(if (i == 100) { 1500000 } else { 262144 }, i + w * 0);
     Result(Int, RegionError) r = spawn (clock) { return hog(i, ms); };
     return lp_hog(i + 1, n, ms);
 }

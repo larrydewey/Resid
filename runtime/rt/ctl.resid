@@ -789,7 +789,8 @@ pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worke
 //    stepfirst2, round 11), and is never a jam.
 // 3. A loop job's own charges stop at the step's reserve, an eighth of
 //    the budget and 4 MB at least; a charge of 64 KB or less at half of it
-//    (malloc.resid, mem_cap). While room is short or anyone waits, loop
+//    (malloc.resid, mem_cap), on a first try as for a waiter
+//    (mem_past_cap; round 15, owner decision). While room is short or anyone waits, loop
 //    regions compact with no slack (region.resid, rg_slack), so a step's
 //    own loop fits its reserve.
 // 4. Refuse at once. A new loop job's start is checked fresh each time,

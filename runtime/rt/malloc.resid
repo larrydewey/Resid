@@ -246,17 +246,19 @@ Int mem_take_lim(Int n, Int now, Int lim) {
     // its jobs waited their 10 s and failed (round 12, stepfirst2 512).
     _ = if (d > 0) { mem_caches_back() } else { 0 };
     if (d > 0 && mem_wq_blocks(n, now, lim)) { return mem_unget(n) + mem_retry(n, lim); }
-    if (now > lim - mem_reserve(lim) / 2 && now > mem_cap(lim, n)) { return mem_unget(n) + mem_retry(n, lim); }
+    if (mem_past_cap(now, lim, n)) { return mem_unget(n) + mem_retry(n, lim); }
     return 0;
 }
 
 // Whether a thread that waits at a join gives its caches back now (ctl.resid,
 // sp_join_wait): anyone waits for memory, or room is short (under twice
-// the reserve). A charge that finds no room waits by the cap (mem_cap),
-// stricter than a first try's half reserve, so caches given back only
-// once a job waits may come too late: a step that returned holding 5 MB
-// of cached pages, given back once its job waited for 6 MB, left it
-// 2.5 MB short of its cap where a first try would have fitted (cachejoin).
+// the reserve), when a job's next charge may well have to wait for them:
+// given back now, it need not. Either way a charge is served when it fits
+// its cap with them given back (mem_past_cap holds a first try and a
+// waiter alike): with only the waiter's trigger, 50 runs of cachejoin's
+// shapes ended the same. (Before rule 3 held a first try to the cap too,
+// caches given back only once a job waited came too late: the first try
+// would have fitted, the waiter did not.)
 pub Bool mem_caches_wanted() {
     Int lim = limit_bytes();
     return mem_wanted() > 0 || ld64(mem_used()) > lim - 2 * mem_reserve(lim);
@@ -288,6 +290,18 @@ Int mem_cap(Int lim, Int n) {
     return lim - (if (n <= 65536) { mem_reserve(lim) / 2 } else { mem_reserve(lim) });
 }
 
+// Whether a charge of n bytes, the total charged `now` with it, goes past
+// its cap (mem_cap): the same on a first try (mem_take_lim, mem_retry) as
+// for a waiter (mem_wr_fits, by the cap kept in its record), for every
+// size (owner decision, round 15: "apply rule 3 as written"). Before, a
+// first try let a loop job's charge of more than 64 KB go to half the
+// reserve, as a small one may, while a waiter was held to the cap: a job
+// that had to wait could then never take what its first try would have,
+// and one that did not wait took the step's reserve down to half. The
+// first test is the cheap one: no cap lies below the budget less the
+// reserve, and every charge under a budget comes here.
+Bool mem_past_cap(Int now, Int lim, Int n) { return now > lim - mem_reserve(lim) && now > mem_cap(lim, n); }
+
 // Past the budget, or behind waiters: this thread's cached free pages and
 // big blocks (charged while cached) go back first, then the charge is
 // tried once more.
@@ -298,7 +312,7 @@ Int mem_retry(Int n, Int lim) {
     if (rg_cache_flush() + big == 0) { return mem_wait(n, lim); }
     Int now = resid_raw_fetch_add(mem_used(), n) + n;
     Int d = mem_wanted();
-    if (now > mem_cap(lim, n) || (d > 0 && mem_wq_blocks(n, now, lim))) { return mem_unget(n) + mem_wait(n, lim); }
+    if (mem_past_cap(now, lim, n) || (d > 0 && mem_wq_blocks(n, now, lim))) { return mem_unget(n) + mem_wait(n, lim); }
     return 0;
 }
 

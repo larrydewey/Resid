@@ -83,7 +83,8 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      regions hold little.
   3. A tail-loop region never takes the parent's last eighth of the
      budget (4 MB at least); allocations of 64 KB or less may use half of
-     it.
+     it. This holds on every try: a larger allocation goes no further on
+     its first try than when it has had to wait.
   4. Refuse at once. A new tail-loop region's start is checked afresh
      each time, before its captures are copied: with less than that
      eighth free, it is refused at once (`Err(RegionError)`), with no

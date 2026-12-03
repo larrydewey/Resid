@@ -1,5 +1,9 @@
 # Unreleased (fix-r5)
 
+## Fixes
+
+- **Memory budget.** A tail-loop region's allocations of more than 64 KB stop at the budget less its parent's reserve (an eighth, 4 MB at least) on every try. Before, a first try could go into half of the reserve, which only allocations of 64 KB or less may use, while one that had to wait stopped at the reserve.
+
 ## Known limits
 
 - **Memory budget.** A program starting very many jobs near its budget may see some starts refused while the machine is busy; jobs that start do not fail from it.

@@ -8,7 +8,14 @@
 // loop's pop), the job's ask did not fit, and rule 2's jam ended it: now
 // the step's caches go back before it waits, and its return pops the loop
 // first, freeing its pages before it waits for a job it let go of. Prints
-// "job got N MB" and the loop's result.
+// "job got N MB" and the loop's result. run.sh: `18 20 6 0` and `18 20 6
+// 1` (round 15; before, 24 and 22). Since rule 3 holds the job's 7 MB
+// charge to its cap (35 MB: the budget less a 5 MB reserve) on its first
+// try as when it waits, the step holds less: 29.4 MB at the join with its
+// pages, 26.4 MB or less without them, so the ask fits only without them
+// (a build that keeps them fails, and with `last` 1 so does one that
+// joins before the pop). With 24 MB it never fits, whatever the step gives
+// back; it did before only because a first try could go to 37.5 MB.
 import "clock.resid";
 @requires(clock) Int job(Int i, Int want) { _ = clock_sleep_ms(500); List(Int) z = []; List(Int) b = z.grow(want * 131072, i); println(f"job got {want} MB"); return b[1]; }
 @requires(clock) Int lp(Int i, Int n, Int want, Int at, Int acc) {

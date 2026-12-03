@@ -1320,6 +1320,8 @@ Rules:
     3. A tail-loop region's own charges leave the
        parent an eighth of the budget (4 MB at least);
        charges of 64 KB or less may use half of it.
+       This holds on every try: a larger charge goes
+       no further on its first try than when it waits.
     4. Refuse at once: a new tail-loop region's start
        is checked afresh each time, before its
        captures are copied; with room below that

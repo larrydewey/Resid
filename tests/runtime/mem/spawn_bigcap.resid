@@ -1,0 +1,35 @@
+// Rule 3 as written (owner decision, round 15): a loop job's charge of
+// more than 64 KB is held to its cap, the budget less the reserve, on its
+// first try as when it waits. Under RESID_MEM_LIMIT=40 (run.sh; reserve
+// 5 MB, cap 35 MB, 37.5 MB for a charge of 64 KB or less) main holds
+// `live` MB, job G holds `x` MB until 1 s, and loop job J asks for `want`
+// MB at 100 ms: with G's memory charged, J's ask takes the total past 35
+// MB but not past 37.5. J waits until G ends and is served then. Before,
+// a first try let it go to 37.5 MB at once, past the cap a waiter is held
+// to, taking half of the step's reserve. Prints whether J waited for G,
+// and the loop's end.
+import "clock.resid";
+@requires(clock(readonly), clock) Int jj(Int want) {
+    _ = clock_sleep_ms(100);
+    Int t0 = clock_monotonic_ns();
+    List(Int) z = [];
+    List(Int) b = z.grow(want * 131072, 1);
+    println(f"J got {want} MB after G ended: {clock_monotonic_ns() - t0 > 700000000}");
+    return b[1];
+}
+@requires(clock) Int gj(Int x) { List(Int) z = []; List(Int) g = z.grow(x * 131072, 1); _ = clock_sleep_ms(1000); return g[1]; }
+@requires(clock(readonly), clock) Int lp(Int i, Int x, Int want) {
+    if (i >= 2) { _ = clock_sleep_ms(1500); return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return gj(x + g[0]); }; return lp(i + 1, x, want); }
+    Result(Int, RegionError) r = spawn (clock) { return jj(want + g[0] - 1); };
+    return lp(i + 1, x, want);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
+    Int n = lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)));
+    println(f"ended {n} {keep[1]}");
+    return 0;
+}

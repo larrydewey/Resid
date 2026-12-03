@@ -8,7 +8,10 @@
 // holding the loop's regions and its cached pages, the ask did not fit,
 // and rule 2's jam ended job 0; now the loop's pop comes first and the
 // step's caches go back before it waits. Prints "job 0 got N MB" and
-// "ended".
+// "ended". run.sh: `22 20 600 6` (round 15; before, 26: rule 3 now holds
+// job 0's 7 MB charge to its cap, 35 MB, on its first try too, where a
+// first try went to 37.5 MB. With 22 it fits once the step's caches are
+// back and not while it holds them).
 import "clock.resid";
 @requires(clock) List(Int) job(Int i, Int ms, Int want) {
     List(Int) z = [];
