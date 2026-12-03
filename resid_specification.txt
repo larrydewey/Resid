@@ -1289,17 +1289,25 @@ Rules:
        1). Charges of more than 64 KB are served
        first come, first served; a charge of 64 KB or
        less goes ahead when no waiter ahead of it
-       could take that room as things stand. The
-       thread a tail loop belongs to (its parent)
-       never waits on that loop's regions: their
-       waits never hold back its own allocations or
-       its own wait. A tail-loop region asking for
-       more than it could ever get (rule 3) fails at
-       once. A waiter gives up only after
-       10 s in which it was never offered enough
-       (room for its bytes, taken or left to waiters
-       ahead). Giving up aborts the process for the
-       parent, is the Err of a region.
+       could take that room as things stand. A
+       thread never waits on its descendants: the
+       waits of the regions it started, of the
+       regions those started, and so on, never hold
+       back its own allocations or its own wait. A
+       tail-loop region asking for more than it
+       could ever get (rule 3) fails at once. A
+       waiter gives up only after 10 s in which it
+       was never offered enough (room for its bytes,
+       taken or left to waiters ahead), or at once
+       when nothing could give memory back: when
+       every running thread waits, for memory or at
+       a join, no waiter fits, and the waiter is the
+       newest tail-loop region waiting (the newest
+       gives up first, so the older ones go on).
+       Giving up aborts the process for the parent,
+       is the Err of a region. A region is charged
+       the memory it touches, a page at a time, not
+       the steps of memory set aside for it.
     3. A tail-loop region's own charges leave the
        parent an eighth of the budget (4 MB at least);
        charges of 64 KB or less may use half of it.

@@ -1,0 +1,27 @@
+// Memory rule 2's jam (round 13, owner decision "charge less + break the
+// jam"): under RESID_MEM_LIMIT=40 (run.sh) a loop starts 40 loop jobs,
+// each of which takes 1 MB, sleeps 50 ms, then asks for 4 MB more and
+// holds it 30 ms. About 33 get their first 1 MB, which holds the loop's
+// cap (35 MB), so every job waits and none could ever fit: the loop has
+// ended and waits for its jobs at its return, and nothing else runs. Then
+// the newest waiting job gives up at once (its Err said on stderr), then
+// the next newest, until the oldest fits; it finishes and gives back what
+// the next one needs, and so on. Before, every job waited its 10 s. Prints
+// "done" per job that finished and whether the loop ended within 5 s.
+import "clock.resid";
+@requires(clock) Int hog(Int i) {
+    List(Int) z = [];
+    List(Int) a = z.grow(131072, i);
+    _ = clock_sleep_ms(50);
+    List(Int) b = z.grow(524288, i);
+    _ = clock_sleep_ms(30);
+    println("done");
+    return a[3] + b[3];
+}
+@requires(clock) Int lp(Int i, Int n) { if (i >= n) { return i; } List(Int) z = []; List(Int) g = z.grow(10, i); Result(Int, RegionError) r = spawn (clock) { return hog(g[1]); }; return lp(i + 1, n); }
+@requires(clock(readonly), clock) Int main() {
+    Int t0 = clock_monotonic_ns() / 1000000;
+    Int n = lp(0, 40);
+    println(f"loop ended within 5 s: {clock_monotonic_ns() / 1000000 - t0 < 5000} ({n})");
+    return 0;
+}

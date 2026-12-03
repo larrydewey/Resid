@@ -815,28 +815,67 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_waiters_first.resid -o "$W
 else
     fail=$((fail + 1)); echo "FAIL waiters first, starts refused at once: $(cat "$W/spawn_waiters_first.out" "$W/spawn_refuse_now.out" "$W/spawn_waiters_first.err" "$W/spawn_refuse_now.err" 2>/dev/null | grep -v '^ran$\|^up$' | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_waiters_first.log" "$W/spawn_refuse_now.log" 2>/dev/null)"
 fi
-# Round 12, "main never waits on its jobs": a step's own charges never
-# queue behind its loop jobs' waits, so no step pauses while its job waits
-# (4 28: the job gives up after 10 s, its steps take milliseconds; before,
-# one step took 10 s); a request that fits is served (5 26); a loop job
-# asking for more than it could ever get fails at once (1 60). A step's
-# caches go back while anyone waits: every job that starts finishes
-# (stepfirst2 512; with the caches kept, jobs waited 10 s for the lists the
-# step had freed, and failed).
-if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_own_jobs.resid -o "$W/spawn_own_jobs") > "$W/spawn_own_jobs.log" 2>&1 \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_own_jobs" 4 28 > "$W/spawn_own_jobs.out" 2> "$W/spawn_own_jobs.err" \
-    && grep -qx "no step took 1 s: true" "$W/spawn_own_jobs.out" && ! grep -q "^job got" "$W/spawn_own_jobs.out" && [ "$(cat "$W/spawn_own_jobs.err")" = "resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it" ] \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_own_jobs" 5 26 > "$W/spawn_own_jobs.out" 2> "$W/spawn_own_jobs.err" \
-    && [ "$(sort "$W/spawn_own_jobs.out" | tr '\n' '|')" = "job got 26 MB|loop ended within 5 s: true|no step took 1 s: true|" ] && [ ! -s "$W/spawn_own_jobs.err" ] \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_own_jobs" 1 60 > "$W/spawn_own_jobs.out" 2> "$W/spawn_own_jobs.err" \
-    && [ "$(sort "$W/spawn_own_jobs.out" | tr '\n' '|')" = "loop ended within 5 s: true|no step took 1 s: true|" ] && [ "$(cat "$W/spawn_own_jobs.err")" = "resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it" ] \
+# Round 12, "main never waits on its jobs", over the whole job tree
+# (round 13): a step's own charges never queue behind the waits of its
+# jobs, its jobs' jobs and so on, so no step pauses while one waits (4 28
+# at depths 1 to 3; before, one step took 10 s); a request that fits is
+# served (5 26); a loop job asking for more than it could ever get fails at
+# once (1 60), so it never holds a sibling back (spawn_over_cap). Once the loop and the servers above the job wait at their
+# returns, a job that cannot fit gives up at once (rule 2's jam): the loop
+# ends within 5 s. A side job's waiting jobs do not slow the step's work
+# (spawn_side_jobs; before, 29 s). A step's caches go back while anyone
+# waits: every job that starts finishes (stepfirst2 512; with the caches
+# kept, jobs waited 10 s for the lists the step had freed, and failed).
+F40="resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it"
+R0="resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run"
+own_ok=1
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_own_jobs.resid -o "$W/spawn_own_jobs") > "$W/spawn_own_jobs.log" 2>&1; then
+    for a in "4 28 1" "4 28 2" "4 28 3" "5 26 1" "5 26 2" "1 60 1" "1 60 2"; do
+        case "$a" in 5*) exp="job got 26 MB|loop ended within 5 s: true|no step took 1 s: true|"; ee="";; *) exp="loop ended within 5 s: true|no step took 1 s: true|"; ee="$F40";; esac
+        # shellcheck disable=SC2086
+        RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_own_jobs" $a > "$W/spawn_own_jobs.out" 2> "$W/spawn_own_jobs.err"
+        if [ "$(sort "$W/spawn_own_jobs.out" | tr '\n' '|')" != "$exp" ] || [ "$(cat "$W/spawn_own_jobs.err")" != "$ee" ]; then
+            own_ok=0; echo "  spawn_own_jobs $a: $(sort "$W/spawn_own_jobs.out" | tr '\n' '|') $(tr '\n' ' ' < "$W/spawn_own_jobs.err")"
+        fi
+    done
+else
+    own_ok=0
+fi
+if [ $own_ok = 1 ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_side_jobs.resid -o "$W/spawn_side_jobs") > "$W/spawn_side_jobs.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_side_jobs" > "$W/spawn_side_jobs.out" 2> "$W/spawn_side_jobs.err" \
+    && [ "$(cat "$W/spawn_side_jobs.out")" = "work took under 1 s: true (1)" ] && ! grep -v -x -e "$R0" -e "$F40" "$W/spawn_side_jobs.err" > /dev/null \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_over_cap.resid -o "$W/spawn_over_cap") > "$W/spawn_over_cap.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_over_cap" > "$W/spawn_over_cap.out" 2> "$W/spawn_over_cap.err" \
+    && [ "$(cat "$W/spawn_over_cap.out")" = "B got 2 MB within 1 s: true" ] && [ "$(cat "$W/spawn_over_cap.err")" = "$F40" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_step_garbage.resid -o "$W/spawn_step_garbage") > "$W/spawn_step_garbage.log" 2>&1 \
     && RESID_MEM_LIMIT=32 timeout 60 "$W/spawn_step_garbage" 512 > "$W/spawn_step_garbage.out" 2> "$W/spawn_step_garbage.err" \
     && [ "$(grep -c '^start$' "$W/spawn_step_garbage.out")" -ge 1 ] && [ "$(grep -c '^start$' "$W/spawn_step_garbage.out")" = "$(grep -c '^done$' "$W/spawn_step_garbage.out")" ] \
-    && grep -qx "steps 200" "$W/spawn_step_garbage.out" && ! grep -v -x -e "resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run" "$W/spawn_step_garbage.err" > /dev/null; then
+    && grep -qx "steps 200" "$W/spawn_step_garbage.out" && ! grep -v -x -e "$R0" "$W/spawn_step_garbage.err" > /dev/null; then
     pass=$((pass + 1))
 else
-    fail=$((fail + 1)); echo "FAIL a step never waits on its jobs: $(cat "$W/spawn_own_jobs.out" "$W/spawn_own_jobs.err" 2>/dev/null | tr '\n' ' ') $(grep -c '^start$' "$W/spawn_step_garbage.out" 2>/dev/null)/$(grep -c '^done$' "$W/spawn_step_garbage.out" 2>/dev/null) $(cat "$W/spawn_step_garbage.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_own_jobs.log" "$W/spawn_step_garbage.log" 2>/dev/null)"
+    fail=$((fail + 1)); echo "FAIL a thread never waits on its jobs: $(cat "$W/spawn_side_jobs.out" "$W/spawn_side_jobs.err" "$W/spawn_over_cap.out" 2>/dev/null | tr '\n' ' ') $(grep -c '^start$' "$W/spawn_step_garbage.out" 2>/dev/null)/$(grep -c '^done$' "$W/spawn_step_garbage.out" 2>/dev/null) $(cat "$W/spawn_step_garbage.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_own_jobs.log" "$W/spawn_side_jobs.log" "$W/spawn_over_cap.log" "$W/spawn_step_garbage.log" 2>/dev/null)"
+fi
+# Round 13, "charge less + break the jam": a started job is charged the
+# pages it touches, so 200 waiting jobs never hold the loop's cap between
+# them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up
+# front left about 35 waiting 10 s and failing), and 200 sleeping jobs
+# leave the step its 20 MB (spawn_idle_charge); when every job waits and
+# none could fit, with nothing else running, the newest gives up at once
+# and the others go on (spawn_jam; before, each waited 10 s).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_pile.resid -o "$W/spawn_pile") > "$W/spawn_pile.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_pile" 200 > "$W/spawn_pile.out" 2> "$W/spawn_pile.err" \
+    && [ "$(grep -c '^done$' "$W/spawn_pile.out")" = 200 ] && grep -qx "started 200" "$W/spawn_pile.out" && [ ! -s "$W/spawn_pile.err" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_idle_charge.resid -o "$W/spawn_idle_charge") > "$W/spawn_idle_charge.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_idle_charge" > "$W/spawn_idle_charge.out" 2> "$W/spawn_idle_charge.err" \
+    && [ "$(grep -v '^up$' "$W/spawn_idle_charge.out")" = "step got 20 MB within 500 ms: true (200)" ] && [ "$(grep -c '^up$' "$W/spawn_idle_charge.out")" = 200 ] && [ ! -s "$W/spawn_idle_charge.err" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_jam.resid -o "$W/spawn_jam") > "$W/spawn_jam.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_jam" > "$W/spawn_jam.out" 2> "$W/spawn_jam.err" \
+    && grep -qx "loop ended within 5 s: true (40)" "$W/spawn_jam.out" && [ "$(grep -c '^done$' "$W/spawn_jam.out")" -ge 1 ] \
+    && grep -qx -e "$F40" "$W/spawn_jam.err" && ! grep -v -x -e "$R0" -e "$F40" "$W/spawn_jam.err" > /dev/null; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL many waiting jobs: $(grep -c '^done$' "$W/spawn_pile.out" 2>/dev/null) of 200 done; $(grep -v '^up$' "$W/spawn_idle_charge.out" 2>/dev/null) $(tr '\n' ' ' < "$W/spawn_pile.err" 2>/dev/null) jam: $(grep -c '^done$' "$W/spawn_jam.out" 2>/dev/null) done, $(grep -v '^done$' "$W/spawn_jam.out" 2>/dev/null | tr '\n' ' ') $(sort "$W/spawn_jam.err" 2>/dev/null | uniq -c | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_pile.log" "$W/spawn_idle_charge.log" "$W/spawn_jam.log" 2>/dev/null)"
 fi
 # Round 9 of the review: after a loop job gives up for room, starts go
 # ahead again when room comes back (G).

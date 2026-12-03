@@ -61,14 +61,20 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      needs queues behind it (or fails, if it may not wait). Allocations
      of more than 64 KB are served first come, first served; one of
      64 KB or less goes ahead when no waiter ahead of it could use that
-     room yet. The parent never waits on its own tail-loop regions:
-     their waits never hold back the parent's allocations (the last
-     eighth is the parent's, rule 3). A tail-loop region asking for more
-     than it could ever get fails at once. A waiter gives up only after 10 seconds in which
-     it was never offered enough room: regions that take memory and give
-     it back, however often, do not keep anyone waiting. Giving up aborts
-     the program for the parent, and is the region's `Err(RegionError)`
-     for a region.
+     room yet. Nobody waits on their own descendants: the waits of the
+     regions a thread started, of the regions those started, and so on,
+     never hold back that thread's allocations (the last eighth is the
+     parent's, rule 3). A tail-loop region asking for more than it could
+     ever get fails at once. A waiter gives up only after 10 seconds in
+     which it was never offered enough room: regions that take memory and
+     give it back, however often, do not keep anyone waiting. When
+     nothing could give memory back (every running thread waits, for
+     memory or for a region to end, and no waiter fits), the newest
+     waiting tail-loop region gives up at once, then the next newest, so
+     the older ones go on. Giving up aborts the program for the parent,
+     and is the region's `Err(RegionError)` for a region. A region is
+     charged for the memory it touches, a page at a time, so many waiting
+     regions hold little.
   3. A tail-loop region never takes the parent's last eighth of the
      budget (4 MB at least); allocations of 64 KB or less may use half of
      it.

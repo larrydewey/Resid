@@ -1,0 +1,40 @@
+// Memory rule 2 over the job tree (red team cachewait, round 13): under
+// RESID_MEM_LIMIT=40 (run.sh) the step starts a side job, which starts a
+// loop job every 100 ms, 30 in all (3 s), each asking for 34 MB (within a
+// loop job's cap, 35 MB, but not beside the step's 2 MB), so one of them
+// always waits. Meanwhile the step does allocation-heavy work: 400 rounds
+// of 2000 small strings and a 1000-element list. The waiting jobs are the
+// step's job's jobs: the step's work never waits for them (about 60 ms,
+// as with no side job). Before, its small charges queued behind them
+// until the side job stopped starting them: about 2.8 s here, and 29 s
+// with 100 jobs 200 ms apart (red team cachewait). Once the step and the
+// side job wait at their returns, the jobs give up at once (rule 2's
+// jam), said on stderr. Prints whether the work took under 1 s.
+import "clock.resid";
+@requires(clock) Int want(Int i) { List(Int) z = []; List(Int) b = z.grow(4456448, i); return b[3]; }
+@requires(clock) Int waiters(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(10, i);
+    Result(Int, RegionError) r = spawn (clock) { return want(g[1]); };
+    _ = clock_sleep_ms(100);
+    return waiters(i + 1, n);
+}
+List(Str) strs(Int i, Int k, ListBuf(Str) b) { if (k == 0) { return b.finish(); } return strs(i, k - 1, b.push(f"s{i}-{k}")); }
+Int work(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    List(Str) s = strs(i, 2000, ListBuf());
+    List(Int) z = [];
+    List(Int) l = z.grow(1000, i);
+    return work(i + 1, n, acc + str_len(s[7]) + l[3] % 2);
+}
+@requires(clock(readonly), clock) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(262144, 1);
+    Result(Int, RegionError) w = spawn (clock) { return waiters(0, 30); };
+    _ = clock_sleep_ms(150);
+    Int t0 = clock_monotonic_ns();
+    Int v = work(0, 400, 0);
+    println(f"work took under 1 s: {(clock_monotonic_ns() - t0) / 1000000 < 1000} ({v * 0 + keep[1]})");
+    return 0;
+}

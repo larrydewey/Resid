@@ -1,0 +1,28 @@
+// Memory rule 2 (round 12): a loop job asking for more than it could ever
+// get (its cap, the budget less the step's reserve) fails at once, rather
+// than wait where it holds others back. Under RESID_MEM_LIMIT=40 (run.sh)
+// a loop starts job A, which asks for 60 MB at once, then job B, which
+// sleeps 50 ms and takes 2 MB; the step goes on for 2 s. B gets its 2 MB
+// at once. A waiting would hold B (first come, first served) until the
+// step's return, where rule 2's jam ends A's wait. Prints whether B got
+// its memory within 1 s of its start.
+import "clock.resid";
+@requires(clock) Int big(Int i) { List(Int) z = []; List(Int) b = z.grow(7864320, i); return b[3]; }
+@requires(clock(readonly), clock) Int small(Int i) {
+    Int t0 = clock_monotonic_ns();
+    _ = clock_sleep_ms(50);
+    List(Int) z = [];
+    List(Int) b = z.grow(262144, i);
+    println(f"B got 2 MB within 1 s: {(clock_monotonic_ns() - t0) / 1000000 < 1000}");
+    return b[3];
+}
+@requires(clock(readonly), clock) Int lp(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(10, i);
+    if (i == 0) { Result(Int, RegionError) a = spawn (clock) { return big(g[1]); }; return lp(i + 1, n); }
+    if (i == 1) { Result(Int, RegionError) b = spawn (clock(readonly), clock) { return small(g[1]); }; return lp(i + 1, n); }
+    _ = clock_sleep_ms(10);
+    return lp(i + 1, n);
+}
+@requires(clock(readonly), clock) Int main() { _ = lp(0, 200); return 0; }

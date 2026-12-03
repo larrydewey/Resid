@@ -1,0 +1,13 @@
+// Memory rule 2's waiters, many at once (red team pile-up, round 13):
+// under RESID_MEM_LIMIT=40 (run.sh) a loop starts `n` loop jobs, each of
+// which sleeps 50 ms, takes 2 MB and holds it 30 ms; about 17 fit at once.
+// Every job finishes: a started job is charged only the pages it touches
+// (about 25 KB), so the waiting jobs never hold the loop's cap between
+// them. Before, each was charged about 141 KB up front (a region page's
+// and a slab's first 64 KB step): 180 jobs held the cap, every job
+// waited, and those that did not fit gave up after 10 s. Prints "done"
+// per job and the number started.
+import "clock.resid";
+@requires(clock) Int hog(Int i) { _ = clock_sleep_ms(50); List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(30); println("done"); return b[3]; }
+@requires(clock) Int lp(Int i, Int n) { if (i >= n) { return i; } List(Int) z = []; List(Int) g = z.grow(10, i); Result(Int, RegionError) r = spawn (clock) { return hog(g[1]); }; return lp(i + 1, n); }
+@requires(clock, args) Int main() { println(f"started {lp(0, str_parse_int(args.get(1)))}"); return 0; }
