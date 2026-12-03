@@ -1304,12 +1304,15 @@ Rules:
        a join, no waiter fits, and the waiter is the
        newest tail-loop region waiting (the newest
        gives up first, so the older ones go on).
-       Before a thread waits at a join it gives
-       back what it holds and no longer needs: its
-       cached free memory, and at a function's
+       A thread waiting at a join gives back its
+       cached free memory when anyone waits for
+       memory or less than twice the reserve is free;
+       otherwise it keeps it, counts as able to give
+       memory back (no jam while it does), and gives
+       it back once anyone waits. At a function's
        return the regions the function's loop made
-       (popped before the join of the regions it let
-       run on).
+       are popped before the join of the regions it
+       let run on.
        Giving up aborts the process for the parent,
        is the Err of a region. A region is charged
        the memory it touches, a page at a time, not

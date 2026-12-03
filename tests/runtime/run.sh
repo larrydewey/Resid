@@ -877,6 +877,42 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_cachejoin.resid -o "$W/spa
 else
     fail=$((fail + 1)); echo "FAIL a step waiting for its job at its return: $(cat "$W/spawn_cachejoin.out" "$W/spawn_cachejoin.err" "$W/spawn_joinorder.out" "$W/spawn_joinorder.err" "$W/spawn_desc_ahead.out" "$W/spawn_desc_ahead.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_cachejoin.log" "$W/spawn_joinorder.log" "$W/spawn_desc_ahead.log" 2>/dev/null)"
 fi
+# Round 15: a thread waiting at a join keeps its cached pages while
+# nobody waits for memory and room is not short, so fork-join code under a
+# budget does not fault its pages in again at every step (spawn_joinkeep:
+# page faults with a budget at most four times those without, plus 10,000,
+# as parked workers' give-backs under load add a few thousand; before,
+# 300,000 against 1,200). It counts as holding them, so rule 2's
+# jam waits for it, and gives them back once anyone waits (spawn_joinheld;
+# RESID_FAULT=7 makes it look only every 300 ms). With RESID_FAULT=6 a
+# memory waiter looks for room only every 2 s, so a small charge racing it
+# for room that came back is decided: it stops at the waiter's mark
+# (spawn_smallrule, with the marks taken again after an older waiter left,
+# and with one waiter).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_joinkeep.resid -o "$W/spawn_joinkeep") > "$W/spawn_joinkeep.log" 2>&1 \
+    && python3 -I -c '
+import os, resource, subprocess, sys
+def run(lim):
+    e = dict(os.environ); e.pop("RESID_MEM_LIMIT", None)
+    if lim: e["RESID_MEM_LIMIT"] = lim
+    b = resource.getrusage(resource.RUSAGE_CHILDREN).ru_minflt
+    o = subprocess.run(sys.argv[1:], env=e, capture_output=True, text=True, timeout=60)
+    return resource.getrusage(resource.RUSAGE_CHILDREN).ru_minflt - b, o.stdout, o.stderr
+a, oa, ea = run(None); b, ob, eb = run("512")
+print(a, b)
+sys.exit(0 if oa == ob and oa.strip() != "" and ea == "" and eb == "" and b <= 4 * a + 10000 else 1)' "$W/spawn_joinkeep" 5000 30000 > "$W/spawn_joinkeep.out" 2>&1 \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_joinheld.resid -o "$W/spawn_joinheld") > "$W/spawn_joinheld.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_joinheld" 8000 20 30 39500 > "$W/spawn_joinheld.out" 2> "$W/spawn_joinheld.err" \
+    && RESID_FAULT=7 RESID_FAULT_EVERY=300 RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_joinheld" 8000 20 30 39500 >> "$W/spawn_joinheld.out" 2>> "$W/spawn_joinheld.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_joinheld.out")" = "job got 39500 KB within 2 s: true|loop 5700 1|job got 39500 KB within 2 s: true|loop 5700 1|" ] && [ ! -s "$W/spawn_joinheld.err" ] \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_smallrule.resid -o "$W/spawn_smallrule") > "$W/spawn_smallrule.log" 2>&1 \
+    && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 12 8 4 14 8400 > "$W/spawn_smallrule.out" 2> "$W/spawn_smallrule.err" \
+    && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 20 0 4 10 6400 >> "$W/spawn_smallrule.out" 2>> "$W/spawn_smallrule.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_smallrule.out")" = "W1 got 8 MB|W2 got 4 MB within 3 s: true|H took 2100 lists|ended 4 1|W2 got 4 MB within 3 s: true|H took 1600 lists|ended 4 1|" ] && [ ! -s "$W/spawn_smallrule.err" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a join's caches and the small-charge rule: $(cat "$W/spawn_joinkeep.out" "$W/spawn_joinheld.out" "$W/spawn_joinheld.err" "$W/spawn_smallrule.out" "$W/spawn_smallrule.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_joinkeep.log" "$W/spawn_joinheld.log" "$W/spawn_smallrule.log" 2>/dev/null)"
+fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
 # them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up

@@ -1,0 +1,43 @@
+// A thread that waits at a join keeps its cached pages while nobody waits
+// for memory and room is not short (round 15: giving them back at every
+// join cost fork-join code a refill each time), counted as holding them,
+// and gives them back once anyone waits. Under RESID_MEM_LIMIT=64
+// (run.sh) the step holds `live` KB and makes `g` pieces of 100 KB of
+// garbage a step for `n` steps (7 pages cached by its return); its last
+// step starts a loop job that sleeps 500 ms and then asks for `want` KB,
+// by when the loop has returned and waits for it with those pages. The
+// ask does not fit with them (a first try's half reserve) and fits
+// without them (the cap). Under RESID_FAULT=7 the step looks only every
+// RESID_FAULT_EVERY ms whether anyone waits: rule 2's jam must not end
+// the job meanwhile (the step holds caches), and the job is served once
+// the step looks. Prints "job got N KB" and whether within 2 s of its ask.
+import "clock.resid";
+@requires(clock(readonly), clock) Int job(Int i, Int want) {
+    _ = clock_sleep_ms(500);
+    Int t0 = clock_monotonic_ns();
+    List(Int) z = [];
+    List(Int) b = z.grow(want * 128, i);
+    println(f"job got {want} KB within 2 s: {clock_monotonic_ns() - t0 < 2000000000}");
+    return b[1];
+}
+// g pieces of 100 KB: small pages, cached when freed (one big list is a
+// run of pages, never cached).
+List(Int) bits(Int g, Int i, Int acc) {
+    List(Int) z = [];
+    if (g == 0) { return z.grow(4, acc); }
+    List(Int) b = z.grow(12800, i);
+    return bits(g - 1, i, acc + b[3]);
+}
+@requires(clock(readonly), clock) Int lp(Int i, Int n, Int g, Int want, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) gl = bits(g, i, 0);
+    if (i == n - 1) { Result(Int, RegionError) r = spawn (clock) { return job(gl[1], want); }; return lp(i + 1, n, g, want, acc + gl[2]); }
+    return lp(i + 1, n, g, want, acc + gl[2]);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 128, 1);
+    Int v = lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)), str_parse_int(args.get(4)), 0);
+    println(f"loop {v} {keep[1]}");
+    return 0;
+}

@@ -1,0 +1,20 @@
+// Fork-join under a budget keeps its caches (round 15): each of `n` steps
+// makes `sz` words of garbage, spawns a job that makes as many, and reads
+// it while it runs (a join that waits). A join gave this thread's cached
+// pages back to the kernel every time, so each step faulted them in
+// again: 20,000 steps under RESID_MEM_LIMIT=512 took 2.0 s, not 0.9, with
+// a million page faults, not a thousand. run.sh compares the page faults
+// with the budget and without (sp_join_wait keeps them unless anyone
+// waits for memory or room is short). Prints the sum.
+Int spin(Int k, Int acc) { if (k == 0) { return acc; } return spin(k - 1, acc + k % 7); }
+Int work(Int i, Int sz) { List(Int) z = []; List(Int) b = z.grow(sz, i); return b[3] + spin(2000, 0); }
+Int lp(Int i, Int n, Int sz, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(sz, i);
+    Result(Int, RegionError) r = spawn () { return work(g[1], sz); };
+    List(Int) h = z.grow(sz, i + 1);
+    Int v = r else { 0 };
+    return lp(i + 1, n, sz, acc + v + h[2] % 3);
+}
+@requires(args) Int main() { println(f"{lp(0, str_parse_int(args.get(1)), str_parse_int(args.get(2)), 0)}"); return 0; }

@@ -598,17 +598,55 @@ Int job_done(Int a) {
 // A join's wait for job a, counted as a thread that waits (sp_all_blocked)
 // while the job runs: the high half of the done word marks the waiter, and
 // job_done counts it running again as it marks the job done.
+// Under a budget this thread's caches (charged) are not to be held while
+// it waits and anyone waits for memory: rule 2's jam counts a thread
+// waiting here as holding nothing it could give (a step that returned
+// holding 5 MB of cached pages while its job waited for 6 MB, red team,
+// round 14, cachejoin). With a waiter, or with room short, they go back
+// first (mem_caches_wanted). Otherwise they are kept, and the thread is
+// counted as holding caches (sp_all word 40, as a parked worker is: the
+// jam waits for it) and looks every 10 ms whether that has changed, then
+// gives them back (sp_join_held). Giving them back at every join cost
+// fork-join code a refill from the kernel each time: 20,000 joins under
+// 512 MB took 2.0 s, not 0.9, with a million page faults, not a thousand
+// (red team, round 15; spawn_joinkeep, spawn_joinheld).
 Int sp_join_wait(Int a) {
     if (ld32(a + 32) != 0) { return 0; }
-    // Under a budget this thread's caches (charged) go back first: while
-    // it waits nothing else would give them back, and rule 2's jam counts
-    // a thread waiting here as holding nothing it could give (a step that
-    // returned holding 5 MB of cached pages while its job waited for 6 MB,
-    // red team, round 14, cachejoin).
-    _ = if (mem_limited()) { mem_caches_back() } else { 0 };
+    Bool lim = mem_limited();
+    _ = if (lim && mem_caches_wanted()) { mem_caches_back() } else { 0 };
+    // Counted before it counts as waiting: never a moment when it waits
+    // uncounted with caches in hand.
+    Bool held = lim && mem_caches_held();
+    _ = if (held) { join_held(1) } else { 0 };
     Int d = resid_raw_fetch_add(a + 32, 4294967296);
     _ = if ((d & 4294967295) != 0) { resid_raw_fetch_add(a + 32, 0 - 4294967296) } else { sp_blocked(1) };
+    if (held) { return sp_join_held(a); }
     return futex_wait0(a + 32);
+}
+
+// A join's wait while this thread holds caches: 10 ms at a time until the
+// job is done, or until anyone waits for memory or room is short (then the
+// caches go back and the wait goes on as any other).
+Int sp_join_held(Int a) {
+    if (ld32(a + 32) != 0) { return join_held(0); }
+    if (mem_caches_wanted()) { return mem_caches_back() * 0 + join_held(0) + futex_wait0(a + 32); }
+    _ = if (rt_fault_on(7)) { fault_nap() } else { sp_join_nap(a) };
+    return sp_join_held(a);
+}
+
+// Up to 10 ms while job a runs.
+Int sp_join_nap(Int a) {
+    Int ts = resid_raw_tls("rt_join_ts", 16);
+    _ = st64(ts, 0) + st64(ts + 8, 10000000);
+    return resid_raw_syscall(202, a + 32, 128, 0, ts, 0, 0);   // FUTEX_WAIT_PRIVATE while 0, with a timeout
+}
+
+// Whether this thread, waiting at a join, holds caches (1) or not (0), in
+// sp_all's count (word 40).
+Int join_held(Int v) {
+    Int f = resid_raw_tls("rt_join_held", 8);
+    if (ld64(f) == v) { return 0; }
+    return st64(f, v) + resid_raw_fetch_add(sp_all() + 40, v * 2 - 1) * 0;
 }
 
 pub Int pool_main(Int w) {
@@ -736,11 +774,12 @@ pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worke
 //    enough: each look that finds room for its bytes, taken or left to
 //    waiters ahead, restarts the 10 s. Or at once, the jam (round 13,
 //    owner decision): when nothing could give memory back (every running
-//    thread waits, for memory or at a join, and no parked worker holds
-//    caches: sp_all_blocked) and no waiter fits, the newest waiting loop
-//    job gives up (malloc.resid, mem_wq_jam), so the older ones go on.
-//    A thread waiting at a join holds nothing it could give back: its
-//    caches go back before it waits (sp_join_wait), and a function's
+//    thread waits, for memory or at a join, and no parked worker or
+//    joiner holds caches: sp_all_blocked) and no waiter fits, the newest
+//    waiting loop job gives up (malloc.resid, mem_wq_jam), so the older
+//    ones go on. A thread waiting at a join gives its caches back before
+//    it waits while anyone waits or room is short, else once that happens,
+//    counted as holding them until then (sp_join_wait), and a function's
 //    return pops its loop's regions before it waits for the jobs it let
 //    go of (spawn_join_from; the compiler's lr_exit): what it still holds
 //    is live, or garbage of a live region only its own run could free
@@ -1150,10 +1189,32 @@ Int sp_rl_done(Int a) {
 // heap copy of the frames and its region copy (sp_snapshot), 3 a job's
 // region push on its worker (sp_push), 4 a loop job's capture moves
 // (sp_caps_in), 5 a new worker thread (rt_spawn_start, as a refused clone;
-// rt_fault_hit).
+// rt_fault_hit). Point 6 refuses nothing: a memory waiter's retry
+// (sp_wait_child) sleeps RESID_FAULT_EVERY ms whatever ends meanwhile, so
+// a test decides who takes room that comes back before the waiter looks
+// again, a race of under 10 ms otherwise (rt_fault_on); point 7 the same
+// for a thread that waits at a join holding caches (sp_join_held): it
+// looks only every RESID_FAULT_EVERY ms whether anyone waits for memory.
 pub Int rt_fault(Int k) {
     if (!rt_fault_hit(k)) { return 0; }
     return rt_fail(resid_raw_addr("memory budget exceeded (RESID_FAULT)"), 0);
+}
+
+// Whether RESID_FAULT names point k (6 or 7, which rt_fault_hit never fires).
+Bool rt_fault_on(Int k) {
+    Int g = resid_raw_global("rt_fault", 32);
+    Int st = ld64(g);
+    if (st == 1) { return false; }
+    _ = if (st == 0 && resid_raw_cas(g, 0, 3)) { fault_read(g) } else { 0 };
+    return resid_raw_fetch_add(g, 0) == 2 && ld64(g + 8) == k;
+}
+
+// The sleep of points 6 and 7: RESID_FAULT_EVERY ms.
+Int fault_nap() {
+    Int ts = resid_raw_tls("rt_fault_ts", 16);
+    Int ms = ld64(resid_raw_global("rt_fault", 32) + 16);
+    _ = st64(ts, ms / 1000) + st64(ts + 8, (ms % 1000) * 1000000);
+    return resid_raw_syscall(35, ts, 0, 0, 0, 0, 0) * 0;
 }
 
 // Whether point k fails this time (point 5, a new worker thread, fails
@@ -1285,7 +1346,8 @@ Int sp_failed_note(Int msg) {
 // under load), 24 how many of those wait for room (sp_wait_child), 32
 // how many threads (the step and jobs) wait for memory (malloc.resid,
 // mem_wq) or for a job to end (sp_join_wait), 40 how many parked workers
-// still hold caches (pool_main).
+// (pool_main) or threads waiting at a join (sp_join_held) still hold
+// caches.
 Int sp_all() { return resid_raw_global("rt_spawn_all", 48); }
 
 Int sp_all_run(Int d) { return resid_raw_fetch_add(sp_all() + 16, d) * 0; }
@@ -1293,8 +1355,8 @@ Int sp_all_run(Int d) { return resid_raw_fetch_add(sp_all() + 16, d) * 0; }
 pub Int sp_blocked(Int d) { return resid_raw_fetch_add(sp_all() + 32, d) * 0; }
 
 // Whether every thread that runs (the main thread and each job counted
-// running) waits, for memory or for a job, and no parked worker holds
-// caches: nothing but a waiter giving up could give memory back (rule 2's
+// running) waits, for memory or for a job, and no parked worker or joiner
+// holds caches: nothing but a waiter giving up could give memory back (rule 2's
 // jam, malloc.resid mem_wq_jam). The counts are read as job_done changes
 // them in reverse (a joiner counted running again before its job stops
 // counting, ended counted with it), and twice: a job that ended or started
@@ -1376,7 +1438,7 @@ pub Bool sp_wait_child(Int ms) {
     Int g = sp_all();
     Bool step = ld64(catch_slot()) == 0;
     _ = if (step) { 0 } else { resid_raw_fetch_add(g + 24, 1) };
-    _ = sp_sleep_end(ms);
+    _ = if (rt_fault_on(6)) { fault_nap() } else { sp_sleep_end(ms) };
     _ = if (step) { 0 } else { resid_raw_fetch_add(g + 24, 0 - 1) };
     return true;
 }

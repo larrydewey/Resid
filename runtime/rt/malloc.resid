@@ -250,6 +250,21 @@ Int mem_take_lim(Int n, Int now, Int lim) {
     return 0;
 }
 
+// Whether a thread that waits at a join gives its caches back now (ctl.resid,
+// sp_join_wait): anyone waits for memory, or room is short (under twice
+// the reserve). A charge that finds no room waits by the cap (mem_cap),
+// stricter than a first try's half reserve, so caches given back only
+// once a job waits may come too late: a step that returned holding 5 MB
+// of cached pages, given back once its job waited for 6 MB, left it
+// 2.5 MB short of its cap where a first try would have fitted (cachejoin).
+pub Bool mem_caches_wanted() {
+    Int lim = limit_bytes();
+    return mem_wanted() > 0 || ld64(mem_used()) > lim - 2 * mem_reserve(lim);
+}
+
+// Whether this thread holds caches mem_caches_back would give back.
+pub Bool mem_caches_held() { return ld64(heap_tls() + 400) != 0 || rg_cache_count() != 0; }
+
 pub Int mem_caches_back() {
     Int t = heap_tls();
     return (if (ld64(t + 400) != 0) { cache_flush(t) } else { 0 }) + rg_cache_flush();
@@ -503,8 +518,8 @@ Bool mem_wq_any_fits(Int w, Int used) {
 // Rule 2's jam (lock held): waiter r, a loop job, gives up at once when it
 // is the newest loop job waiting, no waiter could take its bytes, and
 // nothing could give memory back: every thread that runs (the step and each
-// job, sp_all_blocked) waits, here or for a job, and no parked worker holds
-// caches. Then nothing can change until one gives up, and the newest does
+// job, sp_all_blocked) waits, here or for a job, and no parked worker or
+// joiner holds caches. Then nothing can change until one gives up, and the newest does
 // (last in, first out), so the older ones go on: 180 jobs asking 2 MB each
 // under 40 MB held the loop's cap between them, and those that did not fit
 // all waited their 10 s and failed (red team pile-up, round 13).
@@ -546,7 +561,8 @@ Bool mem_wq_blocks(Int n, Int now, Int lim) {
 // kept small (region.resid, cache_cap), a thread about to be refused gives
 // its caches back first (mem_retry), and a pooled worker gives its caches
 // back when it finishes a job (ctl.resid, pool_main): nothing else could
-// reach them while it waits. (Giving them back only once half the budget was
+// reach them while it waits. A thread waiting at a join keeps them until
+// anyone waits for memory or room is short (ctl.resid, sp_join_wait). (Giving them back only once half the budget was
 // charged left up to half of it stranded in parked workers, red team
 // fin-memrt-1.) A running thread keeps its caches: dropping either one
 // under every budget made the compiler, which sets one, much slower (the
