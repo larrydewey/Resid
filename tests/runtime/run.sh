@@ -970,22 +970,19 @@ fi
 # 200 starts made while the room is below the tree's cap all start once a
 # sibling gives its room back; before, 63 were refused at once; kind
 # "jam": with nothing else running, each such wait is ended by rule 2's
-# jam at once, as a loop job's own, not after its 10 s), and none of 600
-# children under load fails (spawn_treestress; before, 41 to 56).
-F64="resid: a spawn whose result nobody read failed: memory budget exceeded (64 MB); set RESID_MEM_LIMIT (MB) to raise it"
+# jam at once, as a loop job's own, not after its 10 s). The red team's
+# stress (600 children under load; before, 41 to 56 refused at once) is
+# in the heavy-load set, not here: under that pressure rule 2's jam may
+# rightly end a child too, which its output cannot tell apart.
 T40="resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it"
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_treestart.resid -o "$W/spawn_treestart") > "$W/spawn_treestart.log" 2>&1 \
-    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_treestress.resid -o "$W/spawn_treestress") > "$W/spawn_treestress.log" 2>&1 \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treestart" 20 10000 200 5000 wait > "$W/spawn_treestart.out" 2> "$W/spawn_treestart.err" \
     && [ "$(tr '\n' '|' < "$W/spawn_treestart.out")" = "J refused 0 of 200|ended 2 1|" ] && [ ! -s "$W/spawn_treestart.err" ] \
     && RESID_MEM_LIMIT=40 timeout 20 "$W/spawn_treestart" 20 10500 3000 0 jam > "$W/spawn_treestart.out2" 2> "$W/spawn_treestart.err2" \
-    && [ "$(cat "$W/spawn_treestart.out2")" = "ended 2 1" ] && [ "$(cat "$W/spawn_treestart.err2")" = "$T40" ] \
-    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_treestress" 20 30 1024 > "$W/spawn_treestress.out" 2> "$W/spawn_treestress.err" \
-    && grep -q '^job ' "$W/spawn_treestress.out" && ! grep '^job ' "$W/spawn_treestress.out" | grep -qv 'failed 0$' \
-    && ! grep -qv -x -e "$F64" "$W/spawn_treestress.err"; then
+    && [ "$(cat "$W/spawn_treestart.out2")" = "ended 2 1" ] && [ "$(cat "$W/spawn_treestart.err2")" = "$T40" ]; then
     pass=$((pass + 1))
 else
-    fail=$((fail + 1)); echo "FAIL starts in a loop job's tree wait: $(cat "$W/spawn_treestart.out" "$W/spawn_treestart.err" "$W/spawn_treestart.out2" "$W/spawn_treestart.err2" 2>/dev/null | tr '\n' ' ') | $(grep -v 'failed 0$' "$W/spawn_treestress.out" 2>/dev/null | head -3 | tr '\n' ' ') $(head -c 200 "$W/spawn_treestress.err" 2>/dev/null) $(grep -m1 -i error "$W/spawn_treestart.log" "$W/spawn_treestress.log" 2>/dev/null)"
+    fail=$((fail + 1)); echo "FAIL starts in a loop job's tree wait: $(cat "$W/spawn_treestart.out" "$W/spawn_treestart.err" "$W/spawn_treestart.out2" "$W/spawn_treestart.err2" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_treestart.log" 2>/dev/null)"
 fi
 # Round 17: a charge about to be refused with no wait (rule 4's start
 # check, a plain job's allocation, a refused spawn's block) first asks
