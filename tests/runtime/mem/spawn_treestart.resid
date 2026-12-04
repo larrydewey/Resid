@@ -1,0 +1,71 @@
+// A start made in a loop job's tree waits for room as the job's other
+// charges do (round 17, owner decision "wait, like other charges";
+// ctl.resid, sp_may_wait). Arguments: keep kb m extra kind (kind "wait"
+// or "jam", below). Under RESID_MEM_LIMIT=40 main holds `keep` MB.
+// Loop job J starts H, which holds `kb` KB for 800 ms; at 250 ms the step
+// takes `extra` KB more, so the room left is below what J's tree may
+// charge (rule 3). At 400 ms J starts m jobs in a recursion, each Result
+// held until it unwinds: their blocks and cells take new pages of J's
+// region, which wait until H ends and gives its room back. Prints how
+// many starts were refused. Before, each start whose page went past the
+// cap was refused at once (red team, round 17, stress: 41 to 56 of 600).
+import "clock.resid";
+Int kid(Int i) { return i; }
+Int kids(Int i, Int m) {
+    if (i >= m) { return 0; }
+    Result(Int, RegionError) r = spawn () { return kid(i); };
+    Int rest = kids(i + 1, m);
+    Int v = r else { 0 - 1 };
+    return rest + (if (v < 0) { 1 } else { 0 });
+}
+@requires(clock) Int holder(Int kb) {
+    _ = clock_sleep_ms(100);
+    List(Int) z = [];
+    List(Int) b = z.grow(kb * 128, 1);
+    _ = clock_sleep_ms(800);
+    return b[1];
+}
+@requires(clock) Int jw(Int kb, Int m) {
+    Result(Int, RegionError) h = spawn (clock) { return holder(kb); };
+    _ = clock_sleep_ms(400);
+    Int f = kids(0, m);
+    println(f"J refused {f} of {m}");
+    Int hv = h else { 0 - 1 };
+    return f + hv;
+}
+// Kind "jam": J holds `kb` KB, then starts m jobs as above; nothing else
+// runs (the step waits for J at its loop's return), so once a start's
+// page does not fit nothing could give memory back: rule 2's jam ends
+// each such wait at once, a start's (its Err) as J's own (a start's wait
+// is a loop job's wait: malloc.resid, mem_wait), and in the end J's own
+// next page fails J (said, unread). Counted as no loop job's, a start's
+// wait was ended by no jam: each waited its 10 s.
+@requires(clock(readonly)) Int jjam(Int kb, Int m) {
+    List(Int) z = [];
+    List(Int) b = z.grow(kb * 128, 1);
+    return kids(0, m) + b[1];
+}
+@requires(clock(readonly)) Int lj(Int i, Int kb, Int m) {
+    if (i >= 2) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return jjam(kb + g[0], m); }; return lj(i + 1, kb, m); }
+    return lj(i + 1, kb, m);
+}
+@requires(clock) Int lp(Int i, Int kb, Int m, Int extra) {
+    if (i >= 2) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return jw(kb + g[0], m); }; return lp(i + 1, kb, m, extra); }
+    _ = clock_sleep_ms(250);
+    List(Int) x = z.grow(extra * 128, 1);
+    _ = clock_sleep_ms(1500);
+    return lp(i + 1, kb, m, extra + x[1] - 1);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
+    Int n = if (args.get(5) == "jam") { lj(0, str_parse_int(args.get(2)), str_parse_int(args.get(3))) } else { lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)), str_parse_int(args.get(4))) };
+    println(f"ended {n} {keep[1]}");
+    return 0;
+}

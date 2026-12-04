@@ -314,12 +314,14 @@ Int mem_retry(Int n, Int lim) {
     return 0;
 }
 
-// Rules 1 and 2 (ctl.resid, "Memory under a budget"). The step and a loop
-// job's own allocation wait, in a queue (mem_wq): memory given back while
+// Rules 1 and 2 (ctl.resid, "Memory under a budget"). The step's
+// allocation and every charge in a loop job's tree (its starts' too) wait,
+// in a queue (mem_wq): memory given back while
 // anyone waits goes to the waiters before any allocation that did not
 // wait, except that a thread never waits for its own descendants' waits
 // (its jobs, their jobs, and so on: mem_wr_under). Under another catch
-// (a spawn's start, a job its parent joins) the refusal is the spawn's Err
+// (a start of the step's or outside any loop job's tree, a job its parent
+// joins) the refusal is the spawn's Err
 // at once, and a step with no job running at all gives up at once
 // (nothing could give memory back): an abort. A loop job asking for more
 // than its cap (the budget less the step's reserve, rule 3) fails at
@@ -327,13 +329,34 @@ Int mem_retry(Int n, Int lim) {
 // 40 MB waited 10 s).
 @cold
 Int mem_wait(Int n, Int lim) {
-    if (!sp_may_wait()) { return over_budget(lim); }
+    if (!sp_may_wait()) { return mem_wait_not(n, lim); }
     Int c = mem_cap(lim, n);
-    Bool job = sp_in_loop_job();
+    // A charge in a loop job's tree (sp_capped), its starts' included,
+    // waits as a loop job's own: one past its cap fails at once, and rule
+    // 2's jam may end it (round 17, owner decision).
+    Bool job = sp_capped();
     if (n > c && job) { return over_budget(lim); }
     Int r = sp_wait_rec();
     _ = mem_wq_join(r, n, c, job);
     return mem_wait_retry(n, lim, c, r, rt_clock_monotonic_ns());
+}
+
+// A charge that may not wait (sp_may_wait): refused, after the caches of
+// threads asleep at a join are given back and it is tried once more
+// (ctl.resid, sp_jr_reclaim).
+@cold
+Int mem_wait_not(Int n, Int lim) {
+    if (sp_jr_reclaim() && mem_charge_now(n, lim)) { return 0; }
+    return over_budget(lim);
+}
+
+// n bytes charged when they fit now, under the cap and behind no waiter
+// (mem_past_cap, mem_wq_blocks); false, charging nothing, when not.
+Bool mem_charge_now(Int n, Int lim) {
+    Int now = resid_raw_fetch_add(mem_used(), n) + n;
+    Int d = mem_wanted();
+    if (mem_past_cap(now, lim, n) || (d > 0 && mem_wq_blocks(n, now, lim))) { return mem_unget(n) * 0 != 0; }
+    return true;
 }
 
 // One waiter (its thread's record r) waits in steps of up to 10 ms until a
@@ -627,10 +650,9 @@ Int mem_unget(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0; }
 pub Bool mem_try_take(Int n) {
     Int lim = limit_bytes();
     if (lim <= 0) { return true; }
-    Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    Int d = mem_wanted();
-    if (mem_past_cap(now, lim, n) || (d > 0 && mem_wq_blocks(n, now, lim))) { _ = mem_unget(n); return false; }
-    return true;
+    if (mem_charge_now(n, lim)) { return true; }
+    // Joiners' caches given back first (ctl.resid, sp_jr_reclaim).
+    return sp_jr_reclaim() && mem_charge_now(n, lim);
 }
 
 // The message is built in a fixed buffer: allocating here would go past

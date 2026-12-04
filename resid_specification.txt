@@ -1275,13 +1275,21 @@ Rules:
     1. An allocation that does not fit waits: the
        parent's (a step with no catch, while any
        region runs) and a tail-loop region's own
-       alike, and so does the own allocation of any
-       region a tail-loop region started, at any
-       depth (rule 3). Any other (a spawn's start and its
-       capture copies, a region its parent joins)
-       fails at once: its Err(RegionError). The
-       parent's wait gives up at once when no region
-       runs at all.
+       alike, and so does every charge of any region
+       a tail-loop region started, at any depth
+       (rule 3), and every charge of their spawns'
+       starts (the region's record, its result's
+       cell, its capture copies). Any other (a start
+       made by the parent or by a region outside any
+       tail-loop region's tree, a region its parent
+       joins) fails at once: its Err(RegionError).
+       Before such a refusal, and before rule 4's,
+       threads asleep at a join holding cached free
+       memory are asked to give it back, and the
+       charge is tried again (a wait of at most
+       10 ms for those threads, never for room).
+       The parent's wait gives up at once when no
+       region runs at all.
     2. Waiters first: memory given back while any
        allocation waits goes to the waiters before
        any allocation that did not wait. While one
@@ -1325,14 +1333,18 @@ Rules:
        This covers the region's whole tree: the
        regions it starts, the regions those start,
        and so on, their results, starts and refused
-       starts included. It holds on every try: a
+       starts included, and they wait as it does
+       (rule 1). It holds on every try: a
        larger charge goes no further on its first try
        than when it waits.
     4. Refuse at once: a new tail-loop region's start
        is checked afresh each time, before its
        captures are copied; with room below that
        eighth it is refused at once (Err), with no
-       wait. So a program that starts very many
+       wait. That is the only start in a tail-loop
+       region's tree refused at once for want of
+       room: past this check, its copies wait (rule
+       1). So a program that starts very many
        tail-loop regions near its budget may see some
        starts refused while the machine is busy;
        regions that start do not fail from it.

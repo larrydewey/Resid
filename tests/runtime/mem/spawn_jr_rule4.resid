@@ -1,0 +1,47 @@
+// Rule 4 vs a joiner's kept caches (red team, round 17, rule4e): the step
+// makes garbage pages (cached) in its loop, its last step starts loop job
+// J, and the loop's return waits for J holding those caches (ctl.resid,
+// sp_join_held). J (after 1 s) runs a loop of m steps, each starting a
+// tiny job it lets run on: rule 4 refuses a start at once only with room
+// below the reserve, and that room lay in the step's caches, which went
+// back only for a memory waiter. Now a check that would refuse asks the
+// joiners for them first (sp_jr_reclaim): no start is refused (stderr
+// stays empty). Before (round 16, 8ae80621), each refused start's note.
+import "clock.resid";
+Int tiny(Int i) { return i; }
+List(Int) bits(Int g, Int i, Int acc) {
+    List(Int) z = [];
+    if (g == 0) { return z.grow(4, acc); }
+    List(Int) b = z.grow(12800, i);
+    return bits(g - 1, i, acc + b[3]);
+}
+Int jl(Int i, Int m, Int refused) {
+    if (i >= m) { return refused; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    Result(Int, RegionError) r = spawn () { return tiny(g[0]); };
+    return jl(i + 1, m, refused);
+}
+@requires(clock) Int job(Int i, Int m) {
+    _ = clock_sleep_ms(1000);
+    Int r = jl(0, m, 0);
+    println(f"J refused {r} of {m}");
+    return r + i;
+}
+@requires(clock(readonly), clock) Int lp(Int i, Int n, Int g, Int m, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) gl = bits(g, i, 0);
+    if (i == n - 1) { Result(Int, RegionError) r = spawn (clock) { return job(gl[1], m); }; return lp(i + 1, n, g, m, acc + gl[2]); }
+    return lp(i + 1, n, g, m, acc + gl[2]);
+}
+@requires(clock) Int gj(Int x) { _ = clock_sleep_ms(300); List(Int) z = []; List(Int) b = z.grow(x * 128, 1); _ = clock_sleep_ms(2000); return b[1]; }
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 128, 1);
+    Int gx = str_parse_int(args.get(4));
+    Result(Int, RegionError) gr = spawn (clock) { return gj(gx); };
+    Int v = lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)), 20, 0);
+    Int gv = gr else { 0 - 1 };
+    println(f"loop {v} {keep[1]} G {gv}");
+    return 0;
+}

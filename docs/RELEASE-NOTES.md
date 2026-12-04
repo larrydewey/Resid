@@ -5,6 +5,8 @@
 - **Memory budget.** A tail-loop region's allocations of more than 64 KB stop at the budget less its parent's reserve (an eighth, 4 MB at least) on every try. Before, a first try could go into half of the reserve, which only allocations of 64 KB or less may use, while one that had to wait stopped at the reserve.
 - **Memory budget.** The jobs a tail-loop job starts, and the jobs those start, are held to the same limit as the tail-loop job: they leave the program's last eighth of the budget to the loop that started them, and wait for room as the tail-loop job does. Before, they could take that eighth, and the loop waited until they let it go.
 - **Memory budget.** A thread waiting for a job while it keeps cached memory sleeps until the job ends or something waits for memory. Before, it woke every 10 ms: 300 such threads used 7.3 s of system time in 5 s.
+- **Memory budget.** Starting a job from inside a tail-loop job, or from any job it started, waits for room as that job's other allocations do. Before, such a start failed at once whenever it needed a new page past the limit: under load, about one child in twelve came back as `Err(RegionError)` though room came back moments later.
+- **Memory budget.** Before memory is refused without waiting (a start refused because room is short, an allocation in a job that may not wait), threads waiting for a job are asked to give back the free memory they keep, and the memory is tried again. Before, a loop job's starts could be refused, and a job could fail, while that memory sat unused in a waiting thread.
 
 ## Known limits
 

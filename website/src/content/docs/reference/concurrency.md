@@ -51,11 +51,16 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
 - **Memory budget** (`RESID_MEM_LIMIT`). Four rules:
   1. An allocation that does not fit waits: the parent's, the own
      allocation of a region a tail loop lets run on, and that of any
-     region such a region started, at any depth. Any other (a spawn's
-     start and its capture copies, a region the parent joins) fails at
-     once: its result is `Err(RegionError)`. The parent's wait gives up
-     at once when no region runs at all (nothing else could give memory
-     back).
+     region such a region started, at any depth, including what their
+     spawns take to start (the region's record, its result's cell, its
+     capture copies). Any other (a start made by the parent, or by a
+     region outside such a tree; a region the parent joins) fails at
+     once: its result is `Err(RegionError)`. Before such a refusal, and
+     before rule 4's, threads waiting for a region to end are asked to
+     give back their cached free memory, and the allocation is tried
+     again: a wait of at most 10 ms for those threads, never for room.
+     The parent's wait gives up at once when no region runs at all
+     (nothing else could give memory back).
   2. Waiters first. Memory given back while anyone waits goes to the
      waiters before any allocation that did not wait: while someone
      waits, an allocation that did not wait and would take room a waiter
@@ -84,13 +89,16 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   3. A tail-loop region never takes the parent's last eighth of the
      budget (4 MB at least); allocations of 64 KB or less may use half of
      it. This covers its whole tree: the regions it starts, the regions
-     those start, and so on, with their results and their starts. It
-     holds on every try: a larger allocation goes no further on its first
+     those start, and so on, with their results and their starts, which
+     wait as it does (rule 1). It holds on every try: a larger allocation
+     goes no further on its first
      try than when it has had to wait.
   4. Refuse at once. A new tail-loop region's start is checked afresh
      each time, before its captures are copied: with less than that
      eighth free, it is refused at once (`Err(RegionError)`), with no
-     wait. Nothing is remembered from an earlier shortage: once room is
+     wait. That is the only start in such a tree refused at once for
+     want of room: past this check, its copies wait (rule 1). Nothing is
+     remembered from an earlier shortage: once room is
      back, regions start. So a program starting very many regions near its
      budget may see some starts refused while the machine is busy (the
      regions it started hold the room until they end); regions that start

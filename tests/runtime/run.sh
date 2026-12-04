@@ -964,6 +964,61 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_treecap.resid -o "$W/spawn
 else
     fail=$((fail + 1)); echo "FAIL a loop job's tree held to its cap: $(cat "$W/spawn_treecap.out1" "$W/spawn_treecap.err1" "$W/spawn_treecap.out2" "$W/spawn_treecap.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_treecap.log" 2>/dev/null)"
 fi
+# Round 17, owner decision "wait, like other charges": a start made in a
+# loop job's tree (its block, cell, capture copies) that does not fit
+# waits under rules 1-2 as the job's other charges do (spawn_treestart:
+# 200 starts made while the room is below the tree's cap all start once a
+# sibling gives its room back; before, 63 were refused at once; kind
+# "jam": with nothing else running, each such wait is ended by rule 2's
+# jam at once, as a loop job's own, not after its 10 s), and none of 600
+# children under load fails (spawn_treestress; before, 41 to 56).
+F64="resid: a spawn whose result nobody read failed: memory budget exceeded (64 MB); set RESID_MEM_LIMIT (MB) to raise it"
+T40="resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it"
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_treestart.resid -o "$W/spawn_treestart") > "$W/spawn_treestart.log" 2>&1 \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_treestress.resid -o "$W/spawn_treestress") > "$W/spawn_treestress.log" 2>&1 \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treestart" 20 10000 200 5000 wait > "$W/spawn_treestart.out" 2> "$W/spawn_treestart.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_treestart.out")" = "J refused 0 of 200|ended 2 1|" ] && [ ! -s "$W/spawn_treestart.err" ] \
+    && RESID_MEM_LIMIT=40 timeout 20 "$W/spawn_treestart" 20 10500 3000 0 jam > "$W/spawn_treestart.out2" 2> "$W/spawn_treestart.err2" \
+    && [ "$(cat "$W/spawn_treestart.out2")" = "ended 2 1" ] && [ "$(cat "$W/spawn_treestart.err2")" = "$T40" ] \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/spawn_treestress" 20 30 1024 > "$W/spawn_treestress.out" 2> "$W/spawn_treestress.err" \
+    && grep -q '^job ' "$W/spawn_treestress.out" && ! grep '^job ' "$W/spawn_treestress.out" | grep -qv 'failed 0$' \
+    && ! grep -qv -x -e "$F64" "$W/spawn_treestress.err"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL starts in a loop job's tree wait: $(cat "$W/spawn_treestart.out" "$W/spawn_treestart.err" "$W/spawn_treestart.out2" "$W/spawn_treestart.err2" 2>/dev/null | tr '\n' ' ') | $(grep -v 'failed 0$' "$W/spawn_treestress.out" 2>/dev/null | head -3 | tr '\n' ' ') $(head -c 200 "$W/spawn_treestress.err" 2>/dev/null) $(grep -m1 -i error "$W/spawn_treestart.log" "$W/spawn_treestress.log" 2>/dev/null)"
+fi
+# Round 17: a charge about to be refused with no wait (rule 4's start
+# check, a plain job's allocation, a refused spawn's block) first asks
+# the threads asleep at a join holding caches to give them back, and
+# looks again (ctl.resid, sp_jr_reclaim): rule 4 refuses none of a loop
+# job's starts made while its step waits for it holding its loop's pages
+# (spawn_jr_rule4; before, the refused note), and a plain job holds as
+# much after main joined ten jobs as before (spawn_jr_plain; before,
+# 8,128 KB then 7,104).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_jr_rule4.resid -o "$W/spawn_jr_rule4") > "$W/spawn_jr_rule4.log" 2>&1 \
+    && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_jr_plain.resid -o "$W/spawn_jr_plain") > "$W/spawn_jr_plain.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_jr_rule4" 30000 20 30 12000 > "$W/spawn_jr_rule4.out" 2> "$W/spawn_jr_rule4.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_jr_rule4.out")" = "J refused 0 of 20|loop 5700 1 G 1|" ] && [ ! -s "$W/spawn_jr_rule4.err" ] \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_jr_plain" 30000 10 0 > "$W/spawn_jr_plain.out" 2> "$W/spawn_jr_plain.err" \
+    && [ ! -s "$W/spawn_jr_plain.err" ] \
+    && FB=$(sed -n 's/^refused 0 of 0; failed 0; fit before \([0-9]*\) after \([0-9]*\) 1$/\1 \2/p' "$W/spawn_jr_plain.out") \
+    && [ -n "$FB" ] && [ "${FB% *}" = "${FB#* }" ] && [ "${FB% *}" -gt 0 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL joiners' caches before a refusal: $(cat "$W/spawn_jr_rule4.out" "$W/spawn_jr_rule4.err" "$W/spawn_jr_plain.out" "$W/spawn_jr_plain.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_jr_rule4.log" "$W/spawn_jr_plain.log" 2>/dev/null)"
+fi
+# Round 17: refused spawns' blocks that a job's abort skipped are given
+# back when the job ends (ctl.resid, sp_rl_drop_since): 200 jobs each
+# abort holding 25 refused spawns' Results (RESID_FAULT=1 refuses every
+# other start), RESID_AUDIT=1 says any block a job left live (none), and
+# a job then holds 30 MB of the 40 (blocks left live took 10 MB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_rl_drop.resid -o "$W/spawn_rl_drop") > "$W/spawn_rl_drop.log" 2>&1 \
+    && RESID_AUDIT=1 RESID_FAULT=1 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_rl_drop" 200 50 30000 > "$W/spawn_rl_drop.out" 2> "$W/spawn_rl_drop.err" \
+    && [ "$(cat "$W/spawn_rl_drop.out")" = "failed 200 of 200; 30000 KB after: true" ] && [ ! -s "$W/spawn_rl_drop.err" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL refused spawns' blocks given back at a job's end: $(cat "$W/spawn_rl_drop.out" 2>/dev/null) $(sort "$W/spawn_rl_drop.err" 2>/dev/null | uniq -c | head -3 | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_rl_drop.log" 2>/dev/null)"
+fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
 # them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up
