@@ -665,8 +665,8 @@ Int sp_join_held(Int a) {
 // 128 (next) and 136 (previous); its word 120 is 1 while listed; 16 the
 // bytes their caches hold charged, all told (each thread's own amount,
 // mem_caches_bytes as it lists itself, kept in its rt_jr_mine word 0:
-// its caches do not change while it is listed); 24 how many times the
-// listed joiners were asked for their caches (sp_jr_nudge), which a
+// its caches do not change while it is listed); 24 how many times a
+// refused charge asked the listed joiners for their caches (sp_jr_ask), which a
 // joiner notes as it lists itself (rt_jr_mine word 8): asked since, it
 // gives them back (sp_jr_asked).
 Int sp_jr() { return resid_raw_global("rt_join_reg", 32); }
@@ -750,7 +750,7 @@ Bool sp_jr_wanted() { return mem_wanted() > 0 || ld64(sp_jr_req()) != 0; }
 pub Bool sp_jr_reclaim(Int need, Bool ask) {
     Int r = sp_jr();
     if (ld64(r + 8) == 0) { return false; }
-    if (ld64(r + 16) < need) { return (if (ask) { sp_jr_nudge() } else { 0 }) * 0 != 0; }
+    if (ld64(r + 16) < need) { return (if (ask) { sp_jr_ask() } else { 0 }) * 0 != 0; }
     Int g = sp_jr_req();
     _ = resid_raw_fetch_add(g, 1);
     _ = sp_jr_nudge();
@@ -777,6 +777,18 @@ Int sp_jr_drain(Int t0) {
 // joiner lists itself before it looks: either it is listed here or it
 // sees the waiter.
 pub Int sp_jr_nudge() {
+    Int r = sp_jr();
+    _ = fx_lock(r);
+    _ = sp_jr_wake(ld64(r + 8));
+    return fx_unlock(r);
+}
+
+// A refused charge's ask (sp_jr_reclaim): every listed joiner gives its
+// caches back as it wakes (sp_jr_asked), however late. Only here: marked
+// at the first memory waiter's nudge too, 600 joiners each gave back 1 MB
+// though the waiter was long served, and their unmaps took 10 to 28 s of
+// system time, not 4 to 6 (round 18, many).
+Int sp_jr_ask() {
     Int r = sp_jr();
     _ = fx_lock(r);
     _ = st64(r + 24, ld64(r + 24) + 1);

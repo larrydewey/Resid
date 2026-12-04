@@ -140,7 +140,12 @@ Int own_set(Int p, Int n, Int id) {
 // region. The charge goes back with the page (pages_give), or stays with
 // it while it is cached (its bytes stay resident).
 
-Int rg_cache() { return resid_raw_tls("rg_cache", 16); }   // head, count
+// head, count, and the bytes the cached pages hold charged (each its
+// steps, page_uncharge): kept as pages come and go, so a joiner listing
+// itself reads it without walking the cache (ctl.resid, sp_jr_in).
+Int rg_cache() { return resid_raw_tls("rg_cache", 24); }
+
+Int rg_cache_add(Int c, Int p, Int sign) { return st64(c + 16, ld64(c + 16) + sign * page_steps(p) * step_size()); }
 
 Int cache_cap() {
     Int lim = limit_bytes();
@@ -150,14 +155,11 @@ Int cache_cap() {
 
 pub Int rg_cache_count() { return ld64(rg_cache() + 8); }
 
-// The bytes this thread's cached pages hold charged (each its steps,
-// page_uncharge): what rg_cache_flush would give back.
-pub Int rg_cache_bytes() { return rg_cache_sum(ld64(rg_cache()), 0); }
-
-Int rg_cache_sum(Int p, Int n) {
-    if (p == 0) { return n; }
-    return rg_cache_sum(ld64(p), n + page_steps(p) * step_size());
-}
+// The bytes this thread's cached pages hold charged: what rg_cache_flush
+// would give back. Kept, not summed over the cache: walking up to 64
+// pages at each listed join cost 600 joiners 6 to 10 s of system time,
+// not 4 (round 18, many).
+pub Int rg_cache_bytes() { return ld64(rg_cache() + 16); }
 
 // This thread's cached pages given back (to the kernel, the shared free
 // list and the budget); how many.
@@ -165,7 +167,7 @@ pub Int rg_cache_flush() {
     Int c = rg_cache();
     Int p = ld64(c);
     if (p == 0) { return 0; }
-    _ = st64(c, ld64(p)) + st64(c + 8, ld64(c + 8) - 1);
+    _ = st64(c, ld64(p)) + st64(c + 8, ld64(c + 8) - 1) + rg_cache_add(c, p, 0 - 1);
     _ = page_release(p, 0, p + 16);
     return 1 + rg_cache_flush();
 }
@@ -177,7 +179,7 @@ Int order_of(Int n) { return if (n <= rg_page()) { 0 } else { bitlen((n - 1) >> 
 Int pages_take(Int k, Int id, Int np) {
     Int c = rg_cache();
     Int p = if (k == 0 && ld64(c) != 0) { ld64(c) } else { 0 };
-    _ = if (p != 0) { st64(c, ld64(p)) + st64(c + 8, ld64(c + 8) - 1) } else { 0 };
+    _ = if (p != 0) { st64(c, ld64(p)) + st64(c + 8, ld64(c + 8) - 1) + rg_cache_add(c, p, 0 - 1) } else { 0 };
     Int q = if (p != 0) { p } else { run_take(k, np) };
     _ = own_set(q, 1 << k, id);
     _ = if (p == 0 && !secret_mode()) { rg_dump(q, k, true) } else { 0 };
@@ -267,7 +269,7 @@ Int pages_give(Int p, Int k, Int bump) {
     // MADV_DONTNEED below, which zero-fills it on its next touch.
     Int used = if (bump > p && bump <= p + rg_page()) { bump - p } else { rg_page() };
     _ = if (cache && secret_wipe()) { resid_raw_fill(p, 0, used) } else { 0 };
-    if (cache) { return st64(p, ld64(c)) + st64(c, p) + st64(c + 8, ld64(c + 8) + 1); }
+    if (cache) { return st64(p, ld64(c)) + st64(c, p) + st64(c + 8, ld64(c + 8) + 1) + rg_cache_add(c, p, 1); }
     return page_release(p, k, bump);
 }
 
