@@ -56,9 +56,12 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      capture copies). Any other (a start made by the parent, or by a
      region outside such a tree; a region the parent joins) fails at
      once: its result is `Err(RegionError)`. Before such a refusal, and
-     before rule 4's, threads waiting for a region to end are asked to
-     give back their cached free memory, and the allocation is tried
-     again: a wait of at most 10 ms for those threads, never for room.
+     before rule 4's, when the cached free memory held by threads waiting
+     for a region to end could, all told, make up what is missing, they
+     are asked to give it back and the allocation is tried again: a wait
+     of at most 10 ms for those threads, never for room or a region. When
+     it could not, the refusal comes at once (an allocation's still asks
+     them to give it back, without waiting).
      The parent's wait gives up at once when no region runs at all
      (nothing else could give memory back).
   2. Waiters first. Memory given back while anyone waits goes to the
@@ -78,7 +81,8 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
      memory or for a region to end, and no waiter fits), the newest
      waiting tail-loop region gives up at once, then the next newest, so
      the older ones go on. A thread waiting for a region to end gives
-     back its cached free memory when anyone waits for memory; otherwise
+     back its cached free memory when anyone waits for memory or a
+     refusal asks for it (rule 1); otherwise
      it keeps it for its next step, and gives it back as soon as anyone
      waits (until then it counts as able to give memory back). At a function's return the
      memory of the function's loop is freed before the function waits for
@@ -96,7 +100,9 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   4. Refuse at once. A new tail-loop region's start is checked afresh
      each time, before its captures are copied: with less than that
      eighth free, it is refused at once (`Err(RegionError)`), with no
-     wait. That is the only start in such a tree refused at once for
+     wait for room or a region: the only wait it may make first is rule
+     1's, at most 10 ms, for threads waiting for a region to end to give
+     back cached free memory that could make up the room. That is the only start in such a tree refused at once for
      want of room: past this check, its copies wait (rule 1). Nothing is
      remembered from an earlier shortage: once room is
      back, regions start. So a program starting very many regions near its

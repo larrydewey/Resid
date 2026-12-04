@@ -260,6 +260,9 @@ Int mem_take_lim(Int n, Int now, Int lim) {
 // gives it back (heap_cache_flush), where no carve runs.
 pub Bool mem_caches_held() { return ld64(heap_tls() + 400) != 0 || rg_cache_count() != 0; }
 
+// The bytes mem_caches_back would give back to the budget.
+pub Int mem_caches_bytes() { return ld64(heap_tls() + 416) + rg_cache_bytes(); }
+
 pub Int mem_caches_back() {
     Int t = heap_tls();
     return (if (ld64(t + 400) != 0) { cache_flush(t) } else { 0 }) + rg_cache_flush();
@@ -346,7 +349,7 @@ Int mem_wait(Int n, Int lim) {
 // (ctl.resid, sp_jr_reclaim).
 @cold
 Int mem_wait_not(Int n, Int lim) {
-    if (sp_jr_reclaim() && mem_charge_now(n, lim)) { return 0; }
+    if (sp_jr_reclaim(mem_charge_gap(n, lim), true) && mem_charge_now(n, lim)) { return 0; }
     return over_budget(lim);
 }
 
@@ -652,8 +655,15 @@ pub Bool mem_try_take(Int n) {
     if (lim <= 0) { return true; }
     if (mem_charge_now(n, lim)) { return true; }
     // Joiners' caches given back first (ctl.resid, sp_jr_reclaim).
-    return sp_jr_reclaim() && mem_charge_now(n, lim);
+    return sp_jr_reclaim(mem_charge_gap(n, lim), true) && mem_charge_now(n, lim);
 }
+
+// How many bytes would have to come back before a charge of n bytes fits
+// under its cap (mem_cap) as things stand: what joiners' caches must
+// hold for sp_jr_reclaim to wait for them. Waiters ahead of it are left
+// out (0 or less with room under the cap): the joiners give their caches
+// back for those anyway (mem_wq_join wakes them).
+Int mem_charge_gap(Int n, Int lim) { return ld64(mem_used()) + n - mem_cap(lim, n); }
 
 // The message is built in a fixed buffer: allocating here would go past
 // the budget again.

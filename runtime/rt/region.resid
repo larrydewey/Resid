@@ -150,6 +150,15 @@ Int cache_cap() {
 
 pub Int rg_cache_count() { return ld64(rg_cache() + 8); }
 
+// The bytes this thread's cached pages hold charged (each its steps,
+// page_uncharge): what rg_cache_flush would give back.
+pub Int rg_cache_bytes() { return rg_cache_sum(ld64(rg_cache()), 0); }
+
+Int rg_cache_sum(Int p, Int n) {
+    if (p == 0) { return n; }
+    return rg_cache_sum(ld64(p), n + page_steps(p) * step_size());
+}
+
 // This thread's cached pages given back (to the kernel, the shared free
 // list and the budget); how many.
 pub Int rg_cache_flush() {

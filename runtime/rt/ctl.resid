@@ -653,8 +653,8 @@ Int sp_join_wait(Int a) {
 Int sp_join_held(Int a) {
     Int e = sp_ends();
     Int g = resid_raw_fetch_add(e + 112, 0) & 4294967295;
-    if (ld32(a + 32) != 0) { return sp_jr_out() + join_held(0); }
-    if (sp_jr_wanted()) { return mem_caches_back() * 0 + sp_jr_out() + join_held(0) + futex_wait0(a + 32); }
+    if (ld32(a + 32) != 0) { return (if (sp_jr_asked()) { mem_caches_back() } else { 0 }) * 0 + sp_jr_out() + join_held(0); }
+    if (sp_jr_wanted() || sp_jr_asked()) { return mem_caches_back() * 0 + sp_jr_out() + join_held(0) + futex_wait0(a + 32); }
     _ = resid_raw_syscall(202, e + 112, 128, g, 0, 0, 0);   // FUTEX_WAIT_PRIVATE while the word is g
     _ = if (rt_fault_on(7)) { fault_nap() } else { 0 };
     return sp_join_held(a);
@@ -662,14 +662,29 @@ Int sp_join_held(Int a) {
 
 // The threads waiting at a join holding caches (sp_join_held): 0 a lock
 // (fx_lock), 8 the first one's sp_ends record, linked through its words
-// 128 (next) and 136 (previous); its word 120 is 1 while listed.
-Int sp_jr() { return resid_raw_global("rt_join_reg", 16); }
+// 128 (next) and 136 (previous); its word 120 is 1 while listed; 16 the
+// bytes their caches hold charged, all told (each thread's own amount,
+// mem_caches_bytes as it lists itself, kept in its rt_jr_mine word 0:
+// its caches do not change while it is listed); 24 how many times the
+// listed joiners were asked for their caches (sp_jr_nudge), which a
+// joiner notes as it lists itself (rt_jr_mine word 8): asked since, it
+// gives them back (sp_jr_asked).
+Int sp_jr() { return resid_raw_global("rt_join_reg", 32); }
+
+Int sp_jr_mine() { return resid_raw_tls("rt_jr_mine", 16); }
+
+// Whether the listed joiners were asked for their caches since this
+// thread listed itself.
+Bool sp_jr_asked() { return ld64(sp_jr() + 24) != ld64(sp_jr_mine() + 8); }
 
 Int sp_jr_in() {
     Int e = sp_ends();
     Int r = sp_jr();
     _ = resid_raw_fetch_add(e + 120, 1);
+    Int b = mem_caches_bytes();
+    _ = st64(sp_jr_mine(), b);
     _ = fx_lock(r);
+    _ = st64(r + 16, ld64(r + 16) + b) + st64(sp_jr_mine() + 8, ld64(r + 24));
     Int h = ld64(r + 8);
     _ = st64(e + 128, h) + st64(e + 136, 0) + st64(r + 8, e);
     _ = if (h != 0) { st64(h + 136, e) } else { 0 };
@@ -684,6 +699,7 @@ Int sp_jr_out() {
     Int pv = ld64(e + 136);
     _ = if (pv != 0) { st64(pv + 128, nx) } else { st64(r + 8, nx) };
     _ = if (nx != 0) { st64(nx + 136, pv) } else { 0 };
+    _ = st64(r + 16, ld64(r + 16) - ld64(sp_jr_mine()));
     _ = fx_unlock(r);
     _ = resid_raw_fetch_add(e + 120, 0 - 1);
     // A charge waiting for the listed joiners' caches (sp_jr_reclaim)
@@ -712,14 +728,29 @@ Bool sp_jr_wanted() { return mem_wanted() > 0 || ld64(sp_jr_req()) != 0; }
 // (sp_jr_nudge), gives its caches back and leaves the list, and this
 // thread waits until the list is empty, 10 ms at most (sp_jr_drain), then
 // looks again. That is the only wait: for the runtime's own caches, never
-// for a job or for room. True when there were joiners to ask. Before
+// for a job or for room. It waits only when their caches, all told
+// (sp_jr word 16), could close the gap: `need` bytes, what the charge or
+// check lacks as things stand; otherwise it refuses at once. Waiting
+// whenever any joiner was listed (round 17) cost up to 10 ms on each
+// refusal even when their caches were far too small: a step whose 500
+// loop starts rule 4 refused, with 8 fork-join jobs holding a few pages
+// each at a join, took 0.9 s, not 0.55 (red team, round 18, refloop4;
+// spawn_jr_gap). A charge refused so (`ask`: it ends a job) still asks
+// the joiners, without waiting: they give their caches back as they wake
+// (sp_jr_asked). Not asked, a plain job could hold 1 MB less after main
+// had joined ten jobs than before (leakok, spawn_jr_plain). Rule 4's
+// refused start does not ask: asking at each of those 500 made the
+// joiners refill their caches from the kernel each time, and the loop
+// took 0.7 to 0.9 s. True when it waited for them. Before
 // (round 16, 8ae80621: joiners gave caches back only for a memory waiter)
 // such charges were refused while the room lay in a sleeping joiner's
 // caches: rule 4 refused a loop job's starts while its step waited for it
 // at its loop's return holding its pages (red team, round 17, rule4e),
 // and a plain job's 8 MB with its joiner holding 1 MB (leakok).
-pub Bool sp_jr_reclaim() {
-    if (ld64(sp_jr() + 8) == 0) { return false; }
+pub Bool sp_jr_reclaim(Int need, Bool ask) {
+    Int r = sp_jr();
+    if (ld64(r + 8) == 0) { return false; }
+    if (ld64(r + 16) < need) { return (if (ask) { sp_jr_nudge() } else { 0 }) * 0 != 0; }
     Int g = sp_jr_req();
     _ = resid_raw_fetch_add(g, 1);
     _ = sp_jr_nudge();
@@ -748,6 +779,7 @@ Int sp_jr_drain(Int t0) {
 pub Int sp_jr_nudge() {
     Int r = sp_jr();
     _ = fx_lock(r);
+    _ = st64(r + 24, ld64(r + 24) + 1);
     _ = sp_jr_wake(ld64(r + 8));
     return fx_unlock(r);
 }
@@ -940,7 +972,7 @@ Int sp_start_check() {
     Int lim = limit_bytes();
     if (lim <= 0 || mem_room() >= mem_reserve(lim)) { return 0; }
     // Joiners' caches given back first (sp_jr_reclaim), and room looked at again.
-    if (sp_jr_reclaim() && mem_room() >= mem_reserve(lim)) { return 0; }
+    if (sp_jr_reclaim(mem_reserve(lim) - mem_room(), false) && mem_room() >= mem_reserve(lim)) { return 0; }
     return 2;
 }
 

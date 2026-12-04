@@ -1016,6 +1016,21 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_rl_drop.resid -o "$W/spawn
 else
     fail=$((fail + 1)); echo "FAIL refused spawns' blocks given back at a job's end: $(cat "$W/spawn_rl_drop.out" 2>/dev/null) $(sort "$W/spawn_rl_drop.err" 2>/dev/null | uniq -c | head -3 | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_rl_drop.log" 2>/dev/null)"
 fi
+# Round 18: a refusal waits for the joiners' caches only when they, all
+# told, could close its gap (ctl.resid, sp_jr_reclaim): 300 starts rule
+# 4 refuses while 8 fork-join jobs hold a few pages each at their joins
+# take no time between them (spawn_jr_gap, under RESID_FAULT=7, where a
+# woken joiner looks again only after 200 ms; before, each refusal waited
+# its 10 ms: 2.6 s).
+REF="resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run"
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_jr_gap.resid -o "$W/spawn_jr_gap") > "$W/spawn_jr_gap.log" 2>&1 \
+    && RESID_FAULT=7 RESID_FAULT_EVERY=200 RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_jr_gap" 54000 8 300 3000 > "$W/spawn_jr_gap.out" 2> "$W/spawn_jr_gap.err" \
+    && [ "$(tr '\n' '|' < "$W/spawn_jr_gap.out")" = "300 refused starts took under 300 ms: true|end 0 1|" ] \
+    && [ "$(grep -cx -e "$REF" "$W/spawn_jr_gap.err")" = 1 ] && ! grep -qv -x -e "$REF" -e 'took [0-9]* ms' "$W/spawn_jr_gap.err"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a refusal waits for joiners' caches only when they could serve it: $(cat "$W/spawn_jr_gap.out" "$W/spawn_jr_gap.err" 2>/dev/null | sort | uniq -c | head -5 | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_jr_gap.log" 2>/dev/null)"
+fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
 # them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up
