@@ -360,7 +360,7 @@ Int spawn_finish(Int a) {
     // A loop job's block is on the heap and freed by its release: an Err's
     // message in its buffer is copied into the cell's room for it.
     _ = if (lm && msg != 0) { sp_drop_region(c) } else { 0 };
-    Int msg2 = if (lm && msg == a + 464) { cstr_copy_chars(cell + sp_cell_size(), a + 464, 512) * 0 + cell + sp_cell_size() } else { msg };
+    Int msg2 = if (lm && msg == a + 464) { cstr_copy_utf8(cell + sp_cell_size(), a + 464, 512) * 0 + cell + sp_cell_size() } else { msg };
     // The Result is made in the cell the start allocated (sp_cell), so a
     // join allocates nothing and cannot be refused (it runs outside any
     // catch: in main a refused allocation here aborted the program).
