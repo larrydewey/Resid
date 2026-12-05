@@ -1342,8 +1342,10 @@ Int sp_refused_mk(Int g, Int msg) {
     if (resid_raw_cas(g, 0, 1)) {
         Int p = sys_mmap(4096);
         _ = if (p == 0) { rt_fail(resid_raw_addr("out of memory: no room for a refused region's Err"), 0) } else { 0 };
-        Int box = p + 1024;
-        Int rec = p + 1056;
+        // The box and record lie past the block's words (sp_size: the
+        // job id at 1032 made the block 1040 bytes, past the box's old 1024).
+        Int box = p + sp_size();
+        Int rec = box + 32;
         _ = st64(rec, msg);
         _ = st32(box, 2) + st32(box + 4, 1) + st64(box + 8, resid_raw_addr("Result")) + st64(box + 16, rec);
         _ = st64(p + 16, box) + st32(p + 32, 1) + st64(p + 976, box) + st64(p + 1016, 1);
