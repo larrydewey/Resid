@@ -1112,6 +1112,20 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_overcount.resid -o "$W/spa
 else
     fail=$((fail + 1)); echo "FAIL a refused charge never counts against the budget: $(cat "$W/spawn_overcount.out" "$W/spawn_overcount.err" 2>/dev/null | sort | uniq -c | head -5 | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_overcount.log" 2>/dev/null)"
 fi
+# r5 merge: a File a loop job captures moves into it at the start, as any
+# spawn's does, before its captures move into the job's own region; a
+# refused start (RESID_FAULT=1, every other start) keeps its File moved
+# and never hands it to the next job (spawn_file_loopjob).
+mkdir -p "$W/fl" "$W/flf"
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_file_loopjob.resid -o "$W/spawn_file_loopjob") > "$W/spawn_file_loopjob.log" 2>&1 \
+    && timeout 60 "$W/spawn_file_loopjob" "$W/fl" 100 > "$W/spawn_file_loopjob.out" 2> "$W/spawn_file_loopjob.err" \
+    && [ "$(cat "$W/spawn_file_loopjob.out")" = "read 50 of 50 jobs: ok 50, refused false; spawner's copies usable 0" ] \
+    && RESID_FAULT=1 RESID_FAULT_EVERY=2 timeout 60 "$W/spawn_file_loopjob" "$W/flf" 100 > "$W/spawn_file_loopjob_f.out" 2> "$W/spawn_file_loopjob_f.err" \
+    && grep -qx "read 50 of 50 jobs: ok [0-9]*, refused true; spawner's copies usable 0" "$W/spawn_file_loopjob_f.out"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL Files moved into loop jobs: $(cat "$W/spawn_file_loopjob.out" "$W/spawn_file_loopjob_f.out" 2>/dev/null | tr '\n' ' ') $(head -3 "$W/spawn_file_loopjob.err" 2>/dev/null | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_file_loopjob.log" 2>/dev/null)"
+fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
 # them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up

@@ -1,0 +1,48 @@
+// Files moved into loop jobs (the r5 merge of the File move and the loop
+// jobs): each step of a tail loop opens a File, keeps it in a record and
+// in a copy of that record, and spawns a job reading it. Odd steps read
+// the job's Result; even ones let the job run on, a loop job whose
+// captures move into a region of its own (lw_cap_moves). Either way the
+// File moved into the job when the spawn started (resid_job_new and the
+// resid.fmv visitors, before the start), so the spawner's copy cannot be
+// used. run.sh also runs it with every other start refused (RESID_FAULT=1):
+// a refused job's File stays moved (it belongs to that job, never to the
+// next one), and the next step's job reads its own.
+type Keep = { File f; Int n; };
+
+@requires(filesystem)
+File fresh(Str dir, Int i) {
+    Str p = dir + f"/fl{i}.txt";
+    Bool w = filesystem.write_all(p, "0123456789");
+    return filesystem.open(p);
+}
+
+// 1 when the spawner's copy could still be read in a region of its own.
+@requires(filesystem)
+Int probe(File copy) {
+    Result(Int, RegionError) s = spawn (filesystem) { return filesystem.read_some(copy, 4).len(); };
+    return match s { Ok(_) => 1, Err(_) => 0 };
+}
+
+@requires(filesystem)
+Int lp(Str dir, Int i, Int n, Int ok, Int refused, Int usable) {
+    if (i >= n) {
+        println(f"read {ok + refused} of {n / 2} jobs: ok {ok}, refused {refused > 0}; spawner's copies usable {usable}");
+        return 0;
+    }
+    File f = fresh(dir, i);
+    Keep k = Keep {.f = f, .n = i};
+    Keep c = k;
+    Result(Int, RegionError) r = spawn (filesystem) { return filesystem.read_some(k.f, 4).len() + k.n * 0; };
+    Int u = probe(c.f);
+    if (i % 2 == 0) { return lp(dir, i + 1, n, ok, refused, usable + u); }
+    Int o = match r { Ok(x) => if (x == 4) { 1 } else { 0 }, Err(_) => 0 };
+    Int e = match r { Ok(_) => 0, Err(_) => 1 };
+    return lp(dir, i + 1, n, ok + o, refused + e, usable + u);
+}
+
+@requires(filesystem, args)
+Int main() {
+    Int n = str_parse_int(args.get(2));
+    return lp(args.get(1), 0, n, 0, 0, 0);
+}

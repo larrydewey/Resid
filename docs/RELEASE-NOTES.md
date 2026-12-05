@@ -1,7 +1,29 @@
-# Unreleased (fix-r5)
+# Unreleased (r5)
+
+From v0.15.1. Three sets of fixes: aliases (RB-46), Files and spawn regions, and spawns in loops and under a memory budget (`RESID_MEM_LIMIT`, spec §19), which also fixes v0.15.0's spawn regression.
+
+## Security
+
+- **Aliases are the types they name** (RB-46). A call returning an alias of a scalar (`type Pin = Int`, or of Float, Bool, UInt(8), Int(256)) was compiled returning a pointer while its function returned the scalar, so a format hole, list slot or `to_string` read the integer as an address: an out-of-bounds read of the heap, present from v0.1.0 to v0.15.1. Every alias, of any type, is now compiled as the type it names.
+- **An alias of a secret or a File is the secret or the File** (RB-46). `type SK = Secret(Int)` could be shown, compared, hashed, used as a Map key or Set element, or returned from a spawn region, and `type Fh = File` escaped the File rules, because the checker recognized both by their type text. Aliases are resolved before checking.
+- **A File a spawn captures moves into its job** (spec §19). When the spawn starts, every File it captures, directly or inside any value, becomes the job's, whatever name or copy the spawning code reached it through; the spawning code's copies stop with "this File was moved into a spawn region" if used. A refused start keeps its Files moved: they are not handed to the next spawn.
+- **Spawn results and Files.** A spawn region's result may not reach a File at any depth, nor return a closure that may capture one.
+- **`close` is a write.** Code under `filesystem(readonly)` cannot close a File, since closing ends it for every copy. A `with` under a read-only grant may bind only a File it opens itself.
+- **Failed reads are reported, not hidden.** A read that fails no longer looks like the end of the file and no longer closes the File: `filesystem.read_failed(f)` says whether a read through any copy failed. Whole-file reads (`read_all`, `read_bytes`, `read_range`, `sha256(path)`) fail whole instead of returning, or hashing, the part read before an I/O error; a regular file that ends before its size fails too.
+- **A running spawn's captures are never rewritten under it.** A record a spawn captured could be rebuilt in place by the code that started it (the next step of a loop, or the caller) while the job still read it, so the job saw another step's or request's values: from v0.5.0 to v0.15.1. A value a spawn may read is now never written in place until it is joined.
+
+## Language changes
+
+- **E0266**: no alias, and no type holding one (`List(Pin)`), takes a behavior instance (`Eq`, `Ord`, `Hash`, `Show`, `Serialize`, or a program's own). Declare a record (`type Card = { Raw inner; }`) to give a type its own. A type declared twice is refused (E0001).
+- **E0255**: a constraint type holding a secret or a File is refused.
+- **`filesystem.read_failed(File)`**: new.
+- A spawn region may not capture a File inside a list, map, Option, Result or sum (keep it in a record, a variable or a plain list).
 
 ## Fixes
 
+- **Spawns in loops** (v0.15.0's regression). A self-recursive function or loop that starts a spawn and does not read it at once no longer joins it at each step: its jobs run on, as before v0.15.0.
+- **Scoped calls.** A call returning a scalar frees what it allocated when it returns (three Argon2 stretches in one expression held 3.6 GB, now 1 GB), and each `residc test` test runs in a scope of its own.
+- **Wide integers.** Maps and sets keyed by integers wider than 64 bits store and look up the whole key; closures capture integers of every width.
 - **Memory budget.** A tail-loop region's allocations of more than 64 KB stop at the budget less its parent's reserve (an eighth, 4 MB at least) on every try. Before, a first try could go into half of the reserve, which only allocations of 64 KB or less may use, while one that had to wait stopped at the reserve.
 - **Memory budget.** The jobs a tail-loop job starts, and the jobs those start, are held to the same limit as the tail-loop job: they leave the program's last eighth of the budget to the loop that started them, and wait for room as the tail-loop job does. Before, they could take that eighth, and the loop waited until they let it go.
 - **Memory budget.** A thread waiting for a job while it keeps cached memory sleeps until the job ends or something waits for memory. Before, it woke every 10 ms: 300 such threads used 7.3 s of system time in 5 s.
@@ -11,7 +33,14 @@
 
 ## Known limits
 
-- **Memory budget.** A program starting very many jobs near its budget may see some starts refused while the machine is busy; jobs that start do not fail from it. A refused start may first wait up to 10 ms for threads waiting for a job to give back the free memory they keep, never for room or a job.
+- **Memory budget: refused starts.** A program starting very many jobs near its budget may see some starts refused while the machine is busy (`Err(RegionError)` with a note); jobs that start do not fail from it. A refused start may first wait up to 10 ms for threads waiting for a job to give back the free memory they keep, never for room or a job.
+- **Memory budget: cache churn.** When another thread's allocations keep being refused, each refused allocation asks threads waiting for a job to give back their cached memory. Under a stream of refusals that never fit (a 100 MB request against a 64 MB budget, back to back), fork-join jobs that join often keep refilling from the system: about half their throughput, and several times the system time, in that test. Real programs rarely refuse that often.
+- **Copying captures.** A loop job that captures large values copies them into a region of its own. With no budget, a program doing this in a hot loop (the `cost3` benchmark) runs about twice as long as on v0.15.0.
+- **File boxes.** A File's 48-byte box stays allocated until the program exits (descriptors are freed on close).
+
+## Bootstrap
+
+`build/boot/seed.ll` and `stage2.bin` are reseeded; `./boot.sh` reaches its fixed point.
 
 
 # Resid v0.15.1
