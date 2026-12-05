@@ -1114,13 +1114,15 @@ else
 fi
 # r5 merge: a File a loop job captures moves into it at the start, as any
 # spawn's does, before its captures move into the job's own region; a
-# refused start (RESID_FAULT=1, every other start) keeps its File moved
-# and never hands it to the next job (spawn_file_loopjob).
+# refused start keeps its File moved and never hands it to the next job
+# (spawn_file_loopjob). RESID_FAULT=1 refuses every third start: each
+# step starts a loop job and a probe, so every other one refused only
+# probes.
 mkdir -p "$W/fl" "$W/flf"
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_file_loopjob.resid -o "$W/spawn_file_loopjob") > "$W/spawn_file_loopjob.log" 2>&1 \
     && timeout 60 "$W/spawn_file_loopjob" "$W/fl" 100 > "$W/spawn_file_loopjob.out" 2> "$W/spawn_file_loopjob.err" \
     && [ "$(cat "$W/spawn_file_loopjob.out")" = "read 50 of 50 jobs: ok 50, refused false; spawner's copies usable 0" ] \
-    && RESID_FAULT=1 RESID_FAULT_EVERY=2 timeout 60 "$W/spawn_file_loopjob" "$W/flf" 100 > "$W/spawn_file_loopjob_f.out" 2> "$W/spawn_file_loopjob_f.err" \
+    && RESID_FAULT=1 RESID_FAULT_EVERY=3 timeout 60 "$W/spawn_file_loopjob" "$W/flf" 100 > "$W/spawn_file_loopjob_f.out" 2> "$W/spawn_file_loopjob_f.err" \
     && grep -qx "read 50 of 50 jobs: ok [0-9]*, refused true; spawner's copies usable 0" "$W/spawn_file_loopjob_f.out"; then
     pass=$((pass + 1))
 else

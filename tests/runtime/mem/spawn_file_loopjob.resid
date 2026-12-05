@@ -5,7 +5,7 @@
 // captures move into a region of its own (lw_cap_moves). Either way the
 // File moved into the job when the spawn started (resid_job_new and the
 // resid.fmv visitors, before the start), so the spawner's copy cannot be
-// used. run.sh also runs it with every other start refused (RESID_FAULT=1):
+// used. run.sh also runs it with every third start refused (RESID_FAULT=1):
 // a refused job's File stays moved (it belongs to that job, never to the
 // next one), and the next step's job reads its own.
 type Keep = { File f; Int n; };
