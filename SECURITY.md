@@ -36,7 +36,7 @@ them with:
 
 ## Published advisories
 
-Each advisory is in `docs/advisories/`. Update to the patched version. 0.15.0 and 0.15.1 also have a known concurrency regression (a spawn started in a self-recursive function or loop and never read now finishes before the next step); it is not a security issue and is fixed in the next release.
+Each advisory is in `docs/advisories/`. Update to the patched version. 0.15.0 and 0.15.1 also have a known concurrency regression (a spawn started in a self-recursive function or loop and never read now finishes before the next step); it is not a security issue and is fixed in 0.16.0.
 
 | Advisory | GitHub | Summary | Affected | Patched | Severity |
 |---|---|---|---|---|---|

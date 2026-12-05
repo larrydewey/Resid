@@ -1,4 +1,4 @@
-# Unreleased (r5)
+# Resid v0.16.0
 
 From v0.15.1. Three sets of fixes: aliases (RB-46), Files and spawn regions, and spawns in loops and under a memory budget (`RESID_MEM_LIMIT`, spec §19), which also fixes v0.15.0's spawn regression.
 
