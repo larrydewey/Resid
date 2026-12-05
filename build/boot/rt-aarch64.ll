@@ -48,6 +48,50 @@ declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 declare ptr @llvm.threadlocal.address.p0(ptr)
 @.fixedidx = private unnamed_addr constant [12 x i8] c"fixed index\00"
+define linkonce_odr ptr @e.itoa(ptr %buf, i64 %v) "probe-stack"="inline-asm" {
+entry:
+  %zn = icmp eq i64 %v, 0
+  br i1 %zn, label %zero, label %prep
+zero:
+  %zp = getelementptr i8, ptr %buf, i64 22
+  store i8 48, ptr %zp
+  %zt = getelementptr i8, ptr %buf, i64 23
+  store i8 0, ptr %zt
+  ret ptr %zp
+prep:
+  %neg = icmp slt i64 %v, 0
+  %an = sub i64 0, %v
+  %mag = select i1 %neg, i64 %an, i64 %v
+  br label %loop
+loop:
+  %cur = phi i64 [ %mag, %prep ], [ %q, %body ]
+  %idx = phi i64 [ 22, %prep ], [ %im, %body ]
+  %d = urem i64 %cur, 10
+  %q = udiv i64 %cur, 10
+  %ai = add i64 %d, 48
+  %ab = trunc i64 %ai to i8
+  %sp = getelementptr i8, ptr %buf, i64 %idx
+  store i8 %ab, ptr %sp
+  %im = sub i64 %idx, 1
+  %more = icmp ne i64 %q, 0
+  br i1 %more, label %body, label %sig
+body:
+  br label %loop
+sig:
+  br i1 %neg, label %wneg, label %wpos
+wpos:
+  %pp = getelementptr i8, ptr %buf, i64 %idx
+  %pt = getelementptr i8, ptr %buf, i64 23
+  store i8 0, ptr %pt
+  ret ptr %pp
+wneg:
+  %mi = sub i64 %idx, 1
+  %mp = getelementptr i8, ptr %buf, i64 %mi
+  store i8 45, ptr %mp
+  %mt = getelementptr i8, ptr %buf, i64 23
+  store i8 0, ptr %mt
+  ret ptr %mp
+}
 declare i64 @llvm.ctpop.i64(i64)
 define linkonce_odr i64 @e.catch(i64 %slot, i64 %fn, i64 %arg) noinline "probe-stack"="inline-asm" {
 entry:
