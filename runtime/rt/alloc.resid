@@ -246,6 +246,23 @@ pub Int rt_scope_push() {
     return top_clear() * 0 + d;
 }
 
+// A scalar scope the compiler opens (a scalar binding's, a scoped call's,
+// an expression statement's): a scope as resid_scope_push gives, unless
+// scope_try_cap() scopes are open already. Then none is taken, and the
+// handle is past every depth, so its pop does nothing (rt_scope_pop):
+// what the code makes goes to the innermost region, as with no scope.
+// Each open region holds a page while it lives, so a non-tail recursion
+// that opened one a level took a page a level (RB-46: 200,000 levels took
+// 827 MB, 300,000 exhausted the region range). Not taking one is always
+// sound; it only frees later.
+@export("resid_scope_try", "i64()")
+pub Int rt_scope_try() {
+    if (ag(4) >= scope_try_cap()) { return 9223372036854775807; }
+    return rt_scope_push();
+}
+
+pub Int scope_try_cap() { return 256; }
+
 @export("resid_scope_pop", "void(i64)")
 @inline
 pub Int rt_scope_pop(Int d) {

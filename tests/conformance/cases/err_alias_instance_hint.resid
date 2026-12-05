@@ -1,0 +1,5 @@
+// A missing instance at an alias: the hint names the type it names, not a declaration E0266 refuses.
+type Pin = Int;
+behavior Pretty(T) { Str pretty(T x); }
+Pin mk(Int n) { return 4000 + n; }
+Int main() { println(pretty(mk(rt 1))); return 0; }

@@ -982,6 +982,74 @@ sys.exit(0 if r.returncode == 0 and r.stdout == "bad 0\n" and p < 100 * 1024 els
 else
     fail=$((fail + 1)); echo "FAIL a shared large buffer's new slots settle where it was adopted: $(tail -1 "$W/adopt_settle.out" "$W/adopt_settle.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Scalar calls inside one expression or statement free their memory as they
+# return (RB-46, lower.resid's lw_call_scoped, lw_stmt's expression
+# statements): eight 16 MB calls in an operand chain, arguments, a list
+# literal, f-string holes, comparisons, a non-tail recursion and statements
+# each run under 64 MB. Measured 19 MB each; the compiler before held every
+# call to the statement's end (165 MB, refused at 64).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/expr_calls.resid -o "$W/expr_calls") > "$W/expr_calls.log" 2>&1 \
+    && [ "$(for ec in sum args list fstr cmp deep stmts; do RESID_MEM_LIMIT=64 timeout 120 "$W/expr_calls" $ec 2>&1; done | tr '\n' ' ')" = "8 8 8 1 1 1 1 1 1 1 1 true 8 8 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL scalar calls in one expression keep each other's memory: $(for ec in sum args list fstr cmp deep stmts; do RESID_MEM_LIMIT=64 timeout 120 "$W/expr_calls" $ec 2>&1 | tail -1; done | tr '\n' ' ') $(grep -m1 -i error "$W/expr_calls.log")"
+fi
+# `residc test` frees each test's memory before the next test (RB-46,
+# ctl.resid's rt_test_run): seven tests holding 16 MB each run under 64 MB.
+# The runner before ran tests at depth 0 and kept them all (refused at 64).
+if (cd "$ROOT" && "$COMPILER" test tests/runtime/mem/per_test_test.resid -o "$W/per_test") > "$W/per_test.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 120 "$W/per_test" > "$W/per_test.out" 2>&1 && grep -q "Failures: 0 | Passed: 7" "$W/per_test.out"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a test's memory outlives it: $(grep -E 'budget|Failures|error' "$W/per_test.out" "$W/per_test.log" 2>/dev/null | head -3 | tr '\n' ' ')"
+fi
+# The red team's shapes against those scopes (tests/runtime/mem/
+# scope_shapes.resid; each header names what it held): deep non-tail
+# recursions (a page a level before), bindings that keep their scopes past
+# the cap and through a two-function recursion, a sort whose comparator
+# spawns, a 1 KB abort text cut on a character,
+# scoped calls beside an address-taken spawner, a
+# returned `a && f(..)` 3 million deep (stays a tail call), scalar aliases
+# and constraint types in holes and arguments (SIGSEGV on 73faa5d5), a Show
+# instance that spawns (its jobs' regions go at each join), and an aborted
+# job's message (read after its region was wiped).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/scope_shapes.resid -o "$W/scope_shapes") > "$W/scope_shapes.log" 2>&1 \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" deep 2>&1)" = "90909 90909" ] \
+    && [ "$(RESID_MEM_LIMIT=160 timeout 120 "$W/scope_shapes" tail 2>&1)" = "true" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" alias 2>&1 | tr '\n' ' ')" = "true 8 11 2 " ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" show 2>&1 | wc -c)" = "601" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" spawnmsg 2>&1 | grep -c 'detail xxxxxxxxxxxxxxxxxxxx)\]')" = "2" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" bindcap 2>&1)" = "8893" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" sortspawn 2>&1)" = "60" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" sortinst 2>&1)" = "60" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" mutual 2>&1)" = "209091" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" utf8 2>&1)" = "1022 true" ] \
+    && [ "$(RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" cbsum 2>&1)" = "8" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL scoped call shapes: $(for ss in deep tail alias show spawnmsg bindcap sortspawn sortinst mutual utf8 cbsum; do RESID_MEM_LIMIT=64 timeout 120 "$W/scope_shapes" $ss 2>&1 | tail -1 | cut -c1-60; done | tr '\n' ' ') $(grep -m1 -i error "$W/scope_shapes.log")"
+fi
+# A test that spawns runs at depth 0 (each job's region goes at its join),
+# the others run in scopes even where a spawning function's address is
+# taken, and failure texts made in scopes survive secret wiping (RB-46).
+if (cd "$ROOT" && "$COMPILER" test tests/runtime/mem/scope_tests_test.resid -o "$W/scope_tests") > "$W/scope_tests.log" 2>&1; RESID_MEM_LIMIT=64 timeout 120 "$W/scope_tests" > "$W/scope_tests.out" 2>&1; \
+    grep -q "Failures: 5 | Passed: 6" "$W/scope_tests.out" && [ "$(grep -c 'not negative (detail xxxxxxxxxxxxxxxxxxxx)' "$W/scope_tests.out")" = "3" ] \
+    && python3 -I -c 'import sys; open(sys.argv[1], "rb").read().decode("utf-8")' "$W/scope_tests.out"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL test-run scopes and spawns: $(grep -E 'budget|Failures|error' "$W/scope_tests.out" "$W/scope_tests.log" 2>/dev/null | head -3 | tr '\n' ' ')"
+fi
+# Argon2id over 64 MiB once in main and three times in one expression
+# (RB-46) within 320 MB, with the tag RFC 9106's algorithm gives (the crypto
+# suite checks the vectors; this one is from the implementation itself).
+# Measured 270 MB; before, 1.2 GB.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/argon2_bound.resid -o "$W/argon2_bound") > "$W/argon2_bound.log" 2>&1 \
+    && RESID_MEM_LIMIT=320 timeout 120 "$W/argon2_bound" > "$W/argon2_bound.out" 2>&1 \
+    && [ "$(tr '\n' ' ' < "$W/argon2_bound.out")" = "7d131dcff56188d98bd95a9d8976e8d98ffdc13af9465f6beb44bc543f43fb9b 192 " ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL Argon2id memory bound: $(tail -1 "$W/argon2_bound.out" "$W/argon2_bound.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # Volatile raw loads and stores (lower.resid): two processes pass a counter
 # through a shared page, each polling with resid_raw_loadv64; a plain load
 # is hoisted out of the loop and the program never ends. Built from its own

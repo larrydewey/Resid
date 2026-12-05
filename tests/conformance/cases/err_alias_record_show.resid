@@ -1,0 +1,8 @@
+// No alias takes a behavior instance (E0266): `type Card = Raw` is Raw
+// where it is compiled, so a redacting Show(Card) held for a call's result
+// and printed the raw record from a parameter. Declare a record instead.
+type Raw = { Str number; };
+type Card = Raw;
+Str redact(Card c) { return "<card hidden>"; }
+Show(Card) = redact;
+Int main() { return 0; }

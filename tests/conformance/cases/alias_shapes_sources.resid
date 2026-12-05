@@ -1,0 +1,67 @@
+// Aliases where the red team (RB-46 round 5) found them read by their
+// written name: parameters holding containers of aliases, loop variables,
+// generic copies at an alias (Show, index, Option, a nested list),
+// serialize, generic records and sums instantiated at an alias, an alias
+// of a container as a field, a map value, an option, a result and a
+// parameter, captures, a variant named like an alias, a record named with
+// an alias's prefix, and binding a call's result at its own alias. Every
+// type text is erased once at the source (lw_graph_erase, lw_fs_erase).
+type Pin = Int;
+type Temp = Float;
+type Temps = List(Temp);
+type Box(T) = { T v; };
+type Pair(A, B) = { A a; B b; };
+type Wrap(T) = Has(T) | Nope;
+type Slot = Pin | Free;
+type PinSet = { List(Pin) ps; };
+type Holder = { Temps ts; };
+type Rec = { Pin p; Temp t; List(Temp) ts; };
+Pin pin(Int n) { List(Str) xs = [f"{n}"]; return 4000 + str_len(xs[0]) + n; }
+Temp temp(Int n) { List(Str) xs = [f"{n}"]; return (Float) str_len(xs[0]) + 0.5 + (Float) (n - 7); }
+Temps mk(Int n) { return [temp(n), temp(n + 2)]; }
+Int sum2(Temps t) { return t.len(); }
+Str sh(List(Temp) ts, Option(Temp) o, Map(Str, Temp) m, List(Pin) ps) { return f"{ts} {ts[1]} {o} {m} {ps} {ps[0]}"; }
+Str loop(List(Pin) ps) {
+    StrBuf b = StrBuf();
+    StrBuf b2 = b.push("loop");
+    return lp(ps, 0, b2);
+}
+Str lp(List(Pin) ps, Int i, StrBuf acc) { if (i >= ps.len()) { return acc.finish(); } return lp(ps, i + 1, acc.push(f" {ps[i]}")); }
+@needs(Show(T))
+Str show_all(List(T) xs) { return f"{xs} {xs[0]} {Some(xs[0])} {[xs, xs]}"; }
+Str name(Slot s) { return match s { Pin => "pin", Free => "free" }; }
+@requires(args)
+Int main() {
+    Int n = str_len(args.get(0)) * 0 + 7;
+    println(f"param {sh([temp(n), temp(n + 1)], Some(temp(n)), {"k": temp(n)}, [pin(n)])}");
+    List(Temp) ts = [temp(n), temp(n + 1)];
+    List(Pin) ps = [pin(n), pin(n + 5)];
+    for (Temp t in ts) { println(f"for {t}"); }
+    for (Pin p in ps) { println(f"for {p}"); }
+    println(loop(ps));
+    println(f"generic {show_all(ts)} | {show_all(ps)}");
+    Rec r = Rec {.p = pin(n), .t = temp(n), .ts = [temp(n)]};
+    println(serialize(r));
+    println(f"{serialize(ps)} {serialize(Some(temp(n)))} {serialize(pin(n))}");
+    Box(Pin) b = Box {.v = pin(n)};
+    Pair(Pin, Temp) pr = Pair {.a = pin(n), .b = temp(n)};
+    Box(Option(Pin)) bo = Box {.v = Some(pin(n))};
+    List(Box(Temp)) lb = [Box {.v = temp(n)}];
+    Wrap(Box(Temp)) w = Has(Box {.v = temp(n)});
+    println(f"generic rec {b.v} {pr} {bo.v} {lb} {w}");
+    Holder h = Holder {.ts = mk(n)};
+    Option(Temps) o = Some(mk(n));
+    Map(Str, Temps) m = {"k": mk(n)};
+    println(f"alias of a container {h.ts} {mk(n)} {o} {m} {sum2(h.ts)}");
+    Str closure(Int) f = lambda(k) { f"clo {ps} {ps[0]} {ts}" };
+    println(f(1));
+    Result(Str, RegionError) sr = spawn () { return f"spawn {ps} {ps[0]} {ts}"; };
+    println(sr else { "err" });
+    Slot sa = if (n > 3) { Pin } else { Free };
+    println(f"variant {name(sa)} {name(Free)}");
+    PinSet s = PinSet {.ps = [pin(n), pin(n + 1)]};
+    println(f"prefix {s} {s.ps.len()}");
+    Pin bound = pin(n);
+    println(f"bound {bound}");
+    return 0;
+}

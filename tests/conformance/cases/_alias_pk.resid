@@ -1,0 +1,4 @@
+// Helper for alias_str_call_show / err_alias_import_secret: a public alias
+// Pk of Str, the name a program importing it may also declare.
+pub type Pk = Str;
+pub Pk mkq(Str s) { return s; }

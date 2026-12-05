@@ -1,0 +1,7 @@
+// A spawn region returning a handle through an alias.
+type Fh = File;
+@requires(filesystem)
+Int main() {
+    Result(Fh, RegionError) r = spawn (filesystem) { return filesystem.open("/etc/hostname"); };
+    return 0;
+}

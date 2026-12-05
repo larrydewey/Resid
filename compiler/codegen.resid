@@ -471,11 +471,11 @@ type PRes = { Int pos; Str ty; Str err; };
 // identically-named fields exactly (sun[i] = a declared sum type's name,
 // suv[i] = "Variant:Payload|..." encoded as "names;types", both "|"-joined
 // and index-aligned — see typecheck.resid for the full comment).
-type Funcs = { List(Int) fpos; Map(Str, Int) leaf; List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) growable; List(Str) sun; List(Str) suv; };
+type Funcs = { List(Int) fpos; Map(Str, Int) leaf; List(Str) names; List(Str) pts; List(Str) pns; List(Str) rets; List(Str) reqs; List(Str) ceils; List(Str) stn; List(Str) stf; List(Str) bnames; List(Str) bparams; List(Str) bfns; List(Str) ctn; List(Str) ctb; List(Str) ctc; Map(Str, Int) growable; List(Str) sun; List(Str) suv; CTM ctm; };
 
 Funcs funcs_empty() {
     Map(Str, Int) empty = {"__EMPTY__": -1};
-    return Funcs {.fpos = [], .leaf = empty, .names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .ctn = [], .ctb = [], .ctc = [], .growable = empty, .sun = [], .suv = []};
+    return Funcs {.fpos = [], .leaf = empty, .names = [], .pts = [], .pns = [], .rets = [], .reqs = [], .ceils = [], .stn = [], .stf = [], .bnames = [], .bparams = [], .bfns = [], .ctn = [], .ctb = [], .ctc = [], .ctm = ctm_none(), .growable = empty, .sun = [], .suv = []};
 }
 
 // Behavior declaration probe: `Ord(Point) = by_y;` starting at an ident
@@ -548,6 +548,191 @@ Str ct_base_of(List(Str) ctn, List(Str) ctb, Str ty) {
     Int i = ct_rank(ctn, ty);
     if (i < 0) { return ty; }
     return ctb[i];
+}
+
+// A type as lowering represents it (RB-46): every alias, of a scalar, a
+// record, a list or any type (constraint types included), replaced by
+// what its chain names, at the top and inside brackets (`List(Temp)` is
+// `List(Float)`). A value's register then always matches the function
+// that made it: a call returning `type Pin = Int` was emitted returning a
+// pointer while the function returned an i64, and a hole or a list slot
+// read the integer as an address. No alias is given instances (E0266), so
+// nothing is dispatched on an alias's name.
+Str ct_erase(List(Str) ctn, List(Str) ctb, Str ty) { return ct_erase_text(ctn, ctb, str_trim(ty)); }
+
+Str ct_chain(List(Str) ctn, List(Str) ctb, Str t, Int n) {
+    Str b = ct_base_of(ctn, ctb, t);
+    if (b == t || n >= 64) { return b; }
+    return ct_chain(ctn, ctb, str_trim(b), n + 1);
+}
+
+// The scalar a chain ends at, or "".
+Str ct_scalar_end(List(Str) ctn, List(Str) ctb, Str t) {
+    Str e = ct_chain(ctn, ctb, t, 0);
+    if (e == t) { return ""; }
+    Str ll = ll_ty(e);
+    return if (scal_ll(ll) && !str_starts_with(ll, "<")) { e } else { "" };
+}
+
+// The alias table indexed once, with each alias's full expansion
+// memoised (RB-46): `ix` names each alias's first entry, `use` the aliases
+// to replace (all of them, the plain ones, or those hiding a secret or a
+// handle), `full` what each in use erases to, `cost` how many aliases its
+// expansion replaced, or a refusal: -1 for an alias that names itself
+// (`type A = List(A)`, directly or through others), -2 for one expanding
+// more than 4096 aliases (`type A2 = Map(A1, A1)` doubles at each step;
+// a chain 4097 long), -3 for one naming such an alias. The checker refuses
+// them (gm_unknown_types, which reports -1 and -2 at the alias itself),
+// and the name is left as it is. Erasing a text (ct_erase_m) is then one
+// pass, whatever the chains and nesting.
+type CTM = { Map(Str, Int) ix; List(Bool) use; List(Str) full; List(Int) cost; };
+// The walk: memoised text and cost, the aliases being expanded (at their
+// depth), and the lowest such depth the last expansion reached back to.
+type CTS = { Map(Int, Str) txt; Map(Int, Int) cost; Map(Int, Int) busy; Int low; };
+type CTE = { Str acc; Int cost; Bool bad; Int low; CTS s; };
+
+pub CTM ctm_none() {
+    Map(Str, Int) e = {};
+    return CTM {.ix = e, .use = [], .full = [], .cost = []};
+}
+
+// The memo of aliases ns (named bs) with those in `use` replaced.
+pub CTM ct_memo(List(Str) ns, List(Str) bs, List(Bool) use) {
+    if (ns.len() == 0) { return ctm_none(); }
+    Map(Str, Int) e = {};
+    Map(Str, Int) ix = ct_ix(ns, 0, e);
+    Map(Int, Str) t0 = {};
+    Map(Int, Int) c0 = {};
+    CTS s = ct_mx_all(ns, bs, ix, use, 0, CTS {.txt = t0, .cost = c0, .busy = c0, .low = ct_nolow()});
+    return CTM {.ix = ix, .use = use, .full = ct_m_full(ns, s, 0, ListBuf()), .cost = ct_m_cost(ns, s, 0, ListBuf())};
+}
+
+Int ct_nolow() { return 1 << 40; }
+
+// Every alias in use (all true).
+pub List(Bool) ct_all_use(List(Str) ns, Int i, ListBuf(Bool) acc) {
+    if (i >= ns.len()) { return acc.finish(); }
+    return ct_all_use(ns, i + 1, acc.push(true));
+}
+
+Map(Str, Int) ct_ix(List(Str) ns, Int i, Map(Str, Int) m) {
+    if (i >= ns.len()) { return m; }
+    // A name two modules declare is the first one's (ct_rank's answer).
+    return ct_ix(ns, i + 1, if (m.contains(ns[i])) { m } else { m.insert(ns[i], i) });
+}
+
+CTS ct_mx_all(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Int i, CTS s) {
+    if (i >= ns.len()) { return s; }
+    return ct_mx_all(ns, bs, ix, use, i + 1, if (use[i]) { ct_mx(ns, bs, ix, use, i, 0, s) } else { s });
+}
+
+List(Str) ct_m_full(List(Str) ns, CTS s, Int i, ListBuf(Str) acc) {
+    if (i >= ns.len()) { return acc.finish(); }
+    return ct_m_full(ns, s, i + 1, acc.push(s.txt.get(i) else { ns[i] }));
+}
+
+List(Int) ct_m_cost(List(Str) ns, CTS s, Int i, ListBuf(Int) acc) {
+    if (i >= ns.len()) { return acc.finish(); }
+    return ct_m_cost(ns, s, i + 1, acc.push(s.cost.get(i) else { 0 }));
+}
+
+// Alias i's expansion at walk depth `depth`, memoised in s; s.low is the
+// lowest depth of an alias still being expanded that it reached (a cycle
+// through it), or ct_nolow().
+CTS ct_mx(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Int i, Int depth, CTS s) {
+    if (s.cost.contains(i)) { return CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy, .low = ct_nolow()}; }
+    Int bd = s.busy.get(i) else { 0 - 1 };
+    if (bd >= 0) { return CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy, .low = bd}; }
+    CTE e = ct_mtext(ns, bs, ix, use, str_trim(bs[i]), 0, 0, "", 1, false, ct_nolow(), depth, CTS {.txt = s.txt, .cost = s.cost, .busy = s.busy.insert(i, depth), .low = ct_nolow()});
+    Bool cyc = e.low <= depth;
+    Int code = if (cyc) { 0 - 1 } else { if (e.bad) { 0 - 3 } else { if (e.cost > 4096) { 0 - 2 } else { e.cost } } };
+    return CTS {.txt = e.s.txt.insert(i, if (code < 0) { ns[i] } else { str_trim(e.acc) }), .cost = e.s.cost.insert(i, code), .busy = e.s.busy.remove(i), .low = if (e.low < depth) { e.low } else { ct_nolow() }};
+}
+
+// Text t from i with each alias in use replaced by its expansion; `from`
+// is where the text not yet copied to acc starts; `bad`: a named alias is
+// refused; `low`: the lowest depth reached back to.
+CTE ct_mtext(List(Str) ns, List(Str) bs, Map(Str, Int) ix, List(Bool) use, Str t, Int i, Int from, Str acc, Int cost, Bool bad, Int low, Int depth, CTS s) {
+    Int n = str_len(t);
+    if (i >= n) { return CTE {.acc = acc + str_slice(t, from, n), .cost = cost, .bad = bad, .low = low, .s = s}; }
+    Int c = str_char_at(t, i);
+    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (!id0) { return ct_mtext(ns, bs, ix, use, t, i + 1, from, acc, cost, bad, low, depth, s); }
+    Int e = ct_ident_end(t, i + 1);
+    Int j = ct_word_at(ix, use, t, i, e, c);
+    if (j < 0) { return ct_mtext(ns, bs, ix, use, t, e, from, acc, cost, bad, low, depth, s); }
+    CTS s2 = ct_mx(ns, bs, ix, use, j, depth + 1, s);
+    // An alias still being expanded (a cycle) has no cost yet.
+    Int cj = if (s2.cost.contains(j)) { s2.cost.get(j) else { 0 - 1 } } else { 0 };
+    return ct_mtext(ns, bs, ix, use, t, e, e, acc + str_slice(t, from, i) + (s2.txt.get(j) else { ns[j] }), if (cj > 0) { cost + cj } else { cost }, bad || cj < 0, min(low, s2.low), depth, s2);
+}
+
+// The alias in use that the identifier t[i..e) names, or -1. A type's name
+// starts with a capital (E0222); a field's or a parameter's in the same
+// text does not, and a name before `(` is a generic type's.
+Int ct_word_at(Map(Str, Int) ix, List(Bool) use, Str t, Int i, Int e, Int c) {
+    if (c < 65 || c > 90 || (e < str_len(t) && str_char_at(t, e) == 40)) { return 0 - 1; }
+    Int j = ix.get(str_slice(t, i, e)) else { 0 - 1 };
+    return if (j >= 0 && j < use.len() && use[j]) { j } else { 0 - 1 };
+}
+
+// Text t with every alias the memo uses replaced by what it names, in one
+// pass; t itself when it names none.
+pub Str ct_erase_m(CTM m, Str t) {
+    if (m.full.len() == 0 || !ct_m_any(m, t, 0)) { return t; }
+    return ct_m_in(m, t, 0, 0, "");
+}
+
+Bool ct_m_any(CTM m, Str t, Int i) {
+    Int n = str_len(t);
+    if (i >= n) { return false; }
+    Int c = str_char_at(t, i);
+    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (!id0) { return ct_m_any(m, t, i + 1); }
+    Int e = ct_ident_end(t, i + 1);
+    return ct_word_at(m.ix, m.use, t, i, e, c) >= 0 || ct_m_any(m, t, e);
+}
+
+Str ct_m_in(CTM m, Str t, Int i, Int from, Str acc) {
+    Int n = str_len(t);
+    if (i >= n) { return acc + str_slice(t, from, n); }
+    Int c = str_char_at(t, i);
+    Bool id0 = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (!id0) { return ct_m_in(m, t, i + 1, from, acc); }
+    Int e = ct_ident_end(t, i + 1);
+    Int j = ct_word_at(m.ix, m.use, t, i, e, c);
+    if (j < 0) { return ct_m_in(m, t, e, from, acc); }
+    return ct_m_in(m, t, e, e, acc + str_slice(t, from, i) + m.full[j]);
+}
+
+// Whether alias `name` is refused (ct_memo), and why: its cost code.
+pub Bool ct_memo_bad(CTM m, Str name) { return ct_memo_code(m, name) < 0; }
+
+pub Int ct_memo_code(CTM m, Str name) {
+    Int j = m.ix.get(name) else { 0 - 1 };
+    return if (j >= 0 && j < m.cost.len() && m.use[j]) { m.cost[j] } else { 0 };
+}
+
+// Lowering's erasure through its signatures' memo (Funcs.ctm).
+Str ct_erase_f(Funcs fs, Str t) { return ct_erase_m(fs.ctm, str_trim(t)); }
+Str ct_erase_fx(Funcs fs, Str t) { return ct_erase_m(fs.ctm, t); }
+
+// A text of types (one type, a record's "name:Type,..." fields, a
+// function's parameter list, a sum's payloads) with every alias, of a
+// scalar, a record, a list or any type, replaced by what it names: the
+// type lowering compiles (RB-46). No alias has instances of its own
+// (E0266), so nothing is dispatched on an alias's name. It builds the
+// memo for one text; a pass erasing many uses one memo (ct_erase_m).
+Str ct_erase_text(List(Str) ctn, List(Str) ctb, Str t) {
+    if (ctn.len() == 0) { return t; }
+    return ct_erase_m(ct_memo(ctn, ctb, ct_all_use(ctn, 0, ListBuf())), t);
+}
+
+Int ct_ident_end(Str t, Int i) {
+    if (i >= str_len(t)) { return i; }
+    Int c = str_char_at(t, i);
+    Bool ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95;
+    return if (ok) { ct_ident_end(t, i + 1) } else { i };
 }
 
 // Inline refinement `[ ... ]`: scan the flat token stream to the closing
@@ -833,8 +1018,83 @@ Str ll_ty(Str ty) {
         Str digits = str_slice(ty, skip, str_len(ty) - 1);
         return "i" + digits;
     }
+    // A scalar alias or constraint type (`type Pin = Int`, `type Temp =
+    // Float`, `type Small = Int where ...`, an alias of one) is its base's
+    // register (sa_put, set by lowering): a call returning one was emitted
+    // returning a pointer while its function returned the base, and a
+    // hole formatting it read the integer as an address (RB-46).
+    Str sa = sa_ll(ty);
+    if (sa != "") { return sa; }
     // A fixed-capacity value (spec §44) is a pointer to its storage (fixed_arr_ty).
     return "ptr";
+}
+
+// ─── Scalar aliases' registers ─────────────────────────────────────────
+// A table (lowering's, lw_program: sa_reset and sa_put for every alias
+// whose chain ends at a scalar) from a type name to its base's LLVM type,
+// read by ll_ty. Words: 0 the count, then 4096 slots of {key, code}; a
+// key is the name's FNV-1a hash with its length in the top bits (never
+// 0), a code the integer width (i1 .. i512), or -1 double, -2 float,
+// -3 half, -4 fp128.
+pub Int sa_word() { return resid_raw_global("resid_scal_alias", 8 + 4096 * 16); }
+Int sa_slots() { return 4096; }
+
+Int sa_hash(Str s, Int i, Int h) {
+    if (i >= str_len(s)) { return ((h & 72057594037927935) | ((str_len(s) & 127) << 56)) | 1; }
+    return sa_hash(s, i + 1, wrapping_mul(h ^ str_char_at(s, i), 1099511628211));
+}
+
+pub Int sa_reset() { return sa_clear(0); }
+Int sa_clear(Int i) {
+    if (i > sa_slots() * 2) { return 0; }
+    Int _w = resid_raw_store64(sa_word() + i * 8, 0);
+    return sa_clear(i + 1);
+}
+
+// Register `name` as having the LLVM type `ll` (a scalar's); 0, or -1 when
+// the table is full or ll is not one it codes (the name stays a pointer).
+pub Int sa_put(Str name, Str ll) {
+    Int code = sa_code(ll);
+    if (code == 0 || resid_raw_load64(sa_word()) >= sa_slots() / 2) { return 0 - 1; }
+    Int k = sa_hash(name, 0, 1469598103934665603);
+    Int at = sa_find(k, (k & 2147483647) % sa_slots(), 0);
+    if (at < 0) { return 0 - 1; }
+    Int fresh = if (resid_raw_load64(sa_word() + 8 + at * 16) == 0) { 1 } else { 0 };
+    Int _a = resid_raw_store64(sa_word() + 8 + at * 16, k);
+    Int _b = resid_raw_store64(sa_word() + 16 + at * 16, code);
+    Int _c = resid_raw_store64(sa_word(), resid_raw_load64(sa_word()) + fresh);
+    return 0;
+}
+
+// The slot holding key k or the empty one it would go in, probing from i.
+Int sa_find(Int k, Int i, Int n) {
+    if (n >= sa_slots()) { return 0 - 1; }
+    Int kk = resid_raw_load64(sa_word() + 8 + i * 16);
+    if (kk == k || kk == 0) { return i; }
+    return sa_find(k, (i + 1) % sa_slots(), n + 1);
+}
+
+Int sa_code(Str ll) {
+    if (ll == "double") { return 0 - 1; }
+    if (ll == "float") { return 0 - 2; }
+    if (ll == "half") { return 0 - 3; }
+    if (ll == "fp128") { return 0 - 4; }
+    Int n = str_len(ll);
+    if (n < 2 || str_char_at(ll, 0) != 105 || !str_is_int(str_slice(ll, 1, n))) { return 0; }
+    return str_parse_int(str_slice(ll, 1, n));
+}
+
+Str sa_ll(Str ty) {
+    if (resid_raw_load64(sa_word()) == 0) { return ""; }
+    Int k = sa_hash(ty, 0, 1469598103934665603);
+    Int at = sa_find(k, (k & 2147483647) % sa_slots(), 0);
+    if (at < 0 || resid_raw_load64(sa_word() + 8 + at * 16) != k) { return ""; }
+    Int c = resid_raw_load64(sa_word() + 16 + at * 16);
+    if (c == 0 - 1) { return "double"; }
+    if (c == 0 - 2) { return "float"; }
+    if (c == 0 - 3) { return "half"; }
+    if (c == 0 - 4) { return "fp128"; }
+    return f"i{c}";
 }
 
 // The storage layout of a fixed-capacity type: an inline array.
@@ -965,7 +1225,7 @@ List(Str) hdr_map_typed() {
 // Runtime declarations added after the long hdr_core lists; both mains
 // append these.
 List(Str) hdr_extra() {
-    return ["declare i64 @resid_sandbox_confine_listening(ptr, ptr)", "declare ptr @resid_tcp_recv_some_u8(i64, i64)", "declare ptr @resid_bl_get(ptr, i64)", "declare ptr @resid_bl_get_nc(ptr, i64)", "declare ptr @resid_bl_set(ptr, i8, i64, i64)", "declare ptr @resid_bl_set2(ptr, i64, i64, i64, i64)", "declare ptr @resid_bl_get_v(ptr, i64, ptr, i64)", "declare i64 @resid_bl_vlen(ptr)", "declare ptr @resid_list_set2_w(ptr, i64, i64, i64, i64)", "declare ptr @resid_bl_push_own(ptr, ptr)", "declare ptr @resid_bl_buf_push(ptr, ptr)", "declare ptr @resid_list_const_u8(ptr, i64, ptr)", "declare ptr @resid_list_set_w(ptr, i8, i64, i64)", "declare ptr @resid_list_push_k(ptr, ptr, i64)", "declare ptr @resid_list_push_own(ptr, ptr, i64)", "declare ptr @resid_listbuf_new_k(i64)", "declare ptr @resid_list_rawify(ptr, i64)", "declare ptr @resid_list_const_i64r(ptr, i64, ptr)", "declare ptr @resid_list_const_boolr(ptr, i64, ptr)", "declare ptr @resid_range_list_r(i64, i64)", "declare ptr @resid_range_list_incl_r(i64, i64)", "declare ptr @resid_list_rec_at(ptr, i64, i64)", "declare i64 @resid_list_elems(ptr, i64)", "declare ptr @resid_list_inline(ptr, i64)", "declare ptr @resid_list_rec_borrow(ptr, i64, i64, ptr)", "declare ptr @resid_list_set_rec_wb(ptr, i64, ptr, i64)", "declare ptr @resid_list_set_rec_wbf(ptr, i64, ptr, i64, ptr, ptr)", "declare ptr @resid_list_push_rec(ptr, ptr, i64)", "declare ptr @resid_list_slice_rec(ptr, i64, i64, i64)", "declare ptr @resid_listbuf_push_rec(ptr, ptr, i64)", "declare ptr @resid_list_set_rec(ptr, i8, i64, ptr, i64)", "declare void @resid_ol_check(i64, i64)", "declare ptr @resid_rec_reuse_ny(ptr, i64, i8)", "declare void @resid_ol_put(ptr, ptr, i64)", "declare ptr @resid_decp_from_str(ptr, i64)", "declare ptr @resid_decp_from_i64(i64, i64)", "declare ptr @resid_decp_round(ptr, i64)", "declare ptr @resid_decp_add(ptr, ptr, i64)", "declare ptr @resid_decp_sub(ptr, ptr, i64)", "declare ptr @resid_decp_mul(ptr, ptr, i64)", "declare ptr @resid_decp_div(ptr, ptr, i64)", "declare ptr @resid_decp_neg(ptr)", "declare i64 @resid_decp_cmp(ptr, ptr)", "declare ptr @resid_decp_to_str(ptr, i8)", "declare i64 @resid_decp_to_i64(ptr)", "declare double @resid_decp_to_f64(ptr)", "declare void @resid_handle_release(ptr)", "declare ptr @resid_spawn(ptr, ptr)", "declare ptr @resid_spawn_start(ptr, ptr)", "declare ptr @resid_spawn_c(ptr, ptr, i64)", "declare ptr @resid_spawn_start_c(ptr, ptr, i64)", "declare ptr @resid_spawn_wait(ptr)", "declare ptr @resid_spawn_out()", "declare ptr @resid_spawn_release(ptr)", "declare ptr @resid_ok_box(ptr)", "declare ptr @resid_sacc_from(ptr)", "declare ptr @resid_sacc_append(ptr, ptr)", "declare ptr @resid_sacc_append_int(ptr, i64)", "declare ptr @resid_gmalloc(i64)", "declare void @resid_gfree(ptr)", "declare i64 @resid_bulk_push()", "declare i64 @resid_bulk_pop()", "declare i64 @resid_mem_mark()", "declare i64 @resid_mem_since_mark()", "declare i64 @resid_stack_left()", "declare i64 @str_index_of(ptr, ptr, i64)", "declare ptr @str_sha256(ptr)", "declare i8 @resid_fs_write_hex(ptr, ptr)", "declare i8 @resid_fs_append_hex(ptr, ptr)", "declare ptr @resid_decp_persist(ptr)", "declare i64 @resid_scope_push()", "declare void @resid_scope_pop(i64)", "declare i1 @resid_sb_print(ptr, i8)", "declare i8 @resid_print_bytes(ptr)", "declare ptr @resid_box_alloc(i64, i64, ptr)", "declare ptr @resid_sb2_push(ptr, ptr, ptr)", "declare ptr @resid_sb2_push_cp(ptr, ptr, i64)", "declare ptr @resid_sb2_finish(ptr, ptr)", "declare ptr @resid_sb2_lim()", "declare i1 @resid_sb2_print(ptr, ptr, i8)", "declare void @resid_sb2_discard(ptr, ptr)", "declare ptr @resid_fsb_push(ptr, i64, ptr)", "declare ptr @resid_fsb_push_cp(ptr, i64, i64)", "declare ptr @resid_fbb_push(ptr, i64, i64)", "declare void @resid_fb_overflow(i64, i64)", "declare ptr @resid_bytes_show(ptr, i64)", "declare ptr @resid_map_format_t(ptr, i8, i8, ptr, ptr)", "declare ptr @resid_set_format_t(ptr, i8, ptr)", "declare ptr @resid_list_show_t(ptr, i8)", "declare ptr @resid_fmt_radix(ptr, i64)", "declare ptr @resid_fmt_group(ptr)", "declare ptr @resid_fmt_case(ptr, i64)", "declare ptr @resid_fmt_sign(ptr, i64)", "declare ptr @resid_fmt_pad(ptr, i64)", "declare ptr @resid_fmt_style(double, i64)", "declare void @resid_fb_underfill(i64, i64)", "declare i64 @resid_str_ascii_len(ptr)", "declare i64 @resid_char_at_n(ptr, i64, i64)", "declare double @llvm.sqrt.f64(double)", "declare i64 @resid_disp_connect()", "declare ptr @resid_disp_pair()", "declare i8 @resid_disp_send(i64, ptr, i64)", "declare ptr @resid_disp_recv(i64, i64)", "declare ptr @resid_disp_poll(ptr, ptr, i64)", "declare i64 @resid_disp_recv_fd()", "declare i8 @resid_disp_close(i64)", "declare i64 @resid_disp_shm_new(i64)", "declare i64 @resid_disp_shm_fd(i64)", "declare i8 @resid_disp_shm_put(i64, i64, ptr, i64)", "declare i8 @resid_disp_shm_free(i64)", "declare i64 @resid_disp_connect_wayland()", "declare i64 @resid_disp_connect_rsp()", "declare i64 @resid_a11y_connect()", "declare i64 @resid_disp_connect_x11()", "declare ptr @resid_disp_fd_read(i64, i64)", "declare ptr @resid_disp_x11_auth()", "declare ptr @resid_dbg_dump(i64, i64)", "declare ptr @resid_list_fill_w(ptr, i8, i64, i64, i64)", "declare ptr @resid_list_fill(ptr, i8, i64, i64, ptr)", "declare ptr @resid_list_grow_w(ptr, i64, i64, i64)", "declare ptr @resid_list_grow(ptr, i64, ptr, i64)", "declare ptr @resid_list_grow_o_w(ptr, i8, i64, i64, i64)", "declare ptr @resid_list_grow_o(ptr, i8, i64, ptr, i64)", "declare i8 @resid_disp_shm_put32(i64, i64, ptr, i64, i64)", "declare ptr @resid_fs_create(ptr)", "declare ptr @resid_fs_create_new(ptr)", "declare i8 @resid_fs_is_open(ptr)", "declare i64 @resid_fs_size(ptr)", "declare i8 @resid_fs_write_handle(ptr, ptr)", "declare ptr @resid_fs_read_some(ptr, i64)", "declare ptr @resid_fs_read_at(ptr, i64, i64)", "declare i64 @resid_fs_try_lock(ptr)", "declare i8 @resid_fs_unlock(ptr)", "declare i8 @resid_fs_set_mode(ptr, i64)", "declare ptr @resid_fs_create_mode(ptr, i64)", "declare ptr @resid_fs_create_new_mode(ptr, i64)", "declare ptr @resid_fs_open_rw(ptr)"];
+    return ["declare i64 @resid_sandbox_confine_listening(ptr, ptr)", "declare ptr @resid_tcp_recv_some_u8(i64, i64)", "declare ptr @resid_bl_get(ptr, i64)", "declare ptr @resid_bl_get_nc(ptr, i64)", "declare ptr @resid_bl_set(ptr, i8, i64, i64)", "declare ptr @resid_bl_set2(ptr, i64, i64, i64, i64)", "declare ptr @resid_bl_get_v(ptr, i64, ptr, i64)", "declare i64 @resid_bl_vlen(ptr)", "declare ptr @resid_list_set2_w(ptr, i64, i64, i64, i64)", "declare ptr @resid_bl_push_own(ptr, ptr)", "declare ptr @resid_bl_buf_push(ptr, ptr)", "declare ptr @resid_list_const_u8(ptr, i64, ptr)", "declare ptr @resid_list_set_w(ptr, i8, i64, i64)", "declare ptr @resid_list_push_k(ptr, ptr, i64)", "declare ptr @resid_list_push_own(ptr, ptr, i64)", "declare ptr @resid_listbuf_new_k(i64)", "declare ptr @resid_list_rawify(ptr, i64)", "declare ptr @resid_list_const_i64r(ptr, i64, ptr)", "declare ptr @resid_list_const_boolr(ptr, i64, ptr)", "declare ptr @resid_range_list_r(i64, i64)", "declare ptr @resid_range_list_incl_r(i64, i64)", "declare ptr @resid_list_rec_at(ptr, i64, i64)", "declare i64 @resid_list_elems(ptr, i64)", "declare ptr @resid_list_inline(ptr, i64)", "declare ptr @resid_list_rec_borrow(ptr, i64, i64, ptr)", "declare ptr @resid_list_set_rec_wb(ptr, i64, ptr, i64)", "declare ptr @resid_list_set_rec_wbf(ptr, i64, ptr, i64, ptr, ptr)", "declare ptr @resid_list_push_rec(ptr, ptr, i64)", "declare ptr @resid_list_slice_rec(ptr, i64, i64, i64)", "declare ptr @resid_listbuf_push_rec(ptr, ptr, i64)", "declare ptr @resid_list_set_rec(ptr, i8, i64, ptr, i64)", "declare void @resid_ol_check(i64, i64)", "declare ptr @resid_rec_reuse_ny(ptr, i64, i8)", "declare void @resid_ol_put(ptr, ptr, i64)", "declare ptr @resid_decp_from_str(ptr, i64)", "declare ptr @resid_decp_from_i64(i64, i64)", "declare ptr @resid_decp_round(ptr, i64)", "declare ptr @resid_decp_add(ptr, ptr, i64)", "declare ptr @resid_decp_sub(ptr, ptr, i64)", "declare ptr @resid_decp_mul(ptr, ptr, i64)", "declare ptr @resid_decp_div(ptr, ptr, i64)", "declare ptr @resid_decp_neg(ptr)", "declare i64 @resid_decp_cmp(ptr, ptr)", "declare ptr @resid_decp_to_str(ptr, i8)", "declare i64 @resid_decp_to_i64(ptr)", "declare double @resid_decp_to_f64(ptr)", "declare void @resid_handle_release(ptr)", "declare ptr @resid_spawn(ptr, ptr)", "declare ptr @resid_spawn_start(ptr, ptr)", "declare ptr @resid_spawn_c(ptr, ptr, i64)", "declare ptr @resid_spawn_start_c(ptr, ptr, i64)", "declare ptr @resid_spawn_wait(ptr)", "declare ptr @resid_spawn_out()", "declare ptr @resid_spawn_release(ptr)", "declare ptr @resid_ok_box(ptr)", "declare ptr @resid_sacc_from(ptr)", "declare ptr @resid_sacc_append(ptr, ptr)", "declare ptr @resid_sacc_append_int(ptr, i64)", "declare ptr @resid_gmalloc(i64)", "declare void @resid_gfree(ptr)", "declare i64 @resid_bulk_push()", "declare i64 @resid_bulk_pop()", "declare i64 @resid_mem_mark()", "declare i64 @resid_mem_since_mark()", "declare i64 @resid_stack_left()", "declare i64 @str_index_of(ptr, ptr, i64)", "declare ptr @str_sha256(ptr)", "declare i8 @resid_fs_write_hex(ptr, ptr)", "declare i8 @resid_fs_append_hex(ptr, ptr)", "declare ptr @resid_decp_persist(ptr)", "declare i64 @resid_scope_push()", "declare void @resid_scope_pop(i64)", "declare i1 @resid_sb_print(ptr, i8)", "declare i8 @resid_print_bytes(ptr)", "declare ptr @resid_box_alloc(i64, i64, ptr)", "declare ptr @resid_sb2_push(ptr, ptr, ptr)", "declare ptr @resid_sb2_push_cp(ptr, ptr, i64)", "declare ptr @resid_sb2_finish(ptr, ptr)", "declare ptr @resid_sb2_lim()", "declare i1 @resid_sb2_print(ptr, ptr, i8)", "declare void @resid_sb2_discard(ptr, ptr)", "declare ptr @resid_fsb_push(ptr, i64, ptr)", "declare ptr @resid_fsb_push_cp(ptr, i64, i64)", "declare ptr @resid_fbb_push(ptr, i64, i64)", "declare void @resid_fb_overflow(i64, i64)", "declare ptr @resid_bytes_show(ptr, i64)", "declare ptr @resid_map_format_t(ptr, i8, i8, ptr, ptr)", "declare ptr @resid_set_format_t(ptr, i8, ptr)", "declare ptr @resid_list_show_t(ptr, i8)", "declare ptr @resid_fmt_radix(ptr, i64)", "declare ptr @resid_fmt_group(ptr)", "declare ptr @resid_fmt_case(ptr, i64)", "declare ptr @resid_fmt_sign(ptr, i64)", "declare ptr @resid_fmt_pad(ptr, i64)", "declare ptr @resid_fmt_style(double, i64)", "declare void @resid_fb_underfill(i64, i64)", "declare i64 @resid_str_ascii_len(ptr)", "declare i64 @resid_char_at_n(ptr, i64, i64)", "declare double @llvm.sqrt.f64(double)", "declare i64 @resid_disp_connect()", "declare ptr @resid_disp_pair()", "declare i8 @resid_disp_send(i64, ptr, i64)", "declare ptr @resid_disp_recv(i64, i64)", "declare ptr @resid_disp_poll(ptr, ptr, i64)", "declare i64 @resid_disp_recv_fd()", "declare i8 @resid_disp_close(i64)", "declare i64 @resid_disp_shm_new(i64)", "declare i64 @resid_disp_shm_fd(i64)", "declare i8 @resid_disp_shm_put(i64, i64, ptr, i64)", "declare i8 @resid_disp_shm_free(i64)", "declare i64 @resid_disp_connect_wayland()", "declare i64 @resid_disp_connect_rsp()", "declare i64 @resid_a11y_connect()", "declare i64 @resid_disp_connect_x11()", "declare ptr @resid_disp_fd_read(i64, i64)", "declare ptr @resid_disp_x11_auth()", "declare ptr @resid_dbg_dump(i64, i64)", "declare ptr @resid_list_fill_w(ptr, i8, i64, i64, i64)", "declare ptr @resid_list_fill(ptr, i8, i64, i64, ptr)", "declare ptr @resid_list_grow_w(ptr, i64, i64, i64)", "declare ptr @resid_list_grow(ptr, i64, ptr, i64)", "declare ptr @resid_list_grow_o_w(ptr, i8, i64, i64, i64)", "declare ptr @resid_list_grow_o(ptr, i8, i64, ptr, i64)", "declare i8 @resid_disp_shm_put32(i64, i64, ptr, i64, i64)", "declare ptr @resid_fs_create(ptr)", "declare ptr @resid_fs_create_new(ptr)", "declare i8 @resid_fs_is_open(ptr)", "declare i64 @resid_fs_size(ptr)", "declare i8 @resid_fs_write_handle(ptr, ptr)", "declare ptr @resid_fs_read_some(ptr, i64)", "declare ptr @resid_fs_read_at(ptr, i64, i64)", "declare i64 @resid_fs_try_lock(ptr)", "declare i8 @resid_fs_unlock(ptr)", "declare i8 @resid_fs_set_mode(ptr, i64)", "declare ptr @resid_fs_create_mode(ptr, i64)", "declare ptr @resid_fs_create_new_mode(ptr, i64)", "declare ptr @resid_fs_open_rw(ptr)", "declare i64 @resid_scope_try()"];
 }
 
 Bool is_dec_cg(Str t) {
@@ -3317,12 +3577,17 @@ List(Str) td_name_globals(List(Str) names, Int i, List(Str) acc) {
     return td_name_globals(names, k, acc.concat([g]));
 }
 
-List(Str) td_run_calls(List(Str) syms, Int i, List(Str) acc) {
+// A test that may start a spawn (lower.resid's rz_spawn_names) runs as
+// before, at depth 0, where a joined job's region goes at the join; the
+// others in a scope of their own, freed before the next test
+// (resid_test_run, RB-46).
+List(Str) td_run_calls(List(Str) syms, List(Str) flat, Int i, List(Str) acc) {
     if (i >= syms.len()) { return acc; }
     Str r = f"%tr{i}";
-    Str l = r + " = call i64 @resid_test_run(ptr @" + syms[i] + f", ptr @.tnm{i})";
+    Str rf = if (flat.contains(syms[i])) { "@resid_test_run_flat" } else { "@resid_test_run" };
+    Str l = r + " = call i64 " + rf + "(ptr @" + syms[i] + f", ptr @.tnm{i})";
     Int k = i + 1;
-    return td_run_calls(syms, k, acc.concat([l]));
+    return td_run_calls(syms, flat, k, acc.concat([l]));
 }
 
 // The generated entry point (SPEC-testing.md §4.1's `test_main`): plan, run
@@ -3331,13 +3596,15 @@ List(Str) td_run_calls(List(Str) syms, Int i, List(Str) acc) {
 // same large-stack thread as a program's main (resid_run_main), so a test
 // recurses as deep as the code it tests does in a normal build: on the
 // process's own 8 MB stack, a recursion a normal build ran overflowed.
-List(Str) td_main_ir(List(Str) names, List(Str) syms, Str module, Bool sec) {
+List(Str) td_main_ir(List(Str) names, List(Str) syms, List(Str) flat, Str module, Bool sec) {
     List(Str) g0 = td_name_globals(names, 0, nil_list());
     List(Str) g1 = g0.concat([td_str_const("@.tmod", module)]).concat(secret_mode_decl(sec));
     List(Str) m0 = g1.concat(["define i32 @main() {", "entry:"]).concat(secret_mode_call(sec));
     List(Str) b0 = m0.concat(["  %r = call i32 @resid_run_main(ptr @resid_test_main)", "  ret i32 %r", "}", "define i32 @resid_test_main() {", "entry:"]);
     List(Str) b1 = b0.concat([f"%tplan = call i8 @resid_test_plan(i64 {names.len()}, ptr @.tmod)"]);
-    List(Str) b2 = td_run_calls(syms, 0, b1);
+    // Closure-staged tests run at depth 0 too when a closure may spawn.
+    List(Str) b1f = if (flat.contains("*")) { b1.concat(["call i64 @resid_test_flat_closures()"]) } else { b1 };
+    List(Str) b2 = td_run_calls(syms, flat, 0, b1f);
     List(Str) b3 = b2.concat(["%trc = call i64 @resid_test_summary()", "%trc32 = trunc i64 %trc to i32"]);
     return b3.concat(["ret i32 %trc32", "}"]);
 }

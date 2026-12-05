@@ -1,0 +1,7 @@
+// A sandbox block narrows authority, not names: its types are the module's.
+type Kk = Str;
+sandbox () {
+    type Kk = Secret(Str);
+    pub Str inner(Str s) { return s; }
+}
+Int main() { return 0; }

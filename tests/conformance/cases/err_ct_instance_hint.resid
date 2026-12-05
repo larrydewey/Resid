@@ -1,0 +1,9 @@
+// A constraint type is not given the named type's instances (a decoder
+// would make values its predicate never checked): the hint says a record.
+import "cbor.resid";
+type Small = Int where value >= 0 && value < 10;
+Int main() {
+    List(Int) bs = to_cbor(rt 50) else { [] };
+    Result(Small, SerialError) r = from_cbor(bs);
+    return 0;
+}

@@ -1,0 +1,181 @@
+// Shapes the red team found against RB-46's scoped calls (lower.resid,
+// lw_call_scoped, lw_scal_base; alloc.resid, resid_scope_try; ctl.resid,
+// under_catch). run.sh runs each under RESID_MEM_LIMIT=64.
+//   deep: a non-tail recursion through an operand (`x + deep(k - 1)`) and
+//     through a scalar binding, 200,000 levels each: a scope a level held
+//     a region page a level (827 MB; 300,000 exhausted the region range).
+//   tail: `a && all_ok(i + 1, n)` returned, 3 million levels: a scoped
+//     right operand was no longer a tail call.
+//   alias: calls returning a scalar alias and a constraint type, as
+//     arguments, operands, elements and f-string holes: the call was
+//     emitted returning a pointer (a hole read it as one: SIGSEGV), and
+//     the scoped one refused ("not a scalar (Id)").
+//   show: a Show instance that spawns, called back by the list formatter
+//     inside a println: the statement's scope held every job's region.
+//   spawnmsg: a job that aborts inside a scoped call: its message was read
+//     after under_catch had popped (and, with a secret, wiped) its region.
+//   bindcap: 2000 levels of `Int h = heavy(k); Int r = rec(k - 1);`, 1 MB
+//     of garbage a level: the binding of heavy keeps its scope past the
+//     cap (a capped one kept every level's: 3.4 GB).
+//   sortspawn: a sort by a comparator that spawns, in a println: the
+//     comparator's wrapper (__cmp_f, a keyed definition) is read by the
+//     spawn analysis, so the statement's scope goes (it held every job's
+//     region: 179 MB for 60 elements).
+//   sortinst: the same through an Ord instance (sort(xs)): its comparator
+//     comes from the module's header (cmp_defs_all), not a keyed line.
+//   mutual: 300,000 levels of `Int r = pong(k - 1)` / `Int r = ping(..)`:
+//     those bindings open through the cap (the region range ran out).
+//   utf8: an abort text cut at its 1 KB copy ends on a whole character.
+//   cbsum: eight 16 MB calls in one expression in this program, where
+//     Show(Big)'s function, which spawns, has its address taken: their
+//     scopes stay (every runtime call given a pointer counted as a spawn).
+//
+// Usage: scope_shapes SHAPE.
+
+type Id = Int;
+type Small = Int where value >= 0 && value < 1000;
+// (Show for an alias of a scalar is refused, E0266: tests/conformance/cases
+// err_scalar_alias_show; the alias shapes are alias_scalar_shapes.)
+type Big = { Int n; };
+
+Int deep(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"level {k}";
+    return str_len(s) % 2 + deep(k - 1);
+}
+
+Int deep_b(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"level {k}";
+    Int r = deep_b(k - 1);
+    return str_len(s) % 2 + r;
+}
+
+Bool all_ok(Int i, Int n) {
+    if (i >= n) { return true; }
+    Str s = f"{i}";
+    return str_len(s) > 0 && all_ok(i + 1, n);
+}
+
+Id ident(Int n) { List(Str) xs = [f"{n}"]; return str_len(xs[0]) + n; }
+Small small(Int n) { List(Str) xs = [f"{n}"]; return str_len(xs[0]); }
+Bool same(Id a, Id b) { return a == b; }
+
+Str blob(Int i) { return f"{i}:" + str_repeat("y", 1000000); }
+Str work(Int i) { Str b = blob(i) + blob(i + 1); return f"{str_len(b) % 10}"; }
+Str show_big(Big b) {
+    Result(Str, RegionError) r = spawn () { return work(b.n); };
+    return r else { "?" };
+}
+Show(Big) = show_big;
+List(Big) mk(Int i, Int n, ListBuf(Big) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mk(i + 1, n, acc.push(Big {.n = i}));
+}
+
+Int arm(Int n) {
+    Secret(UInt(8)) s = secret((UInt(8)) n);
+    List(Secret(UInt(8))) xs = [s];
+    return xs.len();
+}
+Int bad(Int n) {
+    Str why = f"value {n} was not negative (detail " + str_repeat("x", 20) + ")";
+    assert(n < 0, why);
+    return n;
+}
+Str msg_of(Result(Int, RegionError) r) {
+    return match r { Ok(v) => f"ok {v}", Err(e) => "err [" + e.message + "]" };
+}
+
+Int heavy(Int k) { Str s = str_repeat("g", 1000000) + f"{k}"; return str_len(s) % 7; }
+Int rec(Int k) {
+    if (k <= 0) { return 0; }
+    Int h = heavy(k);
+    Int r = rec(k - 1);
+    return h + r;
+}
+
+Int weigh(Int i) { Str b = blob(i) + blob(i + 1); return str_len(b) + i; }
+Int cmp_big(Big a, Big b) {
+    Result(Str, RegionError) r = spawn () { return f"{weigh(a.n) - weigh(b.n)}"; };
+    Str d = r else { "0" };
+    return if (str_starts_with(d, "-")) { 0 - 1 } else { if (d == "0") { 0 } else { 1 } };
+}
+List(Big) mkp(Int i, Int n, ListBuf(Big) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mkp(i + 1, n, acc.push(Big {.n = (i * 7919) % n}));
+}
+Int first_n(List(Big) xs) { return xs[0].n + xs.len(); }
+type Bag = { Int n; };
+Int cmp_bag(Bag a, Bag b) { return cmp_big(Big {.n = a.n}, Big {.n = b.n}); }
+Bag lst_bag(Bag a, Bag b) { return if (cmp_bag(a, b) <= 0) { a } else { b }; }
+Bag gst_bag(Bag a, Bag b) { return if (cmp_bag(a, b) >= 0) { a } else { b }; }
+Ord(Bag) = {.compare = cmp_bag, .least = lst_bag, .greatest = gst_bag};
+List(Bag) mkb(Int i, Int n, ListBuf(Bag) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mkb(i + 1, n, acc.push(Bag {.n = (i * 7919) % n}));
+}
+Int first_b(List(Bag) xs) { return xs[0].n + xs.len(); }
+
+Int ping(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"ping {k}";
+    Int r = pong(k - 1);
+    return str_len(s) % 2 + r;
+}
+Int pong(Int k) {
+    if (k <= 0) { return 0; }
+    Str s = f"pong {k}";
+    Int r = ping(k - 1);
+    return str_len(s) % 2 + r;
+}
+
+Int bad8(Int n) {
+    Str why = str_repeat("a", 1022 - 18 + n * 0) + str_repeat("é", 10);
+    assert(n < 0, why);
+    return n;
+}
+Str tail_of(Result(Int, RegionError) r) {
+    return match r { Ok(v) => "ok", Err(e) => f"{str_len(e.message)} {str_ends_with(e.message, "a")}" };
+}
+
+List(Int) mkl(Int i, Int n, ListBuf(Int) acc) {
+    if (i >= n) { return acc.finish(); }
+    return mkl(i + 1, n, acc.push(i));
+}
+Int work16(Int n) { List(Int) xs = mkl(0, n, ListBuf()); return xs.len() + xs[n - 1] - 2 * n + 2; }
+
+@requires(args)
+Int main() {
+    Str s = args.get(1);
+    Int n = str_len(s) * 0 + 7;
+    if (s == "deep") { println(f"{deep(rt 200000)} {deep_b(rt 200000)}"); }
+    if (s == "tail") { println(f"{all_ok(0, rt 3000000)}"); }
+    if (s == "alias") {
+        println(f"{same(ident(n), ident(n))} {ident(n)} {small(n)}{small(n)}");
+        List(Id) ids = [ident(n), ident(n)];
+        println(f"{ids.len()}");
+    }
+    if (s == "show") { println(f"{mk(0, rt 200, ListBuf())}"); }
+    if (s == "spawnmsg") {
+        Int k = arm(n);
+        Result(Int, RegionError) r1 = spawn () { return bad(rt 3) + 1; };
+        println(msg_of(r1));
+        Result(Int, RegionError) r2 = spawn () { Int v = bad(rt 3); return v; };
+        println(msg_of(r2));
+        println(f"{k}");
+    }
+    if (s == "bindcap") { println(f"{rec(rt 2000)}"); }
+    if (s == "sortspawn") { println(f"{first_n(sort(mkp(0, rt 60, ListBuf()), using = cmp_big))}"); }
+    if (s == "sortinst") { println(f"{first_b(sort(mkb(0, rt 60, ListBuf())))}"); }
+    if (s == "mutual") { println(f"{ping(rt 300000)}"); }
+    if (s == "utf8") {
+        Result(Int, RegionError) r1 = spawn () { return bad8(rt 3) + 1; };
+        println(tail_of(r1));
+    }
+    if (s == "cbsum") {
+        Int m = rt 2097152;
+        println(f"{work16(m) + work16(m) + work16(m) + work16(m) + work16(m) + work16(m) + work16(m) + work16(m)}");
+    }
+    return 0;
+}

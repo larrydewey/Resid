@@ -1,0 +1,16 @@
+// A call returning an alias of Str (here, an imported one, with the program
+// declaring its own Pk too), shown. Before RB-46 the value reached the
+// generic boxed-value formatter: the string's bytes were read as a box
+// header (a type-name pointer, a slot count, slot words) and a word past
+// them printed, or the program crashed. It is the Str it names.
+import "_alias_pk.resid";
+type Pk = Secret(Str);
+type Name = Str;
+Name nm(Str s) { return s + "!"; }
+Pk mk(Str s) { return secret(s); }
+Int main() {
+    println(f"q: {mkq(rt "hunter2")} {nm(rt "x")} {[nm(rt "y")]}");
+    Pk k = mk(rt "kept");
+    println(f"secret len {k.len()}");
+    return 0;
+}

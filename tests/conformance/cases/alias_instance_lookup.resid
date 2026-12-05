@@ -1,0 +1,33 @@
+// A plain alias takes the instances of the type it names: built-in ones,
+// a program's own (direct and generic), a generic instance's copy made at
+// the alias (Show(Sealed(T)) at Sealed(Pin)), and a library's (CBOR).
+import "cbor.resid";
+type Pin = Int;
+behavior Pretty(T) { Str pretty(T x); }
+Str pr_int(Int x) { return f"<{x}>"; }
+Pretty(Int) = pr_int;
+behavior Tag(T) { Str tag(T x); }
+Str tag_list(List(T) xs) { return f"list of {xs.len()}"; }
+Tag(List(T)) = tag_list;
+type Sealed(T) = { T v; };
+Str seal_show(Sealed(T) s) { return "<sealed>"; }
+Show(Sealed(T)) = seal_show;
+Pin mk(Int n) { return 4000 + n; }
+Str take(Pin p) { return f"take {p}"; }
+Str shw(Result(List(Int), SerialError) r) { return match (r) { Ok(b) => f"ok {b}", Err(e) => "err " + e.msg }; }
+Int main() {
+    Int n = rt 8;
+    Pin p = mk(n);
+    println(take(p));
+    List(Pin) ps = [mk(n + 1), p];
+    Set(Pin) s = {p};
+    println(f"{pretty(p)} {tag(ps)} {sort(ps)} {s.contains(mk(n))} {p == mk(n)}");
+    Sealed(Pin) sp = Sealed {.v = p};
+    List(Sealed(Pin)) sps = [sp];
+    println(f"{sp} {sps} {show(sp)}");
+    println(shw(to_cbor(p)));
+    println(shw(to_cbor(ps)));
+    Option(Pin) op = Some(p);
+    println(shw(to_cbor(op)));
+    return 0;
+}

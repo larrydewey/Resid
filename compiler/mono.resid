@@ -17,8 +17,12 @@ type GMO = { KP kp; GKC c; Str dv; };
 // (",name," entries, "B:" for instances).
 type GA = { Kg g; Int unit; Str made; Bool changed; Str dv; };
 
-pub GMO gm_run(KP p, Str src, Str smap, Bool cols) {
-    if (p.err != "") { return GMO {.kp = p, .c = gk_run_cols(p, src, smap, cols), .dv = ""}; }
+// Aliases hiding a secret or a handle are resolved first, once, so
+// checking and every pass after it (reduction, secret mode, labels,
+// lowering) see what they name (gk_resolve_hidden).
+pub GMO gm_run(KP p0, Str src, Str smap, Bool cols) {
+    if (p0.err != "") { return GMO {.kp = p0, .c = gk_run_cols(p0, src, smap, cols), .dv = ""}; }
+    KP p = gk_resolve_hidden(p0);
     return gm_round(p.g, p.id, src, smap, cols, 0, ",", "", "", gk_newlines(src, 0, ListBuf()));
 }
 

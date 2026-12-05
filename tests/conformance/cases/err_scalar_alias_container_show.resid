@@ -1,0 +1,7 @@
+// An instance for a type holding an alias of a scalar is refused (E0266):
+// List(Pin) is compiled as List(Int), so a redacting Show(List(Pin)) held
+// for a parameter and printed the digits of a binding or a call's result.
+type Pin = Int;
+Str redact_all(List(Pin) ps) { return f"<{ps.len()} pins hidden>"; }
+Show(List(Pin)) = redact_all;
+Int main() { return 0; }

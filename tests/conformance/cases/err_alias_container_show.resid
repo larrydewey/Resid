@@ -1,0 +1,5 @@
+// No alias takes a behavior instance (E0266): an alias of a container.
+type Ints = List(Int);
+Str redact_all(Ints ps) { return f"<{ps.len()} hidden>"; }
+Show(Ints) = redact_all;
+Int main() { return 0; }

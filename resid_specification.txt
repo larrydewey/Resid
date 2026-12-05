@@ -861,6 +861,38 @@ order; on other types, the element type's Ord instance.
 == and != on a type with an Eq instance, and < <= > >= on a
 type with an Ord instance, call it.
 
+An alias (type Pin = Int; type Card = Raw; type Ints =
+List(Int); a constraint type; an alias of an alias) is
+the type it names where it is compiled: its values are
+that type's, and a container of it is a container of
+that type (List(Pin) is a List(Int)). No behavior
+instance (Eq, Ord, Hash, Show, Serialize or a program's
+own) can be given for an alias, or for a type that holds
+one (Show(Pin), Show(Card), Show(Ints), Show(List(Pin)),
+Eq(Option(Card))): they are refused (E0266), since one
+could not hold everywhere its values go. Only declared
+records and sums, and the built-in types, take
+instances. A list of aliases of a number sorts by the
+number's order (sort(ps), or sort(ps, using =
+Ord(Int))). To give a type its own instances, declare a
+record: type Card = { Raw inner; }. A value of a plain
+alias takes the instances of the type it names (Pin's
+Eq, Ord, Hash, Show and Encode are Int's; p == q and
+p + 1 compare and add Ints), while a program's own call
+still keeps a plain alias apart from what it names.
+
+An alias of a secret or a handle is the secret or the
+handle to every rule about them (type SK = Secret(Int);
+type Keys = List(SK); type Fh = File): an SK is shown,
+compared, used as a key or returned from a spawn region
+under exactly the rules of Secret(Int) (E0253 to E0258),
+and an Fh is moved into a spawn region as a File is. A
+constraint type of a secret or a handle is refused
+(E0255): its predicate would branch on the value. An
+alias that names itself, directly or through other
+aliases, or expands to more than 4096 aliases, is
+refused.
+
 Bounded gives a type's least and greatest value, and takes
 no parameter, so it reads as a method on the receiver:
 `x.min()`, `x.max()`, or `min(x)`. It is declared for Bool,
@@ -1429,7 +1461,10 @@ An attenuated import compiles the module inside
 `sandbox (caps)`. A module already imported without that
 bound cannot take it afterwards (E0216): import it
 attenuated first. Nested sandboxes meet (only narrow),
-and `sandbox ()` grants nothing.
+and `sandbox ()` grants nothing. A sandbox block narrows
+authority, not names: its declarations are the module's,
+and a type declared both inside and outside it, or twice
+anywhere in one module, is refused.
 
 A manifest dependency is compiled inside the ceiling its
 consumer's manifest lists (the driver's -depmap lines

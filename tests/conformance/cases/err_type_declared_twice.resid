@@ -1,0 +1,4 @@
+// A type name declared twice in one module is refused (the second was silently ignored).
+type Pin = Int;
+type Pin = Float;
+Int main() { return 0; }

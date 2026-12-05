@@ -1,0 +1,3 @@
+// An alias that names itself through a container cannot be erased.
+type Tree = List(Tree);
+Int main() { return 0; }
