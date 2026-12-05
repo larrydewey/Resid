@@ -1,0 +1,19 @@
+// Red team B (fix-r5, round 7): each round a job runs a tail loop that
+// lets go of 150 or more jobs reading a 160 KB list each, then aborts
+// mid-loop while many still run. The abort's pop joined those jobs but
+// never freed their blocks, captures arrays and frames copies: the
+// program grew about 130 KB a round, with or without a budget (r4 56 MB
+// flat; then 34 MB at 100 rounds, 236 MB at 1600). Prints whether
+// resident memory grew less than 8 MB from round 60 to round 240.
+import "clock.resid";
+@requires(filesystem(readonly))
+Int rss_mb() { List(Str) f = str_split(str_trim(filesystem.read_all("/proc/self/statm")), " "); return if (f.len() >= 2 && str_is_int(f[1])) { str_parse_int(f[1]) * 4 / 1024 } else { 0 }; }
+@requires(clock) Int gchk(List(Int) g, Int i) { _ = clock_sleep_ms(30); if (g[0] != i || g[19999] != i) { println(f"BAD grandchild {i}"); } return g[0]; }
+@requires(clock) Int lp(Int i, Int n, List(Int) small) { List(Int) z = []; List(Int) g = z.grow(20000, i); Result(Int, RegionError) r = spawn (clock) { return gchk(g, i); }; Int boom = if (i == n) { small[i] } else { 0 }; return lp(i + 1, n, small); }
+@requires(clock, filesystem) Int round(Int k, Int n, Int at60, Int oks) {
+    if (k >= n) { Int grew = rss_mb() - at60; println(f"oks {oks}, grew under 8 MB: {grew < 8}"); return oks; }
+    Result(Int, RegionError) j = spawn (clock) { return lp(0, 150 + k % 40, [1, 2, 3]); };
+    Int b = match (j) { Ok(_) => 1, Err(_) => 0 };
+    return round(k + 1, n, if (k == 60) { rss_mb() } else { at60 }, oks + b);
+}
+@requires(clock, filesystem) Int main() { _ = round(0, 240, 0, 0); return 0; }

@@ -1,0 +1,22 @@
+// What a started job is charged (round 13, owner decision "charge less"):
+// under RESID_MEM_LIMIT=40 (run.sh) a loop starts 200 loop jobs that each
+// print a line and sleep 1 s, then the step takes 20 MB. A job is charged only the pages it
+// touches, about 25 KB, so 200 of them hold about 5 MB and the step gets
+// its 20 MB at once. Before, each was charged about 141 KB up front (a
+// region page's and a slab's first 64 KB step), 28 MB for 200, and the
+// step waited until they ended. Prints whether the step got its memory
+// within 500 ms.
+import "clock.resid";
+@requires(clock) Int nap(Int i) { println("up"); _ = clock_sleep_ms(1000); return i; }
+@requires(clock(readonly), clock) Int step(Int n) {
+    _ = clock_sleep_ms(200);
+    Int t0 = clock_monotonic_ns();
+    List(Int) z = [];
+    List(Int) b = z.grow(2621440, n);
+    println(f"step got 20 MB within 500 ms: {(clock_monotonic_ns() - t0) / 1000000 < 500} ({b[3]})");
+    return n;
+}
+// The step takes its 20 MB at the loop's end, while the jobs sleep (the
+// loop's return joins them).
+@requires(clock(readonly), clock) Int lp(Int i, Int n) { if (i >= n) { return step(i); } List(Int) z = []; List(Int) g = z.grow(10, i); Result(Int, RegionError) r = spawn (clock) { return nap(g[1]); }; return lp(i + 1, n); }
+@requires(clock(readonly), clock) Int main() { _ = lp(0, 200); return 0; }

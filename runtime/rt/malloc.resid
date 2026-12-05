@@ -13,8 +13,9 @@ Int big_max() { return 70368744177664; }   // 2^46: past any real mapping
 Int small_max() { return 131072; }
 
 // Per thread: 48 list heads, the slab bump pointer and end, the big block
-// cache (its list, count and bytes), then the number of slabs mapped.
-Int heap_tls() { return resid_raw_tls("rt_heap", 440); }
+// cache (its list, count and bytes), the number of slabs mapped, the
+// slab's mapped end and its start.
+Int heap_tls() { return resid_raw_tls("rt_heap", 448); }
 
 // Class sizes: 16..128 by 16, then (4 + i) * 2^k / 4 for k = 7...
 pub Int class_size(Int c) {
@@ -40,6 +41,16 @@ pub Int class_of(Int n) {
     Int step = 1 << (k - 2);
     Int sub = (n - 1 - (1 << k)) / step;  // 0..3
     return 8 + (k - 7) * 4 + sub;
+}
+
+// sys_mmap with MAP_NORESERVE: address space the kernel does not count
+// against its overcommit limit (a thread's stack, start.resid).
+pub Int sys_mmap_nores(Int n) {
+    Int p = resid_raw_syscall(9, 0, n, 3, 16418, 0 - 1, 0);   // RW, PRIVATE|ANON|NORESERVE
+    if (p < 0 && p > 0 - 4096) { return 0; }
+    _ = if (secret_mode()) { resid_raw_syscall(28, p, n, 16, 0, 0, 0) } else { 0 };   // MADV_DONTDUMP
+    _ = if (secret_mode()) { sec_lock(p, n) } else { 0 };
+    return p;
 }
 
 pub Int sys_mmap(Int n) {
@@ -194,35 +205,408 @@ pub Int rt_mem_limit_set(Int mb) {
 // to RESID_STACK_MB, each concurrent spawn's up to RESID_SPAWN_STACK_MB,
 // where frames hold fixed-capacity values inline), nor are the runtime's
 // own tables (residc.md says so too). Big blocks, realloc growth and runs
-// of more than one region page are charged whole when mapped. Memory that is filled a bit
-// at a time is charged as it fills, a step ahead of its high-water mark:
-// a single region page 64 KB first, then doubling (region.resid,
-// page_charge), and a
-// heap slab in 64 KB steps (carve), so a deep nest of regions that
-// barely touches each of its pages costs a step a region, not a page.
+// of more than one region page are charged whole when mapped. Memory that
+// is filled a bit at a time is charged as it fills, a step ahead of its
+// high-water mark: a single region page what its first allocation needs
+// (4 KB at least), then doubling (region.resid, page_charge), and a heap
+// slab in steps of 4 KB doubling to 64 KB (carve), so a deep nest of
+// regions that barely touches each of its pages costs a step a region,
+// not a page, and an idle job about 25 KB (round 13: 141 KB with first
+// steps of 64 KB, red team pile-up).
 // Before, those were charged whole but counted for no more than resident
 // memory, which a page not yet touched is not: concurrent jobs each took
 // one and then filled it with no further charge, five times past the
 // limit.
 pub Int mem_take(Int n) {
-    Int now = resid_raw_fetch_add(mem_used(), n) + n;
     Int lim = limit_bytes();
     // Refused: the bytes were never taken, so they are not counted (an
-    // abort caught by a spawned region leaves the budget as it was).
-    if (lim > 0 && now > lim) { return mem_give(n) + mem_retry(n, lim); }
-    return 0;
+    // abort caught by a spawned region leaves the budget as it was). A
+    // loop job's own allocation stops at the reserve (mem_cap).
+    if (lim > 0) { return mem_take_lim(n, lim); }
+    return resid_raw_fetch_add(mem_used(), n) * 0;
 }
 
-// Past the budget: this thread's cached free pages and big blocks
-// (charged while cached) go back first, then the charge is tried once more.
+// mem_take under a budget (kept apart: with no budget the take stays as
+// small as it was: inlined, it kept page_charge from being inlined into
+// region_grow, AWFY's CD 0.3% more instructions).
+@cold
+Int mem_take_lim(Int n, Int lim) {
+    Int now = ld64(mem_used()) + n;
+    // Loop regions compact without slack while room is short, or while an
+    // allocation waits for room (region.resid, rg_slack): jobs stop at the
+    // reserve, so a step whose loop kept its slack of garbage just above it
+    // left them waiting with no memory ever coming back (red team H, round
+    // 10: 14 of 20 jobs of 2 MB lost, r4 20).
+    Int d = mem_wanted();
+    Int cut = if (now > lim - mem_reserve(lim) || d > 0) { 4 } else { 0 };
+    _ = if (ld64(rg_slack_w()) != cut) { st64(rg_slack_w(), cut) } else { 0 };
+    // While anyone waits, this thread's caches (charged) go back: the
+    // step never waits for its own jobs, so it never reaches mem_retry's
+    // flush, and kept up to 21 MB of a 32 MB budget in freed lists while
+    // its jobs waited their 10 s and failed (round 12, stepfirst2 512).
+    _ = if (d > 0) { mem_caches_back() } else { 0 };
+    if (mem_charge_now(n, lim)) { return 0; }
+    return mem_retry(n, lim);
+}
+
+// Whether this thread holds caches mem_caches_back would give back. The
+// heap slab's charged tail past its bump (heap_tls words 384, 392) is left
+// out of both: it is charged a step ahead, in steps of at most 64 KB
+// (slab_step), so a thread holds about a step of it (red team, round 16:
+// never over 64 KB anywhere), and taking it back here could run inside
+// slab_step's own charge (mem_take_lim gives caches back while anyone
+// waits), under the slab end slab_step sets just after. A parked worker
+// gives it back (heap_cache_flush), where no carve runs.
+pub Bool mem_caches_held() { return ld64(heap_tls() + 400) != 0 || rg_cache_count() != 0; }
+
+// The bytes mem_caches_back would give back to the budget.
+pub Int mem_caches_bytes() { return ld64(heap_tls() + 416) + rg_cache_bytes(); }
+
+pub Int mem_caches_back() {
+    Int t = heap_tls();
+    return (if (ld64(t + 400) != 0) { cache_flush(t) } else { 0 }) + rg_cache_flush();
+}
+
+// What a loop job leaves its spawner's step: an eighth of the budget, 4 MB
+// at least (the capture headroom's room, ctl.resid sp_room_short).
+pub Int mem_reserve(Int lim) { return max(4194304, lim / 8); }
+
+// How far the charge may go: the budget, less the reserve for a charge
+// in a loop job's tree (ctl.resid, sp_capped): the loop job's own, and
+// that of every job it started, at any depth, a job's result page
+// included (charged on its worker, under its catch), and of their
+// starts and refused-spawn blocks. Before round 16 only a loop job's own
+// allocation directly under its catch was held: its other jobs took the
+// step's reserve up to the budget (red team, rlbypass: the step waited
+// 10 s for 2 MB). Only its captures' copies kept the reserve; jobs that
+// each took 1 MB of their own took the budget down to nothing, and the
+// step that started them waited, then aborted (red team E, round 8). A
+// small charge (64 KB or less: a region page's step, a slab's) may go into
+// half the reserve: with 90% of the budget held by the step itself, jobs
+// that make a line and a page must still run (H1, round 4), and the step
+// keeps half its eighth.
+Int mem_cap(Int lim, Int n) {
+    if (!sp_capped()) { return lim; }
+    return lim - (if (n <= 65536) { mem_reserve(lim) / 2 } else { mem_reserve(lim) });
+}
+
+// Whether a charge of n bytes, the total charged `now` with it, goes past
+// its cap (mem_cap): the same on a first try (mem_take_lim, mem_retry) as
+// for a waiter (mem_wr_fits, by the cap kept in its record), for every
+// size (owner decision, round 15: "apply rule 3 as written"). Before, a
+// first try let a loop job's charge of more than 64 KB go to half the
+// reserve, as a small one may, while a waiter was held to the cap: a job
+// that had to wait could then never take what its first try would have,
+// and one that did not wait took the step's reserve down to half. The
+// first test is the cheap one: no cap lies below the budget less the
+// reserve, and every charge under a budget comes here.
+Bool mem_past_cap(Int now, Int lim, Int n) { return now > lim - mem_reserve(lim) && now > mem_cap(lim, n); }
+
+// Past the budget, or behind waiters: this thread's cached free pages and
+// big blocks (charged while cached) go back first, then the charge is
+// tried once more.
 @cold
 Int mem_retry(Int n, Int lim) {
     Int big = ld64(heap_tls() + 408);
     _ = cache_flush(heap_tls());
-    if (rg_cache_flush() + big == 0) { return over_budget(lim); }
-    Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    if (now > lim) { return mem_give(n) + over_budget(lim); }
-    return 0;
+    if (rg_cache_flush() + big == 0) { return mem_wait(n, lim); }
+    if (mem_charge_now(n, lim)) { return 0; }
+    return mem_wait(n, lim);
+}
+
+// Rules 1 and 2 (ctl.resid, "Memory under a budget"). The step's
+// allocation and every charge in a loop job's tree (its starts' too) wait,
+// in a queue (mem_wq): memory given back while
+// anyone waits goes to the waiters before any allocation that did not
+// wait, except that a thread never waits for its own descendants' waits
+// (its jobs, their jobs, and so on: mem_wr_under). Under another catch
+// (a start of the step's or outside any loop job's tree, a job its parent
+// joins) the refusal is the spawn's Err
+// at once, and a step with no job running at all gives up at once
+// (nothing could give memory back): an abort. A loop job asking for more
+// than its cap (the budget less the step's reserve, rule 3) fails at
+// once: no wait could serve it (red team cycle, round 12: 60 MB under
+// 40 MB waited 10 s).
+@cold
+Int mem_wait(Int n, Int lim) {
+    if (!sp_may_wait()) { return mem_wait_not(n, lim); }
+    Int c = mem_cap(lim, n);
+    // A charge in a loop job's tree (sp_capped), its starts' included,
+    // waits as a loop job's own: one past its cap fails at once, and rule
+    // 2's jam may end it (round 17, owner decision).
+    Bool job = sp_capped();
+    if (n > c && job) { return over_budget(lim); }
+    Int r = sp_wait_rec();
+    _ = mem_wq_join(r, n, c, job);
+    return mem_wait_retry(n, lim, c, r, rt_clock_monotonic_ns());
+}
+
+// A charge that may not wait (sp_may_wait): refused, after the caches of
+// threads asleep at a join are given back and it is tried once more
+// (ctl.resid, sp_jr_reclaim).
+@cold
+Int mem_wait_not(Int n, Int lim) {
+    if (sp_jr_reclaim(mem_charge_gap(n, lim), true) && mem_charge_now(n, lim)) { return 0; }
+    return over_budget(lim);
+}
+
+// n bytes charged when they fit now, under the cap and behind no waiter
+// (mem_past_cap, mem_wq_blocks); false, charging nothing, when not. The
+// total is checked and moved in one step (compare and swap): a charge
+// that does not fit never shows on it. Before (round 18 and earlier), the
+// bytes were added first and taken back when refused, so for a moment
+// the budget looked that much fuller: while a job's 100 MB charge was
+// being refused under 64 MB, the charges of 8 fork-join jobs that may not
+// wait were refused with it, and all 8 failed (red team, round 19,
+// churn3; spawn_overcount).
+Bool mem_charge_now(Int n, Int lim) {
+    Int u = ld64(mem_used());
+    Int now = u + n;
+    if (mem_past_cap(now, lim, n)) { return false; }
+    if (mem_wanted() > 0 && mem_wq_blocks(n, now, lim)) { return false; }
+    if (resid_raw_cas(mem_used(), u, now)) { return true; }
+    return mem_charge_now(n, lim);
+}
+
+// One waiter (its thread's record r) waits in steps of up to 10 ms until a
+// job ends (sp_wait_child), each followed by another try (mem_wr_fits). A
+// charge of more than 64 KB takes room only behind the waiters ahead of
+// it (first come, first served), less its own descendants; one of 64 KB
+// or less (a region page's first step, a slab's), the room no such waiter
+// could take as things stand (mem_wq_breaks): a job holding 2 MB that
+// needed a slab step to print and end waited behind a 2 MB waiter that
+// only its end could serve. Each look that finds room enough for this
+// waiter's bytes, taken or left to waiters ahead, restarts the 10 s (t0):
+// a waiter gives up only after 10 s in which it was never offered enough,
+// or at once when the queue is jammed and it is the newest loop job in it
+// (mem_wq_jam). Churn cannot keep it waiting: allocations that did not
+// wait queue behind it (red team F and F', rounds 8 and 9; stepfirst2,
+// round 11). Giving up is the step's abort, a loop job's Err (said if
+// unread). History: an abort at once (H2, round 4); 1 s in all (R2, round
+// 6); a loop job failing at once, unread (A, round 7); progress by job
+// ends that freed nothing (F, F', rounds 8 and 9); by the net returned to
+// the budget, with which allocations that did not wait took what ending
+// jobs gave back (round 11: a waiter was served only when the step
+// stopped starting jobs); a step queued behind its own jobs, never
+// reaching the back edge whose compaction would serve them (round 12),
+// and behind its jobs' jobs (round 13).
+@cold
+Int mem_wait_retry(Int n, Int lim, Int c, Int r, Int t0) {
+    if (!sp_wait_child(10)) { return mem_wq_leave(r, n) + over_budget(lim); }
+    Int q = mem_wq();
+    _ = fx_lock(q + 16);
+    Int used = ld64(mem_used());
+    Bool fits = mem_wr_fits(r, used);
+    // Charged only when it looks as if it fits: a waiter's charge given
+    // straight back still counted for a moment, and a hundred jobs each
+    // trying 2 MB every 10 ms made the step look over budget.
+    if (fits && mem_add_upto(n, c)) { return mem_wq_out(r, n) + fx_unlock(q + 16); }
+    Bool jam = !fits && mem_wq_jam(r, used);
+    _ = if (jam) { mem_wq_out(r, n) } else { 0 };
+    _ = fx_unlock(q + 16);
+    if (jam) { return over_budget(lim); }
+    Int ts = rt_clock_monotonic_ns();
+    if (used + n <= c) { return mem_wait_retry(n, lim, c, r, ts); }
+    if (ts - t0 >= sp_stall_ns()) { return mem_wq_leave(r, n) + over_budget(lim); }
+    return mem_wait_retry(n, lim, c, r, t0);
+}
+
+// n bytes charged if the total with them stays within c (checked and
+// moved in one step, as mem_charge_now); false, charging nothing, if not.
+Bool mem_add_upto(Int n, Int c) {
+    Int u = ld64(mem_used());
+    if (u + n > c) { return false; }
+    if (resid_raw_cas(mem_used(), u, u + n)) { return true; }
+    return mem_add_upto(n, c);
+}
+
+// The waiters' queue: 0 the bytes all waiters want, 8 the last ticket
+// given, 16 its lock (fx_lock), 24 the oldest waiter, 32 the newest, 40
+// and 48 the highest and lowest room mark of any waiter (mem_wr_mark). A
+// waiter is its thread's record (ctl.resid, sp_wait_rec: 0 its ticket, 0
+// when not waiting, 8 the bytes it wants, 16 how far its charge may go, 24
+// the next newer waiter, 32 the next older, 40 how many of its thread's
+// descendants wait, 48 the record of the thread that started its thread's
+// job, 56 1 when it is a loop job's own allocation, 64 the bytes the
+// waiters older than it want, 72 those of them that its descendants want,
+// 80 the bytes all its waiting descendants want), linked in ticket order.
+// Every waiter is listed, however many: before, past 256 they waited
+// unlisted, their bytes counted only by loop jobs and their places by
+// nobody (round 13). The queue is read and changed under its lock.
+// The sums (64, 72, 80) are kept as waiters come and go, so a look (a
+// waiter's retry, a charge while anyone waits) costs O(1), or one pass
+// over the queue for a charge of 64 KB or less that lands between the
+// marks (mem_wq_breaks); a join costs O(depth), a leave one pass. Before
+// they were summed at each look: a pass, or one a waiter with waiting
+// descendants (a pass each), on every retry and every charge (red team,
+// round 14: with 360 waiters main's allocation work took 2.9 s, not 1.7).
+Int mem_wq() { return resid_raw_global("rt_mem_wq", 56); }
+
+// The bytes waiting allocations want (0: none waits).
+pub Int mem_wanted() { return resid_raw_fetch_add(mem_wq(), 0); }
+
+Int mem_wq_join(Int r, Int n, Int c, Bool job) {
+    Int q = mem_wq();
+    _ = fx_lock(q + 16);
+    Int t = ld64(q + 8) + 1;
+    Int last = ld64(q + 32);
+    _ = st64(q + 8, t) + st64(r, t) + st64(r + 8, n) + st64(r + 16, c) + st64(r + 24, 0) + st64(r + 32, last) + st64(r + 56, if (job) { 1 } else { 0 });
+    // Every waiter is older than the newest, its waiting descendants too.
+    _ = st64(r + 64, ld64(q)) + st64(r + 72, ld64(r + 80));
+    _ = if (last != 0) { st64(last + 24, r) } else { st64(q + 24, r) };
+    _ = st64(q + 32, r) + mem_wr_count(ld64(r + 48), 1, n, t) + resid_raw_fetch_add(q, n) * 0 + sp_blocked(1);
+    // Nobody else's mark moves: the newest is ahead of no one.
+    Int u = mem_wr_mark(r);
+    _ = if (last == 0 || u > ld64(q + 40)) { st64(q + 40, u) } else { 0 };
+    _ = if (last == 0 || u < ld64(q + 48)) { st64(q + 48, u) } else { 0 };
+    _ = fx_unlock(q + 16);
+    // The first waiter wakes the threads waiting at a join holding caches
+    // (ctl.resid, sp_join_held): they give them back.
+    return if (last == 0) { sp_jr_nudge() } else { 0 };
+}
+
+Int mem_wq_leave(Int r, Int n) {
+    Int q = mem_wq();
+    _ = fx_lock(q + 16);
+    return mem_wq_out(r, n) + fx_unlock(q + 16);
+}
+
+// mem_wq_leave with the lock held.
+Int mem_wq_out(Int r, Int n) {
+    Int q = mem_wq();
+    Int nx = ld64(r + 24);
+    Int pv = ld64(r + 32);
+    Int t = ld64(r);
+    _ = if (pv != 0) { st64(pv + 24, nx) } else { st64(q + 24, nx) };
+    _ = if (nx != 0) { st64(nx + 32, pv) } else { st64(q + 32, pv) };
+    _ = st64(r, 0) + st64(r + 24, 0) + st64(r + 32, 0) + mem_wr_count(ld64(r + 48), 0 - 1, n, t);
+    // Each newer waiter has n bytes fewer ahead of it (a waiting ancestor
+    // of r's too, which had them among its descendants': mem_wr_count),
+    // and the marks are taken again.
+    _ = mem_wq_less(nx, n) + mem_wq_marks(ld64(q + 24), 0, 0, true);
+    return resid_raw_fetch_add(q, 0 - n) * 0 + sp_blocked(0 - 1);
+}
+
+Int mem_wq_less(Int w, Int n) {
+    if (w == 0) { return 0; }
+    _ = st64(w + 64, ld64(w + 64) - n);
+    return mem_wq_less(ld64(w + 24), n);
+}
+
+// The highest and lowest mark of the waiters from w on (hi and lo so far).
+Int mem_wq_marks(Int w, Int hi, Int lo, Bool first) {
+    Int q = mem_wq();
+    if (w == 0) { return st64(q + 40, hi) + st64(q + 48, lo); }
+    Int u = mem_wr_mark(w);
+    return mem_wq_marks(ld64(w + 24), if (first || u > hi) { u } else { hi }, if (first || u < lo) { u } else { lo }, false);
+}
+
+// Each thread above a waiter of n bytes with ticket t (record p up)
+// counts it among its waiting descendants (d 1), or no more (d -1): a
+// waiting one newer than it had it among those older (+72).
+Int mem_wr_count(Int p, Int d, Int n, Int t) {
+    if (p == 0) { return 0; }
+    _ = st64(p + 40, ld64(p + 40) + d) + st64(p + 80, ld64(p + 80) + d * n);
+    _ = if (d < 0 && ld64(p) > t) { st64(p + 72, ld64(p + 72) - n) } else { 0 };
+    return mem_wr_count(ld64(p + 48), d, n, t);
+}
+
+// Whether waiter w's thread descends from thread me (a job of me's, a job
+// of one of those, and so on). The chain is fixed while w waits: a thread
+// started its job before any of the job's descendants and its job ends only
+// after they all have (their scopes join them), and a job run on the thread
+// that started it (spawn_entry) keeps its thread's place.
+Bool mem_wr_under(Int w, Int me) {
+    if (ld64(me + 40) == 0) { return false; }
+    return mem_wr_up(ld64(w + 48), me);
+}
+
+Bool mem_wr_up(Int p, Int me) {
+    if (p == 0) { return false; }
+    if (p == me) { return true; }
+    return mem_wr_up(ld64(p + 48), me);
+}
+
+// The bytes wanted by the waiters older than waiter w, less those of its
+// own descendants: a thread's own jobs, and theirs, never hold it back
+// (round 12, owner decision "main never waits on its jobs"; round 13, the
+// whole tree).
+Int mem_wr_ahead(Int w) { return ld64(w + 64) - ld64(w + 72); }
+
+// Waiter w's mark: the most that may be charged with w still served (its
+// bytes and those ahead of it within its cap).
+Int mem_wr_mark(Int w) { return ld64(w + 16) - ld64(w + 8) - mem_wr_ahead(w); }
+
+// Whether a charge of n by thread me (the total charged `now`, n included)
+// takes room a waiter older than ticket t (from w on), not one of me's
+// descendants, could take without it: one whose mark lies in [now - n,
+// now). None when no waiter's mark does (mem_wq's marks), as while the
+// budget is full and every waiter waits.
+Bool mem_wq_breaks(Int w, Int now, Int n, Int t, Int me) {
+    Int q = mem_wq();
+    if (now - n > ld64(q + 40) || now <= ld64(q + 48)) { return false; }
+    return mem_wq_breaks_at(w, now, n, t, me);
+}
+
+Bool mem_wq_breaks_at(Int w, Int now, Int n, Int t, Int me) {
+    if (w == 0 || ld64(w) >= t) { return false; }
+    Int u = mem_wr_mark(w);
+    if (u >= now - n && u < now && !mem_wr_under(w, me)) { return true; }
+    return mem_wq_breaks_at(ld64(w + 24), now, n, t, me);
+}
+
+// Whether waiter r could take its bytes now (with `used` charged).
+Bool mem_wr_fits(Int r, Int used) {
+    Int n = ld64(r + 8);
+    Int c = ld64(r + 16);
+    if (n > 65536) { return used + n + mem_wr_ahead(r) <= c; }
+    return used + n <= c && !mem_wq_breaks(ld64(mem_wq() + 24), used + n, n, ld64(r), r);
+}
+
+Bool mem_wq_any_fits(Int w, Int used) {
+    if (w == 0) { return false; }
+    if (mem_wr_fits(w, used)) { return true; }
+    return mem_wq_any_fits(ld64(w + 24), used);
+}
+
+// Rule 2's jam (lock held): waiter r, a loop job, gives up at once when it
+// is the newest loop job waiting, no waiter could take its bytes, and
+// nothing could give memory back: every thread that runs (the step and each
+// job, sp_all_blocked) waits, here or for a job, and no parked worker or
+// joiner holds caches. Then nothing can change until one gives up, and the newest does
+// (last in, first out), so the older ones go on: 180 jobs asking 2 MB each
+// under 40 MB held the loop's cap between them, and those that did not fit
+// all waited their 10 s and failed (red team pile-up, round 13).
+Bool mem_wq_jam(Int r, Int used) {
+    if (ld64(r + 56) == 0 || mem_wq_newest_job(ld64(mem_wq() + 32)) != r) { return false; }
+    if (!sp_all_blocked()) { return false; }
+    return !mem_wq_any_fits(ld64(mem_wq() + 24), used);
+}
+
+Int mem_wq_newest_job(Int w) {
+    if (w == 0 || ld64(w + 56) != 0) { return w; }
+    return mem_wq_newest_job(ld64(w + 32));
+}
+
+// Whether an allocation that did not wait (the total charged `now`, n
+// included) must queue behind the waiters: one of more than 64 KB leaves
+// them all the room they want; one of 64 KB or less takes no room a waiter
+// could take as things stand (mem_wait_retry). The waits of this thread's
+// descendants do not count: a thread never waits for its own jobs, or
+// theirs (round 12, owner decision "main never waits on its jobs"; round
+// 13, the whole tree; rule 3, the reserve is the step's). Before, a step
+// whose next 1 MB queued behind its job's request never reached the back
+// edge whose compaction would have served it: 10 s each time, and the job
+// failed (red team cycle), and one level down the same (cycle2).
+Bool mem_wq_blocks(Int n, Int now, Int lim) {
+    Int me = sp_wait_rec();
+    Int q = mem_wq();
+    _ = fx_lock(q + 16);
+    Int h = ld64(q + 24);
+    // Every waiter's bytes, less those of this thread's descendants.
+    Int big = ld64(q) - ld64(me + 80);
+    Bool b = big != 0 && (if (n > 65536) { now + big > mem_cap(lim, n) } else { mem_wq_breaks(h, now, n, 9223372036854775807, me) });
+    return fx_unlock(q + 16) * 0 == 0 && b;
 }
 
 // Whether a budget is set. Memory a thread caches for itself (free region
@@ -231,7 +615,9 @@ Int mem_retry(Int n, Int lim) {
 // kept small (region.resid, cache_cap), a thread about to be refused gives
 // its caches back first (mem_retry), and a pooled worker gives its caches
 // back when it finishes a job (ctl.resid, pool_main): nothing else could
-// reach them while it waits. (Giving them back only once half the budget was
+// reach them while it waits. A thread waiting at a join keeps them until
+// anyone waits for memory (ctl.resid, sp_join_wait). (Giving them back
+// only once half the budget was
 // charged left up to half of it stranded in parked workers, red team
 // fin-memrt-1.) A running thread keeps its caches: dropping either one
 // under every budget made the compiler, which sets one, much slower (the
@@ -241,10 +627,54 @@ Int mem_retry(Int n, Int lim) {
 // the big-block cache had kept readable.
 pub Bool mem_limited() { return limit_bytes() > 0; }
 
-// This thread's cached big blocks given back (pool_main).
-pub Int heap_cache_flush() { return cache_flush(heap_tls()); }
+// Bytes the budget has left (-1: no budget).
+pub Int mem_room() {
+    Int lim = limit_bytes();
+    return if (lim > 0) { lim - ld64(mem_used()) } else { 0 - 1 };
+}
+
+// This thread's cached big blocks given back (pool_main, pool_park), and
+// the charge of its slab's tail past the bump, to the bump's 4 KB page
+// (charged ahead in steps of up to 64 KB, never handed out; slab_step charges it
+// again from there when the bump gets there). Each of 100 parked workers
+// kept a 64 KB step charged for the few KB its jobs had used, 6.6 MB of a
+// 40 MB budget, more than half the step's reserve, and a step under load
+// waited for room nothing would give back, then aborted (reserve.resid;
+// memory rule 3).
+pub Int heap_cache_flush() {
+    Int t = heap_tls();
+    _ = cache_flush(t);
+    Int bp = ld64(t + 384);
+    Int end = ld64(t + 392);
+    Int keep = (bp + 4095) & (0 - 4096);
+    if (bp == 0 || end <= keep) { return 0; }
+    return mem_give(end - keep) + st64(t + 392, keep);
+}
 
 pub Int mem_give(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0; }
+
+
+// n bytes charged when the budget has room for them (always, with no
+// budget); false, charging nothing, when it has not. Never refuses by
+// aborting: for memory the runtime can do without (ctl.resid,
+// sp_rl_take). Held to the same cap as any other charge (mem_past_cap,
+// rule 3): before, only to the budget, so a loop job's refused spawns,
+// each with a block of its own, could take the step's reserve 4 KB at a
+// time (red team, round 16). Refused, the spawn's Err is the shared block.
+pub Bool mem_try_take(Int n) {
+    Int lim = limit_bytes();
+    if (lim <= 0) { return true; }
+    if (mem_charge_now(n, lim)) { return true; }
+    // Joiners' caches given back first (ctl.resid, sp_jr_reclaim).
+    return sp_jr_reclaim(mem_charge_gap(n, lim), true) && mem_charge_now(n, lim);
+}
+
+// How many bytes would have to come back before a charge of n bytes fits
+// under its cap (mem_cap) as things stand: what joiners' caches must
+// hold for sp_jr_reclaim to wait for them. Waiters ahead of it are left
+// out (0 or less with room under the cap): the joiners give their caches
+// back for those anyway (mem_wq_join wakes them).
+Int mem_charge_gap(Int n, Int lim) { return ld64(mem_used()) + n - mem_cap(lim, n); }
 
 // The message is built in a fixed buffer: allocating here would go past
 // the budget again.
@@ -285,7 +715,7 @@ pub Int unmap_epoch() { return resid_raw_global("rt_unmap_epoch", 8); }
 
 Int heap_unmap(Int p, Int n) {
     _ = resid_raw_fetch_add(unmap_epoch(), 1);
-    _ = resid_raw_fetch_add(mem_used(), 0 - n);
+    _ = mem_give(n);
     return sys_munmap(p, n);
 }
 
@@ -316,13 +746,17 @@ Int carve(Int c) {
 // plus need, up to its mapped end (t + 432); the bump, bp.
 Int slab_step(Int t, Int bp, Int need) {
     Int end = ld64(t + 392);
-    Int to = min(ld64(t + 432), end + (((bp + need - end) + slab_step_size() - 1) & (0 - slab_step_size())));
+    Int st = slab_step_size(end - ld64(t + 440));
+    Int to = min(ld64(t + 432), end + (((bp + need - end) + st - 1) & (0 - st)));
     _ = mem_take(to - end);
     _ = st64(t + 392, to);
     return bp;
 }
 
-Int slab_step_size() { return 65536; }
+// A slab's steps: 4 KB first, then what the slab has charged so far, up
+// to 64 KB: each worker's first slab took 64 KB for the few KB a job
+// used, and 180 jobs held the loop's cap (red team pile-up, round 13).
+Int slab_step_size(Int charged) { return min(65536, max(4096, charged)); }
 
 // A new slab: a cached big block when there is one (memory a popped
 // region gave back, charged whole already), else a fresh mapping, charged
@@ -335,7 +769,7 @@ Int new_slab(Int t, Int need) {
     Int sz = if (c != 0) { ld64(c) } else { want };
     Int s = if (c != 0) { c } else { heap_map_c(sz, false) };
     if (s == 0) { return 0; }
-    _ = st64(t + 432, s + sz);
+    _ = st64(t + 432, s + sz) + st64(t + 440, s);
     _ = st64(t + 392, if (c != 0) { s + sz } else { s });
     _ = st64(t + 384, s);
     return if (c != 0) { s } else { slab_step(t, s, need) };
@@ -424,7 +858,10 @@ Bool unmap_freed() {
 
 Int big_keep(Int b, Int h) {
     Int t = heap_tls();
-    if (ld64(t + 408) >= 256 || ld64(t + 416) + h > 67108864 || unmap_freed()) { return heap_unmap(b, h); }
+    // Under a budget, nothing is cached while an allocation waits: the
+    // cache stays charged, and a step whose freed 512 KB lists stayed
+    // cached held what its waiting jobs needed (round 12, stepfirst2).
+    if (ld64(t + 408) >= 256 || ld64(t + 416) + h > 67108864 || unmap_freed() || (ld64(mem_lim()) > 0 && mem_wanted() > 0)) { return heap_unmap(b, h); }
     _ = st64(b + 8, ld64(t + 400));
     _ = st64(t + 400, b);
     _ = st64(t + 408, ld64(t + 408) + 1);

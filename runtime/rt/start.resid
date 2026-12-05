@@ -218,8 +218,14 @@ Int tls_block_x86() {
 Int clone_flags() { return 4001536; }   // VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|SETTLS|PARENT_SETTID|CHILD_CLEARTID
 
 // fn(arg) on a new thread with a stack of `stack` bytes; the record, or 0.
-pub Int thread_spawn(Int fn, Int arg, Int stack) {
-    Int rec = xmalloc(48);
+pub Int thread_spawn(Int fn, Int arg, Int stack) { return thread_spawn_rec(xmalloc(thread_rec_size()), fn, arg, stack); }
+
+pub Int thread_rec_size() { return 48; }
+
+// thread_spawn with its record already allocated (thread_rec_size bytes),
+// freed here when no thread starts: a spawn allocates it before it counts
+// the job as running (ctl.resid, sp_start_in).
+pub Int thread_spawn_rec(Int rec, Int fn, Int arg, Int stack) {
     _ = st64(rec, fn) + st64(rec + 8, arg) + st64(rec + 16, 0) + st64(rec + 24, 0);
     // A 64 KB guard below the stack: an overflow faults instead of running
     // into whatever the kernel mapped next (the heap, another stack). The
@@ -227,7 +233,11 @@ pub Int thread_spawn(Int fn, Int arg, Int stack) {
     // mapping, where the overflow handler runs (segv_handler).
     Int guard = guard_size();
     Int size = stack + guard + alt_size();
-    Int stk = sys_mmap(size);
+    // Reserved, not committed (MAP_NORESERVE): a large stack costs address
+    // space, and memory only for the pages the thread touches. Without it
+    // the kernel's overcommit check refused every 16 GB stack on a 15 GB
+    // machine, though RESID_SPAWN_STACK_MB allows up to 1 TB (red team I1).
+    Int stk = sys_mmap_nores(size);
     if (stk == 0) { return c_free(rec) * 0; }
     _ = resid_raw_syscall(10, stk, guard, 0, 0, 0, 0);   // mprotect PROT_NONE
     _ = st64(rec + 32, stk) + st64(rec + 40, size);

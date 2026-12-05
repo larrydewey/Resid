@@ -33,12 +33,11 @@ pub Int rg_pages() { return ld64(rg_g() + 192); }
 // 26 the charge table (page_charge).
 pub Int rg_g() { return resid_raw_global("rt_regions", 216); }
 
-Int rg_lock() {
-    if (resid_raw_cas(rg_g() + 24, 0, 1)) { return 0; }
-    return rg_lock();
-}
+// The range's free lists' lock: a futex lock (ctl.resid, fx_lock); a
+// spin made hundreds of workers take turns at it.
+Int rg_lock() { return fx_lock(rg_g() + 24); }
 
-Int rg_unlock() { return st64(rg_g() + 24, 0); }
+Int rg_unlock() { return fx_unlock(rg_g() + 24); }
 
 Int rg_base() {
     Int b = ld64(rg_g());
@@ -133,7 +132,8 @@ Int own_set(Int p, Int n, Int id) {
 //
 // A run of more than one page is charged to the budget whole (run_take).
 // A single page is charged as it fills, ahead of what is handed out from
-// it: 64 KB first, then doubling (page_charge, from region_grow, lg_new):
+// it: what the first allocation needs (4 KB at least), then doubling
+// (page_charge, from region_grow, lg_new):
 // its charge table byte counts the steps charged, and the region's end
 // word stops at the last one, so the bump's slow path charges the next.
 // A deep nest of regions, each barely touching its page, costs a step a
@@ -144,7 +144,22 @@ Int rg_cache() { return resid_raw_tls("rg_cache", 16); }   // head, count
 
 Int cache_cap() {
     Int lim = limit_bytes();
-    return if (lim > 0) { min(64, max(1, lim >> 23)) } else { 64 };
+    // None while an allocation waits (malloc.resid, mem_caches_back).
+    return if (lim > 0) { if (mem_wanted() > 0) { 0 } else { min(64, max(1, lim >> 23)) } } else { 64 };
+}
+
+pub Int rg_cache_count() { return ld64(rg_cache() + 8); }
+
+// The bytes this thread's cached pages hold charged (each its steps,
+// page_uncharge): what rg_cache_flush would give back. Summed when a
+// joiner lists itself (ctl.resid, sp_jr_in), not kept as pages come and
+// go: a counter on the cache's path cost AWFY's CD 0.3% more
+// instructions (red team, round 19).
+pub Int rg_cache_bytes() { return rg_cache_sum(ld64(rg_cache()), 0); }
+
+Int rg_cache_sum(Int p, Int n) {
+    if (p == 0) { return n; }
+    return rg_cache_sum(ld64(p), n + page_steps(p) * step_size());
 }
 
 // This thread's cached pages given back (to the kernel, the shared free
@@ -203,18 +218,38 @@ Int lg_charged(Int pg, Int k) {
     return if (np >= 1 && np <= (1 << k)) { np } else { 1 << k };
 }
 
-pub Int step_size() { return 65536; }
+pub Int step_size() { return 4096; }
 Int step_byte(Int p) { return ld64(rg_g() + 208) + ((p - ld64(rg_g())) >> 20); }
-Int page_steps(Int p) { return ld8(step_byte(p)); }
+// The charge table's byte counts 4 KB steps; 255 stands for the whole
+// page (256 steps): a charge of 255 steps or more takes the whole page.
+Int page_steps(Int p) { Int v = ld8(step_byte(p)); return if (v == 255) { 256 } else { v }; }
+Int steps_whole(Int w) { return if (w >= 255) { 256 } else { w }; }
 
 // Single page pg charged up to at least `to` bytes from its start (whole
 // steps, at most the page); the end of what is charged.
 pub Int page_charge(Int pg, Int to) {
     Int have = page_steps(pg);
-    // Doubling from the first step: a page that fills takes 5 charges, not 16.
-    Int want = min(rg_page() / step_size(), max(have * 2, (to + step_size() - 1) / step_size()));
-    _ = if (want > have) { mem_take((want - have) * step_size()) + st8(step_byte(pg), want) } else { 0 };
+    // Doubling from the first step: a page that fills takes 9 charges, not
+    // 256. The first is what the first allocation needs, 4 KB at least: a
+    // first step of 64 KB charged each idle loop job's page 64 KB for the
+    // 4 KB it touched, and 180 jobs asking 2 MB each under 40 MB held the
+    // loop's cap between them before any asked (red team pile-up, round 13).
+    Int want = steps_whole(min(rg_page() / step_size(), max(have * 2, (to + step_size() - 1) / step_size())));
+    if (want > have) { return page_charge_to(pg, have, want, to); }
     return pg + want * step_size();
+}
+
+// The charge itself. Under a budget short of room the page takes only
+// the steps it needs, not the doubled ones: a step whose page asked for
+// 512 KB when 128 KB would do waited, and aborted, under load with loop
+// jobs holding the rest (reserve.resid; memory rule 3).
+@cold
+Int page_charge_to(Int pg, Int have, Int want, Int to) {
+    Int need = steps_whole(max(have + 1, (to + step_size() - 1) / step_size()));
+    Int lim = limit_bytes();
+    Int w = if (lim > 0 && need < want && mem_room() < mem_reserve(lim)) { need } else { want };
+    _ = mem_take((w - have) * step_size()) + st8(step_byte(pg), min(w, 255));
+    return pg + w * step_size();
 }
 
 // A single page's charge given back (the page goes back to the kernel).
@@ -600,7 +635,18 @@ Int loop_push() { return rt_scope_push(); }
 // Pages a loop region may grow past twice its live size before it is
 // compacted: a loop carrying a structure that keeps growing copies it
 // again at every compaction, so a small live set is copied less often.
-Int rg_slack() { return 4; }
+// None while a budget is short of room (set by malloc.resid's
+// mem_take_lim at each charge under a budget): four 1 MB pages of
+// garbage were most of a loop's 5 to 6 MB, more than the step's reserve
+// (an eighth of a 40 MB budget), so a step that built its loop's pages
+// after its loop jobs had taken the rest waited and aborted
+// (reserve.resid under load; memory rule 3).
+Int rg_slack() { return 4 - ld64(rg_slack_w()); }
+
+// What the slack is cut by (0, or 4 while tight): a word read rather than
+// a test on the path that keeps the due word (AWFY's CD ran 0.12% more
+// instructions with the test there).
+pub Int rg_slack_w() { return resid_raw_global("rg_slack_cut", 8); }
 
 // Pages O may hold past twice its live size before a full compaction.
 Int rg_old_slack() { return 8; }
@@ -689,7 +735,7 @@ pub Int rt_loop_move(Int l, Int step) {
     if (step == 1) {
         // A spawned region whose block lies in the loop's regions is joined
         // before they are freed (ctl.resid, Structured spawn).
-        _ = spawn_join_from(l);
+        _ = spawn_join_compact(l);
     }
     Int r = rec_at(l);
     if (step == 1) {
@@ -715,7 +761,7 @@ Int gen_move(Int l, Int step) {
     Int y = rec_at(d - 1);
     Bool has_old = d == l + 2;
     if (step == 1) {
-        _ = spawn_join_from(l);
+        _ = spawn_join_compact(l);
         _ = rec_save(y);
         // The carried values move now (list_move adopts transient lists).
         _ = st64(resid_raw_tls("rg_compact", 8), 1) + fwd_reset();

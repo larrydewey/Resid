@@ -1,0 +1,19 @@
+// Red team I1 (fix-r5, round 5): a spawn whose job waits for something
+// the spawner does after the spawn (it receives what the spawner then
+// sends). When no thread could start (RESID_FAULT=5; before, also every
+// RESID_SPAWN_STACK_MB=16384 stack, which the kernel's overcommit check
+// refused), a spawn that is no loop job ran inline, on the spawner's
+// thread, and waited for a send that could never come. Now its Result is
+// Err ("received -1 bytes"), and thread stacks are reserved, not
+// committed, so 16 GB stacks start.
+@requires(network)
+Int main() {
+    Int l = resid_tcp_listen(0);
+    Int c = resid_tcp_connect("127.0.0.1", resid_tcp_bound_port(l));
+    Int s = resid_tcp_accept(l);
+    Result(Int, RegionError) r = spawn (network) { return resid_tcp_recv_some(s, 16).len(); };
+    Bool sent = resid_tcp_send(c, "hello");
+    Int n = r else { 0 - 1 };
+    println(f"received {n} bytes, sent {sent}");
+    return 0;
+}

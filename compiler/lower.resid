@@ -4962,7 +4962,7 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
     // `R r = spawn (...) { ... };`: the region runs while the function goes
     // on; `r` names the running region until its first use waits for it.
     if (vk == "spawn") {
-        GT sp = lw_spawn_mode(lw_wanting(w, dtyb), ve, env, gt_of_st(g), true);
+        GT sp = lw_spawn_mode(lw_wanting(w, dtyb), ve, env, gt_of_st(g), true, env_lookup(env, f"__spread_{id}") == "", env_lookup(env, f"__spinl_{id}") != "");
         if (sp.err != "") { return st_err(sp.err, g); }
         return ST {.pos = 0, .dead = g.dead, .err = "", .env = env_add(env, "__fut_" + name + ":" + sp.val + ":" + dtyb), .glines = sp.glines, .hlines = g.hlines, .lines = sp.lines, .tmp = sp.tmp, .lbl = sp.lbl, .rety = g.rety};
     }
@@ -5070,18 +5070,27 @@ ST lw_ret(LW w, Int id, List(Str) env, Bool in_main, ST g) {
     List(Str) wrel = with_release_lines(env, env.len() - 1, 0, []);
     Bool im = in_main && num_norm_cg(vty) == "Int(64)" && fam_head(vty) == "Int";
     // A self call returned as it is stays a tail call (a jump, tco_scan):
-    // the running regions this step started are released after its
-    // arguments are made and before the call, not after it returns. Its
-    // arguments are registers by then (a use of a future already waited),
-    // the callee cannot name this frame's futures (no closure or spawn
-    // captures one), and a Result lies apart from its block
-    // (resid_spawn_release), so nothing reads a released block. After the
-    // call, each step's blocks stayed until the whole recursion returned
-    // and the loop was no loop: every step a stack frame.
+    // the step lets go of the running regions it started after the
+    // call's arguments are made and before the call (resid_spawn_leave),
+    // not after it returns. A tail call is a nested call: the function's
+    // scope has not ended, so a region still running runs on, and the
+    // function releases it at its return (resid_spawn_join_since, which
+    // tco_function puts before every `ret` of a function holding a
+    // leave), as the recursion did. One already done (its Result read, or
+    // finished) is released at once, so a loop that reads its spawns
+    // keeps nothing. The arguments are registers by then (a use of a
+    // future already waited), the callee cannot name this frame's futures
+    // (no closure or spawn captures one), and a Result lies apart from its
+    // block, so nothing reads a released block. After the call, each
+    // step's blocks stayed until the whole recursion returned and the loop
+    // was no loop: every step a stack frame. Releasing them before the
+    // call (03a98d6e) joined each step's unread spawns before the next
+    // step started: a loop starting servers ran only the first.
     List(Str) fwl = lw_fut_waits(env, env.len() - 1, 0, nil_list());
     Int nv2 = v2.lines.len();
     Bool self_tail = !in_main && fwl.len() > 0 && nv2 > 0 && w.fname != "" && str_starts_with(v2.lines[nv2 - 1], v2.val + " = call ") && str_contains(v2.lines[nv2 - 1], " @" + w.fname + "(");
-    List(Str) lv0 = if (self_tail) { v2.lines[0..nv2 - 1].concat(fwl).concat([v2.lines[nv2 - 1]]).concat(wrel) } else { v2.lines.concat(wrel).concat(fwl) };
+    List(Str) fwleave = lw_fut_calls(env, env.len() - 1, 0, "@resid_spawn_leave", nil_list());
+    List(Str) lv0 = if (self_tail) { v2.lines[0..nv2 - 1].concat(fwleave).concat([v2.lines[nv2 - 1]]).concat(wrel) } else { v2.lines.concat(wrel).concat(fwl) };
     List(Str) base = if (im) { lv0.concat([reg + " = trunc i64 " + v2.val + " to i32"]) } else { lv0 };
     Str rn_main = if (in_main) { "ret i32 0" } else { "ret " + ll_ty(vty) + " " + v2.val };
     // A call that wrote the result slot itself is returned as it is.
@@ -5125,7 +5134,15 @@ ST lw_stmts(LW w, Int id, Int i, List(Str) env, Bool in_main, ST g) {
     // A list looked up only to be appended and put back (lp_fusible) is
     // not bound: the insert does all three (resid_map_list_push).
     Bool fused = lp_fusible(w.g, id, i);
-    ST r0 = if (fused) { ST {.pos = 0, .dead = g2.dead, .err = "", .env = env_add(env, "__fuse_" + lw_text(w, sid) + f":{sid}"), .glines = g2.glines, .hlines = g2.hlines, .lines = g2.lines, .tmp = g2.tmp, .lbl = g2.lbl, .rety = g2.rety} } else { lw_stmt(w, sid, env, in_main, g2) };
+    // A spawn bound here whose job this block reads before any return
+    // (or joins at its end) is no loop job: it needs no capture moves
+    // (lw_spawn_mode; lw_spawn_read_after).
+    Bool spb = (lw_kind(w, sid) == "bind" || lw_kind(w, sid) == "rbind") && w.g.ns[sid].nk > 0 && lw_kind(w, lw_kid(w, sid, w.g.ns[sid].nk - 1)) == "spawn";
+    List(Str) env0 = if (spb && lw_spawn_read_after(w.g, w.fname, id, i + 1, lw_text(w, sid))) { env_add(env, f"__spread_{sid}:1:Marker") } else { env };
+    // One that nothing can come between its start and its read may run on
+    // this thread when no thread can be started for it (lw_spawn_inline_ok).
+    List(Str) env1 = if (spb && lw_spawn_inline_ok(w.g, id, i + 1, lw_text(w, sid))) { env_add(env0, f"__spinl_{sid}:1:Marker") } else { env0 };
+    ST r0 = if (fused) { ST {.pos = 0, .dead = g2.dead, .err = "", .env = env_add(env, "__fuse_" + lw_text(w, sid) + f":{sid}"), .glines = g2.glines, .hlines = g2.hlines, .lines = g2.lines, .tmp = g2.tmp, .lbl = g2.lbl, .rety = g2.rety} } else { lw_stmt(w, sid, env1, in_main, g2) };
     if (r0.err != "" || r0.dead) { return r0; }
     ST r = if (w.dbg) { lw_dbv(w, sid, r0) } else { r0 };
     return lw_stmts(w, id, i + 1, r.env, in_main, r);
@@ -6061,14 +6078,20 @@ List(Str) lw_lam_env(LW w, Int id, Int i, Int n, List(Str) pl, List(Str) acc) {
 }
 
 // cg_spawn: the body becomes a worker function run on its own thread.
-GT lw_spawn(LW w, Int id, List(Str) env, GT c) { return lw_spawn_mode(w, id, env, c, false); }
+GT lw_spawn(LW w, Int id, List(Str) env, GT c) { return lw_spawn_mode(w, id, env, c, false, false, true); }
 
 // A spawn bound to a name starts its region and yields the running region
-// (a future); anywhere else the region is started and joined at once.
-GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
+// (a future); anywhere else the region is started and joined at once. A
+// bound one that may run on this thread when no thread can be started for
+// it (inl: lw_spawn_inline_ok) starts through resid_spawn_start_ci; one
+// joined at once always may (resid_spawn_c).
+GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave, Bool inl) {
     LamC cap0 = lam_captured_at(env, 0, LamC {.ids = nil_list(), .tys = nil_list(), .vals = nil_list(), .n = 0});
     Int ncap = cap0.n;
-    Str fnm = f"@spw{w.g.ns[id].sp + 5 - w.base}";
+    // Its source position (offset per lowered copy, w.base) and its node
+    // (each instance of a generic function is a copy of its own): the same
+    // spawn in two instances was defined twice.
+    Str fnm = f"@spw{w.g.ns[id].sp + 5 - w.base}.{id}";
     CapPrel pr0 = cap_prelude(cap0.ids, cap0.tys, ncap, 0, CapPrel {.lines = ["%env = ptrtoint ptr %envp to i64", "%envbase = inttoptr i64 %env to ptr"], .benv = nil_list(), .idx = 0});
     // The region's value type, when its literals need it (lw_wide_keyed):
     // its returns are lowered for it (lw_ret, `__spawnty`).
@@ -6112,10 +6135,204 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     // under the start's catch: a refused allocation of them is then the
     // spawn's Err(RegionError), not an abort of this thread.
     List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat(fmv2).concat([arr + f" = alloca [{ncap + 1} x ptr]"]));
-    Int tn = tf0 + 1 + ncap * 2;
+    Int tn0 = tf0 + 1 + ncap * 2;
+    // A bound spawn its step may let run on (a loop job: runtime/rt/ctl.resid,
+    // Loop jobs) has its captures moved out of the regions the function
+    // pushed into a region of the job's own, over their staged words, by a
+    // helper (`@spwN.caps`) the runtime runs under a catch
+    // (resid_spawn_caps_run). The depth is -1 here (nothing to do) unless
+    // tco_spawn_joins, in a function whose tail self calls let jobs run on,
+    // gives the function's entry depth.
+    CapMv cm = if (start && mayleave && !resid_rtmod()) { lw_cap_moves(w, fnm, sc0.vals, cap0.tys, cap0.ids, lw_sub_words(w.g, id, lw_nowords()), arr, tn0) } else { CapMv {.lines = nil_list(), .glines = nil_list(), .tmp = tn0} };
+    Int tn = cm.tmp + 1;
     Str r = f"%t{tn}";
-    Str rtf = if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" };
-    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]), .lines = cl5.concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + f", i64 {(ncap + 1) * 8})"]), .tmp = tn, .lbl = body.lbl, .tail = false};
+    Str rtf = if (start && inl) { "@resid_spawn_start_ci" } else { if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" } };
+    return GT {.pos = 0, .val = r, .ty = "Result(_, RegionError)", .cnt = 0, .err = "", .glines = body.glines.concat([str_join(fl, "\n")]).concat(cm.glines), .lines = cl5.concat(cm.lines).concat([r + " = call ptr " + rtf + "(ptr " + fnm + ", ptr " + arr + f", i64 {(ncap + 1) * 8})"]), .tmp = tn, .lbl = body.lbl, .tail = false};
+}
+
+type CapMv = { List(Str) lines; List(Str) glines; Int tmp; };
+
+// Whether the job of spawn `name`, bound before statement j of block blk,
+// is read (waited for) before its step can let it run on. Only a return of
+// a self call can (lw_ret lets the step's jobs go there; any other return
+// ends the function, whose returns join them). So the later statements are
+// scanned for the first that holds such a return: the job is read when a
+// statement before it, or that statement itself before its return,
+// evaluates it unconditionally (a binding's or expression statement's
+// value, a return's value, an if's or while's condition), or when none
+// holds one (the block's end, or the function's return, joins it). A read
+// on some paths only does not count. A misjudged job is no loop job (its
+// captures do not move) and is joined where its step lets it go
+// (rt_spawn_leave), as 0.15.0 did: a misjudgement costs concurrency, never
+// a copy or memory safety.
+Bool lw_spawn_read_after(Kg g, Str fname, Int blk, Int j, Str name) {
+    if (j >= g.ns[blk].nk) { return true; }
+    Int st = kg_kid(g, blk, j);
+    Str k = g.ns[st].kind;
+    Int nk = g.ns[st].nk;
+    Bool cond = k == "if" || k == "while";
+    Bool simple = k == "bind" || k == "rbind" || k == "estmt" || k == "discard" || k == "ret";
+    Int ve = if (cond && nk > 0) { kg_kid(g, st, 0) } else { if (simple && nk > 0) { kg_kid(g, st, nk - 1) } else { 0 - 1 } };
+    Bool leaves = fname != "" && lw_has_self_ret(g, st, fname);
+    Bool reads = ve >= 0 && lw_dref(g, ve, name);
+    // A binding's value holding a self return (in a block expression)
+    // could leave before its read: only a return's value, or a condition,
+    // is read first for sure.
+    if (reads && (!leaves || k == "ret" || cond)) { return true; }
+    if (leaves) { return false; }
+    return lw_spawn_read_after(g, fname, blk, j + 1, name);
+}
+
+// Whether spawn `name`, bound before statement j of block blk, may run on
+// the spawning thread when no thread can be started for it (ctl.resid,
+// sp_start): nothing the spawner does comes between the job's start and
+// its read, so the job cannot wait for any of it (a job waiting for a send
+// its spawner makes after the spawn hung when it ran there: red team I1,
+// round 5). The statements up to the one that reads it are other spawns
+// bound here, or pure (lw_pure: names, literals, operators, and matches
+// and else-defaults over them, which wait for nothing), and that statement
+// reads it before it does anything else (lw_ref_first); or the block or
+// function ends there, which joins it. A job that waits for a sibling
+// spawned after it is the one case this lets hang where threads would
+// not: two jobs of one fork-join that talk to each other.
+Bool lw_spawn_inline_ok(Kg g, Int blk, Int j, Str name) {
+    if (j >= g.ns[blk].nk) { return true; }
+    Int st = kg_kid(g, blk, j);
+    Str k = g.ns[st].kind;
+    Int nk = g.ns[st].nk;
+    Bool simple = k == "bind" || k == "rbind" || k == "estmt" || k == "discard" || k == "ret";
+    if (!simple || nk == 0) { return false; }
+    Int ve = kg_kid(g, st, nk - 1);
+    if (lw_ref_first(g, ve, name)) { return true; }
+    Bool sib = (k == "bind" || k == "rbind") && g.ns[ve].kind == "spawn";
+    if (k == "ret") { return lw_pure(g, ve); }
+    if (sib || lw_pure(g, ve)) { return lw_spawn_inline_ok(g, blk, j + 1, name); }
+    return false;
+}
+
+// Whether evaluating e reads `name` before anything else: e is the name,
+// or its first operand (a match's or an else's subject, an operator's
+// left side, ...) is.
+Bool lw_ref_first(Kg g, Int e, Str name) {
+    Str k = g.ns[e].kind;
+    if (k == "ref") { return g.ns[e].text == name; }
+    Bool first = k == "paren" || k == "orelse" || k == "match" || k == "try" || k == "ifx" || k == "tern" || k == "bin" || k == "un" || k == "field" || k == "index";
+    return first && g.ns[e].nk > 0 && lw_ref_first(g, kg_kid(g, e, 0), name);
+}
+
+// Whether e calls, spawns or builds nothing: names, literals, operators,
+// matches, else-defaults and blocks of those. Such an expression cannot
+// wait for anything (it may abort: an overflow).
+Bool lw_pure(Kg g, Int e) {
+    Str k = g.ns[e].kind;
+    Bool ok = k == "ref" || k == "lit" || k == "paren" || k == "un" || k == "bin" || k == "orelse" || k == "match" || k == "arm" || k == "pat" || k == "pint" || k == "try" || k == "ifx" || k == "tern" || k == "block" || k == "bexpr" || k == "estmt" || k == "ret" || k == "name" || k == "ident" || k == "ty";
+    return ok && lw_pure_kids(g, e, 0);
+}
+
+Bool lw_pure_kids(Kg g, Int e, Int i) {
+    if (i >= g.ns[e].nk) { return true; }
+    return lw_pure(g, kg_kid(g, e, i)) && lw_pure_kids(g, e, i + 1);
+}
+
+// Whether the subtree holds `return f(...)`, f the function itself.
+Bool lw_has_self_ret(Kg g, Int id, Str fname) {
+    if (g.ns[id].kind == "ret" && g.ns[id].nk > 0) {
+        Int v = kg_kid(g, id, g.ns[id].nk - 1);
+        if (g.ns[v].kind == "call" && g.ns[v].text == fname) { return true; }
+    }
+    return lw_has_self_ret_kids(g, id, 0, fname);
+}
+
+Bool lw_has_self_ret_kids(Kg g, Int id, Int i, Str fname) {
+    if (i >= g.ns[id].nk) { return false; }
+    if (lw_has_self_ret(g, kg_kid(g, id, i), fname)) { return true; }
+    return lw_has_self_ret_kids(g, id, i + 1, fname);
+}
+
+// Whether evaluating expression e always reads `name`: through operands
+// that are always evaluated (not the arms of a branch, nor the right of
+// && and ||, nor a closure's body).
+Bool lw_dref(Kg g, Int e, Str name) {
+    Str k = g.ns[e].kind;
+    if (k == "ref") { return g.ns[e].text == name; }
+    Bool all = k == "paren" || k == "un" || k == "field" || k == "index" || k == "call" || k == "mcall" || k == "struct" || k == "finit" || k == "list" || k == "cast" || k == "rt" || k == "fstr" || k == "fpart" || k == "callv" || (k == "bin" && g.ns[e].text != "&&" && g.ns[e].text != "||");
+    Bool first = k == "orelse" || k == "match" || k == "ifx" || k == "tern" || k == "try" || k == "bin";
+    if (all) { return lw_dref_kids(g, e, 0, name); }
+    if (first && g.ns[e].nk > 0) { return lw_dref(g, kg_kid(g, e, 0), name); }
+    return false;
+}
+
+Bool lw_dref_kids(Kg g, Int e, Int i, Str name) {
+    if (i >= g.ns[e].nk) { return false; }
+    if (lw_dref(g, kg_kid(g, e, i), name)) { return true; }
+    return lw_dref_kids(g, e, i + 1, name);
+}
+
+// The capture moves of a loop job (lw_spawn_mode), as a helper function
+// over the staged array, run by resid_spawn_caps_run. A spawn captures
+// every binding in scope; only those its body may read move (a name among
+// the words of the spawn's subtree, its texts and f-strings included: a
+// superset of what it reads). By kind of capture (clos_store_lines stages
+// each): a scalar (Int, Bool, Float, an integer under 64 bits) is in the
+// word itself; a pointer value moves by its type's move (records, lists,
+// maps, strings, sums, closures with a mover); a fixed-capacity value's
+// staged copy and a wide integer's staged block (resid_gmalloc: the
+// current region) have their bytes copied into the job's region when they
+// hold no pointer (lr_fx_flat; resid_spawn_cap_bytes); a File is a heap
+// box and its word is the capture (sockets and display connections are Int
+// descriptors, device handles records of Ints); anything else (a type with
+// no move: a closure without a mover, a fixed value holding pointers) pins
+// the job (resid_spawn_caps_fail): it is joined at its step, as 0.15.0 did.
+CapMv lw_cap_moves(LW w, Str fnm, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Str arr, Int t0) {
+    Str hn = fnm + ".caps";
+    List(Str) body = lw_cap_move_lines(w, tys, ids, used, 0, ListBuf()).finish();
+    List(Str) hl = [f"define ptr {hn}(ptr %arr, ptr %unused) " + "{", "entry:", "%c = call ptr @resid_spawn_caps_ctx()"].concat(body).concat(["ret ptr null", "}"]);
+    Str rv = f"%t{t0 + 1}";
+    return CapMv {.lines = [rv + " = call i64 @resid_spawn_caps_run(i64 -1, ptr " + hn + ", ptr " + arr + ")"], .glines = [str_join(hl, "\n")], .tmp = t0 + 1};
+}
+
+ListBuf(Str) lw_cap_move_lines(LW w, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i, ListBuf(Str) acc) {
+    if (i >= tys.len()) { return acc; }
+    Str ty = tys[i];
+    Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, strip_owned_cg(ty));
+    Bool use = (used.get(ids[i]) else { 0 }) > 0;
+    Bool fixed = is_fixed_type(ty) || is_fixed_type(bt);
+    Bool wide = !fixed && cap_int(bt) && ll_width_of(bt) > 64;
+    // A File is a heap box (rt_fs_open's xmalloc), which no compaction
+    // frees: its word is the capture, as for a scalar.
+    Bool heapbox = bt == "File";
+    Bool ptr = !fixed && !wide && !heapbox && ll_ty(bt) == "ptr";
+    Int nb = if (fixed && lr_fx_flat(ty)) { fx_n(fixed_bytes(ty)) } else { if (wide) { ((ll_width_of(bt) + 63) / 64) * 8 } else { 0 } };
+    Str mvt = if (ptr && lw_fx_size(bt) == 0) { lr_ret_evac(w.fs, ty) } else { "" };
+    Str g = f"%g{i}";
+    Str v = f"%v{i}";
+    Str m = f"%m{i}";
+    List(Str) ld = [g + " = getelementptr i64, ptr %arr, i64 " + f"{i + 1}", f"%w{i} = load i64, ptr " + g, v + f" = inttoptr i64 %w{i} to ptr"];
+    List(Str) st = [f"%n{i} = ptrtoint ptr " + m + " to i64", f"store i64 %n{i}, ptr " + g];
+    List(Str) one = if (!use || (!fixed && !wide && !ptr)) { nil_list() } else { if (nb > 0) { ld.concat([m + " = call ptr @resid_spawn_cap_bytes(ptr " + v + f", i64 {nb}, ptr %c)"]).concat(st) } else { if (mvt != "") { ld.concat([m + " = call ptr " + lr_call(mvt, v, "%c")]).concat(st) } else { ["call void @resid_spawn_caps_fail()"] } } };
+    return lw_cap_move_lines(w, tys, ids, used, i + 1, lw_push_all(acc, one, 0));
+}
+
+Map(Str, Int) lw_nowords() { Map(Str, Int) m = {}; return m; }
+
+// Every identifier-like word in node id's subtree, from each node's text
+// and aux.
+Map(Str, Int) lw_sub_words(Kg g, Int id, Map(Str, Int) acc) {
+    Map(Str, Int) a1 = lw_words_of(g.ns[id].aux, 0, 0, lw_words_of(g.ns[id].text, 0, 0, acc));
+    return lw_sub_kids(g, id, 0, a1);
+}
+
+Map(Str, Int) lw_sub_kids(Kg g, Int id, Int i, Map(Str, Int) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    return lw_sub_kids(g, id, i + 1, lw_sub_words(g, kg_kid(g, id, i), acc));
+}
+
+Map(Str, Int) lw_words_of(Str s, Int i, Int st, Map(Str, Int) acc) {
+    if (i >= str_len(s)) { return if (i > st) { acc.insert(str_slice(s, st, i), 1) } else { acc }; }
+    Int c = char_at(s, i);
+    if (is_alnum(c) || c == 95) { return lw_words_of(s, i + 1, st, acc); }
+    Map(Str, Int) a1 = if (i > st) { acc.insert(str_slice(s, st, i), 1) } else { acc };
+    return lw_words_of(s, i + 1, i + 1, a1);
 }
 
 // Captured values made shared (frozen maps, shared records), in order.
@@ -6771,7 +6988,7 @@ PG lw_fn_body(LW w0, Int d, PG g) {
     Str defpre = "define " + link + ll_ty(rbase) + " @" + bname + "(" + (if (sret) { if (tyl.len() > 0) { "ptr %fx.ret, " } else { "ptr %fx.ret" } } else { "" });
     Str defpost = ")" + fattr + " " + abi_attrs() + " {";
     List(Str) bhead = if (split) { [defpre + pd + defpost, "entry:"] } else { pp1.lines };
-    List(Str) fn_lines00 = if (tco_ok) { tco_function(bhead, pp2.lines, name, ll_ty(rbase), ptys_ll, lw_fx_sizes(tyl, 0, ListBuf()), lw_fx_texts(tyl, 0, ListBuf()), sret, defpre, defpost, "") } else { bhead.concat(pp2.lines) };
+    List(Str) fn_lines00 = if (tco_ok) { tco_function(bhead, pp2.lines, name, ll_ty(rbase), ptys_ll, lw_fx_sizes(tyl, 0, ListBuf()), lw_fx_texts(tyl, 0, ListBuf()), sret, defpre, defpost, "") } else { tco_spawn_joins(bhead.concat(pp2.lines)) };
     List(Str) fn_lines01 = if (tco_ok && !resid_rtmod()) { lsv_apply(sv_apply(fn_lines00, tyl), tyl) } else { fn_lines00 };
     List(Str) fn_lines0h = lw_fx_hoist(fn_lines01, lw_find_line(fn_lines01, "entry:", 0) + 1);
     // A body that declassifies checks the grant once, in the entry block:
@@ -6929,10 +7146,13 @@ Bool lr_region_ok(LW w, Int d, List(Str) ls, List(Str) tyl, Str rev) {
     if (tyl.contains("StrBuf")) { return false; }
     // A body that spawns may have a region (RB-33): a spawn's block lies in
     // the region current at the spawn, and every region a step starts is
-    // released before the step's back edge or exit (lw_fut_waits, lw_ret);
-    // the runtime also joins every running region whose block lies in what
-    // a compaction or a pop frees before freeing it (spawn_join_from in
-    // resid_loop_move and resid_scope_pop). A joined child's pages join
+    // released before the step's back edge or exit (lw_fut_waits) or, at a
+    // tail self call, let go of (lw_ret) as a loop job whose captures moved
+    // out of the loop's regions (lw_cap_moves; runtime/rt/ctl.resid, Loop
+    // jobs); the runtime also joins every running region whose block lies
+    // in what a compaction or a pop frees before freeing it
+    // (spawn_join_compact in resid_loop_move, spawn_join_from in
+    // resid_scope_pop). A joined child's pages join
     // its block's region, L (region_adopt_detached), and what the step
     // carries on is moved out of L like anything else made in it. So
     // nothing a running child reads or writes is freed or moved under it,
@@ -9541,16 +9761,29 @@ Str lr_phi_cur(Str l, List(Str) cmv) {
 
 // An exit: a returned pointer moves out of L into the caller's region,
 // and L is popped. A null context: the loop never took L (lazy), so
-// nothing moves or pops.
-ListBuf(Str) lr_exit(Str l, Int i, Str rev, ListBuf(Str) acc) {
-    if (rev == "" || !str_starts_with(l, "ret ptr ")) { return acc.push("call void @resid_scope_pop(i64 %lml)").push(l); }
+// nothing moves or pops. `js` is the function's join of the jobs it let
+// run on (resid_spawn_join_since, put before the `ret` by tco_join_rets),
+// or "": it goes after the pop, so a return that waits for a job still
+// running holds none of L's pages (the pop frees them first and joins the
+// jobs let go of after: runtime/rt/ctl.resid, spawn_join_from). Before,
+// the step waited holding its loop's garbage and the ended jobs' results,
+// and a job asking for room meanwhile was ended (red team, round 14).
+ListBuf(Str) lr_exit(Str l, Int i, Str rev, Str js, ListBuf(Str) acc) {
+    if (rev == "" || !str_starts_with(l, "ret ptr ")) { return lr_js(js, acc.push("call void @resid_scope_pop(i64 %lml)")).push(l); }
     Str cx = f"%lr.cx{i}";
     Str rv = f"%lr.ret{i}";
     Str v = str_slice(l, 8, str_len(l));
     ListBuf(Str) a0 = acc.push(cx + " = call ptr @resid_loop_exit(i64 %lml, i64 1)").push(f"%lr.lz{i} = icmp eq ptr " + cx + ", null");
-    ListBuf(Str) a1 = a0.push(f"br i1 %lr.lz{i}, label %lr.x{i}.k, label %lr.x{i}.m").push(f"lr.x{i}.k:").push(l).push(f"lr.x{i}.m:");
+    ListBuf(Str) a1 = lr_js(js, a0.push(f"br i1 %lr.lz{i}, label %lr.x{i}.k, label %lr.x{i}.m").push(f"lr.x{i}.k:")).push(l).push(f"lr.x{i}.m:");
     ListBuf(Str) a2 = a1.push(rv + " = call ptr " + lr_call(rev, v, cx));
-    return a2.push("call ptr @resid_loop_exit(i64 %lml, i64 2)").push("ret ptr " + rv);
+    return lr_js(js, a2.push("call ptr @resid_loop_exit(i64 %lml, i64 2)")).push("ret ptr " + rv);
+}
+
+ListBuf(Str) lr_js(Str js, ListBuf(Str) acc) { return if (js == "") { acc } else { acc.push(js) }; }
+
+// The join tco_join_rets puts right before a `ret` (lr_exit moves it).
+Bool lr_is_js(List(Str) ls, Int i) {
+    return str_starts_with(ls[i], "call void @resid_spawn_join_since(") && i + 1 < ls.len() && str_starts_with(ls[i + 1], "ret ");
 }
 
 List(Str) lr_region_at(List(Str) ls, Int i, Int h, Int b, List(Str) mv, Str rev, List(Str) cmv, Bool gen, ListBuf(Str) acc) {
@@ -9563,7 +9796,9 @@ List(Str) lr_region_at(List(Str) ls, Int i, Int h, Int b, List(Str) mv, Str rev,
     Bool ret = i > b && str_starts_with(l, "ret ");
     // A back edge's block starts with its label; its moves go after it.
     Str lab = if (back && i > 0 && str_ends_with(ls[i - 1], ":")) { str_slice(ls[i - 1], 0, str_len(ls[i - 1]) - 1) } else { "" };
-    if (ret) { return lr_region_at(ls, i + 1, h, b, mv, rev, cmv, gen, lr_exit(l, i, rev, a0)); }
+    if (i > b && lr_is_js(ls, i)) { return lr_region_at(ls, i + 1, h, b, mv, rev, cmv, gen, a0); }
+    Str js = if (ret && lr_is_js(ls, i - 1)) { ls[i - 1] } else { "" };
+    if (ret) { return lr_region_at(ls, i + 1, h, b, mv, rev, cmv, gen, lr_exit(l, i, rev, js, a0)); }
     ListBuf(Str) a1 = if (back) { if (cmv.len() > 0) { lr_back_cur(mv, cmv, lab, gen, a0) } else { lr_back(mv, lab, gen, a0) } } else { a0 };
     return lr_region_at(ls, i + 1, h, b, mv, rev, cmv, gen, a1.push(if (phi) { lr_phi_cur(lr_phi(l, mv), cmv) } else { l }));
 }

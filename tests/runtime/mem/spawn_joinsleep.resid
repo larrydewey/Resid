@@ -1,0 +1,34 @@
+// Threads that wait at a join holding caches sleep until their job ends
+// or a first memory waiter wakes them, with no polling (round 16: they
+// looked every 10 ms, and 300 of them took 7.3 s of system time and
+// 156,000 context switches over 5 s). Under RESID_MEM_LIMIT=4096 (run.sh,
+// room never short, nobody waits) `n` loop jobs each make and drop 1 MB
+// lists (a cached big block), then wait `ms` ms at a join on a child that
+// sleeps. run.sh bounds the program's voluntary context switches.
+import "clock.resid";
+@requires(clock) Int slow(Int i, Int ms) { _ = clock_sleep_ms(ms); return i; }
+Int mk(Int i) { return gl(0, 20, i); }
+Int gl(Int k, Int n, Int acc) {
+    if (k >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) b = z.grow(60000, k);
+    return gl(k + 1, n, acc + b[3] % 2);
+}
+@requires(clock) Int jj(Int i, Int ms) {
+    Int v = mk(i) + mk(i + 1);
+    Result(Int, RegionError) c = spawn (clock) { return slow(i, ms); };
+    Int w = c else { 0 };
+    return v + w - i;
+}
+@requires(clock) Int lp(Int i, Int n, Int ms, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    Result(Int, RegionError) r = spawn (clock) { return jj(g[0], ms); };
+    return lp(i + 1, n, ms, acc);
+}
+@requires(clock, args) Int main() {
+    Int n = str_parse_int(args.get(1));
+    println(f"started {lp(0, n, str_parse_int(args.get(2)), n)}");
+    return 0;
+}

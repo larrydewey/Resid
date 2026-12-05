@@ -1,0 +1,34 @@
+// Red team G (fix-r5, round 9): after a loop job gives up waiting for
+// room, loop-job starts go ahead again once room is back (each start is
+// checked fresh, rule 4). Phase 1: the step holds 32 MB of a 40 MB budget (run.sh
+// sets RESID_MEM_LIMIT=40) and an unread loop job asks for 6 MB: it waits,
+// gives up after 10 s (said on stderr). Phase 2: the step's 32 MB are gone
+// (its function returned), and a new tail loop starts 20 unread jobs that
+// each print a line: all 20 run. Before, the refusals lasted until a job
+// that held memory ended, which with no job running never came: 0 ran.
+import "clock.resid";
+@requires(clock) Int big(Int i) { List(Int) z = []; List(Int) b = z.grow(750000, i); return b[3]; }
+@requires(clock) Int phase1(Int i, Int n, List(Int) keep) {
+    if (i >= n) { _ = clock_sleep_ms(12000); return keep[1]; }
+    List(Int) z = [];
+    List(Int) g = z.grow(100, i);
+    Result(Int, RegionError) r = spawn (clock) { return big(g[1]); };
+    return phase1(i + 1, n, keep);
+}
+@requires(clock) Int say(Int i) { println(f"phase 2 job {i} ran"); return i; }
+@requires(clock) Int phase2(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(100, i);
+    Result(Int, RegionError) r = spawn (clock) { return say(g[1]); };
+    return phase2(i + 1, n);
+}
+@requires(clock) Int hold_then(Int x) { List(Int) z = []; List(Int) keep = z.grow(4000000, 1); return phase1(0, 1, keep); }
+@requires(clock) Int main() {
+    Int a = hold_then(1);
+    println("phase 1 over");
+    Int b = phase2(0, 20);
+    _ = clock_sleep_ms(200);
+    println("phase 2 over");
+    return 0;
+}

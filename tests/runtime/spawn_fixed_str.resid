@@ -1,0 +1,21 @@
+// As spawn_fixed_list, with a Str(32) captured.
+import "clock.resid";
+@requires(clock) Int chk(Str(32) s, Int k, Int bad) {
+    if (k == 0) { return bad; }
+    _ = clock_sleep_ms(25);
+    Bool ok = (Str) s == "fixed capacity text";
+    _ = if (!ok) { println(f"BAD s={(Str) s}") } else { true };
+    return chk(s, k - 1, if (ok) { bad } else { bad + 1 });
+}
+@requires(clock) Int lp(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2000, i);
+    if (i == 3000) {
+        Str(32) s = "fixed capacity text";
+        Result(Int, RegionError) r = spawn (clock) { return chk(s, 80, 0); };
+        return lp(i + 1, n);
+    }
+    return lp(i + 1, n);
+}
+@requires(clock) Int main() { println(f"{lp(0, 300000)}"); return 0; }

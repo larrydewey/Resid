@@ -1,0 +1,39 @@
+// A step that waits for room while its own loop job already waits is not
+// held back by that job (rule 2: nobody waits on their descendants), when
+// the job's wait began first (round 14: the queue keeps each waiter's
+// descendants' bytes older than it, mem_wr_ahead). Under RESID_MEM_LIMIT=40
+// (run.sh) the step holds `live` MB; its loop starts job J, which asks
+// for 8 MB 200 ms in, holds it 2 s and ends, job T, which holds 4 MB for
+// 1.5 s, and job S, which holds 8 MB for 1 s (J first: started after S
+// and T had taken their memory, rule 4 refused it under load). J does not
+// fit, so it waits.
+// At 400 ms the step asks for 10 MB and waits too. When S ends the step
+// fits (J does not, below the step's reserve) and is served at once; J is
+// served when T ends. Counting J's bytes ahead of it, the step waited
+// until J had come and gone, about 2.5 s more. Prints whether the step
+// was served within 1.5 s of its ask, and "J got 8 MB".
+import "clock.resid";
+@requires(clock) Int sj(Int i) { List(Int) z = []; List(Int) b = z.grow(1048576, i); _ = clock_sleep_ms(1000); return b[3]; }
+@requires(clock) Int jj(Int i) { _ = clock_sleep_ms(200); List(Int) z = []; List(Int) b = z.grow(1048576, i); println("J got 8 MB"); _ = clock_sleep_ms(2000); return b[3]; }
+@requires(clock) Int tj(Int i) { List(Int) z = []; List(Int) b = z.grow(524288, i); _ = clock_sleep_ms(1500); return b[3]; }
+Int ask(Int i) { List(Int) z = []; List(Int) b = z.grow(1310720, i); return b[5]; }
+@requires(clock(readonly), clock) Int lp(Int i, Int acc) {
+    if (i >= 4) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return jj(g[1]); }; return lp(i + 1, acc); }
+    if (i == 1) { Result(Int, RegionError) r = spawn (clock) { return tj(g[1]); }; return lp(i + 1, acc); }
+    if (i == 2) { Result(Int, RegionError) r = spawn (clock) { return sj(g[1]); }; return lp(i + 1, acc); }
+    _ = clock_sleep_ms(400);
+    Int t0 = clock_monotonic_ns();
+    Int v = ask(i);
+    println(f"step served within 1.5 s: {clock_monotonic_ns() - t0 < 1500000000}");
+    return lp(i + 1, acc + v);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
+    Int v = lp(0, 0);
+    println(f"ended {v} {keep[1]}");
+    return 0;
+}

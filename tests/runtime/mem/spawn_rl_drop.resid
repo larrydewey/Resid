@@ -1,0 +1,38 @@
+// Refused spawns' blocks that a job's abort skipped are given back when
+// the job ends (ctl.resid, spawn_entry, sp_rl_drop_since). Run under
+// RESID_FAULT=1 (every other start refused, each with a 4 KB block of its
+// own) and RESID_AUDIT=1 (each job's end says on stderr any such block it
+// left live). Each of n jobs recurses d deep, each level a spawn whose
+// Result it holds, then aborts at the bottom (index out of bounds) with
+// those Results unread. Then main holds `kb` KB in a job of its own:
+// under RESID_MEM_LIMIT, blocks left live would stay charged for ever.
+// Before round 17 no test reached the give-back: one that skipped it
+// passed everything.
+Int tiny(Int i) { return i; }
+Int rec(Int k, Int d) {
+    List(Int) e = [];
+    if (k >= d) { return e[k]; }
+    Result(Int, RegionError) r = spawn () { return tiny(k); };
+    Int v = rec(k + 1, d);
+    return v + (r else { 1 });
+}
+Int jobs(Int i, Int n, Int d, Int failed) {
+    if (i >= n) { return failed; }
+    Result(Int, RegionError) r = spawn () { return rec(0, d); };
+    Int v = r else { 0 - 1 };
+    return jobs(i + 1, n, d, failed + (if (v < 0) { 1 } else { 0 }));
+}
+Bool holdkb(Int kb) {
+    Result(Int, RegionError) r = spawn () { List(Int) z = []; List(Int) b = z.grow(kb * 128, 1); return b[3]; };
+    Int v = r else { 0 - 1 };
+    return v == 1;
+}
+// holdkb, tried up to t times (every other start is refused).
+Bool holds(Int kb, Int t) { if (t <= 0) { return false; } if (holdkb(kb)) { return true; } return holds(kb, t - 1); }
+@requires(args) Int main() {
+    Int n = str_parse_int(args.get(1));
+    Int f = jobs(0, n, str_parse_int(args.get(2)), 0);
+    Int kb = str_parse_int(args.get(3));
+    println(f"failed {f} of {n}; {kb} KB after: {holds(kb, 4)}");
+    return 0;
+}

@@ -1,0 +1,36 @@
+// Red team R2 (fix-r5, round 6) and E (round 8): a stuck program under a
+// budget. A tight tail loop starts 100 jobs that each take 1 MB and keep
+// it until 30 s in (servers, as far as the loop can tell) under
+// RESID_MEM_LIMIT=40. A loop job's own allocation stops at the step's
+// reserve (an eighth of the budget, 4 MB at least): one that does not fit
+// waits, and after 10 s in which it was never offered room gives up, its
+// Err said once on stderr. Once room is below the reserve, starts are
+// refused at once (rule 4, round 11; said once too). The loop ends within
+// 15 s, even under load, and the program does not abort: before, a job's
+// own allocation took the budget down to nothing and the step aborted,
+// and starts waited for room 10 s at a time (under load, starts went
+// through in batches 10 s apart). Prints whether the loop's last step
+// came under 15 s in.
+import "clock.resid";
+@requires(clock) Int hold(Int i, Int until) {
+    List(Int) z = [];
+    List(Int) b = z.grow(125000, i);
+    _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000);
+    return b[3];
+}
+@requires(clock) Int lp(Int i, Int n, Int t0, Int until) {
+    if (i >= n) {
+        Int ms = clock_monotonic_ns() / 1000000 - t0;
+        println(f"loop ended under 15 s: {ms < 15000}");
+        return i;
+    }
+    List(Int) z = [];
+    List(Int) g = z.grow(100, i);
+    Result(Int, RegionError) r = spawn (clock) { return hold(g[1], until); };
+    return lp(i + 1, n, t0, until);
+}
+@requires(clock) Int main() {
+    Int t0 = clock_monotonic_ns() / 1000000;
+    _ = lp(0, 100, t0, t0 + 30000);
+    return 0;
+}

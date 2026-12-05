@@ -1,0 +1,25 @@
+// Red team G1 (fix-r5, round 2): a loop job capturing a fixed-capacity
+// List(Int, 8). Its staged copy lies in the loop's current region
+// (resid_gmalloc); the capture moves copy its bytes into the job's own
+// region (resid_spawn_cap_bytes), so compactions freeing L leave it
+// intact. run.sh: prints 300000 and no BAD line.
+import "clock.resid";
+@requires(clock) Int chk(List(Int, 8) v, Int k, Int bad) {
+    if (k == 0) { return bad; }
+    _ = clock_sleep_ms(25);
+    Bool ok = v[0] == 7 && v[7] == 7000;
+    _ = if (!ok) { println(f"BAD v[0]={v[0]} v[7]={v[7]}") } else { true };
+    return chk(v, k - 1, if (ok) { bad } else { bad + 1 });
+}
+@requires(clock) Int lp(Int i, Int n) {
+    if (i >= n) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(2000, i);
+    if (i == 3000) {
+        List(Int, 8) v = [7, 1, 2, 3, 4, 5, 6, 7000];
+        Result(Int, RegionError) r = spawn (clock) { return chk(v, 80, 0); };
+        return lp(i + 1, n);
+    }
+    return lp(i + 1, n);
+}
+@requires(clock) Int main() { println(f"{lp(0, 300000)}"); return 0; }

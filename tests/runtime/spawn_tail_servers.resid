@@ -1,0 +1,13 @@
+// A tail loop starting servers that never end (Symbolon's run_all and
+// watch_people in src/agent/home.resid): both must run, and main's own
+// line comes after 2.5 s while they do. run.sh stops it after 4 s. From
+// 03a98d6e to 0.15.0 each step joined its unread spawn before the next
+// step, so only "task 0 running" repeated.
+import "clock.resid";
+@requires(clock) Int forever(Int id) { println(f"task {id} running"); _ = clock_sleep_ms(1000); return forever(id); }
+@requires(clock) Int start(Int i) {
+    if (i >= 2) { _ = clock_sleep_ms(2500); println("main done"); return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return forever(i); };
+    return start(i + 1);
+}
+@requires(clock) Int main() { return start(0); }

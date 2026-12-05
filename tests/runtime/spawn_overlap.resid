@@ -1,0 +1,113 @@
+// Which spawns overlap, by loop form. A spawn's region is joined before
+// the scope that bound it ends (spec §19, lw_block, lw_ret): a tail call
+// is a nested call, so a tail loop's unread spawns run on while it goes
+// on and are joined when the function returns, as the recursion was; a
+// for or while body is a block, so its spawns are joined at the end of
+// each iteration. A spawn read in its step is joined there. Before the
+// fix (03a98d6e to 0.15.0) a tail loop joined each step's unread spawns
+// before the next step: a loop starting servers ran only the first.
+// Each job sleeps 400 ms; four of them overlap in about 400 ms and take
+// 1600 ms one after another.
+import "clock.resid";
+
+@requires(clock) Int job(Int i) { _ = clock_sleep_ms(400); return i; }
+
+@requires(clock) Int tail_unread(Int i, Int n) {
+    if (i >= n) { return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return job(i); };
+    return tail_unread(i + 1, n);
+}
+
+// Unread on some steps only (every other one is read in its step).
+@requires(clock) Int tail_mixed(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    Result(Int, RegionError) r = spawn (clock) { return job(i); };
+    if (i % 2 == 0) { return tail_mixed(i + 1, n, acc); }
+    Int v = r else { 0 };
+    return tail_mixed(i + 1, n, acc + v);
+}
+
+@requires(clock) Int tail_read(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    Result(Int, RegionError) r = spawn (clock) { return job(i); };
+    Int v = r else { 0 };
+    return tail_read(i + 1, n, acc + v);
+}
+
+@requires(clock) Int for_unread(Int n) {
+    for (Int i in 0..n) {
+        Result(Int, RegionError) r = spawn (clock) { return job(i); };
+    }
+    return 0;
+}
+
+@requires(clock) Int for_read(Int n) {
+    for (Int i in 0..n) {
+        Result(Int, RegionError) r = spawn (clock) { return job(i); };
+        Int v = r else { 0 };
+        if (v < 0) { return 0 - 1; }
+    }
+    return n;
+}
+
+// A server's shape: wait for a client (50 ms), hand it to a spawn, wait
+// for the next; the first client is slow (1500 ms), the others quick.
+@requires(clock) Int handle(Int c) { _ = clock_sleep_ms(if (c == 0) { 1500 } else { 20 }); return c; }
+
+@requires(clock) Int accept(Int c) { _ = clock_sleep_ms(50); return c; }
+
+// As a tail loop: the slow client does not hold up the others; the
+// function returns once every handler is done.
+@requires(clock(readonly), clock) Int serve_tail(Int i, Int n, Int t0) {
+    if (i >= n) { return (clock_monotonic_ns() - t0) / 1000000; }
+    Int c = accept(i);
+    Result(Int, RegionError) r = spawn (clock) { return handle(c); };
+    return serve_tail(i + 1, n, t0);
+}
+
+// As a while loop: each body's spawn is joined at the body's end.
+@requires(clock(readonly), clock) Int serve_while(Int n, Int t0) {
+    Int end = t0 + n * 60000000;
+    while (clock_monotonic_ns() < end) {
+        Int c = accept(if (clock_monotonic_ns() - t0 < 30000000) { 0 } else { 1 });
+        Result(Int, RegionError) r = spawn (clock) { return handle(c); };
+    }
+    return (clock_monotonic_ns() - t0) / 1000000;
+}
+
+@requires(clock(readonly)) Str how(Int t0) {
+    Int ms = (clock_monotonic_ns() - t0) / 1000000;
+    return if (ms < 1100) { "overlapped" } else { "one at a time" };
+}
+
+@requires(clock(readonly), clock) Int main() {
+    Int a = clock_monotonic_ns();
+    _ = tail_unread(0, 4);
+    println("tail loop, unread: " + how(a));
+    Int b = clock_monotonic_ns();
+    _ = tail_mixed(0, 4, 0);
+    // Steps 0 and 2 run on; 1 and 3 are joined in their steps: two rounds.
+    Int mb = (clock_monotonic_ns() - b) / 1000000;
+    println(f"tail loop, half read: {if (mb < 1100) { "two rounds" } else { "four rounds" }}");
+    Int c = clock_monotonic_ns();
+    _ = tail_read(0, 4, 0);
+    println("tail loop, read in the step: " + how(c));
+    Int d = clock_monotonic_ns();
+    _ = for_unread(4);
+    println("for loop, unread: " + how(d));
+    Int e = clock_monotonic_ns();
+    _ = for_read(4);
+    println("for loop, read in the step: " + how(e));
+    // Five clients: about 250 ms of accepts, then the slow handler ends at
+    // about 1550 ms; one at a time it is 1550 ms before the second client.
+    Int f = clock_monotonic_ns();
+    // serve_tail's result is read at its last step, before its return
+    // joins the handlers.
+    Int st = serve_tail(0, 5, f);
+    Int sall = (clock_monotonic_ns() - f) / 1000000;
+    println(f"tail loop server: {if (st < 1000) { "every client accepted at once" } else { "the slow client held it" }}, {if (sall >= 1500) { "joined at its return" } else { "returned early" }}");
+    Int g = clock_monotonic_ns();
+    Int sw = serve_while(5, g);
+    println(f"while loop server: {if (sw >= 1500) { "the slow client held it" } else { "not held" }}");
+    return 0;
+}

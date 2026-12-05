@@ -1,0 +1,35 @@
+// Red team P1 (fix-r5, round 5): a tail loop starts k servers, then 3000
+// short unread loop jobs. Under a budget with room, each start waited up
+// to 2 ms on the oldest running job, a server (6.5 s against 10 ms with
+// no budget); a start now waits only when the budget is short of room,
+// and then for any job to end. The servers end after three seconds, so
+// the program ends. Prints "fast" when the short starts took under
+// 1.5 s.
+import "clock.resid";
+@requires(clock(readonly), clock) Int serve(Int until) {
+    if (clock_monotonic_ns() >= until) { return 0; }
+    _ = clock_sleep_ms(20);
+    return serve(until);
+}
+Int work(Int i) { return i * 2; }
+@requires(clock(readonly), clock) Int lp(Int i, Int k, Int n, Int t0, Int until) {
+    if (i >= k + n) {
+        Int ms = (clock_monotonic_ns() - t0) / 1000000;
+        println(if (ms < 1500) { "fast" } else { f"slow: {n} starts took {ms} ms" });
+        return i;
+    }
+    List(Int) z = [];
+    List(Int) g = z.grow(100, i);
+    if (i < k) {
+        Result(Int, RegionError) r = spawn (clock) { return serve(until + g[1] * 0); };
+        return lp(i + 1, k, n, if (i == k - 1) { clock_monotonic_ns() } else { t0 }, until);
+    }
+    Result(Int, RegionError) r2 = spawn () { return work(g[1]); };
+    return lp(i + 1, k, n, t0, until);
+}
+@requires(clock(readonly), clock, args) Int main() {
+    Int t = clock_monotonic_ns();
+    _ = lp(0, str_parse_int(args.get(1)), 3000, t, t + 3000000000);
+    println("main done");
+    return 0;
+}

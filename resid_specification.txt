@@ -1344,6 +1344,109 @@ Rules:
     native module's 16 MB Bytes, §47) needs room for
     them: a stack overflow is a fault of the process,
     not the region's Err.
+  - When no thread can be created, a region whose
+    result the parent reads with nothing in between
+    (only other spawns, or computations that call
+    nothing, before the read, which comes first in its
+    statement; or the block's end) runs in the parent
+    at the spawn. Any other waits up to about 60 ms for
+    a thread (back-off from 1 ms), then is
+    Err(RegionError) and does not run; after one such
+    failure later spawns try once until one of the
+    thread's regions ends.
+  - Under a memory budget (RESID_MEM_LIMIT), four
+    rules. An allocation that is refused never
+    counts against the budget, not even for a
+    moment: it cannot make another allocation
+    fail.
+    1. An allocation that does not fit waits: the
+       parent's (a step with no catch, while any
+       region runs) and a tail-loop region's own
+       alike, and so does every charge of any region
+       a tail-loop region started, at any depth
+       (rule 3), and every charge of their spawns'
+       starts (the region's record, its result's
+       cell, its capture copies). Any other (a start
+       made by the parent or by a region outside any
+       tail-loop region's tree, a region its parent
+       joins) fails at once: its Err(RegionError).
+       Before such a refusal, and before rule 4's,
+       when the cached free memory that threads
+       asleep at a join hold, all told, could make
+       up what is missing, they are asked to give it
+       back and the charge is tried again (a wait of
+       at most 10 ms for those threads, never for
+       room or a region); when it could not, the
+       refusal comes at once (an allocation's still
+       asks them, without waiting).
+       The parent's wait gives up at once when no
+       region runs at all.
+    2. Waiters first: memory given back while any
+       allocation waits goes to the waiters before
+       any allocation that did not wait. While one
+       waits, an allocation that did not wait and
+       would take room a waiter needs queues behind
+       it (or, if it may not wait, fails as in rule
+       1). Charges of more than 64 KB are served
+       first come, first served; a charge of 64 KB or
+       less goes ahead when no waiter ahead of it
+       could take that room as things stand. A
+       thread never waits on its descendants: the
+       waits of the regions it started, of the
+       regions those started, and so on, never hold
+       back its own allocations or its own wait. A
+       tail-loop region asking for more than it
+       could ever get (rule 3) fails at once. A
+       waiter gives up only after 10 s in which it
+       was never offered enough (room for its bytes,
+       taken or left to waiters ahead), or at once
+       when nothing could give memory back: when
+       every running thread waits, for memory or at
+       a join, no waiter fits, and the waiter is the
+       newest tail-loop region waiting (the newest
+       gives up first, so the older ones go on).
+       A thread waiting at a join gives back its
+       cached free memory when anyone waits for
+       memory or a refusal asks for it (rule 1);
+       otherwise it keeps it, counts as able
+       to give memory back (no jam while it does),
+       and gives it back once anyone waits (the
+       first waiter wakes it). At a function's
+       return the regions the function's loop made
+       are popped before the join of the regions it
+       let run on.
+       Giving up aborts the process for the parent,
+       is the Err of a region. A region is charged
+       the memory it touches, a page at a time, not
+       the steps of memory set aside for it.
+    3. A tail-loop region's charges leave the
+       parent an eighth of the budget (4 MB at least);
+       charges of 64 KB or less may use half of it.
+       This covers the region's whole tree: the
+       regions it starts, the regions those start,
+       and so on, their results, starts and refused
+       starts included, and they wait as it does
+       (rule 1). It holds on every try: a
+       larger charge goes no further on its first try
+       than when it waits.
+    4. Refuse at once: a new tail-loop region's start
+       is checked afresh each time, before its
+       captures are copied; with room below that
+       eighth it is refused at once (Err), with no
+       wait for room or a region: the only wait it
+       may make first is rule 1's, at most 10 ms,
+       for threads asleep at a join to give back
+       cached free memory that could make up the
+       room. That is the only start in a tail-loop
+       region's tree refused at once for want of
+       room: past this check, its copies wait (rule
+       1). So a program that starts very many
+       tail-loop regions near its budget may see some
+       starts refused while the machine is busy;
+       regions that start do not fail from it.
+  - A refused region whose Err nobody reads is reported
+    once per process on stderr, and so is a region that
+    failed and whose result nobody read.
 
 
 ==================================================

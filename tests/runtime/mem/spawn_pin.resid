@@ -1,0 +1,27 @@
+// Red-team F4 (fix-r5 review): a server-shaped tail loop handing every
+// 100th step's connection to a job that runs 4 s, each step making 16 KB
+// of garbage: 1000 live connections hold only their jobs, not the
+// garbage made while they run. run.sh: no budget, 96 MB resident at most
+// (0.15.0's base kept 3.9 GB; the first fix pinned 183 MB).
+import "clock.resid";
+@requires(filesystem(readonly))
+Int rss_mb() { List(Str) f = str_split(str_trim(filesystem.read_all("/proc/self/statm")), " "); return if (f.len() >= 2 && str_is_int(f[1])) { str_parse_int(f[1]) * 4 / 1024 } else { 0 }; }
+@requires(clock) Int conn(Int c) { _ = clock_sleep_ms(4000); return c; }
+@requires(clock, filesystem) Int serve(Int i, Int n, Int every, Int kb, Int acc) {
+    if (i >= n) { println(f"live connections {n / every}: rss {rss_mb()} MB"); return acc; }
+    List(Int) z = [];
+    List(Int) req = z.grow(kb * 128, i);
+    Int c = req[5];
+    if (i % every == 0) {
+        Result(Int, RegionError) r = spawn (clock) { return conn(c); };
+        return serve(i + 1, n, every, kb, acc + req[7] % 3);
+    }
+    return serve(i + 1, n, every, kb, acc + req[7] % 3);
+}
+@requires(clock, filesystem, args) Int main() {
+    Int n = str_parse_int(args.get(1));
+    Int every = str_parse_int(args.get(2));
+    Int kb = str_parse_int(args.get(3));
+    println(f"{serve(0, n, every, kb, 0)}");
+    return 0;
+}

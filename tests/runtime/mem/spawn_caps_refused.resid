@@ -1,0 +1,19 @@
+// A loop job's capture moves refused (red team G3, fix-r5 round 2): they
+// run under the start's catch (resid_spawn_caps_run), so a refusal is the
+// spawn's Err(RegionError), with the moved part given back, never an abort.
+// run.sh forces it at every other capture move (RESID_FAULT=4) and under a
+// budget. Each step makes a 2 MB list and spawns a job reading it; odd
+// steps read their job's Result (Ok or the Err), even ones let it run on.
+import "clock.resid";
+Int sum(List(Int) xs, Int i, Int e, Int acc) { if (i >= e) { return acc; } return sum(xs, i + 1, e, acc + xs[i]); }
+@requires(clock) Int job(List(Int) xs) { _ = clock_sleep_ms(5); return sum(xs, 0, 10, 0); }
+@requires(clock) Int lp(Int i, Int n, Int ok, Int err) {
+    if (i >= n) { println(f"read {ok + err}, all Ok or Err: {ok + err == n / 2}"); return err; }
+    List(Int) z = [];
+    List(Int) big = z.grow(250000, i);
+    Result(Int, RegionError) r = spawn (clock) { return job(big); };
+    if (i % 2 == 0) { return lp(i + 1, n, ok, err); }
+    Int v = match (r) { Ok(x) => if (x == 10 * i) { 1 } else { 0 - 100000 }, Err(_) => 0 };
+    return lp(i + 1, n, ok + (if (v == 1) { 1 } else { 0 }) + (if (v < 0) { 100000 } else { 0 }), err + (if (v == 0) { 1 } else { 0 }));
+}
+@requires(clock) Int main() { Int e = lp(0, 200, 0, 0); println(f"refused some: {e > 0}"); println("main went on"); return 0; }

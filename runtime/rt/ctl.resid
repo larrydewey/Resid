@@ -47,8 +47,14 @@ pub Bool under_catch(Int fn, Int arg) {
     _ = if (m != 0 && m != catch_keep()) { cstr_copy_utf8(catch_keep(), m, 1024) + st64(catch_msg(), catch_keep()) } else { 0 };
     _ = cap_depth_set(cd);
     _ = cap_top_reps_set(cr);
+    // Unwinding (sp_join_scan): nothing the aborted code held is released
+    // by it any more.
+    Int uw = resid_raw_tls("rt_unwinding", 8);
+    Int ou = ld64(uw);
+    _ = st64(uw, 1);
     _ = region_unwind(ru);
     _ = if (ag_scope_depth() > sd) { rt_scope_pop(sd) } else { 0 };
+    _ = st64(uw, ou);
     return st64(map_heap_w(), mh) * 0 == 0;
 }
 
@@ -98,8 +104,14 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // kind (0 none, 1 Ok of a scalar, 2 no Result), 440 its type word, 448 its
 // payload, 456 whether the job runs in a region of its own, 464..976 the
 // message buffer, 976 the Result's cell (sp_cell: a box and a record,
-// made at the start so a join allocates nothing), 984..1024 unused here
-// (the spawnjoin branch's words), 1032 the job's id (sp_job_at).
+// made at the start so a join allocates nothing), 984 its serial on the
+// spawning thread (sp_serial: a function's mark, resid_spawn_mark), 992
+// and 1000 a loop job's home region id and flags (Loop jobs, below; 4: a
+// refused loop job's own block, sp_refused_for), 1008 the spawning
+// thread's count of ended jobs (sp_ends; a refused loop job's: whether a
+// wait read it), 1016 whether the program read its Result (rt_spawn_wait,
+// sp_read; the join says so when it did not and the job failed,
+// spawn_finish, sp_failed_note), 1024 unused, 1032 the job's id (sp_job_at).
 //
 // The block lives in the parent's current region (the heap at depth 0), as
 // any value made at the spawn does. The worker runs in a region of its own,
@@ -131,11 +143,8 @@ Int sp_size() { return sp_job_at() + 8; }
 
 // The word of a spawn's block holding its job's id (the region a File it
 // captures moves into, sys.resid's resid_file_move; spawn_entry runs the
-// job as it). Its own named offset, past every word this branch and the
-// spawnjoin branch use (that branch's block ends at 1032: its Result cell
-// at 976 and its words at 984..1024), so merging changes nothing here:
-// the block is this word's offset plus 8. Words 976..1024 are unused on
-// this branch.
+// job as it). Its own named offset, past the Result cell (976) and the
+// job words (984..1016): the block is this word's offset plus 8.
 Int sp_job_at() { return 1032; }
 Int sp_job_id(Int a) { return ld64(a + sp_job_at()); }
 
@@ -149,18 +158,35 @@ pub Int rt_job_new() {
     return st64(resid_raw_tls("rt_job_next", 8), j) * 0 + j;
 }
 
-pub Int spawn_run(Int a) { return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0)); }
+// The job's body, under its catch. A loop job's catch is noted
+// (rt_job_catch), and so is that of any job in a loop job's tree
+// (sp_tree): an allocation the budget refuses directly under it waits for
+// room as its spawner's step would (sp_wait_child) rather than fail the
+// job at once. spawn_entry puts the word back after.
+pub Int spawn_run(Int a) {
+    _ = st64(sp_job_catch(), if (sp_lm(a) || sp_tree()) { ld64(catch_slot()) } else { 0 });
+    return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0));
+}
+
+Int sp_job_catch() { return resid_raw_tls("rt_job_catch", 8); }
+
+// This thread's record in memory rule 2's queue (malloc.resid, mem_wq),
+// in its sp_ends record. Word 48 is the record of the thread that started
+// the job this thread runs (spawn_entry; 0 for the main thread and a
+// parked worker), so a thread can tell its descendants' waits.
+pub Int sp_wait_rec() { return sp_ends() + 24; }
 
 // The running job's words (sp_job): 0 the id of its region, whose values
 // its result moves out of; 1 set once its return asked for that move
 // (resid_spawn_out); 2 where they move to: 0 the heap (the block is on the
 // heap: a spawn made at depth 0), else the block's region record at +352,
 // a detached region of the job's own, made before its region so its id is
-// older (no move takes a value already moved). A job run inline inside
-// another (no thread) keeps the outer job's words for it.
+// older (no move takes a value already moved). spawn_entry keeps the
+// words it found and puts them back (a job ran inline inside another when
+// no thread could start; it is refused now: sp_start).
 Int sp_job() { return resid_raw_tls("rt_spawn_job", 24); }
 
-// The child's side, on its own thread (or inline on the parent's).
+// The child's side, on its worker's thread.
 pub Int spawn_entry(Int a) {
     Int j = sp_job();
     Int o0 = ld64(j);
@@ -173,7 +199,24 @@ pub Int spawn_entry(Int a) {
     // inline leaves the spawner as it was.
     Int ow = file_owner_now();
     _ = file_owner_set(sp_job_id(a));
+    Int m = sp_rl_mark();
+    Int oc = ld64(sp_job_catch());
+    // The thread that started this job is this thread's parent while it
+    // runs; a job run on the thread that started it changes nothing.
+    Int pw = sp_wait_rec() + 48;
+    Int op = ld64(pw);
+    _ = if (ld64(a + 1008) != sp_ends()) { st64(pw, ld64(a + 1008) + 24) } else { 0 };
+    // In a loop job's tree: a loop job, or a job started by a thread in
+    // one (that thread runs the starting job until this one ends: a job
+    // joins its jobs before it ends, and a job run on its starting thread
+    // is no loop job, so the starting thread's flag is the starting job's).
+    Int tw = sp_ends() + 144;
+    Int ot = ld64(tw);
+    _ = st64(tw, if (sp_lm(a)) { 1 } else { if (ld64(a + 1008) != sp_ends()) { ld64(ld64(a + 1008) + 144) } else { ot } });
+    _ = st64(sp_job_catch(), 0);
     _ = spawn_entry_in(a, j);
+    _ = sp_rl_drop_since(m) + st64(sp_job_catch(), oc) + st64(pw, op) + st64(tw, ot);
+    _ = if (rt_audit_on()) { sp_rl_audit(m) } else { 0 };
     _ = file_owner_set(ow);
     return st64(j, o0) + st64(j + 8, o1) + st64(j + 16, o2);
 }
@@ -194,7 +237,8 @@ Int spawn_entry_in(Int a, Int j) {
     // Err(RegionError) at the join, not an abort of the process (no catch
     // is active on a worker outside one).
     Int d = ag_scope_depth();
-    if (under_catch(resid_raw_fn("sp_push"), 0)) { return sp_drop_region(a + 352) * 0 + spawn_abort_heap(a); }
+    if (under_catch(resid_raw_fn("sp_push"), a)) { return st64(sp_job_catch(), 0) * 0 + sp_drop_region(a + 352) * 0 + spawn_abort_heap(a); }
+    _ = st64(sp_job_catch(), 0);
     _ = if (inr) { st64(j + 16, a + 352) } else { 0 };
     _ = st64(j, ld64(rec_at(d)));
     Bool caught = under_catch(resid_raw_fn("spawn_run"), a);
@@ -277,18 +321,46 @@ Int sp_msg_heap(Int a, Int buf) {
 pub Int sp_msg_dup(Int buf) { return st64(resid_raw_tls("spawn_msg_dup", 8), cstr_dup(buf)); }
 
 @export("resid_spawn", "ptr(ptr,ptr)")
-pub Int rt_spawn(Int worker, Int captures) { return rt_spawn_release(rt_spawn_start(worker, captures)); }
+pub Int rt_spawn(Int worker, Int captures) { return rt_spawn_release(sp_read(sp_start(worker, captures, 0 - 1, true))); }
 
 @export("resid_spawn_c", "ptr(ptr,ptr,i64)")
-pub Int rt_spawn_c(Int worker, Int staged, Int n) { return rt_spawn_release(sp_start(worker, staged, n)); }
+pub Int rt_spawn_c(Int worker, Int staged, Int n) { return rt_spawn_release(sp_read(sp_start(worker, staged, n, true))); }
+
+// A spawn joined at once is read: a refused one's Err is no unread one
+// (sp_refused_note).
+// The shared refused blocks are read-only, and marked read when made.
+Int sp_read(Int a) {
+    if (ld64(a + 1000) == 4) { return st64(a + 1008, 1) * 0 + a; }
+    return if (ld64(a + 1016) == 0) { st64(a + 1016, 1) * 0 + a } else { a };
+}
 
 // The parent's side of a join, once: the child's region goes where the
 // block lives (spawn_finish's rule above).
 Int spawn_finish(Int a) {
     _ = sp_unlist(a);
-    Int t = rec_of(region_of(a));
+    Bool lm = sp_lm(a);
+    Int t = rec_of(if (lm) { ld64(a + 992) } else { region_of(a) });
     Int c = a + 352;
     Int msg = ld64(a + 416);
+    Int cell = ld64(a + 976);
+    // A job that failed and that nothing read: said (sp_failed_note). A
+    // join of the runtime's own (a release, a pop) is the last: nothing
+    // reads the Result after it. Not while an abort unwinds: what would
+    // have read it failed, and its own Err says so.
+    _ = if (msg != 0 && ld64(a + 1016) == 0 && ld64(resid_raw_tls("rt_unwinding", 8)) == 0) { sp_failed_note(msg) } else { 0 };
+    // A loop job its step let go of (rt_spawn_leave): nothing can read its
+    // Result, whose cell may lie in a region a compaction has freed since,
+    // so none is made and its result region (with the captures it was
+    // given) is freed.
+    if (lm && cell == 0) {
+        _ = if (msg != 0 && msg != a + 464) { c_free(msg) } else { 0 };
+        _ = st64(a + 416, 0) + st64(a + 16, 0) + st64(a + 432, 2);
+        return sp_drop_region(c);
+    }
+    // A loop job's block is on the heap and freed by its release: an Err's
+    // message in its buffer is copied into the cell's room for it.
+    _ = if (lm && msg != 0) { sp_drop_region(c) } else { 0 };
+    Int msg2 = if (lm && msg == a + 464) { cstr_copy_chars(cell + sp_cell_size(), a + 464, 512) * 0 + cell + sp_cell_size() } else { msg };
     // The Result is made in the cell the start allocated (sp_cell), so a
     // join allocates nothing and cannot be refused (it runs outside any
     // catch: in main a refused allocation here aborted the program).
@@ -296,15 +368,22 @@ Int spawn_finish(Int a) {
         // The message stays where the job put it: the block's buffer or
         // the heap copy. A block on the heap is then kept (release frees
         // it otherwise), as the Err's text lives in it.
-        _ = if (msg == a + 464 && !rg_in_range(a)) { st64(a + 456, 0) } else { 0 };
-        return st64(a + 16, sp_cell_set(ld64(a + 976), 2, resid_raw_addr("Result"), msg)) + st64(a + 416, 0);
+        _ = if (!lm && msg == a + 464 && !rg_in_range(a)) { st64(a + 456, 0) } else { 0 };
+        return st64(a + 16, sp_cell_set(cell, 2, resid_raw_addr("Result"), msg2)) + st64(a + 416, 0);
     }
     Int kind = ld64(a + 432);
     // A payload moved into the job's own region (+352, empty otherwise)
     // lives in t from here, with the box.
-    if (kind == 1) { return st64(a + 16, sp_cell_set(ld64(a + 976), 1, ld64(a + 440), ld64(a + 448))) + (if (t != 0) { region_adopt_detached(c, t) } else { 0 }); }
-    if (kind == 3) { return st64(a + 16, sp_cell_set(ld64(a + 976), 1, ld64(a + 440), ld64(a + 448))) + sp_drop_region(c); }
-    if (kind == 2) { return 0; }
+    // (A loop job read in its step is joined while its home region lives:
+    // were it gone, the result region is left to the program, never freed.)
+    // A loop job's +352 holds its captures: with a scalar payload nothing
+    // else, so it is freed rather than kept in its home region until the
+    // loop's next compaction (a 10 MB capture's copy lived on there, two
+    // or three at a time: cost m3's peak 58 MB, r4 29 MB).
+    if (kind == 1 && lm && sp_scalar(ld64(a + 448))) { return st64(a + 16, sp_cell_set(cell, 1, ld64(a + 440), ld64(a + 448))) + sp_drop_region(c); }
+    if (kind == 1) { return st64(a + 16, sp_cell_set(cell, 1, ld64(a + 440), ld64(a + 448))) + (if (t != 0) { region_adopt_detached(c, t) } else { if (lm) { region_abandon(c) } else { 0 } }); }
+    if (kind == 3) { return st64(a + 16, sp_cell_set(cell, 1, ld64(a + 440), ld64(a + 448))) + sp_drop_region(c); }
+    if (kind == 2) { return if (lm) { sp_drop_region(c) } else { 0 }; }
     return if (t != 0) { region_adopt_detached(c, t) } else { region_abandon(c) };
 }
 
@@ -359,12 +438,19 @@ Int sp_list(Int a) {
     // pushed later and popped, joining its spawns, sooner), which lets a
     // join scan stop early; a block out of that order turns the stop off
     // until the table empties.
-    _ = if (n > 0 && region_of(a) < region_of(ld64(ld64(t) + (n - 1) * 8))) { st64(sp_unsorted(), 1) } else { 0 };
+    _ = if (n > 0 && sp_key(a) < sp_key(ld64(ld64(t) + (n - 1) * 8))) { st64(sp_unsorted(), 1) } else { 0 };
     _ = st64(ld64(t) + n * 8, a) + st64(a + 424, n + 1);
     return spawn_pending_set(n + 1);
 }
 
 Int sp_unsorted() { return resid_raw_tls("rt_spawn_unsorted", 8); }
+
+// A block's place in the table's order: the id of its region, or for a
+// loop job (on the heap) that of its home region, the one current at the
+// spawn, as for a block made there.
+Int sp_key(Int a) { return if (sp_lm(a)) { ld64(a + 992) } else { region_of(a) }; }
+
+Bool sp_lm(Int a) { return ld64(a + 1000) != 0; }
 
 // A joined block leaves a hole; holes at the end are dropped.
 Int sp_unlist(Int a) {
@@ -377,7 +463,13 @@ Int sp_unlist(Int a) {
 
 Int sp_trim(Int arr, Int n) { return if (n > 0 && ld64(arr + (n - 1) * 8) == 0) { sp_trim(arr, n - 1) } else { n }; }
 
-pub Int sp_push(Int x) { _ = rt_fault(3); return rt_scope_push() * 0 + x; }
+// A loop job's push (or a push of a job in a loop job's tree) waits for
+// room as its body does (spawn_run).
+pub Int sp_push(Int a) {
+    _ = st64(sp_job_catch(), if (sp_lm(a) || sp_tree()) { ld64(catch_slot()) } else { 0 });
+    _ = rt_fault(3);
+    return rt_scope_push() * 0;
+}
 
 // spawn_join_from, for blocks whose Results nothing can reach any more
 // (the end of a job, an aborted job): each is waited for and its region
@@ -390,19 +482,22 @@ Int spawn_discard_from(Int d) {
 Int sp_discard_scan(Int i, Int lo) {
     if (i < 0) { return 0; }
     Int a = ld64(ld64(sp_tab()) + i * 8);
-    Int id = if (a != 0) { region_of(a) } else { 0 };
+    Int id = if (a != 0) { sp_key(a) } else { 0 };
     if (a != 0 && id < lo && ld64(sp_unsorted()) == 0) { return 0; }
     _ = if (a != 0 && id >= lo) { sp_discard(a) } else { 0 };
     return sp_discard_scan(min(i - 1, spawn_pending() - 1), lo);
 }
 
 Int sp_discard(Int a) {
-    _ = futex_wait0(a + 32);
+    _ = sp_join_wait(a);
     if (ld64(a + 424) == 0) { return 0; }
     _ = sp_unlist(a);
     Int msg = ld64(a + 416);
     _ = if (msg != 0 && msg != a + 464) { c_free(msg) } else { 0 };
     _ = st64(a + 416, 0) + st64(a + 432, 2) + st64(a + 16, 0);
+    // A loop job: its result region (the captures it was given) and its
+    // block and captures array on the heap are freed.
+    if (sp_lm(a)) { return sp_drop_region(a + 352) + sp_lm_free(a); }
     Int t = rec_of(region_of(a));
     return if (t != 0) { region_adopt_detached(a + 352, t) } else { region_abandon(a + 352) };
 }
@@ -410,46 +505,120 @@ Int sp_discard(Int a) {
 // Join every running region whose block lies in a region at stack depth
 // index d or deeper on this thread (about to be freed): those whose id is
 // at least that region's, as ids grow with depth.
+// A pop: loop jobs whose home region it frees too (their Result cells lie
+// there, and what they captured without a move lies below it), but for
+// those their step let go of (cell word cleared: rt_spawn_leave): such a
+// job reads nothing the pop frees and has no cell, so the pop frees its
+// pages first and joins them after (spawn_join_after, with the id the
+// region at d had). Joined first, the pop's pages stayed charged while it
+// waited: a loop that returned while its last job ran held its garbage
+// and the ended jobs' results (up to 11 MB of a 40 MB budget) while the
+// job waited for room, and rule 2's jam ended the job (red team, round
+// 14, cachejoin and joinorder). Only the function that started such a job
+// pops a region at or above its home before the job is joined (its
+// return joins the rest: rt_spawn_join_since), and its captures moved out
+// of every region the function pushed (Loop jobs, below). Not while an
+// abort unwinds: a pop then may free the caller's regions too.
 pub Int spawn_join_from(Int d) {
     if (spawn_pending() == 0) { return 0; }
-    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)));
+    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), if (sp_unwinding()) { 2 } else { 1 });
 }
 
-Int sp_join_scan(Int i, Int lo) {
+pub Int spawn_join_after(Int lo) {
+    if (spawn_pending() == 0) { return 0; }
+    return sp_join_scan(spawn_pending() - 1, lo, 3);
+}
+
+// A loop's compaction: only blocks that lie in what it frees. A loop job
+// (Loop jobs, below) reads nothing a compaction frees, and one its step
+// let go of runs on: joining it here held the loop until it ended.
+pub Int spawn_join_compact(Int d) {
+    if (spawn_pending() == 0) { return 0; }
+    return sp_join_scan(spawn_pending() - 1, ld64(rec_at(d)), 0);
+}
+
+Bool sp_unwinding() { return ld64(resid_raw_tls("rt_unwinding", 8)) != 0; }
+
+// A loop job its step let go of (rt_spawn_leave cleared its cell word).
+Bool sp_let_go(Int a) { return sp_lm(a) && ld64(a + 976) == 0; }
+
+// One running region joined by a pop. A loop job's block lies on the
+// heap: one its step let go of (cell word cleared), or any while an abort
+// unwinds, is released here too, as nothing else will (the step's
+// resid_spawn_join_since and release are past or skipped). Joined and
+// unlisted but never freed, each kept its block, captures array and
+// frames copy: a job aborting with 150 jobs of its loop let go grew a
+// program 130 KB a time, with or without a budget (red team B, round 7).
+Int sp_join_one(Int a) {
+    Bool free = sp_let_go(a) || (sp_lm(a) && sp_unwinding());
+    return if (free) { rt_spawn_release(a) * 0 } else { sp_wait(a) * 0 };
+}
+
+// Which blocks a scan joins (mode): 0 all but loop jobs (a compaction),
+// 1 all but loop jobs let go of (a pop, before its pages go), 2 all (a
+// pop while an abort unwinds), 3 only loop jobs let go of (a pop, after).
+Bool sp_join_takes(Int a, Int mode) {
+    if (mode == 2) { return true; }
+    if (mode == 0) { return !sp_lm(a); }
+    return sp_let_go(a) == (mode == 3);
+}
+
+Int sp_join_scan(Int i, Int lo, Int mode) {
     if (i < 0) { return 0; }
     Int a = ld64(ld64(sp_tab()) + i * 8);
-    Int id = if (a != 0) { region_of(a) } else { 0 };
+    Int id = if (a != 0) { sp_key(a) } else { 0 };
     if (a != 0 && id < lo && ld64(sp_unsorted()) == 0) { return 0; }
-    _ = if (a != 0 && id >= lo) { rt_spawn_wait(a) } else { 0 };
+    _ = if (a != 0 && id >= lo && sp_join_takes(a, mode)) { sp_join_one(a) } else { 0 };
     // A join may drop holes at the end: the scan goes on below i.
-    return sp_join_scan(min(i - 1, spawn_pending() - 1), lo);
+    return sp_join_scan(min(i - 1, spawn_pending() - 1), lo, mode);
 }
 
 // ─── Worker pool ───────────────────────────────────────────────────────
 // Regions run on pooled threads: a worker that finishes its region waits
 // on its own futex word for the next one instead of exiting, so a spawn
 // costs a handoff, not a clone, stack and TLS setup. A worker record is
-// {next idle, job, wake word}; the pool is {lock, idle stack}.
+// {next idle, job, wake word}; the pool is {lock, idle stack}. Its lock
+// (and the region range's, region.resid rg_lock) is a futex lock: a spin
+// with sched_yield made hundreds of threads take turns at a held lock.
+// No cap: a job nobody waits for (a server a tail loop let run on) must
+// run, and a cap that queued it until joined brought back 0.15.0's
+// regression at scale (round 3 of the review); under a budget a loop job's
+// capture copies are refused instead when they would leave the loop no
+// room (sp_headroom).
 Int pool() { return resid_raw_global("rt_pool", 16); }
 
-Int pool_lock() {
-    if (resid_raw_cas(pool(), 0, 1)) { return 0; }
-    _ = resid_raw_syscall(24, 0, 0, 0, 0, 0, 0);   // sched_yield
-    return pool_lock();
+// A futex lock on word w (0 free, 1 held, 2 held with waiters).
+pub Int fx_lock(Int w) {
+    if (resid_raw_cas(w, 0, 1)) { return 0; }
+    return fx_lock_slow(w);
+}
+
+Int fx_lock_slow(Int w) {
+    Int c = ld64(w);
+    if (c == 0 && resid_raw_cas(w, 0, 2)) { return 0; }
+    _ = if (c == 1) { resid_raw_cas(w, 1, 2) } else { false };
+    _ = if (ld64(w) != 0) { resid_raw_syscall(202, w, 128, 2, 0, 0, 0) } else { 0 };   // FUTEX_WAIT_PRIVATE while 2
+    return fx_lock_slow(w);
+}
+
+pub Int fx_unlock(Int w) {
+    if (resid_raw_fetch_add(w, 0 - 1) == 1) { return 0; }
+    _ = st64(w, 0);
+    return resid_raw_syscall(202, w, 129, 1, 0, 0, 0);   // FUTEX_WAKE_PRIVATE, one
 }
 
 Int pool_pop() {
-    _ = pool_lock();
+    _ = fx_lock(pool());
     Int w = ld64(pool() + 8);
     _ = if (w != 0) { st64(pool() + 8, ld64(w)) } else { 0 };
-    return st64(pool(), 0) * 0 + w;
+    return fx_unlock(pool()) * 0 + w;
 }
 
 Int pool_push(Int w) {
-    _ = pool_lock();
+    _ = fx_lock(pool());
     _ = st64(w, ld64(pool() + 8));
     _ = st64(pool() + 8, w);
-    return st64(pool(), 0);
+    return fx_unlock(pool());
 }
 
 Int futex_wake(Int addr) { return resid_raw_syscall(202, addr, 129, 2147483647, 0, 0, 0); }   // FUTEX_WAKE_PRIVATE
@@ -462,14 +631,16 @@ Int futex_wait0(Int addr) {
 }
 
 // Run region a (spawn_entry), with the parent's known string lengths. Only a
-// pooled worker loads them (and resets them after): a region run inline
-// on the parent must not keep them.
+// pooled worker loads them (and resets them after).
 Int run_job(Int a) {
-    _ = id_block_reset();
+    _ = id_block_reset() + sp_caps_clear();
     _ = str_fast_load(a + 40);
     // The starting thread's sandbox frames, under the spawn's own frame.
     _ = cap_install(ld64(a + 24));
-    _ = sp_snap_free(a);
+    // A loop job's copy is freed by its release on the spawning thread (a
+    // free here put it on this worker's free lists: a loop of spawns kept
+    // taking heap memory).
+    _ = if (sp_lm(a)) { 0 } else { sp_snap_free(a) };
     _ = spawn_entry(a);
     return str_index_reset();
 }
@@ -477,29 +648,291 @@ Int run_job(Int a) {
 // Done: the parent may go on (and free the block) from here; the wake
 // names the word's address only.
 Int job_done(Int a) {
-    _ = resid_raw_fetch_add(a + 32, 1);
+    // Counted ended on the spawning thread first (it waits for the done
+    // word, so its record is there): sp_wait_end wakes on any job's end.
+    Int e = ld64(a + 1008);
+    _ = resid_raw_fetch_add(e, 1);
+    _ = if (resid_raw_fetch_add(e + 8, 0) != 0) { futex_wake(e) } else { 0 };
+    // Done, and a thread waiting for it (sp_join_wait) counted running
+    // again, before this job stops counting (sp_all_blocked).
+    Int d = resid_raw_fetch_add(a + 32, 1);
+    _ = if ((d >> 32) != 0) { sp_blocked(0 - 1) } else { 0 };
+    Int g = sp_all();
+    _ = resid_raw_fetch_add(g + 16, 0 - 1) + resid_raw_fetch_add(g, 1);
+    _ = if (resid_raw_fetch_add(g + 8, 0) != 0) { futex_wake(g) } else { 0 };
+    // A spawning thread that waits at a join holding caches sleeps on its
+    // word 112 (sp_join_held): read after the done mark, so a joiner that
+    // missed it was counted (sp_jr_in) before it marked its wait. The
+    // record is the thread's own (threads never end), not the block's.
+    _ = if (mem_limited() && resid_raw_fetch_add(e + 120, 0) != 0) { sp_jr_bump(e) } else { 0 };
     return futex_wake(a + 32);
+}
+
+// A join's wait for job a, counted as a thread that waits (sp_all_blocked)
+// while the job runs: the high half of the done word marks the waiter, and
+// job_done counts it running again as it marks the job done.
+// Under a budget this thread's caches (charged) are not to be held while
+// it waits and anyone waits for memory: rule 2's jam counts a thread
+// waiting here as holding nothing it could give (a step that returned
+// holding 5 MB of cached pages while its job waited for 6 MB, red team,
+// round 14, cachejoin). With a waiter they go back first. Otherwise they
+// are kept, and the thread is counted as holding caches (sp_all word 40,
+// as a parked worker is: the jam waits for it) and sleeps until its job
+// ends or a first waiter wakes it (sp_join_held), then gives them back.
+// Giving them back at every join cost fork-join code a refill from the
+// kernel each time: 20,000 joins under 512 MB took 2.0 s, not 0.9, with
+// a million page faults, not a thousand (red team, round 15;
+// spawn_joinkeep, spawn_joinheld). Only a job's own spawning thread waits
+// holding them: job_done wakes that thread's word (any other joiner gives
+// them back first).
+Int sp_join_wait(Int a) {
+    if (ld32(a + 32) != 0) { return 0; }
+    Bool lim = mem_limited();
+    _ = if (lim && (sp_jr_wanted() || ld64(a + 1008) != sp_ends())) { mem_caches_back() } else { 0 };
+    // Counted and listed before it counts as waiting: never a moment when
+    // it waits uncounted with caches in hand, or unwoken by a first waiter.
+    Bool held = lim && mem_caches_held();
+    _ = if (held) { join_held(1) + sp_jr_in() } else { 0 };
+    Int d = resid_raw_fetch_add(a + 32, 4294967296);
+    _ = if ((d & 4294967295) != 0) { resid_raw_fetch_add(a + 32, 0 - 4294967296) } else { sp_blocked(1) };
+    if (held) { return sp_join_held(a); }
+    return futex_wait0(a + 32);
+}
+
+// A join's wait while this thread holds caches: asleep on its word 112
+// until the job is done (job_done bumps it), anyone waits for memory
+// (the first waiter bumps every listed joiner's, mem_wq_join) or a charge
+// that may not wait is about to be refused (sp_jr_reclaim), then the
+// caches go back and the wait goes on as any other. The word is read
+// before the checks, so a bump after them ends the sleep at once: no wake
+// is lost. Before, it looked every 10 ms: 300 such joiners took 7.3 s of
+// system time over 5 s (red team, round 16). Under RESID_FAULT=7 it
+// waits RESID_FAULT_EVERY ms after each wake before it looks.
+Int sp_join_held(Int a) {
+    Int e = sp_ends();
+    Int g = resid_raw_fetch_add(e + 112, 0) & 4294967295;
+    if (ld32(a + 32) != 0) { return (if (sp_jr_asked()) { mem_caches_back() } else { 0 }) * 0 + sp_jr_out() + join_held(0); }
+    if (sp_jr_wanted() || sp_jr_asked()) { return mem_caches_back() * 0 + sp_jr_out() + join_held(0) + futex_wait0(a + 32); }
+    _ = resid_raw_syscall(202, e + 112, 128, g, 0, 0, 0);   // FUTEX_WAIT_PRIVATE while the word is g
+    _ = if (rt_fault_on(7)) { fault_nap() } else { 0 };
+    return sp_join_held(a);
+}
+
+// The threads waiting at a join holding caches (sp_join_held): 0 a lock
+// (fx_lock), 8 the first one's sp_ends record, linked through its words
+// 128 (next) and 136 (previous); its word 120 is 1 while listed; 16 the
+// bytes their caches hold charged, all told (each thread's own amount,
+// mem_caches_bytes as it lists itself, kept in its rt_jr_mine word 0:
+// its caches do not change while it is listed); 24 how many times a
+// refused charge asked the listed joiners for their caches (sp_jr_ask), which a
+// joiner notes as it lists itself (rt_jr_mine word 8): asked since, it
+// gives them back (sp_jr_asked).
+Int sp_jr() { return resid_raw_global("rt_join_reg", 32); }
+
+Int sp_jr_mine() { return resid_raw_tls("rt_jr_mine", 16); }
+
+// Whether the listed joiners were asked for their caches since this
+// thread listed itself.
+Bool sp_jr_asked() { return ld64(sp_jr() + 24) != ld64(sp_jr_mine() + 8); }
+
+Int sp_jr_in() {
+    Int e = sp_ends();
+    Int r = sp_jr();
+    _ = resid_raw_fetch_add(e + 120, 1);
+    Int b = mem_caches_bytes();
+    _ = st64(sp_jr_mine(), b);
+    _ = fx_lock(r);
+    _ = st64(r + 16, ld64(r + 16) + b) + st64(sp_jr_mine() + 8, ld64(r + 24));
+    Int h = ld64(r + 8);
+    _ = st64(e + 128, h) + st64(e + 136, 0) + st64(r + 8, e);
+    _ = if (h != 0) { st64(h + 136, e) } else { 0 };
+    return fx_unlock(r);
+}
+
+Int sp_jr_out() {
+    Int e = sp_ends();
+    Int r = sp_jr();
+    _ = fx_lock(r);
+    Int nx = ld64(e + 128);
+    Int pv = ld64(e + 136);
+    _ = if (pv != 0) { st64(pv + 128, nx) } else { st64(r + 8, nx) };
+    _ = if (nx != 0) { st64(nx + 136, pv) } else { 0 };
+    _ = st64(r + 16, ld64(r + 16) - ld64(sp_jr_mine()));
+    _ = fx_unlock(r);
+    _ = resid_raw_fetch_add(e + 120, 0 - 1);
+    // A charge waiting for the listed joiners' caches (sp_jr_reclaim)
+    // looks again.
+    // A plain load: an asker counts itself before it takes the list's
+    // lock to wake the joiners (sp_jr_nudge), so a joiner leaving after
+    // that sees it, and one leaving before is not listed when it looks.
+    Int g = sp_jr_req();
+    return if (ld64(g) != 0) { resid_raw_fetch_add(g + 8, 1) * 0 + futex_wake(g + 8) } else { 0 };
+}
+
+// Charges about to be refused with no wait while joiners hold caches
+// (sp_jr_reclaim): 0 how many look now, 8 a word bumped as each joiner
+// leaves the list (sp_jr_out).
+Int sp_jr_req() { return resid_raw_global("rt_join_req", 16); }
+
+// Whether a thread waiting at a join with caches is to give them back:
+// anyone waits for memory, or a charge that may not wait would be refused
+// (sp_jr_reclaim).
+Bool sp_jr_wanted() { return mem_wanted() > 0 || ld64(sp_jr_req()) != 0; }
+
+// Before a refusal that does not wait (a charge that may not wait, rule
+// 4's start check, a refused spawn's block: malloc.resid mem_wait_not,
+// mem_try_take; sp_start_check), room that threads asleep at a join keep
+// in their caches is given back first: each listed joiner is woken
+// (sp_jr_nudge), gives its caches back and leaves the list, and this
+// thread waits until the list is empty, 10 ms at most (sp_jr_drain), then
+// looks again. That is the only wait: for the runtime's own caches, never
+// for a job or for room. It waits only when their caches, all told
+// (sp_jr word 16), could close the gap: `need` bytes, what the charge or
+// check lacks as things stand; otherwise it refuses at once. Waiting
+// whenever any joiner was listed (round 17) cost up to 10 ms on each
+// refusal even when their caches were far too small: a step whose 500
+// loop starts rule 4 refused, with 8 fork-join jobs holding a few pages
+// each at a join, took 0.9 s, not 0.55 (red team, round 18, refloop4;
+// spawn_jr_gap). A charge refused so (`ask`: it ends a job) still asks
+// the joiners, without waiting: they give their caches back as they wake
+// (sp_jr_asked). Not asked, a plain job could hold 1 MB less after main
+// had joined ten jobs than before (leakok, spawn_jr_plain). Rule 4's
+// refused start does not ask: asking at each of those 500 made the
+// joiners refill their caches from the kernel each time, and the loop
+// took 0.7 to 0.9 s. True when it waited for them. Before
+// (round 16, 8ae80621: joiners gave caches back only for a memory waiter)
+// such charges were refused while the room lay in a sleeping joiner's
+// caches: rule 4 refused a loop job's starts while its step waited for it
+// at its loop's return holding its pages (red team, round 17, rule4e),
+// and a plain job's 8 MB with its joiner holding 1 MB (leakok).
+pub Bool sp_jr_reclaim(Int need, Bool ask) {
+    Int r = sp_jr();
+    if (ld64(r + 8) == 0) { return false; }
+    if (ld64(r + 16) < need) { return (if (ask) { sp_jr_ask() } else { 0 }) * 0 != 0; }
+    Int g = sp_jr_req();
+    _ = resid_raw_fetch_add(g, 1);
+    _ = sp_jr_nudge();
+    _ = sp_jr_drain(rt_clock_monotonic_ns());
+    return resid_raw_fetch_add(g, 0 - 1) * 0 == 0;
+}
+
+// Asleep until no joiner is listed, a leave at a time (sp_jr_out bumps
+// word 8 of sp_jr_req), up to 10 ms from t0.
+Int sp_jr_drain(Int t0) {
+    Int g = sp_jr_req();
+    Int seen = ld32(g + 8);
+    if (ld64(sp_jr() + 8) == 0) { return 0; }
+    Int left = 10000000 - (rt_clock_monotonic_ns() - t0);
+    if (left <= 0) { return 0; }
+    Int ts = resid_raw_tls("rt_jr_ts", 16);
+    _ = st64(ts, 0) + st64(ts + 8, left);
+    _ = resid_raw_syscall(202, g + 8, 128, seen, ts, 0, 0);   // FUTEX_WAIT_PRIVATE while the word is seen, timed
+    return sp_jr_drain(t0);
+}
+
+// A first memory waiter (malloc.resid, mem_wq_join): every listed
+// joiner's word bumped and woken. It made itself counted first, and a
+// joiner lists itself before it looks: either it is listed here or it
+// sees the waiter.
+pub Int sp_jr_nudge() {
+    Int r = sp_jr();
+    _ = fx_lock(r);
+    _ = sp_jr_wake(ld64(r + 8));
+    return fx_unlock(r);
+}
+
+// A refused charge's ask (sp_jr_reclaim): every listed joiner gives its
+// caches back as it wakes (sp_jr_asked), however late. Only here: marked
+// at the first memory waiter's nudge too, 600 joiners each gave back 1 MB
+// though the waiter was long served, and their unmaps took 10 to 28 s of
+// system time, not 4 to 6 (round 18, many).
+Int sp_jr_ask() {
+    Int r = sp_jr();
+    _ = fx_lock(r);
+    _ = st64(r + 24, ld64(r + 24) + 1);
+    _ = sp_jr_wake(ld64(r + 8));
+    return fx_unlock(r);
+}
+
+Int sp_jr_wake(Int e) {
+    if (e == 0) { return 0; }
+    _ = sp_jr_bump(e);
+    return sp_jr_wake(ld64(e + 128));
+}
+
+Int sp_jr_bump(Int e) { return resid_raw_fetch_add(e + 112, 1) * 0 + futex_wake(e + 112); }
+
+// Whether this thread, waiting at a join, holds caches (1) or not (0), in
+// sp_all's count (word 40).
+Int join_held(Int v) {
+    Int f = resid_raw_tls("rt_join_held", 8);
+    if (ld64(f) == v) { return 0; }
+    return st64(f, v) + resid_raw_fetch_add(sp_all() + 40, v * 2 - 1) * 0;
 }
 
 pub Int pool_main(Int w) {
     Int a = ld64(w + 8);
     _ = run_job(a);
+    // A loop job its step has let go of (cell word cleared: rt_spawn_leave
+    // clears it only while the job runs, and never sets it back) has its
+    // captures' region, with whatever result went there, freed here: nobody
+    // can read it. It waited for a sweep on the spawning thread (at a start
+    // or a leave): a step busy in other work held each ended job's region
+    // charged, 75 ended jobs about 8 MB of a 40 MB budget, and waited for
+    // room until it aborted (reserve.resid under load). spawn_finish's let-go
+    // path finds the record empty. Under a budget only: without one the
+    // pages went into each worker's cache (up to 64 pages, kept until it
+    // idles), and abortjob's peak rose from 56 to 76 MB.
+    _ = if (sp_lm(a) && ld64(a + 976) == 0 && mem_limited()) { sp_drop_region(a + 352) } else { 0 };
     _ = st64(w + 8, 0);
     _ = st64(w + 16, 0);
     // A new region starts outside any sandbox frame.
     _ = cap_depth_set(0);
     // Under a memory budget a worker keeps no free pages or big blocks
-    // charged between jobs: nothing would give them back while it is
-    // parked, and they would refuse other threads' work (malloc.resid,
-    // mem_limited). Given back before the parent sees the result, so a job
-    // it starts next finds the budget as the finished one left it.
-    _ = if (mem_limited()) { rg_cache_flush() + heap_cache_flush() } else { 0 };
+    // charged while parked: nothing would give them back, and they would
+    // refuse other threads' work (malloc.resid, mem_limited). With the
+    // budget short of room (sp_room_short) they are given back now, before
+    // the parent sees the result; else only once the worker has had no
+    // new job for a millisecond (pool_park): a loop's next job usually
+    // comes sooner and reuses them. Giving them back at every job cost
+    // three madvise calls a job, which 50 workers' jobs contended for
+    // (300k unread spawns under 64 MB, round 5).
+    // While anyone waits for memory they go back at once too, and a worker
+    // that parks with them is counted until it gives them back or takes a
+    // job (pool_park): rule 2's jam waits for those (sp_all_blocked).
+    Bool fl = mem_limited() && (sp_room_short() || mem_wanted() > 0);
+    _ = if (fl) { rg_cache_flush() + heap_cache_flush() } else { 0 };
+    _ = if (mem_limited() && !fl) { pool_held(1) } else { 0 };
     // Idle again before the parent sees the result: its next spawn finds
     // this worker rather than starting another thread.
     _ = pool_push(w);
     _ = job_done(a);
-    _ = futex_wait0(w + 16);
+    _ = pool_park(w);
     return pool_main(w);
+}
+
+// A parked worker: up to a millisecond (under a budget; 10 ms without one)
+// for a new job, then its caches given back and the wait goes on. Without
+// a budget a parked worker kept them for ever: each of a program's
+// hundreds of workers held up to 64 region pages and its big blocks, and
+// a program whose jobs leave many workers behind grew (abortjob: 236 MB
+// after 1600 rounds, r4 56 MB; red team B, round 7).
+Int pool_park(Int w) {
+    if (ld32(w + 16) != 0) { return pool_held(0); }
+    Int ts = resid_raw_tls("rt_pool_ts", 16);
+    _ = st64(ts, 0) + st64(ts + 8, if (mem_limited()) { 1000000 } else { 10000000 });
+    _ = resid_raw_syscall(202, w + 16, 128, 0, ts, 0, 0);   // FUTEX_WAIT_PRIVATE while 0, with a timeout
+    if (ld32(w + 16) != 0) { return pool_held(0); }
+    _ = rg_cache_flush() + heap_cache_flush() + pool_held(0);
+    return futex_wait0(w + 16);
+}
+
+// Whether this parked worker holds caches (1) or not (0), in sp_all's
+// count (word 40).
+Int pool_held(Int v) {
+    Int f = resid_raw_tls("rt_pool_held", 8);
+    if (ld64(f) == v) { return 0; }
+    return st64(f, v) + resid_raw_fetch_add(sp_all() + 40, v * 2 - 1) * 0;
 }
 
 // A running region: its block (Structured spawn, above). The child starts
@@ -523,17 +956,128 @@ Int spawn_stack_mb() {
 // A spawn whose captures the compiler already allocated (code compiled
 // before resid_spawn_start_c: a reseed's first round).
 @export("resid_spawn_start", "ptr(ptr,ptr)")
-pub Int rt_spawn_start(Int worker, Int captures) { return sp_start(worker, captures, 0 - 1); }
+pub Int rt_spawn_start(Int worker, Int captures) { return sp_start(worker, captures, 0 - 1, false); }
 
 // A spawn whose n bytes of captures the compiler staged in its own frame:
 // they are copied into the spawn's region here, under the start's catch,
 // so a refused allocation of them is the spawn's Err too.
 @export("resid_spawn_start_c", "ptr(ptr,ptr,i64)")
-pub Int rt_spawn_start_c(Int worker, Int staged, Int n) { return sp_start(worker, staged, n); }
+pub Int rt_spawn_start_c(Int worker, Int staged, Int n) { return sp_start(worker, staged, n, false); }
 
-Int sp_start(Int worker, Int captures, Int n) {
+// The same for a spawn that nothing can come between its start and its
+// read (the compiler's lw_spawn_inline_ok): when no thread can be started
+// for it, it runs on this thread (sp_start).
+@export("resid_spawn_start_ci", "ptr(ptr,ptr,i64)")
+pub Int rt_spawn_start_ci(Int worker, Int staged, Int n) { return sp_start(worker, staged, n, true); }
+
+// ─── Memory under a budget: four rules ────────────────────────────────
+// (spec §19; AGENTS.md; website concurrency.md.)
+// 1. An allocation that does not fit waits: the step's (no catch, while
+//    any job runs), a loop job's own (directly under its catch), and
+//    every charge of a job in a loop job's tree, its starts' included
+//    (the block, the cell, capture copies: round 17, owner decision
+//    "wait, like other charges"), alike, in one routine (malloc.resid,
+//    mem_wait; sp_may_wait below). Any other (a start of the step's or of
+//    a job in no loop job's tree, a job its parent joins) fails at once:
+//    its Err. A step with no job running gives up at once.
+// 2. Waiters first. Memory given back while anyone waits goes to the
+//    waiters before any allocation that did not wait: while a waiter
+//    exists, an allocation that did not wait and would take room a waiter
+//    needs queues behind it (malloc.resid, mem_wq_blocks; one that may not
+//    wait is refused, rule 1). Charges of more than 64 KB are served first
+//    come, first served; one of 64 KB or less goes ahead when no waiter
+//    ahead of it could take the room as things stand. Nobody waits on
+//    their descendants (round 12, owner decision "main never waits on its
+//    jobs"; round 13, the whole tree): the waits of a thread's jobs, their
+//    jobs and so on never hold it back, in its own charges or its own
+//    wait (malloc.resid, mem_wr_under; sp_wait_rec); the reserve is the
+//    step's (rule 3). A loop job asking for more than it could ever get
+//    (its cap, rule 3) fails at once. While anyone waits, a thread's
+//    caches (charged) go back (malloc.resid, mem_caches_back). A waiter
+//    gives up only after 10 s (sp_stall_ns) in which it was never offered
+//    enough: each look that finds room for its bytes, taken or left to
+//    waiters ahead, restarts the 10 s. Or at once, the jam (round 13,
+//    owner decision): when nothing could give memory back (every running
+//    thread waits, for memory or at a join, and no parked worker or
+//    joiner holds caches: sp_all_blocked) and no waiter fits, the newest
+//    waiting loop job gives up (malloc.resid, mem_wq_jam), so the older
+//    ones go on. A thread waiting at a join gives its caches back before
+//    it waits while anyone waits, else once a first waiter wakes it,
+//    counted as holding them until then (sp_join_wait), and a function's
+//    return pops its loop's regions before it waits for the jobs it let
+//    go of (spawn_join_from; the compiler's lr_exit): what it still holds
+//    is live, or garbage of a live region only its own run could free
+//    (round 14, cachejoin and joinorder).
+//    Giving up is the step's abort, a loop job's Err (said if unread).
+//    Churn cannot keep a waiter waiting (red team F, F', rounds 8 and 9;
+//    stepfirst2, round 11), and is never a jam.
+// 3. A loop job's charges stop at the step's reserve, an eighth of
+//    the budget and 4 MB at least; a charge of 64 KB or less at half of it
+//    (malloc.resid, mem_cap), on a first try as for a waiter
+//    (mem_past_cap; round 15, owner decision). So do those of every job
+//    in its tree (sp_tree, sp_capped; round 16, owner decision "rule 3
+//    covers the whole job tree"), which wait as it does (spawn_run notes
+//    their catch), their starts too (rule 1). While room is short or anyone waits, loop
+//    regions compact with no slack (region.resid, rg_slack), so a step's
+//    own loop fits its reserve.
+// 4. Refuse at once. A new loop job's start is checked fresh each time,
+//    before its capture copies (sp_start_check): with room below the
+//    reserve it is refused at once, its Err plus the note, with no wait.
+//    That is the only start refused at once for want of room in a loop
+//    job's tree: its copies, once past the check, wait (rule 1).
+//    (A start that waited, 10 s each under servers holding the budget,
+//    kept a loop of 40 starts from finishing: red team copyres, round 11.)
+// Rules removed: a start stalled once refused the next ones until a job
+// ended (rt_spawn_stall); a loop job giving up marked the budget stuck
+// (lim_stuck, red team G); progress by job ends (rt_spawn_ring, round 9);
+// the net returned to the budget (round 11, replaced by the queue).
+Bool sp_pace() {
+    if (ld64(sp_caps_rec() + 64) == 0) { return false; }
+    return sp_start_check() == 2;
+}
+
+// Rule 4: 0 start, 2 refuse. Room below the reserve refuses the start at
+// once, with no wait.
+Int sp_start_check() {
+    Int lim = limit_bytes();
+    if (lim <= 0 || mem_room() >= mem_reserve(lim)) { return 0; }
+    // Joiners' caches given back first (sp_jr_reclaim), and room looked at again.
+    if (sp_jr_reclaim(mem_reserve(lim) - mem_room(), false) && mem_room() >= mem_reserve(lim)) { return 0; }
+    return 2;
+}
+
+// How many loop jobs wait for room (rule 1).
+pub Int sp_waiting_jobs() { return resid_raw_fetch_add(sp_all() + 24, 0); }
+
+// Whether this thread runs a job in a loop job's tree: the loop job
+// itself, or a job any of those started, at any depth (spawn_entry sets
+// sp_ends word 144).
+pub Bool sp_tree() { return ld64(sp_ends() + 144) != 0; }
+
+// Whether a charge here is held to a loop job's cap (malloc.resid,
+// mem_cap; rule 3 covers the whole job tree, owner decision, round 16):
+// under any catch on a thread running a job in a loop job's tree, or
+// directly under such a job's catch: its starts' charges included, which
+// wait as its own do (sp_may_wait; round 17). With no catch (a worker
+// between jobs) none is.
+pub Bool sp_capped() {
+    Int c = ld64(catch_slot());
+    return c != 0 && (c == ld64(sp_job_catch()) || sp_tree());
+}
+
+// How long a wait for memory goes with none coming back (rule 2).
+pub Int sp_stall_ns() { return 10000000000; }
+
+// Whether the budget's room is short: less than an eighth of it (4 MB at
+// least) left. False with no budget.
+Bool sp_room_short() {
+    Int lim = limit_bytes();
+    return lim > 0 && mem_room() < max(4194304, lim / 8);
+}
+
+Int sp_start(Int worker, Int captures, Int n, Bool inl) {
     // Lazily loaded process state is loaded here, before any child can race.
-    _ = args_load();
+    _ = args_load() + sp_lv_maybe();
     Int h = sp_start_h();
     // The job's id, taken (and the thread's next one cleared) before
     // anything can be refused: the Files the spawning code moved into it
@@ -543,12 +1087,78 @@ Int sp_start(Int worker, Int captures, Int n) {
     Int jid = if (ld64(jn) != 0) { ld64(jn) } else { rt_job_new() };
     _ = st64(jn, 0);
     _ = st64(h, worker) + st64(h + 8, captures) + st64(h + 16, 0) + st64(h + 24, 0) + st64(h + 32, 0) + st64(h + 40, n) + st64(h + 48, 0) + st64(h + 56, jid);
-    if (under_catch(resid_raw_fn("sp_start_in"), h)) { return sp_start_undo(h) * 0 + sp_refused(); }
+    // A loop job's start with room below the reserve: refused at once (sp_pace, rule 4).
+    if (sp_pace()) { return st64(sp_caps_refused(), 0) * 0 + sp_start_undo(h) * 0 + sp_refused_for(0); }
+    // A capture move refused (rt_spawn_caps_run undid it): the spawn's
+    // Err. Only a loop job moves captures.
+    if (ld64(sp_caps_refused()) != 0) { return st64(sp_caps_refused(), 0) * 0 + sp_refused_for(0); }
+    if (under_catch(resid_raw_fn("sp_start_in"), h)) { return sp_start_undo(h) * 0 + sp_refused_for(0); }
     Int a = ld64(h + 16);
-    // No thread (resources exhausted): run the region here, now, on this
-    // thread's own frames. Read before: a region run here may spawn.
-    if (ld64(h + 32) == 0) { _ = c_free(ld64(h + 24)) + sp_snap_free(a) + spawn_entry(a) + st64(a + 32, 1); }
-    return a;
+    if (ld64(h + 32) != 0) { return a; }
+    // No thread could start (resources exhausted: a pids limit, RESID_FAULT
+    // =5). A spawn that nothing comes between its start and its read
+    // (inl) runs here, now, on this thread, as it would have before: the
+    // spawner would only have waited for it. Any other waits for a thread
+    // a little (sp_thread_retry), then is refused, its Err (said once if
+    // nobody reads it): run here, a loop's server never let the loop go
+    // on (red team T1, round 4), and a job waiting for what its spawner
+    // does after the spawn (a send, a reply) waited for ever (I1, round 5).
+    if (inl && !sp_lm(a)) { return c_free(ld64(h + 24)) * 0 + st64(h + 24, 0) * 0 + sp_snap_free(a) * 0 + spawn_entry(a) * 0 + st64(a + 32, 1) * 0 + a; }
+    if (sp_thread_retry(h, a)) { return a; }
+    return sp_start_undo(h) * 0 + sp_refused_for(1);
+}
+
+// No thread could be started for block a (listed, unstarted; h's worker
+// record at word 24): tries again after 1, 2, 4, 8, 16 and 32 ms (63 ms
+// in all), each wait ending early when one of this thread's jobs ends
+// (whose worker then parks, free for this one): long enough for a thread
+// this process ends to be reaped and a pids limit to have room again,
+// short enough that a spawn refused for want of threads is not long
+// delayed. When that fails, the next spawn tries once with no wait until
+// one of this thread's jobs ends (word 0 of rt_spawn_nothr: the count of
+// ended jobs, plus one, at the failure): a hard limit costs one back-off,
+// not one a spawn. True when a thread took it.
+Bool sp_thread_retry(Int h, Int a) {
+    Int st = resid_raw_tls("rt_spawn_nothr", 8);
+    Int e = sp_ended();
+    Bool ok = if (ld64(st) == e + 1) { sp_thread_try(h, a) } else { sp_thread_backoff(h, a, 1) };
+    _ = st64(st, if (ok) { 0 } else { sp_ended() + 1 });
+    return ok;
+}
+
+Bool sp_thread_backoff(Int h, Int a, Int ms) {
+    if (ms > 32) { return false; }
+    _ = if (sp_running() > 0) { sp_wait_end(ms) } else { sp_sleep_ms(ms) };
+    if (sp_thread_try(h, a)) { return true; }
+    return sp_thread_backoff(h, a, ms * 2);
+}
+
+Bool sp_sleep_ms(Int ms) {
+    Int ts = resid_raw_tls("rt_spawn_wait_ts", 16);
+    _ = st64(ts, 0) + st64(ts + 8, ms * 1000000);
+    return resid_raw_syscall(35, ts, 0, 0, 0, 0, 0) * 0 == 0;   // nanosleep
+}
+
+// One try at a thread for a (sp_start_in's last step): an idle pooled
+// worker, else a new thread with h's worker record.
+Bool sp_thread_try(Int h, Int a) {
+    Int e = sp_ends();
+    Int idle = pool_pop();
+    if (idle != 0) {
+        _ = c_free(ld64(h + 24)) + st64(h + 24, 0);
+        _ = st64(h + 32, idle) + st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
+        _ = st64(idle + 8, a);
+        _ = resid_raw_fetch_add(idle + 16, 1);
+        return futex_wake(idle + 16) * 0 == 0;
+    }
+    // The thread's record first: its charge may wait (sp_may_wait), and
+    // a job counted running that has no thread yet would hide a jam.
+    Int tr = xmalloc(thread_rec_size());
+    _ = st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
+    Int t = if (rt_fault_hit(5)) { c_free(tr) * 0 } else { thread_spawn_rec(tr, resid_raw_fn("pool_main"), ld64(h + 24), spawn_stack_mb() * 1048576) };
+    if (t == 0) { _ = st64(e + 16, ld64(e + 16) - 1) + sp_all_run(0 - 1); return false; }
+    _ = st64(h + 32, t) + st64(h + 24, 0);
+    return true;
 }
 
 // rt_spawn_start's words (one thread's): 0 worker, 8 captures, 16 the
@@ -570,18 +1180,28 @@ pub Int sp_start_in(Int h) {
     _ = sp_room(spawn_pending() + 1);
     _ = rt_fault(1);
     Bool inr = ag_scope_depth() > 0;
-    Int a = if (inr) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
+    // A loop job (resid_spawn_caps_run made the region its captures moved
+    // into): its block and captures array go on the heap, its Result's
+    // cell (with room for an Err's message) in the current region.
+    Int pc = sp_caps_rec();
+    Bool lm = ld64(pc + 64) != 0 && inr;
+    Int a = if (inr && !lm) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
     _ = st64(a, ld64(h)) + st64(a + 8, 0) + st64(a + 16, 0) + st64(a + 24, 0) + st64(a + 32, 0);
     _ = st64(a + 416, 0) + st64(a + 424, 0) + rec_init(a + 352, 0) + st64(a + 976, 0);
+    _ = st64(a + 984, sp_serial_next()) + st64(a + 992, 0) + st64(a + 1000, 0) + st64(a + 1008, sp_ends()) + st64(a + 1016, 0);
     _ = st64(a + sp_job_at(), ld64(h + 56));
     _ = st64(a + 456, if (cur_arena() == 0 && bulk_depth() == 0) { 1 } else { 0 });
     _ = st64(h + 16, a);
+    // The captures' region is the block's +352 from here (sp_start_undo
+    // frees it there); a capture with no move marks the job pinned (3).
+    _ = if (lm) { mcopy(a + 352, pc, 64) + st64(pc + 64, 0) + st64(a + 992, ld64(rec_at(ag_scope_depth() - 1))) + st64(a + 1000, if (mv_failed()) { 3 } else { 1 }) } else { 0 };
     // The Result's cell, with the block (sp_cell_set fills it at the join).
-    _ = st64(a + 976, if (inr) { ralloc(sp_cell_size()) } else { xmalloc(sp_cell_size()) });
+    _ = st64(a + 976, if (inr) { ralloc(sp_cell_size() + (if (lm) { 512 } else { 0 })) } else { xmalloc(sp_cell_size()) });
     // The captures, copied from the caller's frame (gmalloc: the block's
-    // region, or the heap at depth 0, where the release frees them).
+    // region, or the heap at depth 0, where the release frees them; a
+    // loop job's on the heap).
     Int n = ld64(h + 40);
-    Int cap = if (n < 0) { ld64(h + 8) } else { rt_gmalloc(n) };
+    Int cap = if (n < 0) { ld64(h + 8) } else { if (lm) { xmalloc(n) } else { rt_gmalloc(n) } };
     _ = if (n > 0) { mcopy(cap, ld64(h + 8), n) } else { 0 };
     _ = st64(a + 8, cap);
     // A block in a region: the job's result region (+352) is made here,
@@ -594,14 +1214,19 @@ pub Int sp_start_in(Int h) {
     // compaction: an madvise per spawn). The 8 bytes it takes are unused.
     // region_grow links the page before charging it: a refused charge
     // leaves it in +352, which sp_start_undo frees.
-    _ = if (inr && ld64(a + 456) != 0) { rec_init(a + 352, new_region_id()) + region_grow(a + 352, 8) * 0 } else { 0 };
+    _ = if (inr && ld64(a + 456) != 0 && !lm) { rec_init(a + 352, new_region_id()) + region_grow(a + 352, 8) * 0 } else { 0 };
+    // A loop job's +352 is the captures' region (its id older than the
+    // job's region): it takes a page only when a capture moved into it (a
+    // live job holding a page it does not use kept that page's memory out
+    // of the loop's reach: 1000 running jobs, 0.5 GB).
     _ = str_fast_save(a + 40);
     // A pooled worker starts with no frames; it runs the region under a
     // copy of this thread's, so a spawn inside a sandbox stays inside it.
-    _ = st64(a + 24, sp_snapshot(h, inr));
+    _ = st64(a + 24, sp_snapshot(h, inr && !lm, lm));
     Int idle = pool_pop();
+    Int e = sp_ends();
     if (idle != 0) {
-        _ = sp_list(a) + st64(h + 32, idle);
+        _ = sp_list(a) + st64(h + 32, idle) + st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
         _ = st64(idle + 8, a);
         _ = resid_raw_fetch_add(idle + 16, 1);
         return futex_wake(idle + 16);
@@ -611,8 +1236,14 @@ pub Int sp_start_in(Int h) {
     // Listed before the thread can start; thread_spawn's own allocations
     // come before its clone, so a refusal there finds the block unstarted.
     _ = sp_list(a);
-    Int t = thread_spawn(resid_raw_fn("pool_main"), w, spawn_stack_mb() * 1048576);
-    return st64(h + 32, t) + (if (t != 0) { st64(h + 24, 0) } else { 0 });
+    // The thread's record before the job counts as running: a charge here
+    // may wait (sp_may_wait), and a job counted running with no thread to
+    // run it would keep rule 2's jam from ever being seen (sp_all_blocked).
+    Int tr = xmalloc(thread_rec_size());
+    // Counted started before the thread can end it (sp_running).
+    _ = st64(e + 16, ld64(e + 16) + 1) + sp_all_run(1);
+    Int t = if (rt_fault_hit(5)) { c_free(tr) * 0 } else { thread_spawn_rec(tr, resid_raw_fn("pool_main"), w, spawn_stack_mb() * 1048576) };
+    return st64(h + 32, t) + (if (t != 0) { st64(h + 24, 0) } else { st64(e + 16, ld64(e + 16) - 1) + sp_all_run(0 - 1) });
 }
 
 // This thread's sandbox frames, copied for the job: into the block's
@@ -623,8 +1254,11 @@ pub Int sp_start_in(Int h) {
 // (about 50 bytes a spawn, 16 KB for each job a budget aborted mid-way).
 // The heap copy is held in h (word 48) until it is freed or in the block,
 // so a refused ralloc leaves it for sp_start_undo to free.
-Int sp_snapshot(Int h, Bool inr) {
+Int sp_snapshot(Int h, Bool inr, Bool lm) {
     Int s = cap_snapshot();
+    // A loop job's stays on the heap (its release frees it), past the
+    // same refusal point.
+    if (s != 0 && lm) { return st64(h + 48, s) * 0 + rt_fault(2) * 0 + st64(h + 48, 0) * 0 + s; }
     if (s == 0 || !inr) { return s; }
     _ = st64(h + 48, s);
     _ = rt_fault(2);
@@ -651,6 +1285,9 @@ Int sp_snap_size(Int s, Int i, Int d, Int acc) {
 // itself when it was malloc'd (at depth 0; in a region it is the
 // region's to free).
 Int sp_start_undo(Int h) {
+    Int pc = sp_caps_rec();
+    // Captures moved for a start refused before its block took them.
+    _ = if (ld64(pc + 64) != 0) { sp_drop_region(pc) + st64(pc + 64, 0) } else { 0 };
     Int a = ld64(h + 16);
     _ = c_free(ld64(h + 24)) + st64(h + 24, 0) + c_free(ld64(h + 48)) + st64(h + 48, 0);
     if (a == 0) { return 0; }
@@ -668,7 +1305,7 @@ Int sp_start_undo(Int h) {
 // its bump just past them, no large run.
 Bool sp_region_unused(Int c) {
     Int pg = ld64(c + 8);
-    return pg != 0 && ld64(pg) == 0 && ld64(c + 16) == pg + 24 && ld64(c + 56) == 0;
+    return (pg == 0 && ld64(c + 56) == 0) || (pg != 0 && ld64(pg) == 0 && ld64(c + 16) == pg + 24 && ld64(c + 56) == 0);
 }
 
 // A detached region record's pages and large runs given back, and the
@@ -689,31 +1326,144 @@ Int sp_room(Int n) {
     return st64(t + 8, cap);
 }
 
-// The block of a refused spawn, shared by all of them: done, listed
-// nowhere, not to be freed (word 456 is 0), its Result the one constant
-// Err(RegionError) (a box, the record, a static message). Made once, by
-// the first refusal (state word: 0 none, 1 being made, 2 made), in a page
-// of its own that is then made read-only: nothing writes a Result or a
-// RegionError after it is made, and a stray write would fault rather than
-// change every refused spawn's Err.
-Int sp_refused() {
-    Int g = resid_raw_global("rt_spawn_refused", 16);
+// The block of a refused spawn, shared by all of them refused for the
+// same reason (sp_refused: the budget; sp_refused_t: no thread could
+// start): done, listed nowhere, not to be freed (word 456 is 0), its
+// Result the one constant Err(RegionError) (a box, the record, a static
+// message). Made once, by the first refusal (state word: 0 none, 1 being
+// made, 2 made), in a page of its own that is then made read-only:
+// nothing writes a Result or a RegionError after it is made, and a stray
+// write would fault rather than change every refused spawn's Err.
+Int sp_refused() { return sp_refused_mk(resid_raw_global("rt_spawn_refused", 16), resid_raw_addr("the region could not start: out of memory (memory budget exceeded)")); }
+Int sp_refused_t() { return sp_refused_mk(resid_raw_global("rt_spawn_refused_t", 16), resid_raw_addr("the region could not start: no thread could be started for it")); }
+
+Int sp_refused_mk(Int g, Int msg) {
     if (resid_raw_fetch_add(g, 0) == 2) { return ld64(g + 8); }
     if (resid_raw_cas(g, 0, 1)) {
         Int p = sys_mmap(4096);
         _ = if (p == 0) { rt_fail(resid_raw_addr("out of memory: no room for a refused region's Err"), 0) } else { 0 };
         Int box = p + 1024;
         Int rec = p + 1056;
-        _ = st64(rec, resid_raw_addr("the region could not start: out of memory (memory budget exceeded)"));
+        _ = st64(rec, msg);
         _ = st32(box, 2) + st32(box + 4, 1) + st64(box + 8, resid_raw_addr("Result")) + st64(box + 16, rec);
-        _ = st64(p + 16, box) + st32(p + 32, 1) + st64(p + 976, box);
+        _ = st64(p + 16, box) + st32(p + 32, 1) + st64(p + 976, box) + st64(p + 1016, 1);
         _ = resid_raw_syscall(10, p, 4096, 1, 0, 0, 0);   // mprotect PROT_READ
         _ = st64(g + 8, p);
         _ = resid_raw_fetch_add(g, 1);
         return p;
     }
     _ = resid_raw_syscall(24, 0, 0, 0, 0, 0, 0);   // sched_yield: another thread is making it
-    return sp_refused();
+    return sp_refused_mk(g, msg);
+}
+
+// The Err of a refused spawn (kind 0 the budget, 1 no thread), in a
+// block of its own, a copy of the shared one flagged 4 at word 1000, so
+// its release (or its step's leave) can tell whether a wait read it (word
+// 1008) and say so when none did (sp_refused_note), and give the block
+// back. All refusals shared one block and a count of unread ones, so
+// reading another refused spawn's Err, or one twice, used up an unread
+// one's count (red team N1, round 5); only loop jobs had one, so an
+// unread spawn of another kind was refused without a word (R1, round 6).
+// With no page for it (the budget), the shared block: no note.
+Int sp_refused_for(Int k) {
+    Int s = if (k == 0) { sp_refused() } else { sp_refused_t() };
+    Int b = sp_rl_take();
+    if (b == 0) { return s; }
+    _ = st64(b, 0) + st64(b + 8, 0) + st64(b + 16, ld64(s + 16)) + st64(b + 24, 0) + st64(b + 32, 1);
+    _ = st64(b + 416, 0) + st64(b + 424, 0) + st64(b + 432, 0) + st64(b + 456, 0);
+    _ = st64(b + 976, ld64(s + 976)) + st64(b + 1000, 4) + st64(b + 1008, 0);
+    return sp_rl_link(b);
+}
+
+// This thread's refused-spawn blocks: word 0 the free ones (a list
+// through word 0), 8 how many, 16 the live ones (newest first, a list
+// through words 0 and 8: previous, next), 24 the last serial given one
+// (word 984). Each lies in a page of its own charged to the budget
+// (mem_try_take: never an abort). A block lives from its refusal to its
+// release (or its step's leave); one a job's abort skipped is given back
+// when the job ends (spawn_entry, sp_rl_drop_since). Up to four free ones
+// are kept for reuse, the rest given back. Kept free or skipped by
+// aborts, they stayed charged: 1500 aborted jobs, each holding refused
+// spawns in its recursion, left spawn_refused's last 12 MB job no room.
+Int sp_rl_list() { return resid_raw_tls("rt_spawn_rl", 32); }
+
+Int sp_rl_take() {
+    Int l = sp_rl_list();
+    Int b = ld64(l);
+    if (b != 0) { return st64(l, ld64(b)) * 0 + st64(l + 8, ld64(l + 8) - 1) * 0 + b; }
+    if (!mem_try_take(4096)) { return 0; }
+    Int p = sys_mmap(4096);
+    return if (p == 0) { mem_give(4096) } else { p };
+}
+
+// Block b, filled, made the newest live one.
+Int sp_rl_link(Int b) {
+    Int l = sp_rl_list();
+    Int h = ld64(l + 16);
+    _ = st64(b, 0) + st64(b + 8, h) + st64(l + 24, ld64(l + 24) + 1);
+    _ = st64(b + 984, ld64(l + 24));
+    _ = if (h != 0) { st64(h, b) } else { 0 };
+    return st64(l + 16, b) * 0 + b;
+}
+
+// Block b, live, given back (kept free, up to four).
+Int sp_rl_put(Int b) {
+    Int l = sp_rl_list();
+    Int p = ld64(b);
+    Int n = ld64(b + 8);
+    _ = if (p != 0) { st64(p + 8, n) } else { st64(l + 16, n) };
+    _ = if (n != 0) { st64(n, p) } else { 0 };
+    if (ld64(l + 8) >= 4) { return resid_raw_syscall(11, b, 4096, 0, 0, 0, 0) * 0 + mem_give(4096); }   // munmap
+    _ = st64(b + 1000, 0) + st64(b, ld64(l));
+    return st64(l, b) + st64(l + 8, ld64(l + 8) + 1);
+}
+
+// The last serial given a block, to give back those a job leaves behind.
+Int sp_rl_mark() { return ld64(sp_rl_list() + 24); }
+
+// The live blocks newer than mark given back (a job ended: one it did not
+// release, an abort skipped; nothing reaches it).
+Int sp_rl_drop_since(Int m) {
+    Int h = ld64(sp_rl_list() + 16);
+    if (h == 0 || ld64(h + 984) <= m) { return 0; }
+    _ = sp_rl_put(h);
+    return sp_rl_drop_since(m);
+}
+
+// A test check (RESID_AUDIT set, tests/runtime/run.sh): at each job's
+// end, the refused spawns' blocks it left live once those are given back
+// (sp_rl_drop_since), said on stderr when there are any: such a block
+// stays charged for ever. Unset, a job's end costs a plain load (rt_audit_on).
+Int sp_rl_audit(Int m) {
+    Int n = sp_rl_count_since(ld64(sp_rl_list() + 16), m, 0);
+    if (n == 0) { return 0; }
+    Int b = resid_raw_tls("rt_audit_buf", 32);
+    _ = st8(b + itoa_into(b, n), 0);
+    return fail_put(resid_raw_addr("resid: audit: a job ended leaving ")) + fail_put(b) + fail_put(resid_raw_addr(" refused spawn blocks live\n"));
+}
+
+Int sp_rl_count_since(Int h, Int m, Int n) {
+    if (h == 0 || ld64(h + 984) <= m) { return n; }
+    return sp_rl_count_since(ld64(h + 8), m, n + 1);
+}
+
+// Whether RESID_AUDIT is set (read once: word 0, 0 not read yet, 1 unset,
+// 2 set; threads that read it at once agree).
+pub Bool rt_audit_on() {
+    Int g = resid_raw_global("rt_audit", 8);
+    Int st = ld64(g);
+    if (st != 0) { return st == 2; }
+    Int e = c_getenv(resid_raw_addr("RESID_AUDIT"));
+    Bool on = e != 0 && ld8(e) != 0;
+    return st64(g, if (on) { 2 } else { 1 }) * 0 == 0 && on;
+}
+
+// A refused spawn's last use (its release or its step's leave): said
+// when no wait read it, and its block given back; its Result.
+Int sp_rl_done(Int a) {
+    _ = if (ld64(a + 1008) == 0) { sp_refused_note() } else { 0 };
+    Int r = ld64(a + 16);
+    return sp_rl_put(a) * 0 + r;
 }
 
 // A test hook: RESID_FAULT=k makes refusal point k below fail as the
@@ -722,16 +1472,46 @@ Int sp_refused() {
 // paths a refusal takes. Read once; with it unset each point costs a
 // load. Points: 1 a spawn's start (sp_start_in), 2 between the start's
 // heap copy of the frames and its region copy (sp_snapshot), 3 a job's
-// region push on its worker (sp_push).
+// region push on its worker (sp_push), 4 a loop job's capture moves
+// (sp_caps_in), 5 a new worker thread (rt_spawn_start, as a refused clone;
+// rt_fault_hit). Point 6 refuses nothing: a memory waiter's retry
+// (sp_wait_child) sleeps RESID_FAULT_EVERY ms whatever ends meanwhile, so
+// a test decides who takes room that comes back before the waiter looks
+// again, a race of under 10 ms otherwise (rt_fault_on); point 7 the same
+// for a thread that waits at a join holding caches (sp_join_held): woken,
+// it waits RESID_FAULT_EVERY ms before it looks whether anyone waits.
 pub Int rt_fault(Int k) {
+    if (!rt_fault_hit(k)) { return 0; }
+    return rt_fail(resid_raw_addr("memory budget exceeded (RESID_FAULT)"), 0);
+}
+
+// Whether RESID_FAULT names point k (6 or 7, which rt_fault_hit never fires).
+Bool rt_fault_on(Int k) {
     Int g = resid_raw_global("rt_fault", 32);
     Int st = ld64(g);
-    if (st == 1) { return 0; }
+    if (st == 1) { return false; }
     _ = if (st == 0 && resid_raw_cas(g, 0, 3)) { fault_read(g) } else { 0 };
-    if (resid_raw_fetch_add(g, 0) != 2 || ld64(g + 8) != k) { return 0; }
+    return resid_raw_fetch_add(g, 0) == 2 && ld64(g + 8) == k;
+}
+
+// The sleep of points 6 and 7: RESID_FAULT_EVERY ms.
+Int fault_nap() {
+    Int ts = resid_raw_tls("rt_fault_ts", 16);
+    Int ms = ld64(resid_raw_global("rt_fault", 32) + 16);
+    _ = st64(ts, ms / 1000) + st64(ts + 8, (ms % 1000) * 1000000);
+    return resid_raw_syscall(35, ts, 0, 0, 0, 0, 0) * 0;
+}
+
+// Whether point k fails this time (point 5, a new worker thread, fails
+// as a refused clone would: rt_spawn_start).
+Bool rt_fault_hit(Int k) {
+    Int g = resid_raw_global("rt_fault", 32);
+    Int st = ld64(g);
+    if (st == 1) { return false; }
+    _ = if (st == 0 && resid_raw_cas(g, 0, 3)) { fault_read(g) } else { 0 };
+    if (resid_raw_fetch_add(g, 0) != 2 || ld64(g + 8) != k) { return false; }
     Int c = resid_raw_fetch_add(g + 24, 1);
-    if (c % ld64(g + 16) != ld64(g + 16) - 1) { return 0; }
-    return rt_fail(resid_raw_addr("memory budget exceeded (RESID_FAULT)"), 0);
+    return c % ld64(g + 16) == ld64(g + 16) - 1;
 }
 
 Int fault_read(Int g) {
@@ -748,8 +1528,11 @@ Int fault_read(Int g) {
 // The region's Result, waiting for it the first time (and taking its
 // region then: spawn_finish).
 @export("resid_spawn_wait", "ptr(ptr)")
-pub Int rt_spawn_wait(Int a) {
-    _ = futex_wait0(a + 32);
+pub Int rt_spawn_wait(Int a) { return sp_wait(sp_read(a)); }
+
+// The same for the runtime's own joins (a release, a pop's join): no read.
+Int sp_wait(Int a) {
+    _ = sp_join_wait(a);
     _ = if (ld64(a + 424) != 0) { spawn_finish(a) } else { 0 };
     return ld64(a + 16);
 }
@@ -761,13 +1544,394 @@ pub Int rt_spawn_wait(Int a) {
 // captures array; the Result lies apart from both.
 @export("resid_spawn_release", "ptr(ptr)")
 pub Int rt_spawn_release(Int a) {
-    Int r = rt_spawn_wait(a);
+    if (ld64(a + 1000) == 4) { return sp_rl_done(a); }
+    Int r = sp_wait(a);
+    if (sp_lm(a)) { return sp_lm_free(a) * 0 + r; }
     // Made at depth 0 with no arena active (word 456: the job had a region
     // of its own), both were xmalloc'd; a spawn under an arena keeps both.
     if (rg_in_range(a) || ld64(a + 456) == 0) { return r; }
     Int cap = ld64(a + 8);
     _ = if (cap != 0 && !rg_in_range(cap)) { c_free(cap) } else { 0 };
     return c_free(a) * 0 + r;
+}
+
+// A tail loop's step letting go of the running regions it started, at a
+// self call that is a jump (the compiler's lw_ret): a tail call is a
+// nested call, so the scope that started them has not ended, and they
+// run on while the loop goes on, as they did when the call was a real
+// recursion (base 73faa5d5: one stack frame a step). One already done is
+// released here (joined, a heap block freed); one still running stays
+// listed and is released when the function returns
+// (resid_spawn_join_since, before every `ret` of a function that lets
+// go of one). Such a job is a loop job (below): it reads nothing in the
+// regions the function pushed, so the loop's compactions free them
+// without joining it. Before (03a98d6e) the step joined them here, and a
+// compaction joined what was left: an unread spawn in a tail loop ran
+// alone, and a loop starting servers ran only the first.
+@export("resid_spawn_leave", "ptr(ptr)")
+pub Int rt_spawn_leave(Int a) {
+    if (ld32(a + 32) != 0) { return rt_spawn_release(a); }
+    // A loop job runs on with what it was given; its Result is unreachable
+    // from here (its cell may be freed by the loop's next compaction). A
+    // job whose captures did not all move (pinned), and one the compiler
+    // judged its step reads (lw_spawn_read_after) and so moved nothing for,
+    // are joined here, as 0.15.0 did: a misjudgement costs concurrency,
+    // never a copy or memory safety.
+    if (!sp_lm(a) || ld64(a + 1000) == 3) { return rt_spawn_release(a); }
+    _ = st64(a + 976, 0);
+    _ = st64(sp_lv_w(), ld64(sp_lv_w()) + 1);
+    return sp_lv_maybe();
+}
+
+// Jobs let go of that have ended are released from time to time, at a
+// leave or a start (sp_start): when the leaves since the last sweep
+// outnumber what it left running (by 16), or when more of this thread's
+// jobs have ended since than half the let-go jobs it may hold. So a loop
+// of short jobs holds only those still running, amortized a few table
+// slots a leave or an end, and an ended job's captures are given back
+// soon after it ends: with sweeps only at leaves, a loop that let one job
+// go in a hundred kept each one's 10 MB capture copy until it returned
+// (cost m3: 58 MB at its peak, r4 29 MB; red team, round 7).
+Int sp_lv_maybe() {
+    Int w = sp_lv_w();
+    Int held = ld64(w) + ld64(w + 8);
+    if (held == 0) { return 0; }
+    Int ended = sp_ended() - ld64(w + 16);
+    if (ld64(w) <= ld64(w + 8) + 16 && ended * 2 <= held) { return 0; }
+    return st64(w + 8, sp_lv_sweep(spawn_pending() - 1, 0)) + st64(w, 0) + st64(w + 16, sp_ended());
+}
+
+// A refused spawn that no wait read, at its last use (sp_rl_done):
+// nobody reads its Err, so the first one in the process says so on
+// stderr; the rest are counted (word 1 of rt_spawn_unseen).
+Int sp_refused_note() {
+    Int g = resid_raw_global("rt_spawn_unseen", 24);
+    if (resid_raw_fetch_add(g + 8, 1) != 0) { return 0; }
+    Int m = resid_raw_addr("resid: a spawn whose result nobody read was refused (memory budget, or no thread could start); its job did not run\n");
+    return resid_raw_syscall(1, 2, m, c_strlen(m), 0, 0, 0);
+}
+
+// A job that failed and whose Result nobody read (its join): the first
+// in the process says so on stderr, with its message; the rest are
+// counted (word 2 of rt_spawn_unseen). An unread loop job whose own
+// allocation the budget refused ended silently (red team A, round 7).
+Int sp_failed_note(Int msg) {
+    Int g = resid_raw_global("rt_spawn_unseen", 24);
+    if (resid_raw_fetch_add(g + 16, 1) != 0) { return 0; }
+    _ = fail_put(resid_raw_addr("resid: a spawn whose result nobody read failed: "));
+    _ = fail_put(msg);
+    return fail_put(resid_raw_addr("\n"));
+}
+
+// Jobs on workers, process-wide: 0 how many have ended (job_done), 8
+// threads waiting for one to end (sp_sleep_end), 16 how many run, counted
+// from their hand-off to a worker (with the spawning thread's word 16 of
+// sp_ends) to job_done: counted only once on the worker, jobs not yet
+// there let a job find none to wait for and fail at once (spawn_stall,
+// under load), 24 how many of those wait for room (sp_wait_child), 32
+// how many threads (the step and jobs) wait for memory (malloc.resid,
+// mem_wq) or for a job to end (sp_join_wait), 40 how many parked workers
+// (pool_main) or threads waiting at a join (sp_join_held) still hold
+// caches.
+Int sp_all() { return resid_raw_global("rt_spawn_all", 48); }
+
+Int sp_all_run(Int d) { return resid_raw_fetch_add(sp_all() + 16, d) * 0; }
+
+pub Int sp_blocked(Int d) { return resid_raw_fetch_add(sp_all() + 32, d) * 0; }
+
+// Whether every thread that runs (the main thread and each job counted
+// running) waits, for memory or for a job, and no parked worker or joiner
+// holds caches: nothing but a waiter giving up could give memory back (rule 2's
+// jam, malloc.resid mem_wq_jam). The counts are read as job_done changes
+// them in reverse (a joiner counted running again before its job stops
+// counting, ended counted with it), and twice: a job that ended or started
+// between the reads shows.
+pub Bool sp_all_blocked() {
+    Int g = sp_all();
+    Int e1 = resid_raw_fetch_add(g, 0);
+    Int l1 = resid_raw_fetch_add(g + 16, 0);
+    Int b = resid_raw_fetch_add(g + 32, 0);
+    Int k = resid_raw_fetch_add(g + 40, 0);
+    Int l2 = resid_raw_fetch_add(g + 16, 0);
+    Int e2 = resid_raw_fetch_add(g, 0);
+    return e1 == e2 && l1 == l2 && b == l1 + 1 && k == 0;
+}
+
+// How many jobs have ended, process-wide.
+pub Int sp_ended_all() { return resid_raw_fetch_add(sp_all(), 0); }
+
+// Up to ms milliseconds until any job ends (the wake of rule 1's waits).
+Int sp_sleep_end(Int ms) {
+    Int g = sp_all();
+    _ = resid_raw_fetch_add(g + 8, 1);
+    Int seen = ld32(g);
+    Int ts = resid_raw_tls("rt_spawn_wait_ts", 16);
+    _ = st64(ts, 0) + st64(ts + 8, ms * 1000000);
+    _ = resid_raw_syscall(202, g, 128, seen, ts, 0, 0);   // FUTEX_WAIT_PRIVATE, timed
+    return resid_raw_fetch_add(g + 8, 0 - 1) * 0;
+}
+
+// This thread's jobs' ends: 0 how many have ended (their workers count
+// them, job_done), 8 whether this thread waits for one (sp_wait_end), 16
+// how many it started on a thread. Started less ended is how many run: a
+// job ended but not yet released is not counted (the table holds those
+// too). From 24, its record in memory rule 2's queue (sp_wait_rec). From
+// 112, its wait at a join holding caches (sp_join_held, sp_jr). 144 1
+// while it runs a job in a loop job's tree (sp_tree).
+Int sp_ends() { return resid_raw_tls("rt_spawn_ends", 152); }
+
+// How many of this thread's jobs have ended.
+pub Int sp_ended() { return resid_raw_fetch_add(sp_ends(), 0); }
+
+Int sp_running() {
+    Int e = sp_ends();
+    return ld64(e + 16) - resid_raw_fetch_add(e, 0);
+}
+
+// This thread waits up to ms milliseconds for any of the jobs it started
+// that still run to end; false when none runs. Before, it waited on the
+// oldest, which a server never ends (round 5, P1).
+Bool sp_wait_end(Int ms) {
+    if (sp_running() <= 0) { return false; }
+    Int e = sp_ends();
+    _ = resid_raw_fetch_add(e + 8, 1);
+    Int seen = ld32(e);
+    Int ts = resid_raw_tls("rt_spawn_wait_ts", 16);
+    _ = st64(ts, 0) + st64(ts + 8, ms * 1000000);
+    // FUTEX_WAIT_PRIVATE while the count is what was read, with a timeout.
+    _ = if (sp_running() > 0) { resid_raw_syscall(202, e, 128, seen, ts, 0, 0) } else { 0 };
+    _ = resid_raw_fetch_add(e + 8, 0 - 1);
+    return true;
+}
+
+// Whether this thread's allocation may wait for room (rule 1): the step's
+// (no catch) while any job runs, a loop job's own, and every charge on a
+// thread running a job in a loop job's tree (sp_tree), under any catch:
+// its own allocation, and its starts' (the block, the Result's cell, the
+// capture copies, the frames' copy, a new thread's record; round 17,
+// owner decision "wait, like other charges"). Under any other catch (a
+// start of the step's, or of a job outside any loop job's tree) the
+// refusal is a spawn's Err at once; a step with no job running at all
+// gives up at once: nothing else alive could give memory back. A loop
+// job always waits: the step that started it is alive (its loop's
+// compactions give memory back), and rule 2's 10 s ends a real deadlock
+// (red team H, round 10: a lone job asking 4 MB, and 14 of 20 jobs of
+// 2 MB, failed within 1.6 s where r4 ran them). Before, a tree job's
+// start was refused at once whenever its region's next page (80 KB to
+// 512 KB) went past the cap: 41 to 56 of 600 children failed in
+// stress.resid where a wait served them (red team, round 17).
+pub Bool sp_may_wait() {
+    Int c = ld64(catch_slot());
+    if (c == 0) { return resid_raw_fetch_add(sp_all() + 16, 0) > 0; }
+    return c == ld64(sp_job_catch()) || sp_tree();
+}
+
+// One step of rule 1's wait (malloc.resid, mem_wait_retry): up to ms
+// milliseconds until a job ends; false when this thread may wait no more.
+pub Bool sp_wait_child(Int ms) {
+    if (!sp_may_wait()) { return false; }
+    Int g = sp_all();
+    Bool step = ld64(catch_slot()) == 0;
+    _ = if (step) { 0 } else { resid_raw_fetch_add(g + 24, 1) };
+    _ = if (rt_fault_on(6)) { fault_nap() } else { sp_sleep_end(ms) };
+    _ = if (step) { 0 } else { resid_raw_fetch_add(g + 24, 0 - 1) };
+    return true;
+}
+
+// Leaves since the last sweep, and what that sweep left running.
+// 16 this thread's ended jobs at the last sweep (sp_lv_maybe).
+Int sp_lv_w() { return resid_raw_tls("rt_spawn_lv", 24); }
+
+// Every loop job let go of (its cell word cleared) that has ended is
+// released; the count of those still running.
+Int sp_lv_sweep(Int i, Int n) {
+    if (i < 0) { return n; }
+    Int a = ld64(ld64(sp_tab()) + i * 8);
+    Bool lv = a != 0 && sp_lm(a) && ld64(a + 976) == 0;
+    Bool runs = lv && ld32(a + 32) == 0;
+    _ = if (lv && !runs) { rt_spawn_release(a) } else { 0 };
+    return sp_lv_sweep(min(i - 1, spawn_pending() - 1), if (runs) { n + 1 } else { n });
+}
+
+// ─── Loop jobs ──────────────────────────────────────────────────────────
+// A spawn in a function whose tail self calls let its jobs run on
+// (rt_spawn_leave) may outlive the step that started it while the loop
+// goes on: the loop's compactions free the regions a step made (L, and O
+// in a full one), and the function's own pops at its return come before
+// the joins there. So such a job must read nothing in a region the
+// function pushed. The compiler (lw_spawn_mode, tco_spawn_joins) has it
+// move its captures, by their types' moves, out of every region at or
+// above the function's entry depth (resid_spawn_caps_run) into a detached
+// region that becomes the block's +352, the job's own result region; what
+// lies below (the caller's regions, the heap, static data) is freed only
+// after the function returns, when the job has been joined. The block
+// and captures array go on the heap and the frames copy too, so nothing
+// the job reads lies in L or O: a compaction frees them without joining
+// it (spawn_join_compact), and nothing is retired or pinned. Its Result's
+// cell lies in the current region, where a step that reads the job joins
+// it; a step that lets it run on clears the cell word (rt_spawn_leave) and
+// the eventual join makes no Result (spawn_finish). A pop that frees its
+// home region joins it (its key is the home region's id: spawn_join_from),
+// as does the function's return (resid_spawn_join_since), and an abort's
+// unwinding pops.
+// Before (03a98d6e to 0.15.0) a compaction joined every job whose block
+// lay in what it freed, so a loop's servers held its next compaction.
+
+// The region a loop job's captures move into, made by resid_spawn_caps_run
+// and taken by the start: a region record, then 64 the pending word.
+Int sp_caps_rec() { return resid_raw_tls("rt_spawn_caps", 72); }
+
+// Set when a capture move was refused: the start that follows gives the
+// spawn its Err (sp_start).
+Int sp_caps_refused() { return resid_raw_tls("rt_spawn_caps_refused", 8); }
+
+// A pending captures region dropped (one left by an unwind between a move
+// and its start, or by a refusal).
+pub Int sp_caps_clear() {
+    Int pc = sp_caps_rec();
+    if (ld64(pc + 64) == 0) { return 0; }
+    return sp_drop_region(pc) + st64(pc + 64, 0);
+}
+
+// A spawn in a function entered at depth d0 (-1: not a loop job, nothing
+// to do) whose step may let it run on: it is a loop job (the start takes
+// the pending region as its +352), and when the function has pushed a
+// region since its entry, the compiler's helper (lw_cap_moves: each
+// capture's words in the staged array arr moved by its type's move, a
+// fixed or wide value's bytes copied, resid_spawn_cap_bytes) moves every
+// region at index d0 or deeper into that region, without adoption
+// (rg_compact stays 0: the sources stay as they are, the step still reads
+// them). It runs under a catch: a refusal (the budget; RESID_FAULT=4)
+// drops the region and the start gives the spawn its Err(RegionError),
+// as a refused start does. 1 when refused.
+@export("resid_spawn_caps_run", "i64(i64,ptr,ptr)")
+pub Int rt_spawn_caps_run(Int d0, Int helper, Int arr) {
+    _ = sp_caps_clear() + st64(sp_caps_refused(), 0);
+    if (d0 < 0) { return 0; }
+    Int pc = sp_caps_rec();
+    _ = rec_init(pc, new_region_id()) + st64(pc + 64, 1);
+    if (ag_scope_depth() <= d0) { return 0; }
+    _ = st64(resid_raw_tls("rg_compact", 8), 0) + fwd_reset() + st64(mv_fail_word(), 0);
+    _ = mv_ctx(resid_raw_tls("rg_mv_caps", 24), ld64(rec_at(d0)), 9223372036854775807, pc);
+    Int h = resid_raw_tls("rt_spawn_caps_h", 16);
+    _ = st64(h, helper) + st64(h + 8, arr);
+    if (!under_catch(resid_raw_fn("sp_caps_in"), h)) { return 0; }
+    _ = sp_caps_clear() + fwd_reset() + st64(mv_fail_word(), 0) + st64(resid_raw_tls("rg_mv_depth", 8), 0);
+    return st64(sp_caps_refused(), 1) * 0 + 1;
+}
+
+pub Int sp_caps_in(Int h) {
+    _ = rt_fault(4);
+    // Rule 4's check, before the copies: a start refused makes none of
+    // them (sp_headroom).
+    _ = if (sp_start_check() == 2) { sp_headroom() } else { 0 };
+    return resid_raw_call2(ld64(h), ld64(h + 8), 0) * 0;
+}
+
+// The capture moves' entry point of compilers before resid_spawn_caps_run
+// (one reseeding from such a seed still calls it): no context, so their
+// spawns move nothing and are no loop jobs (a leave joins them).
+@export("resid_spawn_caps", "ptr(i64)")
+pub Int rt_spawn_caps_old(Int d0) { return 0; }
+
+// A loop job's start refused by rule 4 before its capture copies are made
+// (sp_caps_in): the copies' move is refused, the spawn's Err(RegionError).
+// The check came after the copies before, and waited holding them: the
+// copies held the room the loop's own jobs needed, and they waited for
+// it, 10 s at a time (capabort: 24 to 54 s, before 4 s); and a check
+// after them that refused at once lost a job of 20 (stepfirst2 512, r4
+// 20). Copies a start makes may take it below the reserve; the next start
+// is refused at once (rule 4), and the step's own allocation waits (rule
+// 1). Before
+// the four rules the copies were refused when they left less than the
+// reserve (capabort, round 3: the loop's own next list was refused, an
+// abort; that allocation now waits).
+Int sp_headroom() {
+    return rt_fail(resid_raw_addr("memory budget exceeded (a spawn leaves its thread room to go on)"), 0);
+}
+
+// The capture moves' context (the helper's).
+@export("resid_spawn_caps_ctx", "ptr()")
+pub Int rt_spawn_caps_ctx() { return resid_raw_tls("rg_mv_caps", 24); }
+
+// A fixed-capacity or wide value's n bytes at p copied into the captures'
+// region (the staged copy lies in the current region, which the loop may
+// free while the job runs).
+@export("resid_spawn_cap_bytes", "ptr(ptr,i64,ptr)")
+pub Int rt_spawn_cap_bytes(Int p, Int n, Int ctx) {
+    Int q = alloc_in(ld64(ctx + 16), n);
+    return mcopy(q, p, n) * 0 + q;
+}
+
+// A captured value with no move: the job is pinned (joined at its step).
+@export("resid_spawn_caps_fail", "void()")
+pub Int rt_spawn_caps_fail() { return st64(mv_fail_word(), 1); }
+
+// The depth a function is entered at (tco_spawn_joins).
+@export("resid_spawn_depth", "i64()")
+pub Int rt_spawn_depth() { return ag_scope_depth(); }
+
+// A loop job's heap block, captures array and frames copy.
+Int sp_lm_free(Int a) {
+    Int cap = ld64(a + 8);
+    _ = if (cap != 0 && !rg_in_range(cap)) { c_free(cap) } else { 0 };
+    Int sn = ld64(a + 24);
+    _ = if (sn != 0 && !rg_in_range(sn)) { c_free(sn) } else { 0 };
+    return c_free(a);
+}
+
+// Before a tail call to another function (a musttail call) in a function
+// that lets jobs run on: those it started since its mark that are done
+// are released; whether one still runs (the call is then made a plain
+// call, and joined after: a tail call is a nested call).
+@export("resid_spawn_busy_since", "i1(i64)")
+pub Bool rt_spawn_busy_since(Int mark) {
+    if (spawn_pending() == 0) { return false; }
+    return sp_busy_scan(spawn_pending() - 1, mark, false);
+}
+
+Bool sp_busy_scan(Int i, Int mark, Bool busy) {
+    if (i < 0) { return busy; }
+    Int a = ld64(ld64(sp_tab()) + i * 8);
+    if (a != 0 && ld64(a + 984) < mark) { return busy; }
+    Bool runs = a != 0 && ld32(a + 32) == 0;
+    _ = if (a != 0 && !runs) { rt_spawn_release(a) } else { 0 };
+    return sp_busy_scan(min(i - 1, spawn_pending() - 1), mark, busy || runs);
+}
+
+// This thread's spawn serial: each start takes the next (word 984).
+Int sp_serial_w() { return resid_raw_tls("rt_spawn_serial", 8); }
+
+Int sp_serial_next() {
+    Int n = ld64(sp_serial_w()) + 1;
+    return st64(sp_serial_w(), n) * 0 + n;
+}
+
+// A function's mark, at its entry: every spawn it starts has a serial
+// past it.
+@export("resid_spawn_mark", "i64()")
+pub Int rt_spawn_mark() { return ld64(sp_serial_w()) + 1; }
+
+// At a return of a function that let regions run on (rt_spawn_leave):
+// every region this thread started since the function's mark and has not
+// joined is released (waited for, a heap block freed). Those its callees
+// started are joined already (a callee's scope has ended), so what is
+// left is this function's. Allocates nothing. The table lists blocks in
+// the order they started (sp_list appends, a join leaves a hole), so
+// serials grow with the index and the scan stops at the first block
+// older than the mark.
+@export("resid_spawn_join_since", "void(i64)")
+pub Int rt_spawn_join_since(Int mark) {
+    if (spawn_pending() == 0) { return 0; }
+    return sp_since_scan(spawn_pending() - 1, mark);
+}
+
+Int sp_since_scan(Int i, Int mark) {
+    if (i < 0) { return 0; }
+    Int a = ld64(ld64(sp_tab()) + i * 8);
+    if (a != 0 && ld64(a + 984) < mark) { return 0; }
+    _ = if (a != 0) { rt_spawn_release(a) } else { 0 };
+    return sp_since_scan(min(i - 1, spawn_pending() - 1), mark);
 }
 
 // Ok(payload) as a Result box (tag 1).

@@ -34,7 +34,7 @@ for _ in range(3):
     held.append(c)
 print("ready", flush=True)
 time.sleep(120)' > "$W/sink.log" 2>&1 & q=$!
-n=0; until { grep -q ready "$W/rh_q.log" && grep -q ready "$W/sink.log"; } || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+n=0; until { grep -qs ready "$W/rh_q.log" && grep -qs ready "$W/sink.log"; } || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
 DOMS="search d1.test d2.test d3.test d4.test d5.test d6.test d7.test d8.test d9.test d10.test"
 SLOW="$DOMS
 $(printf 'nameserver 127.0.0.3\n%.0s' 1 2 3 4 5)"

@@ -1,0 +1,60 @@
+// A refused charge never shows on the budget's total (red team, round 19,
+// churn3): k plain jobs do fork-join until `ms` ms have passed (each
+// round makes ~2.4 MB of garbage, starts a child that sleeps 1 ms and
+// joins it: a child its parent joins may not wait, so a charge of its
+// that does not fit fails at once), while main, holding `big` KB, runs m
+// steps each starting a job that asks for 100 times as much (over the
+// budget: refused at once) and joining it. None of the fork-join jobs or
+// their children fails. Before (round 18, 4da0332e), the refused bytes
+// were added to the total and then taken back, so for a moment the budget
+// looked 100 MB fuller and the fork-join jobs' charges were refused too:
+// all 8 failed (malloc.resid, mem_charge_now).
+import "clock.resid";
+List(Int) bits(Int g, Int i, Int acc) {
+    List(Int) z = [];
+    if (g == 0) { return z.grow(4, acc); }
+    List(Int) b = z.grow(12800, i);
+    return bits(g - 1, i, acc + b[3]);
+}
+Int gl(Int k, Int n, Int acc) { if (k >= n) { return acc; } List(Int) b = bits(8, k, 0); return gl(k + 1, n, acc + b[3] % 2); }
+@requires(clock) Int nap(Int i) { _ = clock_sleep_ms(1); return i; }
+@requires(clock(readonly), clock) Int fj(Int i, Int t_end, Int n) {
+    if (clock_monotonic_ns() > t_end) { return n; }
+    Int v = gl(0, 3, i);
+    Result(Int, RegionError) c = spawn (clock) { return nap(i); };
+    Int w = c else { 0 - 1000000000000 };
+    return fj(i + 1 + v * 0, t_end, n + 1 + (if (w < 0) { 1000000 } else { 0 }));
+}
+@requires(clock) Int ml(Int i, Int m, Int gap, List(Int) big, Int bad) {
+    if (i >= m) { return bad; }
+    _ = if (gap > 0) { clock_sleep_ms(gap) } else { 0 };
+    Int want = big.len() * 100;
+    Result(Int, RegionError) r = spawn () { List(Int) z = []; List(Int) c = z.grow(want, 2); return c[1]; };
+    Int v = r else { 0 - 1 };
+    return ml(i + 1, m, gap, big, bad + (if (v < 0) { 1 } else { 0 }));
+}
+@requires(clock(readonly), clock) Int bg(Int j, Int k, Int t_end) {
+    if (j >= k) { return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return fj(j * 1000, t_end, 0); };
+    Int rest = bg(j + 1, k, t_end);
+    return rest + (r else { 1000000000000 });
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) big = z.grow(str_parse_int(args.get(1)) * 128, 1);
+    Int k = str_parse_int(args.get(2));
+    Int m = str_parse_int(args.get(3));
+    Int gap = str_parse_int(args.get(4));
+    Int t_end = clock_monotonic_ns() + str_parse_int(args.get(5)) * 1000000;
+    Result(Int, RegionError) b = spawn (clock) { return bg(0, k, t_end); };
+    _ = clock_sleep_ms(100);
+    Int t0 = clock_monotonic_ns();
+    Int bad = ml(0, m, gap, big, 0);
+    Int took = (clock_monotonic_ns() - t0) / 1000000;
+    Int rounds = b else { 0 - 1 };
+    Int failed = rounds / 1000000000000;
+    Int kids = rounds % 1000000000000 / 1000000;
+    println(f"refused {bad} of {m}; fork-join jobs failed {failed} of {k}; children refused {kids}");
+    eprintln(f"took {took} ms; rounds {rounds}");
+    return 0;
+}

@@ -1,0 +1,61 @@
+// A refusal waits for joiners' caches only when they could close its gap
+// (red team, round 18, refloop4): k plain jobs do fork-join until `ms` ms
+// have passed (each round makes a few pages of garbage, cached, starts a
+// child that sleeps 1 ms and joins it holding them: a listed joiner), and
+// main, holding `live` KB with the room far below the reserve, runs a
+// loop of m steps, each starting a loop job it lets go: rule 4 refuses
+// each at once. The joiners' caches, all told, are far less than the gap,
+// so none of those refusals waits for them (ctl.resid, sp_jr_reclaim).
+// Run under RESID_FAULT=7, where a joiner woken at a join waits
+// RESID_FAULT_EVERY ms before it looks: a refusal that asked the joiners
+// then waited its full 10 ms. Before (round 17, d4a75036), every refusal
+// asked whenever any joiner was listed: a loop of 200 took over 2 s.
+import "clock.resid";
+Int tiny(Int i) { println("ran"); return i; }
+List(Int) bits(Int g, Int i, Int acc) {
+    List(Int) z = [];
+    if (g == 0) { return z.grow(4, acc); }
+    List(Int) b = z.grow(12800, i);
+    return bits(g - 1, i, acc + b[3]);
+}
+Int gl(Int k, Int n, Int acc) { if (k >= n) { return acc; } List(Int) b = bits(8, k, 0); return gl(k + 1, n, acc + b[3] % 2); }
+@requires(clock) Int nap(Int i) { _ = clock_sleep_ms(1); return i; }
+@requires(clock(readonly), clock) Int fj(Int i, Int t_end, Int acc) {
+    if (clock_monotonic_ns() > t_end) { return acc; }
+    Int v = gl(0, 6, i);
+    Result(Int, RegionError) c = spawn (clock) { return nap(i); };
+    Int w = c else { 0 };
+    return fj(i + 1, t_end, acc + v + w);
+}
+// Main's loop: the time its m refused starts took, all told, in ns.
+@requires(clock(readonly), clock) Int ml(Int i, Int m, Int ns) {
+    if (i >= m) { return ns; }
+    _ = clock_sleep_ms(1);
+    List(Int) z = [];
+    List(Int) g = z.grow(2, i);
+    Int t = clock_monotonic_ns();
+    Result(Int, RegionError) r = spawn () { return tiny(g[0]); };
+    Int d = clock_monotonic_ns() - t;
+    return ml(i + 1, m, ns + d);
+}
+@requires(clock(readonly), clock) Int bg(Int j, Int k, Int t_end) {
+    if (j >= k) { return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return fj(j * 1000, t_end, 0); };
+    Int rest = bg(j + 1, k, t_end);
+    return rest + (r else { 0 }) * 0;
+}
+@requires(clock(readonly), clock, args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 128, 1);
+    Int k = str_parse_int(args.get(2));
+    Int m = str_parse_int(args.get(3));
+    Int t_end = clock_monotonic_ns() + str_parse_int(args.get(4)) * 1000000;
+    Result(Int, RegionError) b = spawn (clock) { return bg(0, k, t_end); };
+    _ = clock_sleep_ms(200);
+    Int took = ml(0, m, 0) / 1000000;
+    println(f"{m} refused starts took under 300 ms: {took < 300}");
+    eprintln(f"took {took} ms");
+    Int x = b else { 0 };
+    println(f"end {x * 0} {keep[1]}");
+    return 0;
+}

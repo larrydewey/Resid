@@ -272,10 +272,27 @@ pub Int rt_scope_pop(Int d) {
 
 @noinline
 Int scope_pop_slow(Int d) {
-    // A spawned region still writes its block: joined before its pages go.
-    _ = if (ag(12) != 0) { spawn_join_from(d) } else { 0 };
+    if (ag(12) != 0) { return scope_pop_spawns(d); }
     _ = rec_save(rec_at(ag(4) - 1));
     Int freed = pop_regions(ag(4) - 1, d, 0);
+    return scope_pop_end(d, freed);
+}
+
+// A pop with spawned regions running: one still writes its block, so it is
+// joined before its pages go, but for a loop job its step let go of, which
+// reads nothing in them (ctl.resid, spawn_join_from): joined after, so its
+// wait holds none of the pages (spawn_join_after, with the popped id).
+@noinline
+Int scope_pop_spawns(Int d) {
+    Int lo = ld64(rec_at(d));
+    _ = spawn_join_from(d);
+    _ = rec_save(rec_at(ag(4) - 1));
+    Int freed = pop_regions(ag(4) - 1, d, 0);
+    _ = scope_pop_end(d, freed);
+    return spawn_join_after(lo) * 0;
+}
+
+Int scope_pop_end(Int d, Int freed) {
     _ = as_(4, d);
     _ = if (d > 0) { as_(10, rec_at(d - 1)) + rec_load(rec_at(d - 1)) } else { as_(10, 0) + top_clear() };
     _ = yid_sync() + due_sync(d);

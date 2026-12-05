@@ -1,3 +1,19 @@
+# Unreleased (fix-r5)
+
+## Fixes
+
+- **Memory budget.** A tail-loop region's allocations of more than 64 KB stop at the budget less its parent's reserve (an eighth, 4 MB at least) on every try. Before, a first try could go into half of the reserve, which only allocations of 64 KB or less may use, while one that had to wait stopped at the reserve.
+- **Memory budget.** The jobs a tail-loop job starts, and the jobs those start, are held to the same limit as the tail-loop job: they leave the program's last eighth of the budget to the loop that started them, and wait for room as the tail-loop job does. Before, they could take that eighth, and the loop waited until they let it go.
+- **Memory budget.** A thread waiting for a job while it keeps cached memory sleeps until the job ends or something waits for memory. Before, it woke every 10 ms: 300 such threads used 7.3 s of system time in 5 s.
+- **Memory budget.** Starting a job from inside a tail-loop job, or from any job it started, waits for room as that job's other allocations do. Before, such a start failed at once whenever it needed a new page past the limit: under load, about one child in twelve came back as `Err(RegionError)` though room came back moments later.
+- **Memory budget.** Before memory is refused without waiting (a start refused because room is short, an allocation in a job that may not wait), threads waiting for a job are asked to give back the free memory they keep, and the memory is tried again: a wait of at most 10 ms for those threads, never for room or a job, and only when what they keep could make up what is missing (otherwise the refusal comes at once). Before, a loop job's starts could be refused, and a job could fail, while that memory sat unused in a waiting thread.
+- **Memory budget.** An allocation that is refused no longer counts against the budget while it is being refused. Before, a refused 100 MB allocation made the budget look 100 MB fuller for a moment, and jobs that could not wait failed with it: under a 64 MB budget, all 8 fork-join jobs failed while another job's 100 MB allocations were refused.
+
+## Known limits
+
+- **Memory budget.** A program starting very many jobs near its budget may see some starts refused while the machine is busy; jobs that start do not fail from it. A refused start may first wait up to 10 ms for threads waiting for a job to give back the free memory they keep, never for room or a job.
+
+
 # Resid v0.15.1
 
 From v0.15.0. A security hotfix for RESID-2026-004: a secret held inside a list, option, map, record, sum or alias could be shown, used as a key or carried out of a spawn region. The disclosure is present from v0.3.0 to v0.15.0. There are no other changes.

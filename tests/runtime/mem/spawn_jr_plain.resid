@@ -1,0 +1,43 @@
+// A plain job's allocation (it may not wait: rule 1) vs its joiner's
+// kept caches (red team, round 17, leakok): main joins each job holding
+// its caches (ctl.resid, sp_join_held). Under RESID_MEM_LIMIT=40, main
+// holding `keep` KB, the most KB a job could hold is measured before and
+// after n tiny jobs: a charge about to be refused asks the joiners for
+// their caches first (sp_jr_reclaim), so the two are the same. Before
+// (round 16, 8ae80621), 8,128 KB before and 7,104 after: the room lay in
+// main's caches, which went back only for a memory waiter. Run with d 0
+// (cnt starts no spawn). The shape is the red team's as it was: the
+// measure after is taken inside the println, and main's own live memory
+// shifts with such details (bound to a name first, about 900 KB more of
+// main's stays charged during the second measure, on r15 and r16 too).
+Int tiny(Int i) { return i; }
+Int cnt(Int k, Int d) {
+    if (k >= d) { return 0; }
+    Result(Int, RegionError) r = spawn () { return tiny(k); };
+    Int v = cnt(k + 1, d);
+    Int w = r else { 0 - 1 };
+    return v + (if (w < 0) { 1 } else { 0 });
+}
+Int jobs(Int i, Int n, Int d, Int got) {
+    if (i >= n) { return got; }
+    Result(Int, RegionError) r = spawn () { return tiny(d); };
+    Int v = r else { 0 - 1 };
+    return jobs(i + 1, n, d, got + (if (v < 0) { 1 } else { 0 }));
+}
+Bool holdkb(Int kb) {
+    Result(Int, RegionError) r = spawn () { List(Int) z = []; List(Int) b = z.grow(kb * 128, 1); return b[3]; };
+    Int v = r else { 0 - 1 };
+    return v == 1;
+}
+Int maxfit(Int hi) { if (hi <= 0) { return 0; } if (holdkb(hi)) { return hi; } return maxfit(hi - 64); }
+@requires(args) Int main() {
+    List(Int) z = [];
+    List(Int) keep = z.grow(str_parse_int(args.get(1)) * 128, 1);
+    Int d = str_parse_int(args.get(3));
+    Result(Int, RegionError) c = spawn () { return cnt(0, d); };
+    Int rf = c else { 0 - 1 };
+    Int f0 = maxfit(16000);
+    Int ab = jobs(0, str_parse_int(args.get(2)), d, 0);
+    println(f"refused {rf} of {d}; failed {ab}; fit before {f0} after {maxfit(16000)} {keep[1]}");
+    return 0;
+}

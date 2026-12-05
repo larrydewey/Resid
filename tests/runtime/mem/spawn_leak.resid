@@ -1,0 +1,24 @@
+// Red-team F1/F2 (fix-r5 review): a tail loop whose unread jobs outlive
+// a compaction, called again and again: nothing stays charged after each
+// call returns. run.sh: RESID_MEM_LIMIT=64, 100 calls.
+import "clock.resid";
+@requires(filesystem(readonly))
+Int rss_mb() { List(Str) f = str_split(str_trim(filesystem.read_all("/proc/self/statm")), " "); return if (f.len() >= 2 && str_is_int(f[1])) { str_parse_int(f[1]) * 4 / 1024 } else { 0 }; }
+@requires(clock) Str job(Int i) { _ = clock_sleep_ms(2); return f"job {i} result text that is long enough"; }
+@requires(clock) Int lp(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(4000, i);
+    Result(Str, RegionError) r = spawn (clock) { return job(g[1]); };
+    return lp(i + 1, n, acc + g[3] % 7);
+}
+@requires(clock, filesystem) Int outer(Int k, Int n, Int acc) {
+    if (k >= n) { return acc; }
+    Int v = lp(0, 300, 0);
+    _ = if (k % 10 == 0) { println(f"call {k}: rss {rss_mb()} MB") } else { true };
+    return outer(k + 1, n, acc + v);
+}
+@requires(clock, filesystem, args) Int main() {
+    println(f"{outer(0, str_parse_int(args.get(1)), 0)}");
+    return 0;
+}

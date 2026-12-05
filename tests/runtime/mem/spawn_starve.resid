@@ -1,0 +1,39 @@
+// Red team F (fix-r5, round 8): a wait for memory that only jobs giving
+// memory back end. Under RESID_MEM_LIMIT=64, 26 loop jobs each hold 2 MB
+// until 27 s in; a waiter job's loop job asks for 20 MB a second in, which
+// cannot fit; meanwhile main starts tiny jobs it reads at once, one every
+// 2 ms, for 25 s, each taking 320 KB and giving it back at its end. Their
+// ends gave back nothing the waiter could use, but each restarted the
+// waiter's 10 s clock: it waited as long as they came (F, round 8, with
+// jobs taking nothing; F', round 9, with jobs taking 320 KB, which round
+// 8's rule counted as holding memory). Now (rule 2, round 11) its 10 s
+// restart only when it finds room for its 20 MB, which never comes, and
+// the tiny jobs' 320 KB queue behind it while it waits (they may not wait:
+// their Err, read as 0), so it gives up about 10 s after it asked (its Err
+// said once on stderr). Prints whether the waiter was done within 15 s.
+import "clock.resid";
+@requires(clock) Int holder(Int i, Int until) { List(Int) z = []; List(Int) b = z.grow(250000, i); _ = clock_sleep_ms(until - clock_monotonic_ns() / 1000000); return b[3]; }
+@requires(clock) Int hog(Int i) { _ = clock_sleep_ms(1000); List(Int) z = []; List(Int) b = z.grow(2500000, i); return b[3]; }
+@requires(clock) Int hogs(Int i) {
+    if (i >= 1) { return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(10, i);
+    Result(Int, RegionError) h = spawn (clock) { return hog(g[1]); };
+    return hogs(i + 1);
+}
+@requires(clock(readonly), clock) Int waiter(Int t0) { _ = hogs(0); Int ms = clock_monotonic_ns() / 1000000 - t0; println(f"waiter done within 15 s: {ms < 15000}"); return ms; }
+Int tiny(Int i) { List(Int) z = []; List(Int) t = z.grow(40000, i); return t[5]; }
+// One tail loop (a returning loop joins the jobs it let go): the waiter,
+// then the holders, then the churn.
+@requires(clock(readonly), clock) Int lp(Int i, Int t0) {
+    if (i > 27 && clock_monotonic_ns() / 1000000 - t0 > 25000) { println("main done"); return i; }
+    List(Int) z = [];
+    List(Int) g = z.grow(10, i);
+    if (i == 0) { Result(Int, RegionError) w = spawn (clock(readonly), clock) { return waiter(t0 + g[1] * 0); }; return lp(i + 1, t0); }
+    if (i <= 26) { Result(Int, RegionError) r = spawn (clock) { return holder(g[1], t0 + 27000); }; return lp(i + 1, t0); }
+    _ = clock_sleep_ms(2);
+    Result(Int, RegionError) r2 = spawn () { return tiny(g[1]); };
+    Int v = r2 else { 0 };
+    return lp(i + 1 + v * 0, t0);
+}
+@requires(clock(readonly), clock) Int main() { _ = lp(0, clock_monotonic_ns() / 1000000); return 0; }

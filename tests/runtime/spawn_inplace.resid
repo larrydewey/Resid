@@ -1,0 +1,101 @@
+// A job may read what it captured until it is joined: where its name goes
+// out of scope or its function returns, not at its future's last use.
+// Ownership's in-place writes (own.resid: a record literal rebuilding a
+// dead source, a with, an owned argument) never write what a spawn
+// captured (ow_spawn_names). From 0.5.0 to 0.15.0 a record captured by a
+// job its function did not read was rebuilt in place under it: the job
+// saw the next step's record (each loop below), or the caller's rebuild.
+// Lists, maps and strings were already safe (frozen when captured). run.sh
+// checks no BAD line.
+import "clock.resid";
+type Pt = { Int a; Int b; };
+@requires(clock) Int chk_p(Pt p, Int i) { _ = clock_sleep_ms(15); if (p.a != i) { println(f"BAD record-of-ints job {i}: a={p.a}"); } return 0; }
+@requires(clock) Int chk_l(List(Int) xs, Int i) { _ = clock_sleep_ms(15); if (xs.len() != i + 1) { println(f"BAD list job {i}: len={xs.len()}"); } return 0; }
+@requires(clock) Int chk_s(Str s, Int i) { _ = clock_sleep_ms(15); if (s != f"s{i}") { println(f"BAD str job {i}: {s}"); } return 0; }
+@requires(clock) Int lp_p(Int i, Int n, Pt p) {
+    if (i >= n) { return p.a; }
+    Result(Int, RegionError) r = spawn (clock) { return chk_p(p, i); };
+    return lp_p(i + 1, n, Pt {.a = p.a + 1, .b = p.b});
+}
+@requires(clock) Int lp_l(Int i, Int n, List(Int) xs) {
+    if (i >= n) { return xs.len(); }
+    Result(Int, RegionError) r = spawn (clock) { return chk_l(xs, i); };
+    return lp_l(i + 1, n, xs.concat([i]));
+}
+@requires(clock) Int lp_s(Int i, Int n, Str s) {
+    if (i >= n) { return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return chk_s(s, i); };
+    return lp_s(i + 1, n, f"s{i + 1}");
+}
+@requires(clock) Int once2(Pt p) { Result(Int, RegionError) r = spawn (clock) { return chk_p(p, p.a); }; return 0; }
+
+@requires(clock) Int chk_pw(Pt p, Int want, Str what) { _ = clock_sleep_ms(30); if (p.a != want) { println(f"BAD {what}: a={p.a}"); } return p.a; }
+@requires(clock) Int direct(Pt p) {
+    Result(Int, RegionError) r = spawn (clock) { return chk_pw(p, 5, "direct"); };
+    Pt q = Pt {.a = p.a + 1, .b = p.b};
+    Int v = r else { 0 };
+    return q.a + v;
+}
+@requires(clock) Int via_closure(Pt p) {
+    Int closure(Int) g = lambda(x) { chk_pw(p, 5, "closure") + x };
+    Result(Int, RegionError) r = spawn (clock) { return g(0); };
+    Pt q = Pt {.a = p.a + 1, .b = p.b};
+    Int v = r else { 0 };
+    return q.a + v;
+}
+@requires(clock) Int unread(Pt p) {
+    Result(Int, RegionError) r = spawn (clock) { return chk_pw(p, 5, "unread"); };
+    Pt q = Pt {.a = p.a + 1, .b = p.b};
+    return q.a;
+}
+@requires(clock) Int unread_closure(Pt p) {
+    Int closure(Int) g = lambda(x) { chk_pw(p, 5, "unread closure") + x };
+    Result(Int, RegionError) r = spawn (clock) { return g(0); };
+    Pt q = Pt {.a = p.a + 1, .b = p.b};
+    return q.a;
+}
+
+type Box = { Int n; List(Int) xs; };
+@requires(clock) Int chk_l5(List(Int) xs, Int want, Str what) { _ = clock_sleep_ms(30); if (xs[0] != want || xs.len() != 3) { println(f"BAD {what}: {xs[0]} len {xs.len()}"); } return 0; }
+@requires(clock) Int chk_m(Map(Str, Int) m, Int want, Str what) { _ = clock_sleep_ms(30); Int v = m.get("k") else { 0 - 1 }; if (v != want || m.keys().len() != 1) { println(f"BAD {what}: {v} keys {m.keys().len()}"); } return 0; }
+@requires(clock) Int chk_s5(Str s, Str want, Str what) { _ = clock_sleep_ms(30); if (s != want) { println(f"BAD {what}: {s}"); } return 0; }
+@requires(clock) Int chk_b(Box b, Int want, Str what) { _ = clock_sleep_ms(30); if (b.n != want || b.xs[0] != want) { println(f"BAD {what}: n={b.n} xs0={b.xs[0]}"); } return 0; }
+@requires(clock) Int f_list(List(Int) xs) {
+    Result(Int, RegionError) r = spawn (clock) { return chk_l5(xs, 1, "list with"); };
+    List(Int) ys = xs.with(0, 9);
+    return ys[0];
+}
+@requires(clock) Int f_map(Map(Str, Int) m) {
+    Result(Int, RegionError) r = spawn (clock) { return chk_m(m, 1, "map insert"); };
+    Map(Str, Int) m2 = m.insert("k", 9).insert("j", 2);
+    return m2.keys().len();
+}
+@requires(clock) Int f_str(Str s) {
+    Result(Int, RegionError) r = spawn (clock) { return chk_s5(s, "abc", "str append"); };
+    Str t = s + "def";
+    return str_len(t);
+}
+@requires(clock) Int f_box(Box b) {
+    Result(Int, RegionError) r = spawn (clock) { return chk_b(b, 1, "record rebuild"); };
+    Box c = Box {.n = b.n + 8, .xs = b.xs.with(0, 9)};
+    return c.n;
+}
+@requires(clock) Int lp_box(Int i, Int n, Box b) {
+    if (i >= n) { return b.n; }
+    Result(Int, RegionError) r = spawn (clock) { return chk_b(b, i, "loop record"); };
+    return lp_box(i + 1, n, Box {.n = b.n + 1, .xs = b.xs.with(0, i + 1)});
+}
+@requires(clock) Int lp_map(Int i, Int n, Map(Str, Int) m) {
+    if (i >= n) { return m.get("k") else { 0 }; }
+    Result(Int, RegionError) r = spawn (clock) { return chk_m(m, i, "loop map"); };
+    return lp_map(i + 1, n, m.insert("k", i + 1));
+}
+
+@requires(clock) Int main() {
+    println(f"{lp_p(0, 200, Pt {.a = 0, .b = 0})} {lp_l(0, 200, [0])} {lp_s(0, 200, "s0")} {once2(Pt {.a = 5, .b = 1})}");
+    println(f"{direct(Pt {.a = 5, .b = 1})} {via_closure(Pt {.a = 5, .b = 2})} {unread(Pt {.a = 5, .b = 3})} {unread_closure(Pt {.a = 5, .b = 4})}");
+    List(Int) z = [];
+    Map(Str, Int) m = {};
+    println(f"{f_list(z.concat([1, 2, 3]))} {f_map(m.insert("k", 1))} {f_str(f"a" + "bc")} {f_box(Box {.n = 1, .xs = z.concat([1, 2])})} {lp_box(0, 100, Box {.n = 0, .xs = z.concat([0, 5])})} {lp_map(0, 100, m.insert("k", 0))}");
+    return 0;
+}

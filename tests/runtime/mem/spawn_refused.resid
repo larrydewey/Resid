@@ -28,25 +28,34 @@ Int burst(Int i, Int n, Int per) {
     return rest + (if (v < 0) { 1 } else { 0 }) + w0 * 0;
 }
 
-// Pending regions (joined as the recursion unwinds).
-Int chain(Int i, Int n) {
+// Pending regions (joined as the recursion unwinds), each level holding
+// a list of `kb` KB.
+Int chain(Int i, Int n, Int kb) {
     if (i >= n) { return 0; }
+    List(Int) z = [];
+    List(Int) w = z.grow(kb * 128, i);
     Result(Int, RegionError) r = spawn () { return i; };
-    Int rest = chain(i + 1, n);
+    Int rest = chain(i + 1, n, kb);
     Int v = r else { 0 - 1 };
-    return rest + (if (v < 0) { 1 } else { 0 });
+    return rest + (if (v < 0) { 1 } else { 0 }) + w[0] * 0;
 }
 
 // A job that keeps starting regions, each pending until the recursion
 // unwinds, until the budget aborts it (its frames' scope stack or a
-// frame's allocation) while they run.
-Int doomed() { return chain(0, 100000); }
+// frame's allocation) while they run. Each level holds 96 KB besides its
+// spawn, so a job gets about 380 levels deep before the abort (300 on
+// round 13, with none): since jobs are charged the pages they touch
+// (round 14), one with nothing more got 4,000 to 4,800 deep, and the
+// 1500 aborted jobs took 315 s, not 24 (the time a spawn takes is the
+// same: 25 to 29 us on both). 1500 jobs, so a leak of a page or two each
+// still adds up past the room the last 12 MB job needs.
+Int doomed(Int kb) { return chain(0, 100000, kb); }
 
-Int aborts(Int i, Int n, Int got) {
+Int aborts(Int i, Int n, Int kb, Int got) {
     if (i >= n) { return got; }
-    Result(Int, RegionError) r = spawn () { return doomed(); };
+    Result(Int, RegionError) r = spawn () { return doomed(kb); };
     Int v = r else { 0 - 1 };
-    return aborts(i + 1, n, got + (if (v < 0) { 1 } else { 0 }));
+    return aborts(i + 1, n, kb, got + (if (v < 0) { 1 } else { 0 }));
 }
 
 // One job holding k strings of 2 KB: whether it ran.
@@ -64,7 +73,7 @@ Int main() {
     Int jr = j else { 0 - 1 };
     println(f"job: ran {jr >= 0}, refused some {jr > 0}");
     Bool before = holds(6000);
-    Int ab = aborts(0, 1500, 0);
+    Int ab = aborts(0, 1500, 96, 0);
     println(f"aborted {ab}: 12 MB before {before}, after {holds(6000)}");
     return 0;
 }

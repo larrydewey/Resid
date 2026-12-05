@@ -1,0 +1,48 @@
+// Tail loops whose spawns no step reads (runtime/rt/ctl.resid, Loop
+// jobs): each job runs on past its step (a tail call is a nested call)
+// with its captures moved into a region of its own, so the loop compacts
+// without joining it; one that has ended is released by a later leave's
+// sweep, and the rest when the function returns. `mem` (run.sh sets
+// RESID_MEM_LIMIT=64): 4000 steps dropping 160 KB with a job capturing
+// that step's list, and one job running through 4000 steps of garbage.
+// `many`: 300k steps spawning, under the same budget (152 s and 1055
+// threads while the pool's and the region range's locks were spins with
+// sched_yield; 0.15.0's base likewise).
+// Before (0.15.0) each step joined its job; with the first fix a running
+// job's region kept the loop's garbage.
+import "clock.resid";
+
+Int work(Int n) { return n * 2; }
+
+Int loose(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(20000, i);
+    Result(Int, RegionError) r = spawn () { return work(g[7]); };
+    return loose(i + 1, n, acc + g[i % 20000] % 3);
+}
+
+Int loose_deep(Int i, Int n) {
+    if (i >= n) { return i; }
+    Result(Int, RegionError) r = spawn () { return i % 3; };
+    return loose_deep(i + 1, n);
+}
+
+@requires(clock)
+Int held(Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    List(Int) z = [];
+    List(Int) g = z.grow(20000, i);
+    if (i == 10) {
+        Result(Int, RegionError) r = spawn (clock) { _ = clock_sleep_ms(1500); return g[3]; };
+        return held(i + 1, n, acc + g[i % 20000] % 3);
+    }
+    return held(i + 1, n, acc + g[i % 20000] % 3);
+}
+
+@requires(clock, args)
+Int main() {
+    if (args.get(1) == "many") { println(f"{loose_deep(0, 300000)}"); return 0; }
+    println(f"{loose(0, 4000, 0)} {held(0, 4000, 0)}");
+    return 0;
+}

@@ -1,0 +1,12 @@
+// Red team L1 (fix-r5, round 3): a tail loop starting 300 servers that
+// never end (Symbolon's run_all), under RESID_MEM_LIMIT=64 (run.sh): every
+// one runs. A worker cap queued all but 129 until joined, which a server
+// never is.
+import "clock.resid";
+@requires(clock) Int forever(Int id) { println(f"task {id} running"); _ = clock_sleep_ms(1000); return forever(id); }
+@requires(clock) Int start(Int i, Int n) {
+    if (i >= n) { _ = clock_sleep_ms(2500); println("main done"); return 0; }
+    Result(Int, RegionError) r = spawn (clock) { return forever(i); };
+    return start(i + 1, n);
+}
+@requires(clock, args) Int main() { return start(0, str_parse_int(args.get(1))); }
