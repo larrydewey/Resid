@@ -14111,8 +14111,15 @@ Int rz_name_end(Str l, Int i) {
     return if (ok) { rz_name_end(l, i + 1) } else { i };
 }
 
-// The runtime calls that start a spawn.
-Bool rz_spawn_rt(Str f) { return f == "resid_spawn" || f == "resid_spawn_start"; }
+// The runtime calls that start a spawn: lw_spawn calls the _c forms (and
+// _start_ci for a job that may run inline); the plain ones are the
+// runtime's own entries. Missing the _c forms (the r5 merge), no elective
+// scope around a spawning call was dropped, and a job's region stayed in
+// the statement's scope until it ended: a joiner kept a page it would
+// have cached (spawn_jr_plain: 1 MB less room after the joins).
+Bool rz_spawn_rt(Str f) {
+    return f == "resid_spawn" || f == "resid_spawn_start" || f == "resid_spawn_c" || f == "resid_spawn_start_c" || f == "resid_spawn_start_ci";
+}
 
 Bool rz_any_spawn(List(Str) ls, Int i) {
     if (i >= ls.len()) { return false; }
