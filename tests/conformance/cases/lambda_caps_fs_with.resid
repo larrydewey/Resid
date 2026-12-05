@@ -1,0 +1,39 @@
+// A `with` over a File it did not open is a write (spec §20), at run time
+// too (§21.3): a closure made with the full grant, called in `sandbox
+// (filesystem(readonly))`, may not end a File through a `with`, but
+// read-only code may open a File in a `with` header and have the block's
+// end close it. Under the full grant both work. Each call is made inside
+// a spawn, so a refusal fails that region only; each region gets a File
+// of its own (a File a spawn captures is moved into it, spec §19).
+sandbox (filesystem(readonly)) {
+    Int run_ro(Int closure(Int) f, Int x) { return f(x); }
+    Int own_with(Str p) {
+        with (File h = filesystem.open(p)) { return filesystem.size(h); }
+        return -9;
+    }
+}
+
+@requires(filesystem)
+Int with_over(File a) {
+    with (File x = a) { return filesystem.size(x); }
+    return -9;
+}
+
+@requires(filesystem)
+Int closure(Int) over(File a) { return lambda(v) { with_over(a) + v }; }
+
+@requires(filesystem)
+Int main() {
+    Str p = "@TMP@/in.txt";
+    Int closure(Int) own = lambda(v) { own_with(p) + v };
+    Int r = rt 0;
+    println(report("with over a File it did not open", spawn (filesystem) { return run_ro(over(filesystem.open(p)), r); }));
+    println(report("with over its own File", spawn (filesystem) { return run_ro(own, r); }));
+    println(report("own, read-only directly", spawn (filesystem(readonly)) { return own_with(p); }));
+    println(report("with over a File it did not open, granted", spawn (filesystem) { return over(filesystem.open(p))(r); }));
+    return 0;
+}
+
+Str report(Str what, Result(Int, RegionError) r) {
+    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
+}

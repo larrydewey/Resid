@@ -1,0 +1,6 @@
+read_some, write-only: 0, open true
+read_at, write-only: 0, open true
+main writes true closes true file [7, 8]
+read_some, directory: 0, open true
+read_at, directory: 0, open true
+main closes the directory true

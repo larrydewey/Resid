@@ -1,0 +1,26 @@
+// A read that fails never ends the File (spec §16): code under a read-only
+// grant may read a File it was given but not close it, so a failing read
+// (a File open for writing only, a directory) must leave it open for the
+// code that shares it. Each read runs in `sandbox (filesystem(readonly))`
+// on a closure over main's File; main then still writes and closes it.
+sandbox (filesystem(readonly)) {
+    Int run_ro(Int closure(Int) f, Int x) { return f(x); }
+}
+
+@requires(filesystem)
+Int main() {
+    Int r = rt 0;
+    File w = filesystem.create("@TMP@/rf_w.bin");
+    Int closure(Int) some = lambda(v) { filesystem.read_some(w, 4).len() + v };
+    Int closure(Int) at = lambda(v) { filesystem.read_at(w, 0, 4).len() + v };
+    println(f"read_some, write-only: {run_ro(some, r)}, open {filesystem.is_open(w)}");
+    println(f"read_at, write-only: {run_ro(at, r)}, open {filesystem.is_open(w)}");
+    println(f"main writes {filesystem.write_handle(w, [7, 8])} closes {filesystem.close(w)} file {filesystem.read_bytes("@TMP@/rf_w.bin")}");
+    File d = filesystem.open("@TMP@");
+    Int closure(Int) dsome = lambda(v) { filesystem.read_some(d, 4).len() + v };
+    Int closure(Int) dat = lambda(v) { filesystem.read_at(d, 0, 4).len() + v };
+    println(f"read_some, directory: {run_ro(dsome, r)}, open {filesystem.is_open(d)}");
+    println(f"read_at, directory: {run_ro(dat, r)}, open {filesystem.is_open(d)}");
+    println(f"main closes the directory {filesystem.close(d)}");
+    return 0;
+}

@@ -1,0 +1,30 @@
+// Wide-key literals with bare integers reached through more indirect paths:
+// insert's value argument, an else default (on an Option and on a map's
+// get), a spawn's return, ListBuf.push, a list's with and concat, and a
+// closure's argument; also a map value, `?` on Ok, Some in a list and a
+// map of maps. Each must store its keys as the key type.
+type Hold = { Set(Int(128)) s; Int n; };
+T same(T x) { return x; }
+Result(Set(Int(128)), Str) mk_ok() { return Ok({5}); }
+Result(Bool, Str) via_q(Int r) { Set(Int(128)) s = mk_ok()?; return Ok(s.contains((Int(128)) r)); }
+Int main() {
+    Int r = rt 5;
+    Map(Str, Set(Int(128))) mv = {"a": {5}};
+    Map(Str, Set(Int(128))) mi = mv.insert("b", {5});
+    Option(Set(Int(128))) none = None;
+    Set(Int(128)) dflt = none else { {5} };
+
+    Result(Set(Int(128)), RegionError) sp = spawn () { return {5}; };
+    ListBuf(Set(Int(128))) lb = ListBuf();
+    List(Set(Int(128))) pushed = lb.push({5}).finish();
+    List(Option(Set(Int(128)))) lo = [Some({5})];
+    Map(Int(128), Map(Int(128), Str)) mm = {5: {7: "in"}};
+    Set(Int(128)) fromget = mv.get("zz") else { {5} };
+    println(f"mapval {(mv.get("a") else { {} }).contains((Int(128)) r)} insert {(mi.get("b") else { {} }).contains((Int(128)) r)} else {dflt.contains((Int(128)) r)}");
+    println(f"spawn {match (sp) { Ok(s) => s.contains((Int(128)) r), Err(e) => false }} listbuf {pushed[0].contains((Int(128)) r)} listsome {match (lo[0]) { Some(s) => s.contains((Int(128)) r), None => false }}");
+    println(f"q {via_q(r) else { false }} mm {((mm.get((Int(128)) r)) else { {} }).get((Int(128)) 7) else { "miss" }} getelse {fromget.contains((Int(128)) r)}");
+    List(Set(Int(128))) l0 = [{7}];
+    Bool closure(Set(Int(128))) chk = lambda(s) { s.contains((Int(128)) 5) };
+    println(f"with {(l0.with(0, {5}))[0].contains((Int(128)) r)} concat {l0.concat([{5}])[1].contains((Int(128)) r)} callv {chk({5})}");
+    return 0;
+}

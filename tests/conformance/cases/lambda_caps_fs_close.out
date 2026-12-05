@@ -1,0 +1,5 @@
+read: ok 3
+close: failed: capability not granted: filesystem (write)
+close own: failed: capability not granted: filesystem (write)
+close, granted: ok 1
+close own, granted: ok 1

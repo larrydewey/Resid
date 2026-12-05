@@ -1,0 +1,8 @@
+// A generic Show instance function that acquires nothing, with no
+// declassify: the sound default for generic instance functions (outside
+// data) reports nothing where nothing is disclosed.
+type Pair(T) = { T a; T b; };
+@needs(Show(T))
+Str show_pair(Pair(T) p) { return f"<{p.a}|{p.b}>"; }
+Show(Pair(T)) = show_pair;
+Int main() { println(f"{Pair {.a = 1, .b = 2}}"); return 0; }

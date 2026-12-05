@@ -1,0 +1,2 @@
+a spawn region returns values, not open files (spec §19)
+Hs -> Hs = List(Held) -> Held.f: File

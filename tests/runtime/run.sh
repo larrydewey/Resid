@@ -209,6 +209,60 @@ if command -v python3 > /dev/null; then
         fail=$((fail + 1)); echo "FAIL inherited display socket: $(grep -m1 -i error "$W/dinh.log") $(diff "$W/dinh.out" display_inherit.out 2>/dev/null | head -4 | tr '\n' ' ')"
     fi
 fi
+# Files that end before the size they report (short_end.resid): a FUSE
+# file (short_fs.py) cut off at 1 MiB of 2,000,000 bytes, by an empty read
+# ("eof") or EIO, one read in full, and one whose reads fail with EINTR
+# once (made again); and an mqueue file (80 bytes reported, 60 held), on a
+# file system whose sizes are not its contents. Skipped without FUSE
+# (fusepy, /dev/fuse) or without mounting mqueue.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/short_end.resid -o "$W/short") > "$W/short.log" 2>&1; then
+    if python3 -c "import fusepy" 2> /dev/null && [ -w /dev/fuse ] && command -v fusermount > /dev/null; then
+        mkdir -p "$W/fmnt"
+        : > "$W/short_fuse.out"
+        for m in "eof 1048576" "eio 1048576" "eof 3000000" "eintr 1048576"; do
+            set -- $m
+            python3 short_fs.py "$W/fmnt" 2000000 "$2" "$1" > "$W/fuse.log" 2>&1 &
+            for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$W/fmnt/f.bin" ] && break; sleep 0.3; done
+            echo "== $1 $2" >> "$W/short_fuse.out"
+            "$W/short" "$W/fmnt/f.bin" 2>&1 | sed "s#$W#W#g" >> "$W/short_fuse.out"
+            fusermount -u "$W/fmnt"; wait
+        done
+        if cmp -s "$W/short_fuse.out" short_end_fuse.out; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1)); echo "FAIL short ends on FUSE: $(diff "$W/short_fuse.out" short_end_fuse.out | head -6 | tr '\n' ' ')"
+        fi
+        # The same file under /sys and at an ordinary path, with /proc
+        # unmounted, in a mount namespace of its own (skipped without one).
+        if unshare -m true 2> /dev/null; then
+            unshare -m bash short_end_ns.sh "$W/short" "$W" > "$W/short_ns.out" 2>&1
+            if cmp -s "$W/short_ns.out" short_end_ns.out; then
+                pass=$((pass + 1))
+            else
+                fail=$((fail + 1)); echo "FAIL short ends by path, /proc unmounted: $(diff "$W/short_ns.out" short_end_ns.out | head -6 | tr '\n' ' ')"
+            fi
+        else
+            echo "skip short ends by path: no mount namespace"
+        fi
+    else
+        echo "skip short ends on FUSE: no fusepy or /dev/fuse"
+    fi
+    mkdir -p "$W/mq"
+    if mount -t mqueue none "$W/mq" 2> /dev/null; then
+        : > "$W/mq/short_end_q"
+        "$W/short" "$W/mq/short_end_q" > "$W/short_mq.out" 2>&1
+        rm -f "$W/mq/short_end_q"; umount "$W/mq"
+        if cmp -s "$W/short_mq.out" short_end_mq.out; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1)); echo "FAIL short ends on mqueue: $(tr '\n' ' ' < "$W/short_mq.out")"
+        fi
+    else
+        echo "skip short ends on mqueue: cannot mount mqueue"
+    fi
+else
+    fail=$((fail + 1)); echo "FAIL short ends: $(grep -m1 -i error "$W/short.log")"
+fi
 # `residc test`: the generated test entry point is a complete process.
 if (cd "$ROOT" && "$COMPILER" test examples/math_test.resid) > "$W/tm.log" 2>&1 && grep -q "Failures: 0 | Passed: 6" "$W/tm.log"; then
     pass=$((pass + 1))
@@ -476,6 +530,20 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/builder_loops.resid -o "$W/build
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL builders in loop regions: $(tail -1 "$W/builder_loops.out" "$W/builder_loops.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# Loops carrying a File and the other values whose moves were missing
+# (lower.resid, lr_handle_ty and lr_move; RB-52): a File, a heap Bytes and
+# a list of wide integers, each in a record, a nested record, a list, an
+# Option and a Result. The File moves
+# as the handle it is, so closing the original closes the copy a loop
+# returned. Measured: 11 MB with the moves (passes at 12, aborts at 8);
+# the compiler without them kept each loop's garbage (2.4 GB).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/handle_moves.resid -o "$W/handle_moves") > "$W/handle_moves.log" 2>&1 \
+    && mkdir -p "$W/hm" && (cd "$W/hm" && RESID_MEM_LIMIT=32 timeout 120 "$W/handle_moves") > "$W/handle_moves.out" 2>&1 \
+    && [ "$(tr '\n' '|' < "$W/handle_moves.out")" = "file 7 250000 7 250000 7 7 7|bytes 3 250000 3 250000 3 3 3|wlist 7 250000 7 250000 7 7 7|true false true|" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL loops carrying handles: $(tail -1 "$W/handle_moves.out" "$W/handle_moves.log" 2>/dev/null | tr '\n' ' ')"
 fi
 # Loop generations (region.resid, Generations): a loop carrying a structure
 # that keeps growing (a list kept every 97 steps, a map of 500 entries

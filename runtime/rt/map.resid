@@ -103,6 +103,12 @@ Int fnv_from(Int h, Int p) {
     return fnv_from((h ^ c) * fnv_p(), p + 1);
 }
 
+// FNV-1a of n bytes at p.
+Int fnv_bytes(Int h, Int p, Int n) {
+    if (n <= 0) { return h; }
+    return fnv_bytes((h ^ ld8(p)) * fnv_p(), p + 1, n - 1);
+}
+
 Int fnv_dec(Int h, Int mag) {
     Int q = mag / 10;
     Int h1 = if (q > 0) { fnv_dec(h, q) } else { h };
@@ -136,13 +142,32 @@ Int stype(Int p) {
     if (box_imm(p)) { return 1; }
     if (box_fimm(p)) { return 2; }
     if (box_tag(p) != 0 - 1) { return 0; }
-    Int t = box_type(p);
-    if (type_is(t, resid_raw_addr("i64"))) { return 1; }
-    if (type_is(t, resid_raw_addr("f64"))) { return 2; }
-    if (type_is(t, resid_raw_addr("bool"))) { return 3; }
-    if (type_is(t, resid_raw_addr("i128"))) { return 4; }
-    if (type_is(t, resid_raw_addr("u128"))) { return 5; }
-    if (wide_limbs(t) > 0) { return 7; }
+    return stype_name(box_type(p));
+}
+
+// stype by the box's type name, read a byte at a time: a loop's
+// compaction asks it of every scalar box it moves (elem_move_ptr), where
+// one string comparison per candidate name was most of the move's cost.
+// Exactly the names i64, f64, bool, i128, u128 and the wide i/u256,
+// i/u512 (wide_limbs) are told apart; any other name is 6, as before.
+Int stype_name(Int t) {
+    if (t == 0) { return 6; }
+    // Each byte is read only after the one before it was not the end.
+    Int c0 = ld8(t);
+    Int c1 = if (c0 == 0) { 0 } else { ld8(t + 1) };
+    Int c2 = if (c1 == 0) { 0 } else { ld8(t + 2) };
+    Int c3 = if (c2 == 0) { 0 } else { ld8(t + 3) };
+    Int c4 = if (c3 == 0) { 0 } else { ld8(t + 4) };
+    if (c3 == 0) {
+        if (c0 == 105 && c1 == 54 && c2 == 52) { return 1; }   // i64
+        if (c0 == 102 && c1 == 54 && c2 == 52) { return 2; }   // f64
+        return 6;
+    }
+    if (c4 != 0) { return 6; }
+    if (c0 == 98 && c1 == 111 && c2 == 111 && c3 == 108) { return 3; }   // bool
+    if (c0 != 105 && c0 != 117) { return 6; }
+    if (c1 == 49 && c2 == 50 && c3 == 56) { return if (c0 == 105) { 4 } else { 5 }; }   // i128, u128
+    if ((c1 == 50 && c2 == 53 && c3 == 54) || (c1 == 53 && c2 == 49 && c3 == 50)) { return 7; }   // 256, 512
     return 6;
 }
 
@@ -156,14 +181,13 @@ Int value_hash(Int v) {
     Int raw = ld64(v + 16);
     if (box_tag(v) == 0 - 1) {
         Int st = stype(v);
-        if (st == 1 || st == 4 || st == 7) { return fnv_i64(ld64(raw)); }
+        if (st == 1) { return fnv_i64(ld64(raw)); }
+        // A wide integer by every limb: by its low word alone, keys equal
+        // mod 2^64 all collided (a crafted set filled one chain).
+        if (st == 4 || st == 5) { return fnv_bytes(fnv_off(), raw, 16); }
+        if (st == 7) { return fnv_bytes(fnv_off(), raw, wide_limbs(t) * 8); }
         if (st == 2) { return fnv_f64(resid_raw_bits_f64(ld64(raw))); }
         if (st == 3) { return fnv_str(if (ld8(raw) != 0) { resid_raw_addr("t") } else { resid_raw_addr("f") }); }
-        if (st == 5) {
-            Int buf = resid_raw_tls("map_ubuf", 32);
-            Int n = utoa_into(buf, ld64(raw));
-            return st8(buf + n, 0) * 0 + fnv_str(buf);
-        }
         return fnv_str(if (t != 0) { t } else { resid_raw_addr("?") });
     }
     if (type_is(t, resid_raw_addr("Str"))) { return fnv_str(if (raw != 0) { raw } else { resid_raw_addr("") }); }
@@ -1541,6 +1565,9 @@ Int sb_entry(Int sb, Int p) {
     if (st == 0) { return sb_quoted(sb, p); }
     if (st == 2) { return sb_float(sb, unbox_float(p)); }
     if (st == 3) { return sb_lit(sb, if (ld8(p + 24) != 0) { resid_raw_addr("true") } else { resid_raw_addr("false") }); }
+    // A wide integer by all its limbs (its low word alone printed a large
+    // value as 0).
+    if (st == 4 || st == 5 || st == 7) { return sb_lit(sb, rt_to_string(p)); }
     return sb_word(sb, unbox_word(p));
 }
 

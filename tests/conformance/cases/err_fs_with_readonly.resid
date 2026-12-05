@@ -1,0 +1,16 @@
+// The end of a `with` closes the File it binds. Under a read-only grant a
+// `with` may bind only a File it opens in its own header: binding a File
+// passed in (here a parameter) would close a File whose copies other code
+// still uses, so it is a write, like close (spec §20).
+@requires(filesystem(readonly))
+Int via_with(File a) {
+    with (File x = a) { return filesystem.size(x); }
+    return -9;
+}
+
+@requires(filesystem)
+Int main() {
+    File a = filesystem.open("@TMP@/in.txt");
+    println(f"{via_with(a)}");
+    return 0;
+}

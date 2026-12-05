@@ -1,0 +1,7 @@
+// An inferred map of an odd width (Map(Int(72), Int) from {z: 1}) is
+// refused as a written one is.
+Int lookup(Int(72) z, Int(72) q) { return {z: 1}.get(q) else { -1 }; }
+Int main() {
+    println(f"{lookup((Int(72)) 3, (Int(72)) 3)}");
+    return 0;
+}

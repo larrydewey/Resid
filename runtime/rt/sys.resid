@@ -102,17 +102,175 @@ pub Int rt_fs_read_range(Int path, Int off, Int n) {
     Int fd = sys_open(path, o_rdonly(), 0);
     if (fd < 0) { return empty_bytes(); }
     Int buf = xmalloc(n);
-    Int got = pread_n(fd, buf, off, 0, n);
+    // A read that fails gives nothing, never the part read before it; and
+    // so does a file that ends inside the range before the size fstat gives
+    // it now (fs_short_ok, asked only on such a short end: one fstat then,
+    // none on a range that was read whole), on a file system whose sizes
+    // are its contents, as a whole-file read does.
+    _ = st64(range_sized(), 0);
+    Int got0 = max(pread_range(fd, buf, off, 0, n), 0);
+    Bool sized = ld64(range_sized()) == 1;
+    Int got = if (got0 < n && !sized && !fs_short_ok(fd, off + got0, path_hint(path))) { 0 } else { got0 };
     _ = sys_close(fd);
     Int out = bytes_list(buf, got);
     return c_free(buf) * 0 + out;
 }
 
+// read_range's reads: bytes read at off until want or the end of the file,
+// -1 when a read fails. A read that comes back short asks fstat once
+// whether the file ends there (then range_sized is set and no read is made
+// to find the end: the fstat costs what that read would); else reading
+// goes on, and an empty read is the end the caller checks (fs_short_ok).
+Int pread_range(Int fd, Int buf, Int off, Int n, Int want) {
+    if (n >= want) { return n; }
+    Int r = pread_once(fd, buf + n, want - n, off + n);
+    if (r < 0) { return 0 - 1; }
+    if (r == 0) { return n; }
+    Int n2 = n + r;
+    if (n2 < want && ld64(range_sized()) == 0) {
+        Int b = stat_buf();
+        Bool at_end = sc(5, fd, b, 0) == 0 && mode_reg(ld32(b + st_mode_at())) && ld64(b + 48) <= off + n2;
+        if (at_end) { return st64(range_sized(), 1) * 0 + n2; }
+        _ = st64(range_sized(), 2);
+    }
+    return pread_range(fd, buf, off, n2, want);
+}
+
+Int range_sized() { return resid_raw_tls("range_sized", 8); }
+
+// Bytes read at off until want or the end of the file; -1 when a read fails.
 Int pread_n(Int fd, Int buf, Int off, Int n, Int want) {
     if (n >= want) { return n; }
-    Int r = sc4(17, fd, buf + n, want - n, off + n);
-    if (r <= 0) { return n; }
+    Int r = pread_once(fd, buf + n, want - n, off + n);
+    if (r == 0) { return n; }
+    if (r < 0) { return 0 - 1; }
     return pread_n(fd, buf, off, n + r, want);
+}
+
+// One read(2) / pread64(2), made again when a signal interrupts it (EINTR):
+// an interrupted read is not a failure, and not the end of the file.
+Int read_once(Int fd, Int p, Int n) {
+    Int r = sc(0, fd, p, n);
+    return if (r == 0 - 4) { read_once(fd, p, n) } else { r };
+}
+
+Int pread_once(Int fd, Int p, Int n, Int off) {
+    Int r = sc4(17, fd, p, n, off);
+    return if (r == 0 - 4) { pread_once(fd, p, n, off) } else { r };
+}
+
+// ─── Whole-file reads ────────────────────────────────────────────────
+// read_all, read_bytes(_u8), read_handle and sha256 read a file to its end
+// (a read that returns 0), whatever fstat says its size is: the size only
+// sizes the first buffer. So a file that reports 0 (/proc, a FIFO) gives
+// its content, and one that reports more than it has (sysfs: 4096) what
+// it has. Any read that fails (EINTR aside) fails the whole read: the
+// caller gets what an unreadable file gives (empty), never the part read
+// before the failure. And a regular file on a disk file system that ends
+// before the size fstat gave when it was opened has failed too, unless it
+// really shrank (fstat again says so): a short read there is a device or
+// FUSE server cutting the file off, not its end (fs_short_ok).
+
+// The whole of fd from its offset into a new buffer (NUL-terminated, its
+// length in whole_len()), or 0 when a read failed.
+Int read_whole(Int fd, Int hint) {
+    Int b = stat_buf();
+    Bool reg = sc(5, fd, b, 0) == 0 && mode_reg(ld32(b + st_mode_at()));
+    Int sz = if (reg) { ld64(b + 48) } else { 0 };
+    Int pos0 = sc(8, fd, 0, 1);
+    Int pos = if (pos0 > 0) { pos0 } else { 0 };
+    Int rest = if (sz > pos) { sz - pos } else { 0 };
+    // One byte past the size, so the read that finds the end needs no
+    // larger buffer.
+    Int cap = if (rest > 0) { rest + 1 } else { 65536 };
+    Int n = read_whole_at(fd, xmalloc(cap + 1), 0, cap);
+    Int p = ld64(resid_raw_tls("whole_buf", 8));
+    if (n < 0) { return c_free(p) * 0; }
+    if (reg && n < rest && !fs_short_ok(fd, pos + n, hint)) { return c_free(p) * 0; }
+    _ = st64(resid_raw_tls("whole_len", 8), n);
+    return st8(p + n, 0) * 0 + p;
+}
+
+Int whole_len() { return ld64(resid_raw_tls("whole_len", 8)); }
+
+// Bytes read into the buffer at p (cap bytes, one more for a NUL, grown
+// as needed) until the end of the file; -1 when a read fails. The buffer
+// it was grown into is in whole_buf.
+Int read_whole_at(Int fd, Int p0, Int n, Int cap0) {
+    Bool grow = n >= cap0;
+    Int cap = if (grow) { cap0 * 2 } else { cap0 };
+    Int p = if (grow) { xrealloc(p0, cap + 1) } else { p0 };
+    _ = st64(resid_raw_tls("whole_buf", 8), p);
+    Int r = read_once(fd, p + n, cap - n);
+    if (r < 0) { return 0 - 1; }
+    if (r == 0) { return n; }
+    return read_whole_at(fd, p, n + r, cap);
+}
+
+// A regular file ended at `end`, before the size fstat gave when the read
+// began. That is its end, not a failure, when it really shrank (fstat
+// says no more now), or when its file system is not one whose sizes are
+// known to be its contents (fs_sizes_true): /proc, sysfs, mqueue,
+// selinuxfs, binfmt_misc, hugetlbfs, nfsd, lxcfs and any file system
+// not listed keep their short end, as before. On the listed ones a short
+// end is a device or a server cutting the file off.
+pub Bool fs_short_ok(Int fd, Int end, Int hint) {
+    Int b = stat_buf();
+    if (sc(5, fd, b, 0) == 0 && ld64(b + 48) <= end) { return true; }
+    return !fs_sizes_true(fd, hint);
+}
+
+// Whether fd is on a file system whose regular files' sizes are their
+// contents (fstatfs): ext2/3/4, xfs, btrfs, f2fs, zfs, bcachefs, jfs,
+// reiserfs, nilfs, tmpfs, ramfs, overlay, nfs, cifs/smb/smb2, ceph, 9p,
+// gfs2, ocfs2, vfat/msdos, exfat, ntfs, ntfs3, hfs, hfs+, iso9660, udf,
+// erofs, squashfs. FUSE too, except a file under /proc or /sys: there it
+// is lxcfs-style emulation of /proc and sysfs, whose sizes are not their
+// contents; elsewhere a FUSE server (sshfs, the one that served a short
+// 4 MiB file) answers getattr with a real size, so ending short of it is
+// a failure, and a server that only returns EIO is caught anyway.
+Bool fs_sizes_true(Int fd, Int hint) {
+    Int f = resid_raw_tls("whole_fs", 128);
+    if (sc(138, fd, f, 0) != 0) { return false; }   // fstatfs
+    Int t = ld64(f) & 4294967295;
+    // FUSE: where the file is, by /proc/self/fd/N (the kernel's own path:
+    // symbolic links, `..` and /proc/self/root resolved); without /proc,
+    // by the path the program opened it by, lexically normalised
+    // (path_hint); with neither, as a file elsewhere (strict).
+    if (t == 1702057286) {
+        Int at = fd_place(fd);
+        Int h = if (at != 0) { at } else { hint };
+        return h != 1;
+    }
+    return t == 61267 || t == 1481003842 || t == 2435016766 || t == 4076150800 || t == 801189825 || t == 16914836 || t == 2240043254 || t == 2035054128 || t == 26985 || t == 4283649346 || t == 4266872130 || t == 20859 || t == 19780 || t == 538032816 || t == 1397118030 || t == 1936094318 || t == 38496 || t == 3774210530 || t == 1936814952 || t == 827541066 || t == 1382369651 || t == 3393526350 || t == 12805120 || t == 16914839 || t == 352400198 || t == 13364 || t == 18225520 || t == 1952539503 || t == 18475 || t == 16964;
+}
+
+// Where fd's file is, by /proc/self/fd/N: 1 under /proc/ or /sys/, 2
+// elsewhere, 0 when the link cannot be read (no /proc).
+Int fd_place(Int fd) {
+    Int lp = resid_raw_tls("fd_link", 48);
+    _ = mcopy(lp, resid_raw_addr("/proc/self/fd/"), 14);
+    _ = st8(lp + 14 + fd_digits(lp + 14, fd, fd_ndigits(fd)), 0);
+    Int out = resid_raw_tls("fd_path", 4096);
+    Int n = sc4(267, 0 - 100, lp, out, 4095);   // readlinkat
+    if (n <= 0) { return 0; }
+    _ = st8(out + n, 0);
+    return if (fs_prefix(out, resid_raw_addr("/proc/")) || fs_prefix(out, resid_raw_addr("/sys/"))) { 1 } else { 2 };
+}
+
+Int fd_ndigits(Int v) { return if (v < 10) { 1 } else { 1 + fd_ndigits(v / 10) }; }
+
+// v's decimal digits at p (k of them); k.
+Int fd_digits(Int p, Int v, Int k) {
+    _ = st8(p + k - 1, 48 + v % 10);
+    return if (v < 10) { k } else { fd_digits(p, v / 10, k - 1) * 0 + k };
+}
+
+Bool fs_prefix(Int s, Int p) {
+    Int c = ld8(p);
+    if (c == 0) { return true; }
+    if (ld8(s) != c) { return false; }
+    return fs_prefix(s + 1, p + 1);
 }
 
 Bool pwrite_all(Int fd, Int buf, Int off, Int n, Int want) {
@@ -191,32 +349,14 @@ pub Int rt_fs_exists(Int path) {
     return b8(sys_stat(path, stat_buf()) == 0);   // stat: opening a FIFO would block
 }
 
-// All of fd from its offset, NUL-terminated ("" when unreadable).
-Int read_fd_all(Int fd) {
-    Int b = stat_buf();
-    Int sz = if (sc(5, fd, b, 0) == 0 && mode_reg(ld32(b + st_mode_at()))) { ld64(b + 48) } else { 0 };
-    Int pos = sc(8, fd, 0, 1);
-    Int rest = if (sz > 0 && pos > 0 && pos < sz) { sz - pos } else { sz };
-    Int cap = if (rest > 0) { rest } else { 65536 };
-    Int p = xmalloc(cap + 1);
-    return read_fd_at(fd, p, 0, cap);
-}
-
-Int read_fd_at(Int fd, Int p0, Int n, Int cap) {
-    Int p = if (n >= cap) { xrealloc(p0, cap * 2 + 1) } else { p0 };
-    Int c = if (n >= cap) { cap * 2 } else { cap };
-    Int r = sc(0, fd, p + n, c - n);
-    if (r <= 0) { return st8(p + n, 0) + p; }
-    return read_fd_at(fd, p, n + r, c);
-}
-
 @export("resid_fs_read_all", "ptr(ptr)")
 pub Int rt_fs_read_all(Int path) {
     if (!path_ok(path)) { return xempty(); }
     Int fd = sys_open(path, o_rdonly(), 0);
     if (fd < 0) { return xempty(); }
-    Int p = read_fd_all(fd);
+    Int p = read_whole(fd, path_hint(path));
     _ = sys_close(fd);
+    if (p == 0) { return xempty(); }
     return arena_adopt(p, c_strlen(p));
 }
 
@@ -319,20 +459,11 @@ pub Int rt_fs_read_bytes(Int path) {
     if (!path_ok(path)) { return empty_bytes(); }
     Int fd = sys_open(path, o_rdonly(), 0);
     if (fd < 0) { return empty_bytes(); }
-    Int b = stat_buf();
-    Int sz = if (sc(5, fd, b, 0) == 0) { ld64(b + 48) } else { 0 };
-    Int buf = xmalloc(if (sz > 0) { sz } else { 1 });
-    Int n = read_n(fd, buf, 0, sz);
+    Int buf = read_whole(fd, path_hint(path));
     _ = sys_close(fd);
-    Int out = bytes_list(buf, n);
+    if (buf == 0) { return empty_bytes(); }
+    Int out = bytes_list(buf, whole_len());
     return c_free(buf) * 0 + out;
-}
-
-Int read_n(Int fd, Int buf, Int n, Int want) {
-    if (n >= want) { return n; }
-    Int r = sc(0, fd, buf + n, want - n);
-    if (r <= 0) { return n; }
-    return read_n(fd, buf, n + r, want);
 }
 
 // print_bytes: each element's low byte, raw, to stdout.
@@ -380,18 +511,134 @@ Int dir_chunk(Int fd, Int buf, Int p, Int end, Int arr0, Int n, Int cap) {
 }
 
 // ─── File handles (spec §16) ──────────────────────────────────────────
-// A handle box (tag 12, one slot) holds the file descriptor, or -1.
+// A handle box (tag 12, one slot) holds the file descriptor, or -1, and
+// after its slot a word outside the box's slots (file_meta): bit 0 set
+// once a read through the File has failed (handle_fail; read_failed);
+// bits 1-2 where the path it was opened by lies (path_hint: 1 under /proc
+// or /sys, 2 elsewhere, 0 not known: no path, or a relative one); bits
+// 8 and up the region that owns it (file_owner_now when it was opened, or
+// the spawn's job it was moved into: resid_file_move). Every copy of the
+// File is the same box, so every copy sees all of it; the failed flag stays
+// set until the process ends (a closed File keeps it too).
 
 Int file_tag() { return 12; }
 
 @export("resid_fs_open", "ptr(ptr)")
 pub Int rt_fs_open(Int path) {
     Int fd = if (path_ok(path)) { sys_open(path, o_rdonly(), 0) } else { 0 - 1 };
-    Int h = xmalloc(24);
+    Int h = xmalloc(32);
     _ = st32(h, file_tag());
     _ = st32(h + 4, 1);
     _ = st64(h + 8, resid_raw_addr("File"));
+    _ = st64(h + 24, (file_owner_now() << 8) | (path_hint(path) << 1));
     return st64(h + 16, if (fd < 0) { 0 - 1 } else { fd }) * 0 + h;
+}
+
+// The region this thread is running: 0 for the program's own, a spawn's
+// job id (resid_job_new) while its job runs (spawn_entry sets and restores
+// it, inline or on its own thread).
+pub Int file_owner_now() { return ld64(resid_raw_tls("rt_file_owner", 8)); }
+pub Int file_owner_set(Int j) { return st64(resid_raw_tls("rt_file_owner", 8), j); }
+
+pub Int file_meta(Int h) { return ld64(h + 24); }
+
+// The File belongs to another region than the running one: it was moved
+// into a spawn's job (spec §19), or (seen from a job) it is the spawner's
+// and the job did not take it.
+pub Bool file_moved(Int h) { return h != 0 && ld32(h) == file_tag() && (file_meta(h) >> 8) != file_owner_now(); }
+
+// Every verb that acts on a File (reads, writes, size, close, locks,
+// modes) asks this first: a File another region owns is never acted on.
+pub Int file_check(Int h) {
+    if (!file_moved(h)) { return 0; }
+    return rt_abort_at(resid_raw_addr("this File was moved into a spawn region and cannot be used here (spec §19: a File a spawn captures moves into it, and its other copies cannot be used; a region uses only Files it opened or captured)"));
+}
+
+// Where path lies, for fs_sizes_true when /proc cannot say (fd_place): 1
+// under /proc/ or /sys/, 2 elsewhere, 0 not known. Judged on the path
+// normalised lexically (`//`, `/./` and `/..` resolved as text: /sys/..//tmp
+// is /tmp), never by its spelling. Not known: no path, a relative one, one
+// too long, or one under /proc/self, /proc/thread-self or /proc/<pid>,
+// whose magic links (root, cwd, fd) lead anywhere. Symbolic links are not
+// followed (there is no /proc to ask); fs_sizes_true takes 0 as elsewhere.
+pub Int path_hint(Int p) {
+    if (p == 0 || ld8(p) != 47) { return 0; }
+    Int buf = resid_raw_tls("hint_path", 4096);
+    Int n = path_norm(p, 0, buf, 0, resid_raw_tls("hint_stack", 16384), 0);
+    if (n < 0) { return 0; }
+    _ = st8(buf + n, 0);
+    if (fs_prefix(buf, resid_raw_addr("/sys/"))) { return 1; }
+    if (!fs_prefix(buf, resid_raw_addr("/proc/"))) { return 2; }
+    Int c = ld8(buf + 6);
+    Bool magic = (c >= 48 && c <= 57) || fs_prefix(buf, resid_raw_addr("/proc/self/")) || fs_prefix(buf, resid_raw_addr("/proc/thread-self/"));
+    return if (magic) { 0 } else { 1 };
+}
+
+// p from i normalised lexically into buf (n bytes so far): components
+// appended as "/name", "." skipped, ".." dropping the last one (stack: the
+// length before each, depth of them); the length, or -1 when it does not
+// fit 4095 bytes or 2048 components.
+Int path_norm(Int p, Int i, Int buf, Int n, Int stk, Int depth) {
+    Int s = path_skip(p, i);
+    if (ld8(p + s) == 0) { return if (n == 0) { st8(buf, 47) * 0 + 1 } else { n }; }
+    Int e = path_comp_end(p, s);
+    Int len = e - s;
+    Bool dot = len == 1 && ld8(p + s) == 46;
+    Bool dotdot = len == 2 && ld8(p + s) == 46 && ld8(p + s + 1) == 46;
+    if (dot) { return path_norm(p, e, buf, n, stk, depth); }
+    if (dotdot) { return if (depth > 0) { path_norm(p, e, buf, ld64(stk + (depth - 1) * 8), stk, depth - 1) } else { path_norm(p, e, buf, 0, stk, 0) }; }
+    if (n + 1 + len >= 4095 || depth >= 2048) { return 0 - 1; }
+    _ = st64(stk + depth * 8, n) + st8(buf + n, 47) + mcopy(buf + n + 1, p + s, len);
+    return path_norm(p, e, buf, n + 1 + len, stk, depth + 1);
+}
+
+Int path_skip(Int p, Int i) { return if (ld8(p + i) == 47) { path_skip(p, i + 1) } else { i }; }
+Int path_comp_end(Int p, Int i) { return if (ld8(p + i) == 0 || ld8(p + i) == 47) { i } else { path_comp_end(p, i + 1) }; }
+
+pub Int file_hint(Int h) { return (file_meta(h) >> 1) & 3; }
+
+// A read through File h failed: the flag every copy sees.
+Int handle_fail(Int h) { return st64(h + 24, file_meta(h) | 1); }
+
+// Whether a read through the File has failed since it was opened (sticky:
+// a later read that works does not clear it). A read of the flag only. A
+// File moved into a spawn reports true to the region it left (no read
+// there can work); is_open reports false there.
+@export("resid_fs_read_failed", "i8(ptr)")
+pub Int rt_fs_read_failed(Int h) {
+    if (h == 0 || ld32(h) != file_tag()) { return 0; }
+    return if ((file_meta(h) & 1) != 0 || file_moved(h)) { 1 } else { 0 };
+}
+
+// A spawn takes File h (resid_job_new's job j, before the job can run, on
+// the spawning thread): the box now belongs to j, so every other copy of
+// the File the spawner holds, through any alias, fails (file_check). A File
+// this region does not own (moved into an earlier spawn already) stays
+// with its owner, and the new job's uses of it fail.
+@export("resid_file_move", "void(ptr,i64)")
+pub Int rt_file_move(Int h, Int j) {
+    if (h == 0 || ult(h, 4096) || ld32(h) != file_tag() || file_moved(h)) { return 0; }
+    return st64(h + 24, (j << 8) | (file_meta(h) & 255));
+}
+
+// The visitors' walk of a list's elements and a map's values (the
+// compiler's resid.fmv.T, lr_fmv_fns): fn(element, job) for each.
+@export("resid_fmv_list", "void(ptr,ptr,i64)")
+pub Int rt_fmv_list(Int l, Int fn, Int j) {
+    if (l == 0 || ult(l, 4096)) { return 0; }
+    return fmv_each(l, fn, j, 0, c_list_len(l));
+}
+
+Int fmv_each(Int l, Int fn, Int j, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = resid_raw_call2(fn, rt_list_get(l, i), j);
+    return fmv_each(l, fn, j, i + 1, n);
+}
+
+@export("resid_fmv_map", "void(ptr,ptr,i64)")
+pub Int rt_fmv_map(Int m, Int fn, Int j) {
+    if (m == 0 || ult(m, 4096)) { return 0; }
+    return rt_fmv_list(rt_map_values(m), fn, j);
 }
 
 Int handle_fd(Int h) {
@@ -418,28 +665,32 @@ Int handle_take(Int h, Int mark) {
 // for the read, so a close in another thread waits instead of freeing it.
 @export("resid_fs_read_handle", "ptr(ptr)")
 pub Int rt_fs_read_handle(Int h) {
+    _ = file_check(h);
     Int fd = handle_take(h, 0 - 2);
     if (fd < 0) { return xempty(); }
-    Int sz = sc(8, fd, 0, 2);
-    if (sz < 0 || sc(8, fd, 0, 0) < 0) { return st64(h + 16, fd) * 0 + xempty(); }
-    Int p = xmalloc(sz + 1);
-    Int n = read_n(fd, p, 0, sz);
-    _ = st8(p + n, 0);
+    // From the start (a FIFO or a socket, which cannot seek, from where it
+    // is), to the end, as a whole-file read: a read that fails gives ""
+    // and marks the File (read_failed); it never closes it.
+    Int sk = sc(8, fd, 0, 0);
+    Int p = if (sk >= 0 || sk == 0 - 29) { read_whole(fd, file_hint(h)) } else { 0 };
+    _ = if (p == 0) { handle_fail(h) } else { 0 };
     _ = st64(h + 16, fd);
-    return arena_adopt(p, n);
+    if (p == 0) { return xempty(); }
+    return arena_adopt(p, whole_len());
 }
 
 // Never freed: a closed handle keeps fd -1, so reuse cannot reach freed memory or a reused fd.
 // Only the thread whose swap took the fd closes it.
 @export("resid_fs_close", "i8(ptr)")
 pub Int rt_fs_close(Int h) {
+    _ = file_check(h);
     Int fd = handle_take(h, 0 - 1);
     if (fd < 0) { return 0; }
     return if (sys_close(fd) == 0) { 1 } else { 0 };
 }
 
 @export("resid_handle_release", "void(ptr)")
-pub Int rt_handle_release(Int h) { return rt_fs_close(h); }
+pub Int rt_handle_release(Int h) { return if (file_moved(h)) { 0 } else { rt_fs_close(h) }; }
 
 // ─── Environment, arguments, processes ────────────────────────────────
 
@@ -484,7 +735,7 @@ pub Int args_load() {
 
 Int args_read(Int fd, Int buf, Int n, Int cap) {
     if (n >= cap) { return n; }
-    Int r = sc(0, fd, buf + n, cap - n);
+    Int r = read_once(fd, buf + n, cap - n);
     if (r <= 0) { return n; }
     return args_read(fd, buf, n + r, cap);
 }
@@ -500,7 +751,7 @@ Int cmdline_len(Int path) {
 }
 
 Int count_read(Int fd, Int buf, Int n) {
-    Int r = sc(0, fd, buf, 65536);
+    Int r = read_once(fd, buf, 65536);
     if (r <= 0) { return n; }
     return count_read(fd, buf, n + r);
 }
@@ -1263,8 +1514,15 @@ pub Int rt_fs_sha256(Int path) {
     if (fd < 0) { return empty_bytes(); }
     Int s = sha_new();
     Int buf = xmalloc(65536);
-    Int total = sha_file(fd, s, buf, 0, 0);
+    Int b = stat_buf();
+    Bool reg = sc(5, fd, b, 0) == 0 && mode_reg(ld32(b + st_mode_at()));
+    Int sz = if (reg) { ld64(b + 48) } else { 0 };
+    Int total0 = sha_file(fd, s, buf, 0, 0);
+    // A whole-file read (read_whole): a read that fails, or a regular file
+    // cut off before its size, gives [], never the hash of the part before.
+    Int total = if (total0 >= 0 && reg && total0 < sz && !fs_short_ok(fd, total0, path_hint(path))) { 0 - 1 } else { total0 };
     _ = sys_close(fd);
+    if (total < 0) { return c_free(buf) + c_free(s) + empty_bytes(); }
     Int keep = total % 64;
     _ = sha_finish(s, buf, keep, total);
     Int out = xmalloc(32);
@@ -1275,8 +1533,9 @@ pub Int rt_fs_sha256(Int path) {
 
 // Read and absorb whole blocks; the unfinished tail is left at buf.
 Int sha_file(Int fd, Int s, Int buf, Int keep, Int total) {
-    Int r = sc(0, fd, buf + keep, 65536 - keep);
-    if (r <= 0) { return total; }
+    Int r = read_once(fd, buf + keep, 65536 - keep);
+    if (r == 0) { return total; }
+    if (r < 0) { return 0 - 1; }
     Int have = keep + r;
     Int full = sha_bytes(s, buf, have);
     Int k2 = have - full;

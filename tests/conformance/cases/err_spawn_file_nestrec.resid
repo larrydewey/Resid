@@ -1,0 +1,12 @@
+// A spawn region returns values, not open files (spec §19), however deep
+// its result type holds the File.
+type Held = { File f; Int n; };
+type Outer = { Held h; Str s; };
+@requires(filesystem)
+Int main() {
+    Result(Outer, RegionError) r = spawn (filesystem) {
+        File g = filesystem.open("@TMP@/in.txt");
+        return Outer {.h = Held {.f = g, .n = 1}, .s = "x"};
+    };
+    return 0;
+}

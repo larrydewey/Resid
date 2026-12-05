@@ -1,0 +1,10 @@
+// A value whose type reaches a File, captured by a spawn, is moved into it
+// (spec §19: mutable handles are moved): the spawning code may not use it,
+// or a closure carrying it, after the spawn.
+@requires(filesystem)
+Int main() {
+    Map(Str, File) m = {"a": filesystem.open("@TMP@/in.txt")};
+    Result(Int, RegionError) r = spawn (filesystem) { return m.len(); };
+    Int n = m.len();
+    return 0;
+}

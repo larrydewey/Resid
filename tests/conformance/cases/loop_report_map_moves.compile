@@ -1,0 +1,6 @@
+note: loop: ws keeps each step's garbage until it returns: parameter 1 changes and has no move: Map(Int(128), Str)
+note: loop: wset keeps each step's garbage until it returns: parameter 1 changes and has no move: Set(Int(128))
+note: loop: wl keeps each step's garbage until it returns: parameter 1 changes and has no move: Map(Int, List(Int(128)))
+note: loop: bm keeps each step's garbage until it returns: parameter 1 changes and has no move: Map(Int, Bytes)
+note: loop: gb keeps each step's garbage until it returns: parameter 1 changes and has no move: Map(Int, Box(Bytes))
+note: loop: fm keeps each step's garbage until it returns: parameter 1 changes and has no move: Map(Str, File)

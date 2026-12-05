@@ -32,8 +32,8 @@
 /// Why an exclusive lock was not taken.
 /// `LockHeld`: another open File holds it, in this process or another;
 /// try again later or tell the user the file is in use. `LockNotOpen`: the
-/// File is not open (its open failed, or it was closed; a read that fails
-/// closes a File, and its lock with it). `LockReadOnly`: the File is open
+/// File is not open (its open failed, or it was closed, and its lock
+/// with it). `LockReadOnly`: the File is open
 /// for reading only (filesystem.open); lock a File from open_rw. `LockFailed`:
 /// the system refused the lock for another reason (no locks on that file
 /// system, or out of lock memory).

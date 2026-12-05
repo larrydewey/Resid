@@ -1,0 +1,24 @@
+// Reads of a file that ends before the size it reports (tests/runtime
+// run.sh: short_fs.py's FUSE file in its "eof", "eio" and "full" modes,
+// and an mqueue file, whose 80 reported bytes hold 60). On a file system
+// whose sizes are its contents (FUSE outside /proc and /sys) a short end
+// is a failure: whole-file reads and read_range give nothing, and a
+// read_some loop finds read_failed set. On one whose sizes are not (mqueue)
+// the short end is the end. Argument 1: the file.
+@requires(filesystem)
+Str push(File f, Int sent) {
+    List(UInt(8)) v = filesystem.read_some(f, 65536);
+    if (v.len() == 0) { return f"read_some {sent} failed {filesystem.read_failed(f)}"; }
+    return push(f, sent + v.len());
+}
+
+@requires(filesystem, args)
+Int main() {
+    Str p = args.get(1);
+    File f = filesystem.open(p);
+    File g = filesystem.open(p);
+    List(UInt(8)) at = filesystem.read_at(g, 0, 3000000);
+    println(f"read_all {str_len(filesystem.read_all(p))} read_bytes {filesystem.read_bytes(p).len()} read_bytes_u8 {filesystem.read_bytes_u8(p).len()} read_range {filesystem.read_range(p, 0, 3000000).len()} read_range_u8 {filesystem.read_range_u8(p, 0, 3000000).len()} sha256 {filesystem.sha256(p).len()} read_handle {str_len(filesystem.read_handle(filesystem.open(p)))}");
+    println(f"{push(f, 0)}; read_at {at.len()} failed {filesystem.read_failed(g)}");
+    return 0;
+}

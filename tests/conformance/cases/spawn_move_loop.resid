@@ -1,0 +1,17 @@
+// Spawns in a loop each capturing the same record holding a File (spec
+// §19, at run time): the first moves the File into its job, which reads
+// it; each later spawn takes a box another job owns, so its uses fail
+// with the moved error (its Result is that Err), and nothing reads the
+// File twice. The compile-time check sees one name, used once per
+// iteration, and cannot tell.
+type Keep = { File f; Int n; };
+@requires(filesystem)
+Int main() {
+    Bool w = filesystem.write_all("@TMP@/h4.txt", "0123456789");
+    Keep k = Keep {.f = filesystem.open("@TMP@/h4.txt"), .n = 1};
+    for (Int i in 0..3) {
+        Result(Int, RegionError) r = spawn (filesystem) { return filesystem.read_some(k.f, 2).len(); };
+        println(match (r) { Ok(n) => f"{i}: read {n}", Err(e) => f"{i}: failed: " + e.message });
+    }
+    return 0;
+}

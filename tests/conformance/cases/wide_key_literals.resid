@@ -1,0 +1,20 @@
+// Map and set literals with bare integer keys of a wide declared key type
+// store keys of that type, and lookups with a bare integer find them: the
+// keys were stored as Ints, which lookups by Int(128) never found.
+type Holder = { Map(Str, Set(Int(128))) sets; };
+Int main() {
+    Int r = rt 5;
+    Map(Int(128), Str) m = {5: "lit", 7: "seven"};
+    Set(Int(128)) s = {5, 7, (Int(128)) (0 - 1), 0};
+    List(Int(128)) l = [5, 7];
+    println(f"{m.get((Int(128)) r) else { "miss" }} {m.get(l[1]) else { "miss" }} {m.get(5) else { "miss" }} {m[l[1]]} {s.contains((Int(128)) r)} {s.contains(l[1])} {s.contains(0 - 1)} {m.len()}");
+    Map(Int(256), Int) w = {5: 1};
+    Int(256) wb = ((Int(256)) 1 << 200) + (Int(256)) 5;
+    Map(UInt(128), Str) u = {5: "u5"};
+    UInt(128) ub = ((UInt(128)) 1 << 127) + (UInt(128)) 5;
+    println(f"{w.get(wb - ((Int(256)) 1 << 200)) else { -1 }} {u.get(ub - ((UInt(128)) 1 << 127)) else { "miss" }} {m.insert(9, "nine").get((Int(128)) 9) else { "miss" }} {s.insert(11).contains((Int(128)) 11)}");
+    Holder h = Holder {.sets = {"a": {1, 2}}};
+    Set(Int(128)) inner = h.sets.get("a") else { {} };
+    println(f"{inner.contains((Int(128)) 2)} {inner.len()}");
+    return 0;
+}

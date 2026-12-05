@@ -1,0 +1,12 @@
+== eof 1048576
+read_all 0 read_bytes 0 read_bytes_u8 0 read_range 0 read_range_u8 0 sha256 0 read_handle 0
+read_some 1048576 failed true; read_at 1048576 failed true
+== eio 1048576
+read_all 0 read_bytes 0 read_bytes_u8 0 read_range 0 read_range_u8 0 sha256 0 read_handle 0
+read_some 1048576 failed true; read_at 1048576 failed true
+== eof 3000000
+read_all 2000000 read_bytes 2000000 read_bytes_u8 2000000 read_range 2000000 read_range_u8 2000000 sha256 32 read_handle 2000000
+read_some 2000000 failed false; read_at 2000000 failed false
+== eintr 1048576
+read_all 2000000 read_bytes 2000000 read_bytes_u8 2000000 read_range 2000000 read_range_u8 2000000 sha256 32 read_handle 2000000
+read_some 2000000 failed false; read_at 2000000 failed false

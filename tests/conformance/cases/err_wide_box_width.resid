@@ -1,0 +1,8 @@
+// A list, map, set, Option or Result holds an integer wider than 64 bits
+// only as 128, 256 or 512 bits (the widths the runtime boxes): another
+// width is refused by the checker, not left to fail at link time.
+Int main() {
+    List(Int(1024)) xs = [(Int(1024)) 1];
+    println(f"{xs.len()}");
+    return 0;
+}

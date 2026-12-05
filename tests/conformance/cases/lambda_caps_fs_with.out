@@ -1,0 +1,4 @@
+with over a File it did not open: failed: capability not granted: filesystem (write)
+with over its own File: ok 3
+own, read-only directly: ok 3
+with over a File it did not open, granted: ok 3

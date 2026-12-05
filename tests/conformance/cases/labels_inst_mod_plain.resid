@@ -1,0 +1,15 @@
+// A Show instance whose function is a module's (not generic) through a
+// local wrapper: its real summary is used (E0291).
+import "_lbgen.resid";
+type Mine = { Int n; };
+@requires(filesystem(readonly))
+Str wrap(Mine m) { return if (gflip() > 0) { "long" } else { "s" }; }
+Show(Mine) = wrap;
+@requires(filesystem(readonly), declassify)
+Int main() {
+    Bool c = str_len(f"{Mine {.n = 1}}") > 1;
+    Secret(Int) s = secret(rt 5);
+    Int v = if (c) { declassify(s, "shown when the file decides") } else { 0 };
+    println(f"{v}");
+    return 0;
+}

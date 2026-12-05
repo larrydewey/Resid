@@ -1,0 +1,16 @@
+// close is a write (spec §20) inside `sandbox (filesystem(readonly))` too:
+// code there may open and read a File but not close it, its own included.
+sandbox (filesystem(readonly)) {
+    Int peek(Str p) {
+        File f = filesystem.open(p);
+        Int n = filesystem.size(f);
+        Bool c = filesystem.close(f);
+        return n;
+    }
+}
+
+@requires(filesystem)
+Int main() {
+    println(f"{peek("@TMP@/in.txt")}");
+    return 0;
+}

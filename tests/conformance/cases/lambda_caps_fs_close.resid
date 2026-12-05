@@ -1,0 +1,32 @@
+// close is checked at run time too (spec §21.3): a closure made with the
+// full grant and called in `sandbox (filesystem(readonly))` may read
+// through a File but not close it, whether the File was opened for it or
+// by it. Under the full grant close works. Each call is made inside a
+// spawn, so a refusal fails that region only; each region gets a File of
+// its own (a File a spawn captures is moved into it, spec §19).
+sandbox (filesystem(readonly)) {
+    Int run_ro(Int closure(Int) f, Int x) { return f(x); }
+}
+
+@requires(filesystem)
+Int closure(Int) reader(File g) { return lambda(v) { filesystem.size(g) + v }; }
+@requires(filesystem)
+Int closure(Int) closer(File g) { return lambda(v) { if (filesystem.close(g)) { 1 } else { 0 } }; }
+@requires(filesystem)
+Int closure(Int) own_closer(Str p) { return lambda(v) { if (filesystem.close(filesystem.open(p))) { 1 } else { 0 } }; }
+
+@requires(filesystem)
+Int main() {
+    Str p = "@TMP@/in.txt";
+    Int r = rt 0;
+    println(report("read", spawn (filesystem) { return run_ro(reader(filesystem.open(p)), r); }));
+    println(report("close", spawn (filesystem) { return run_ro(closer(filesystem.open(p)), r); }));
+    println(report("close own", spawn (filesystem) { return run_ro(own_closer(p), r); }));
+    println(report("close, granted", spawn (filesystem) { return closer(filesystem.open(p))(r); }));
+    println(report("close own, granted", spawn (filesystem) { return own_closer(p)(r); }));
+    return 0;
+}
+
+Str report(Str what, Result(Int, RegionError) r) {
+    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
+}

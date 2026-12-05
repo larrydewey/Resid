@@ -1,0 +1,61 @@
+// A File carried through loops in a record and a list moves as the handle
+// it is (lower.resid lr_handle_ty, RB-52): the loop gets its region, and
+// what comes out still names the open file; a closure over it keeps the
+// moves it had (no region for its loop). The capability
+// checks are unchanged by the move: a closure over the carried File,
+// made inside the region from what the region captures (a File moves into
+// a spawn only as a captured value, spec §19) and called in `sandbox
+// (filesystem(readonly))`, may read through it but not write (checked at
+// run time, spec §21.3); each call is made inside a spawn so a refusal
+// fails that region only. The read moves the carried File into its job:
+// main's copies then report it not open (and read_failed).
+type Held = { Str dir; File f; };
+type Acc = { Held h; Int n; };
+
+sandbox (filesystem(readonly)) {
+    Int run_ro(Int closure(Int) f, Int x) { return f(x); }
+}
+
+Acc step(Acc a, Int i) {
+    if (i >= 200000) { return a; }
+    List(Str) junk = [f"x{i}", f"y{i}"];
+    return step(Acc {.h = a.h, .n = a.n + junk[0].len() - junk[1].len() + 1}, i + 1);
+}
+
+List(File) step_list(List(File) fs, Int i) {
+    if (i >= 200000) { return fs; }
+    List(Str) junk = [f"x{i}", f"y{i}"];
+    return step_list([fs[junk[0].len() - junk[1].len()]], i + 1);
+}
+
+// A closure over the File, made afresh at each step.
+@requires(filesystem)
+Int closure(Int) reader(File h, Int k) { return lambda(v) { filesystem.read_at(h, 0, 8).len() + v + k }; }
+
+@requires(filesystem)
+Int closure(Int) step_clo(Int closure(Int) c, File h, Int i) {
+    if (i >= 200000) { return c; }
+    List(Str) junk = [f"x{i}", f"y{i}"];
+    return step_clo(reader(h, junk[0].len() - junk[1].len()), h, i + 1);
+}
+
+@requires(filesystem)
+Int closure(Int) writer(File g) { return lambda(v) { if (filesystem.write_handle(g, [v])) { v } else { -1 } }; }
+
+@requires(filesystem)
+Int main() {
+    File f = filesystem.open("@TMP@/in.txt");
+    Acc a = step(Acc {.h = Held {.dir = "@TMP@", .f = f}, .n = 0}, 0);
+    List(File) l = step_list([f], 0);
+    Int r = rt 0;
+    println(f"{a.n} {filesystem.size(a.h.f)} {filesystem.size(l[0])}");
+    println(report("read", spawn (filesystem) { return run_ro(step_clo(reader(a.h.f, 0), a.h.f, 0), r); }));
+    File w = filesystem.open_rw("@TMP@/in.txt");
+    println(report("write", spawn (filesystem) { return run_ro(writer(w), r); }));
+    println(f"{filesystem.is_open(f)} {filesystem.is_open(l[0])} {filesystem.read_failed(f)}");
+    return 0;
+}
+
+Str report(Str what, Result(Int, RegionError) r) {
+    return match r { Ok(n) => f"{what}: ok {n}", Err(e) => what + ": failed: " + e.message };
+}

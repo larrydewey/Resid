@@ -98,7 +98,8 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // kind (0 none, 1 Ok of a scalar, 2 no Result), 440 its type word, 448 its
 // payload, 456 whether the job runs in a region of its own, 464..976 the
 // message buffer, 976 the Result's cell (sp_cell: a box and a record,
-// made at the start so a join allocates nothing).
+// made at the start so a join allocates nothing), 984..1024 unused here
+// (the spawnjoin branch's words), 1032 the job's id (sp_job_at).
 //
 // The block lives in the parent's current region (the heap at depth 0), as
 // any value made at the spawn does. The worker runs in a region of its own,
@@ -126,7 +127,27 @@ pub Int rt_abort_msg_at(Int msg, Int at) { return rt_fail(msg, at); }
 // its block: a pop or a loop's compaction first joins every running region
 // whose block lies in what it frees (spawn_join_from), so an abort that
 // unwinds past a spawn, or a scope left without a join, waits for it.
-Int sp_size() { return 984; }
+Int sp_size() { return sp_job_at() + 8; }
+
+// The word of a spawn's block holding its job's id (the region a File it
+// captures moves into, sys.resid's resid_file_move; spawn_entry runs the
+// job as it). Its own named offset, past every word this branch and the
+// spawnjoin branch use (that branch's block ends at 1032: its Result cell
+// at 976 and its words at 984..1024), so merging changes nothing here:
+// the block is this word's offset plus 8. Words 976..1024 are unused on
+// this branch.
+Int sp_job_at() { return 1032; }
+Int sp_job_id(Int a) { return ld64(a + sp_job_at()); }
+
+// A new job id for the next spawn this thread starts (resid_spawn_start
+// takes it; one is made there when no File moves into the job). The
+// spawning code asks for it before the job exists, to move the Files the
+// job captures into it (the compiler's lw_spawn_mode).
+@export("resid_job_new", "i64()")
+pub Int rt_job_new() {
+    Int j = resid_raw_fetch_add(resid_raw_global("rt_job_ids", 8), 1) + 1;
+    return st64(resid_raw_tls("rt_job_next", 8), j) * 0 + j;
+}
 
 pub Int spawn_run(Int a) { return st64(a + 16, resid_raw_call2(ld64(a), ld64(a + 8), 0)); }
 
@@ -146,7 +167,14 @@ pub Int spawn_entry(Int a) {
     Int o1 = ld64(j + 8);
     Int o2 = ld64(j + 16);
     _ = st64(j, 0) + st64(j + 8, 0) + st64(j + 16, 0);
+    // The job runs as its own region for Files (sys.resid's file_owner):
+    // those moved into it are its own; the spawner's are not. Restored
+    // after, an abort included (spawn_entry_in catches it), so a job run
+    // inline leaves the spawner as it was.
+    Int ow = file_owner_now();
+    _ = file_owner_set(sp_job_id(a));
     _ = spawn_entry_in(a, j);
+    _ = file_owner_set(ow);
     return st64(j, o0) + st64(j + 8, o1) + st64(j + 16, o2);
 }
 
@@ -507,7 +535,14 @@ Int sp_start(Int worker, Int captures, Int n) {
     // Lazily loaded process state is loaded here, before any child can race.
     _ = args_load();
     Int h = sp_start_h();
-    _ = st64(h, worker) + st64(h + 8, captures) + st64(h + 16, 0) + st64(h + 24, 0) + st64(h + 32, 0) + st64(h + 40, n) + st64(h + 48, 0);
+    // The job's id, taken (and the thread's next one cleared) before
+    // anything can be refused: the Files the spawning code moved into it
+    // (resid_job_new) belong to this spawn, refused or not, never to the
+    // next one this thread starts.
+    Int jn = resid_raw_tls("rt_job_next", 8);
+    Int jid = if (ld64(jn) != 0) { ld64(jn) } else { rt_job_new() };
+    _ = st64(jn, 0);
+    _ = st64(h, worker) + st64(h + 8, captures) + st64(h + 16, 0) + st64(h + 24, 0) + st64(h + 32, 0) + st64(h + 40, n) + st64(h + 48, 0) + st64(h + 56, jid);
     if (under_catch(resid_raw_fn("sp_start_in"), h)) { return sp_start_undo(h) * 0 + sp_refused(); }
     Int a = ld64(h + 16);
     // No thread (resources exhausted): run the region here, now, on this
@@ -520,8 +555,9 @@ Int sp_start(Int worker, Int captures, Int n) {
 // block (0 until made), 24 a worker record made for it (0: a pooled one),
 // 32 the worker or thread that runs it (0: none, run here), 40 the size
 // of the staged captures to copy (negative: word 8 is already the array),
-// 48 a heap copy of the frames not yet in the block (sp_snapshot).
-Int sp_start_h() { return resid_raw_tls("rt_spawn_start_h", 56); }
+// 48 a heap copy of the frames not yet in the block (sp_snapshot), 56
+// the job's id (sp_job_at).
+Int sp_start_h() { return resid_raw_tls("rt_spawn_start_h", 64); }
 
 // The spawning thread's half of a spawn, under rt_spawn_start's catch.
 // Everything here that can be refused (the memory budget) comes before
@@ -537,6 +573,7 @@ pub Int sp_start_in(Int h) {
     Int a = if (inr) { ralloc(sp_size()) } else { xmalloc(sp_size()) };
     _ = st64(a, ld64(h)) + st64(a + 8, 0) + st64(a + 16, 0) + st64(a + 24, 0) + st64(a + 32, 0);
     _ = st64(a + 416, 0) + st64(a + 424, 0) + rec_init(a + 352, 0) + st64(a + 976, 0);
+    _ = st64(a + sp_job_at(), ld64(h + 56));
     _ = st64(a + 456, if (cur_arena() == 0 && bulk_depth() == 0) { 1 } else { 0 });
     _ = st64(h + 16, a);
     // The Result's cell, with the block (sp_cell_set fills it at the join).

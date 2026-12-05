@@ -1,0 +1,92 @@
+// Loops carrying handles and other values whose movers were missing
+// (lower.resid lr_move, RB-52): a File, a heap Bytes and a list of wide
+// integers. Each is carried in a record, a record inside a record, a
+// list, an Option and a Result through loops that make garbage at every
+// step, a fresh copy made at each step so the movers meet values in the
+// region, and read back at the end. Maps and sets of them keep the moves
+// they had before (conformance loop_report_map_moves). With a move each
+// loop's region is reclaimed as it goes (run.sh sets RESID_MEM_LIMIT);
+// without one a loop kept every step's garbage until it returned.
+// The File moves as the handle it is: after the loops the copies carried
+// through them still name the file the program opened, so closing the
+// original closes them too.
+
+Int steps() { return 250000; }
+Int junk(Int i) { List(Str) j = [f"x{i}", f"y{i}"]; return j[0].len() - j[1].len(); }
+
+type RFile = { File v; Int n; };
+type NFile = { RFile r; Str tag; };
+@requires(filesystem)
+Int file_check(File x, Int n) { return filesystem.size(x); }
+File file_fresh(File x, Int i) { return x; }
+RFile file_rec(RFile a, Int i) { if (i >= steps()) { return a; } return file_rec(RFile {.v = file_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NFile file_nest(NFile a, Int i) { if (i >= steps()) { return a; } return file_nest(NFile {.r = RFile {.v = file_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(File) file_list(List(File) a, Int i) { if (i >= steps()) { return a; } return file_list([file_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(File) file_opt(Option(File) a, Int i) { if (i >= steps()) { return a; } return file_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(file_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(File, Str) file_res(Result(File, Str) a, Int i) { if (i >= steps()) { return a; } return file_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(file_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str file_all(File f, Int n) {
+    File v = f;
+    RFile a = file_rec(RFile {.v = v, .n = 0}, 0);
+    NFile b = file_nest(NFile {.r = RFile {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(File) c = file_list([v], 0);
+    Int d = match (file_opt(Some(v), 0)) { Some(x) => file_check(x, n), None => -1 };
+    Int e = match (file_res(Ok(v), 0)) { Ok(x) => file_check(x, n), Err(m) => -1 };
+    return f"file {file_check(a.v, n)} {a.n} {file_check(b.r.v, n)} {b.r.n} {file_check(c[0], n)} {d} {e}";
+}
+
+type RBytes = { Bytes v; Int n; };
+type NBytes = { RBytes r; Str tag; };
+Int bytes_check(Bytes x, Int n) { return x.len(); }
+Bytes bytes_fresh(Bytes x, Int i) { return (Bytes) ((Bytes(8)) f"by{i % 10}"); }
+RBytes bytes_rec(RBytes a, Int i) { if (i >= steps()) { return a; } return bytes_rec(RBytes {.v = bytes_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NBytes bytes_nest(NBytes a, Int i) { if (i >= steps()) { return a; } return bytes_nest(NBytes {.r = RBytes {.v = bytes_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(Bytes) bytes_list(List(Bytes) a, Int i) { if (i >= steps()) { return a; } return bytes_list([bytes_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(Bytes) bytes_opt(Option(Bytes) a, Int i) { if (i >= steps()) { return a; } return bytes_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(bytes_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(Bytes, Str) bytes_res(Result(Bytes, Str) a, Int i) { if (i >= steps()) { return a; } return bytes_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(bytes_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str bytes_all(File f, Int n) {
+    Bytes v = (Bytes) ((Bytes(8)) f"by{n}");
+    RBytes a = bytes_rec(RBytes {.v = v, .n = 0}, 0);
+    NBytes b = bytes_nest(NBytes {.r = RBytes {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(Bytes) c = bytes_list([v], 0);
+    Int d = match (bytes_opt(Some(v), 0)) { Some(x) => bytes_check(x, n), None => -1 };
+    Int e = match (bytes_res(Ok(v), 0)) { Ok(x) => bytes_check(x, n), Err(m) => -1 };
+    return f"bytes {bytes_check(a.v, n)} {a.n} {bytes_check(b.r.v, n)} {b.r.n} {bytes_check(c[0], n)} {d} {e}";
+}
+
+type RWlist = { List(Int(128)) v; Int n; };
+type NWlist = { RWlist r; Str tag; };
+Int wlist_check(List(Int(128)) x, Int n) { return (Int) ((x[0] >> 98) + x[1]); }
+List(Int(128)) wlist_fresh(List(Int(128)) x, Int i) { return [x[0] + (Int(128)) junk(i), x[1]]; }
+RWlist wlist_rec(RWlist a, Int i) { if (i >= steps()) { return a; } return wlist_rec(RWlist {.v = wlist_fresh(a.v, i), .n = a.n + 1 + junk(i)}, i + 1); }
+NWlist wlist_nest(NWlist a, Int i) { if (i >= steps()) { return a; } return wlist_nest(NWlist {.r = RWlist {.v = wlist_fresh(a.r.v, i), .n = a.r.n + 1 + junk(i)}, .tag = a.tag}, i + 1); }
+List(List(Int(128))) wlist_list(List(List(Int(128))) a, Int i) { if (i >= steps()) { return a; } return wlist_list([wlist_fresh(a[0 + junk(i)], i)], i + 1); }
+Option(List(Int(128))) wlist_opt(Option(List(Int(128))) a, Int i) { if (i >= steps()) { return a; } return wlist_opt(match (a) { Some(x) => if (junk(i) == 0) { Some(wlist_fresh(x, i)) } else { None }, None => None }, i + 1); }
+Result(List(Int(128)), Str) wlist_res(Result(List(Int(128)), Str) a, Int i) { if (i >= steps()) { return a; } return wlist_res(match (a) { Ok(x) => if (junk(i) == 0) { Ok(wlist_fresh(x, i)) } else { Err("lost") }, Err(e) => Err(e) }, i + 1); }
+@requires(filesystem)
+Str wlist_all(File f, Int n) {
+    List(Int(128)) v = [(Int(128)) 1 << 100, (Int(128)) n];
+    RWlist a = wlist_rec(RWlist {.v = v, .n = 0}, 0);
+    NWlist b = wlist_nest(NWlist {.r = RWlist {.v = v, .n = 0}, .tag = "t"}, 0);
+    List(List(Int(128))) c = wlist_list([v], 0);
+    Int d = match (wlist_opt(Some(v), 0)) { Some(x) => wlist_check(x, n), None => -1 };
+    Int e = match (wlist_res(Ok(v), 0)) { Ok(x) => wlist_check(x, n), Err(m) => -1 };
+    return f"wlist {wlist_check(a.v, n)} {a.n} {wlist_check(b.r.v, n)} {b.r.n} {wlist_check(c[0], n)} {d} {e}";
+}
+
+@requires(filesystem)
+Int main() {
+    Bool w = filesystem.write_all("handle_moves.txt", "seven b");
+    File f = filesystem.open("handle_moves.txt");
+    Int n = rt 3;
+    println(file_all(f, n));
+    println(bytes_all(f, n));
+    println(wlist_all(f, n));
+    // The carried copies name the file f names: closed through f, the
+    // copy a loop returned is closed too.
+    RFile kept = file_rec(RFile {.v = f, .n = 0}, 0);
+    Bool closed = filesystem.close(f);
+    println(f"{w} {filesystem.is_open(kept.v)} {closed}");
+    return 0;
+}

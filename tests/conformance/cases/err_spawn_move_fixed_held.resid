@@ -1,0 +1,10 @@
+// A File in a fixed-capacity value held by an Option (or a list, map,
+// Result or sum) is out of the run-time move's reach (its layout there is
+// its own), so a spawn may not capture it (spec §19).
+@requires(filesystem)
+Int main() {
+    File f = filesystem.open("@TMP@/in.txt");
+    Option(List(File, 1)) o = Some([f]);
+    Result(Int, RegionError) r = spawn (filesystem) { return match (o) { Some(l) => filesystem.read_some(l[0], 2).len(), None => 0 }; };
+    return 0;
+}

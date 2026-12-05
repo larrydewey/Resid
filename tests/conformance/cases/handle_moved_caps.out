@@ -1,0 +1,4 @@
+200000 3 3
+read: ok 3
+write: failed: capability not granted: filesystem (write)
+false false true

@@ -32,11 +32,13 @@ answer to "what time is it" is knowledge the program does not have. See
 | `exists(path)`, `is_dir(path)` | `Bool` | read |
 | `list_dir(path)` | `List(Str)` | read |
 | `sha256(path)` | `List(Int)`, 32 bytes, without loading the file | read |
-| `open(path)` → `File`, `read_handle(File)` → `Str`, `close(File)` | | read |
+| `open(path)` → `File`, `read_handle(File)` → `Str` | | read |
+| `close(File)` | `Bool`: the open file ended for every copy of the `File`. A write, so code under a read-only grant cannot close a `File`, even one it opened. The end of a `with` closes the `File`s it binds: read-only code may `with` only a `File` it opens in the header itself (`with (File f = filesystem.open(p))`) | write |
 | `read_some(File, n)` | `List(UInt(8))`: the next `n` bytes from the handle's offset, fewer only at the end of the file, empty there | read |
 | `read_at(File, offset, n)` | `List(UInt(8))`: `n` bytes at `offset` (fewer at the end, empty past it); the handle's offset does not move | read |
 | `size(File)` | `Int`: the file's size, `-1` when the handle is closed or not a regular file | read |
 | `is_open(File)` | `Bool`: the handle holds an open file | read |
+| `read_failed(File)` | `Bool`: a read through this `File` (any copy of it) has failed since it was opened; stays `true` (a later read that works, and `close`, keep it) | read |
 | `create(path)` → `File` | open for writing: created, or an existing file truncated | write |
 | `create_new(path)` → `File` | open for writing only when nothing is at the path: an existing file, directory or symbolic link (even a dangling one) is refused | write |
 | `create(path, mode)`, `create_new(path, mode)` → `File` | the same, with the file's permission bits exactly `mode` (`0` to `0x1FF`, i.e. `0o777`; `384` = `0x180` = `0o600` is owner-only) whatever the umask. Never through a symbolic link at the last component; `create(path, mode)` also refuses one in any directory component, while `create_new(path, mode)` follows those as `open` does. `create` takes an existing file only when it is a regular file the program's user owns, with one link (see [Permissions](#permissions)) | write |
@@ -59,7 +61,26 @@ answer to "what time is it" is knowledge the program does not have. See
 | `sync(path)` | `Bool` | write (fsync: a file's data, or a directory's entries, reach the disk) |
 | `truncate(path, len)` | `Bool` | write (cut, or extended with zeros, to `len` bytes) |
 
-`filesystem(readonly)` grants the read verbs only.
+Whole-file reads (`read_all`, `read_bytes`, `read_bytes_u8`, `sha256`,
+and `read_handle` through a `File`) read to the end of the file, whatever
+size it reports, so a `/proc` file or a FIFO gives its content. A read
+that fails fails the whole read: the result is what an unreadable file
+gives (`""` or no bytes), never the part read before the failure (nor its
+hash). A regular file that ends before the size it reported has failed
+too, unless it really shrank, on file systems whose sizes are their
+contents: the disk and network file systems (ext4, xfs, btrfs, zfs,
+tmpfs, overlay, nfs, smb, ...) and FUSE outside `/proc` and `/sys`. On any
+other (`/proc`, sysfs, mqueue, selinuxfs, ...) the end is the end.
+`read_range` and `read_range_u8` follow the same rule: a range that
+reaches past such a short end gives nothing. A device that never
+ends (`/dev/zero`) is read until the memory budget stops the program.
+
+`filesystem(readonly)` grants the read verbs only. `close` is a write:
+it ends the open file for every copy of the `File`, so read-only code
+lets go of a `File` by opening it in a `with` header,
+`with (File f = filesystem.open(p)) { ... }` (or reads with
+`read_range(path, offset, n)`, which holds no handle). A `with` over any
+other `File` is a write too.
 
 A file is read or written **in pieces** through one `File`, so a large one
 never has to be held in memory whole:
@@ -80,12 +101,20 @@ dropped without either keeps its descriptor until the program exits, so
 open one with `with` or close it on every path. An open that fails still
 gives a `File`, one that `is_open` says is not open; every verb on it
 fails (`false`, `-1` or an empty list). A write that fails returns
-`false` and leaves the handle open; a *read* that fails closes it, after
-returning the bytes read before the failure, so an empty piece from a
-handle that `is_open` still is the end of the file, and one from a closed
-handle is an error. `n <= 0` or a negative offset reads nothing and
-leaves the handle as it was. Writes through a handle opened by `open`,
-and reads through one opened by `create`, fail (the read closes it).
+`false` and leaves the handle open; so does a *read* that fails, after
+returning the bytes read before the failure. A read never closes a
+`File`: its copies may be in use elsewhere, and code that may read may
+not close (`close` is a write). It sets the `File`'s flag instead:
+`read_failed(f)` is `true` once a read through any copy of `f` has
+failed (EIO, a directory, a `File` open for writing only) and stays
+`true`, so a loop that reads until an empty piece asks it once at the
+end: an empty piece with `read_failed` false is the end of the file.
+A regular file that ends before its reported size (on a file system
+whose sizes are its contents, and not because it shrank; see the
+whole-file reads below) sets it too. `read_failed` is a read, so
+read-only code may ask it. `n <= 0` or a negative offset reads nothing and leaves the
+handle as it was. Writes through a handle opened by `open`, and reads
+through one opened by `create`, fail (the handle stays open).
 `create` follows a symbolic link at the path as `write_bytes` does;
 `create_new` (`O_EXCL`) never does. Both make the file with mode 0666 less
 the umask; secrets go through `write_secret` (owner-only), never
@@ -181,10 +210,10 @@ Result(File, Str) open_database(Str path) {
 `LockNotOpen`, `LockReadOnly`, `LockFailed`) tells "someone else has it"
 from a failure.
 
-A read through a `File` that fails closes it (an empty piece from an open
-`File` is the end of the file; see above), and closing lets go of its
-lock. A read through a `File` open for writing only (`create`,
-`create_new`) is such a failure, so read through an `open_rw` `File`.
+Closing a `File` lets go of its lock; a read that fails does not (it
+leaves the `File` open; see above). A read through a `File` open for
+writing only (`create`, `create_new`) fails, so read through an
+`open_rw` `File`.
 
 The lock is advisory: it keeps out only programs that also take it. Taking
 and letting go of a lock are writes, so `filesystem(readonly)` does not

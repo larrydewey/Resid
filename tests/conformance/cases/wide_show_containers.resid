@@ -1,0 +1,23 @@
+// Wide integers in containers show every limb (a set, map or Option once
+// printed a 256-bit value by its low word: 0), and as set elements and map
+// keys hash by every limb (keys equal mod 2^64 once all collided: the
+// 200,000 below took minutes, a chain each).
+Set(Int(256)) big_set(Int i, Int n, Set(Int(256)) acc) { if (i >= n) { return acc; } return big_set(i + 1, n, acc.insert(((Int(256)) i) << 64)); }
+
+Int main() {
+    Set(Int(256)) s = {((Int(256)) 5) << 250, (Int(256)) 0 - 3};
+    List(Int(256)) l = [((Int(256)) 1) << 200, (Int(256)) 7];
+    List(UInt(512)) u = [((UInt(512)) 1) << 500];
+    Map(Int(256), Int) m = {((Int(256)) 1) << 130: 4};
+    Map(Str, UInt(256)) mv = {"a": ((UInt(256)) 1) << 255};
+    Option(Int(256)) o = Some(((Int(256)) 3) << 100);
+    Set(Int(128)) t = {((Int(128)) 1) << 100};
+    Set(UInt(128)) w = {((UInt(128)) 1) << 127};
+    println(f"{s}");
+    println(f"{l} {u}");
+    println(f"{m} {mv}");
+    println(f"{o} {t} {w}");
+    Set(Int(256)) b = big_set(0, 200000, {});
+    println(f"{b.len()} {b.contains(((Int(256)) 199999) << 64)} {b.contains(((Int(256)) 200000) << 64)}");
+    return 0;
+}

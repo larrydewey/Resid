@@ -11,7 +11,14 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
 
 - The Result's type is declared where it goes (a binding or a return);
   the region's returns are checked against its `T`, and every path must
-  return. A region returns values, not handles.
+  return. A region returns values, not open files: its `T` may not reach
+  `File` anywhere, through a record's field, a sum's variant, `Option`,
+  `Result`, `List`, `Map`, `Set`, a generic type's argument or an alias.
+  The checker names the path to the File (`Held -> Held.f: File`). A
+  closure the region returns may not capture anything that reaches `File`
+  (every lambda in the region and in the functions it calls is checked; a
+  closure from outside the region is refused, since its captures cannot
+  be known). Close the file inside the region and return what was read.
 - The capabilities are listed explicitly, and the child's list must not
   exceed the parent's (`E0214`).
 - The child receives a fresh capability environment: the spawn body and

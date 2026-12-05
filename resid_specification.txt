@@ -1279,8 +1279,60 @@ Rules:
     reached any other way is bounded by that frame
     when it runs (§21.3).
   - Residual forcing uses only the child’s CapEnv.
-  - Returns pure values or residuals.
+  - Returns pure values or residuals, never open files:
+    a region's result type may not reach File, at the
+    top or through a record's field, a sum's variant,
+    Option, Result, List, Map, Set, a generic type's
+    argument or an alias. The checker refuses one and
+    names the path to the File (Held -> Held.f: File).
+    A generic type counts as holding its arguments
+    whether or not it uses them. A closure the region
+    may return (its result type can hold one) may not
+    capture anything that reaches File either: every
+    lambda in the region and in each function it calls
+    or names, transitively, is checked by the types of
+    what it captures (a type parameter counts as a
+    possible File). A closure brought in from outside
+    the region, or a call of a behavior verb, makes the
+    result's closures unknown, and is refused. Close the
+    file inside the region and return what was read.
   - Mutable handles moved; immutable views shareable.
+    A variable the region captures whose type reaches
+    File (a File, or a record, sum, Option, Result,
+    List, Map or generic holding one, through aliases)
+    is moved into it: the spawning code may not use it
+    after the spawn (refused when the checker sees the
+    use by that variable's name). A closure that
+    carries a File (one of its lambdas, or a function
+    its value calls that can return a closure, captures
+    a value reaching File, or another such closure)
+    cannot be captured at all: make it inside the
+    region from the value holding the File. A closure
+    of unknown origin (a parameter, a pattern) may be
+    captured, but is refused a later use, and a File
+    it carries is not moved: the job's uses of it fail
+    as below.
+    The move is enforced at run time, whatever name or
+    value a copy went through (File g = f, a list
+    element, a record copy, a function's or a closure's
+    result, a loop's next iteration): when the spawn
+    starts, on the spawning thread and before its job
+    can run, every File the captured values hold
+    becomes the job's. Copies of a File share one box,
+    so every copy in the spawning code, through any
+    alias, then belongs to the job too: a verb that
+    acts on it (a read, a write, size, close, a lock,
+    a mode) stops the spawning code with "this File
+    was moved into a spawn region" (in a spawn region
+    of its own, that region's Err), without touching
+    the descriptor; is_open reports false and
+    read_failed true there, and the end of a `with`
+    over it does nothing. A File held in several places
+    of the captured values moves once, and the job's
+    references all reach it. A File a second spawn
+    captures after an earlier one took it stays with
+    the first job: the second job's uses of it fail
+    with the same error (that region's Err).
   - Child failure → Err(RegionError) to parent.
   - Nested spawn permitted.
   - Scheduler implementation-defined.
@@ -1318,10 +1370,11 @@ only where `main` (or a `test` block) declares it:
 
 @requires entries take the same modes as sandboxes; a
 read-only grant does not cover a write (filesystem write
-verbs, process.run, clock.sleep_ns, terminal raw mode,
-binding a listener to an address other than loopback, a
-device descriptor whose `write` is true). Every use of
-`process` is a write: process(readonly) covers none of its
+verbs, close among them, a `with` that binds a File it
+did not open in its own header, process.run,
+clock.sleep_ns, terminal raw mode, binding a listener to
+an address other than loopback, a device descriptor whose
+`write` is true). Every use of `process` is a write: process(readonly) covers none of its
 verbs or builtins (the debugger, the pty, confinement).
 The run-time guard of a sandbox or spawn frame classes
 each call as the compile-time check does.
@@ -2062,16 +2115,53 @@ append_bytes take a List(Int) or a List(UInt(8))),
 write_secret (write; owner-only mode 0600, no symlink
 follow), append_bytes (write), write_hex and append_hex (write; the
 bytes a hex string spells), sha256 (a file's SHA-256 as 32 bytes,
-computed without materializing its contents), exists, is_dir,
+computed without materializing its contents; none when a read
+fails, never the hash of a part), exists, is_dir,
 list_dir, create_dir (write), remove (write; a file or an empty
 directory), rename (write; atomic within one file system), size (a
 file's size in bytes, -1 when it cannot be read), modified_ms (its
 modification time in ms since the Unix epoch, -1 likewise),
 read_range (up to n bytes at an offset; fewer at the end, none when
-it cannot be read), write_at (write; bytes at an offset, the file
+it cannot be read or a read fails), write_at (write; bytes at an offset, the file
 created when missing), sync (write; fsync of a file or a directory),
 truncate (write; a file cut or zero-extended to a length), open,
-read_handle, close.
+read_handle, close (write: it ends the open file for every copy
+of the File, so code under a read-only grant cannot close one,
+not even a File it opened itself). The end of a `with` closes
+each File it binds. Under a read-only grant a `with` may bind
+only a File it opens in its own header (`with (File f =
+filesystem.open(p))`, or create, create_new, open_rw): binding
+any other File (a parameter, a captured or outer variable, a
+call's result) is a write, like close, at compile time and in
+the run-time guard.
+
+Whole-file reads (read_all, read_bytes, read_bytes_u8, sha256 by
+path, read_handle through a File) read the file to its end,
+whatever size it reports: a /proc file or a FIFO, which reports
+0, gives its content, and a sysfs file reporting 4096 gives what
+it has. A read that fails fails the whole read (a read a signal
+interrupts is made again): it gives what an unreadable file gives
+("" or no bytes; sha256 no bytes), never the part read before the
+failure or its hash. A regular file that ends before the size it
+had when the read began has failed the same way, unless it really
+shrank (its size now says so), on a file system whose sizes are
+its contents: ext2/3/4, xfs, btrfs, f2fs, zfs, bcachefs, jfs,
+reiserfs, nilfs, tmpfs, ramfs, overlay, nfs, cifs/smb, ceph, 9p,
+gfs2, ocfs2, vfat, exfat, ntfs, hfs, iso9660, udf, erofs,
+squashfs, and FUSE outside /proc and /sys (lxcfs emulates those;
+judged by /proc/self/fd/N, the kernel's own path, with symbolic
+links and `..` resolved; without /proc, by the path the program
+opened it by, normalised as text (`//`, `/./`, `/..`), where a
+path under /proc/self, /proc/thread-self or /proc/<pid>, a
+relative one, or none counts as outside. A symbolic link reaching
+an lxcfs file is then judged by the link's own path).
+There a short end is a device or a server cutting the file off.
+On any other (proc, sysfs, mqueue, selinuxfs, binfmt_misc,
+hugetlbfs, nfsd, ...) a file's size need not be its content, and
+the end is its end. read_range gives nothing when a read fails,
+or when its range reaches past where such a file ended short of
+the size it had. A device that never ends
+(/dev/zero) is read until the memory budget stops the program.
 
 Files in pieces, through one File handle: create (write; created,
 or an existing file truncated) and create_new (write; refuses
@@ -2083,10 +2173,30 @@ a List(UInt(8)), fewer only at the end of the file and empty
 there; read_at(f, offset, n) the n bytes at offset (empty past
 the end) without moving the offset; size(f) the file's size (-1
 when closed or not a regular file); is_open(f) whether f holds an
-open file. A failed open gives a File that is not open; a failed
-read closes the File, so an empty piece from an open File is the
-end of the file. Copies of a File name the same open file; close
-or the end of a `with` closes it.
+open file. A failed open gives a File that is not open. A failed
+read through a File gives the bytes read before the failure
+(read_some, read_at; none when it failed at once: a File open for
+writing only, a directory, an I/O error), or "" (read_handle, a
+whole-file read), and leaves the File open:
+a read never ends a File, whose copies other code may still use,
+as a read-only grant may read but not close. It sets the File's
+read-failed flag instead: read_failed(f) is true once any read
+through any copy of f has failed, and stays true (a later read
+that works, and a close, keep it), so a loop that reads until an
+empty piece asks it once at the end to tell a failure from the
+end of the file. A read through a File of a regular file that
+ends before the size it had (the read found its end short of
+it), on a file system whose sizes are its contents (see the
+whole-file reads above), and not because it shrank (its size now
+says so), has failed too: it gives what it read and sets the
+flag. read_failed is a read. A closed or never opened File
+reads nothing and sets no flag (is_open tells those apart).
+Copies of a File name the same open file; close or the end of
+a `with` closes it.
+Closing a File frees its descriptor at once, but the small box
+the File's copies share (about 48 bytes) stays allocated until the
+process ends, so a copy kept after close still reads as closed
+and never as some later file (SECURITY.md, Memory safety).
 
 create(path, mode) and create_new(path, mode) (write) are create
 and create_new with the file's permission bits exactly mode,
@@ -2121,8 +2231,8 @@ have), 1 when another open file holds it, 2 when f is open for
 reading only, -1 when f is not open or the lock cannot be taken.
 The lock belongs to the open file (flock(2)), not to the process
 or the path: two Files opened on one file conflict in one process
-as in two, and it is let go when the File is closed (a failed
-read closes it) or the process ends, however it ends. unlock(f)
+as in two, and it is let go when the File is closed or the
+process ends, however it ends. unlock(f)
 (write) lets go of it, keeping f open (true also when f held
 none). lib/filelock.resid gives the lock as Result(Bool,
 LockError), where LockHeld means another open file holds it.

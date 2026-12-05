@@ -1,0 +1,52 @@
+// A read through a File that fails leaves the File open and sets its
+// read_failed flag (spec §16), so an empty piece from an open File is
+// told apart from the end of the file: EIO (/proc/self/mem at offset 0),
+// EISDIR (a directory), EBADF (a File open for writing only) set it; the
+// end of a file, a real empty file and a closed File do not. The flag is
+// the File's: every copy sees it, it stays set (a later close keeps it),
+// and it is a read, so read-only code may ask it. A whole-file read by
+// path that fails gives nothing, never the part read before the failure.
+type Held = { File f; Int n; };
+
+sandbox (filesystem(readonly)) {
+    Bool ro_failed(File f) { return filesystem.read_failed(f); }
+}
+
+@requires(filesystem)
+Str piece(Str what, File f) {
+    List(UInt(8)) p = filesystem.read_some(f, 16);
+    return f"{what}: {p.len()} bytes, open {filesystem.is_open(f)}, failed {filesystem.read_failed(f)}";
+}
+
+@requires(filesystem)
+Int main() {
+    println(piece("/proc/self/mem (EIO)", filesystem.open("/proc/self/mem")));
+    println(piece("directory (EISDIR)", filesystem.open("@TMP@")));
+    println(piece("write-only (EBADF)", filesystem.create("@TMP@/wo.bin")));
+    Bool w = filesystem.write_all("@TMP@/empty.txt", "");
+    println(piece("an empty file", filesystem.open("@TMP@/empty.txt")));
+    File r = filesystem.open("@TMP@/in.txt");
+    Int got = filesystem.read_some(r, 64).len() + filesystem.read_some(r, 64).len();
+    println(f"to the end: {got} bytes, failed {filesystem.read_failed(r)}");
+    File d = filesystem.open("@TMP@");
+    println(f"read_at on a directory: {filesystem.read_at(d, 0, 4).len()}, failed {filesystem.read_failed(d)}");
+    File wo = filesystem.create("@TMP@/wo2.bin");
+    Bool wr = filesystem.write_handle(wo, [1, 2, 3]);
+    println(f"read_handle on write-only: [{filesystem.read_handle(wo)}], failed {filesystem.read_failed(wo)}, open {filesystem.is_open(wo)}");
+
+    // Copies: the flag set through one copy is seen through the others.
+    File m = filesystem.open("/proc/self/mem");
+    Held h = Held {.f = m, .n = 1};
+    List(File) l = [m];
+    println(f"before: {filesystem.read_failed(h.f)} {filesystem.read_failed(l[0])}");
+    Int n0 = filesystem.read_at(l[0], 0, 8).len();
+    println(f"after a failed read through a list's copy: {filesystem.read_failed(m)} {filesystem.read_failed(h.f)} read-only {ro_failed(m)}");
+    Bool c = filesystem.close(m);
+    println(f"closed: open {filesystem.is_open(h.f)}, failed {filesystem.read_failed(h.f)}");
+    File x = filesystem.open("@TMP@/missing");
+    println(f"never open: failed {filesystem.read_failed(x)}");
+
+    // Whole-file reads by path give nothing when a read fails.
+    println(f"by path: read_bytes {filesystem.read_bytes("@TMP@").len()} read_all [{filesystem.read_all("@TMP@")}] sha256 {filesystem.sha256("@TMP@").len()} in.txt {filesystem.sha256("@TMP@/in.txt").len()}");
+    return 0;
+}

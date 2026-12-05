@@ -2647,6 +2647,7 @@ Int dh_write_all(Int fd, Int p, Int i, Int n) {
 Int dh_read_all(Int fd, Int p, Int i, Int n) {
     if (i >= n) { return i; }
     Int r = sc(0, fd, p + i, n - i);
+    if (r == 0 - 4) { return dh_read_all(fd, p, i, n); }   // EINTR: again
     if (r < 0) { return r; }
     if (r == 0) { return i; }
     return dh_read_all(fd, p, i + r, n);

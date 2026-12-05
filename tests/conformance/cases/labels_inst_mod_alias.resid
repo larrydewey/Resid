@@ -1,0 +1,13 @@
+// A Show instance whose function comes from an aliased module (km.gshow,
+// generic): found by its last name part, and outside data (E0291).
+import "_lbgen.resid" as km;
+type Mine = { Int n; };
+Show(Mine) = km.gshow;
+@requires(filesystem(readonly), declassify)
+Int main() {
+    Bool c = str_len(f"{Mine {.n = 1}}") > 1;
+    Secret(Int) s = secret(rt 5);
+    Int v = if (c) { declassify(s, "shown when the file decides") } else { 0 };
+    println(f"{v}");
+    return 0;
+}

@@ -1,0 +1,29 @@
+// An instance function that reads outside data (@TMP@/in.txt) decides
+// what an instance use returns; a declassify decided by it is reported
+// (E0291) under `--profile check`, as a direct call's would be. The labels
+// pass joins what an instance's functions acquire into each use: the
+// instance named as a value, a builtin that calls instances (sort,
+// compare, least), an operator, a map or set operation, an f-string, a
+// generic function's call through @needs (compare_needs).
+type KeyRec = { Int n; };
+@requires(filesystem(readonly))
+Int flip() { return filesystem.read_bytes_u8("@TMP@/in.txt").len(); }
+@requires(filesystem(readonly))
+Int key_order(KeyRec a, KeyRec b) { return if (flip() > 0) { b.n - a.n } else { a.n - b.n }; }
+@requires(filesystem(readonly))
+KeyRec key_least(KeyRec a, KeyRec b) { return if (key_order(a, b) <= 0) { a } else { b }; }
+@requires(filesystem(readonly))
+KeyRec key_greatest(KeyRec a, KeyRec b) { return if (key_order(a, b) >= 0) { a } else { b }; }
+Ord(KeyRec) = { .compare = key_order, .least = key_least, .greatest = key_greatest };
+@requires(filesystem(readonly))
+@needs(Ord(T))
+Bool before(T a, T b) { return compare(a, b) < 0; }
+
+@requires(filesystem(readonly), declassify)
+Int main() {
+    Bool c = before(KeyRec {.n = 1}, KeyRec {.n = 2});
+    Secret(Int) s = secret(rt 5);
+    Int v = if (c) { declassify(s, "shown when the file decides") } else { 0 };
+    println(f"{v}");
+    return 0;
+}

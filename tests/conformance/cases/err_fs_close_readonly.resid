@@ -1,0 +1,10 @@
+// close is a write (spec §20): it ends a File that copies elsewhere may
+// still hold, so a read-only grant does not cover it, even for the File
+// the same code opened.
+@requires(filesystem(readonly))
+Int main() {
+    File f = filesystem.open("/etc/hostname");
+    Int n = filesystem.read_handle(f).len();
+    if (filesystem.close(f)) { return 0; }
+    return n;
+}

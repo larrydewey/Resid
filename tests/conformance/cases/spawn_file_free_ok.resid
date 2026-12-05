@@ -1,0 +1,20 @@
+// A spawn returning a File-free record (generic, nested, recursive, from an
+// imported module) passes the §19 check; the region closes its own File.
+import "_spawn_file_mod.resid";
+type Info = { Str name; Int size; List(Int) bytes; Option(Str) note; };
+type Box(T) = { T v; };
+type Filed = { Int n; List(Tree) t; };
+@requires(filesystem)
+Int main() {
+    Result(Box(Info), RegionError) r = spawn (filesystem) {
+        File g = filesystem.open("@TMP@/in.txt");
+        Int s = filesystem.size(g);
+        Bool c = filesystem.close(g);
+        return Box {.v = Info {.name = "p1", .size = s, .bytes = [1, 2], .note = None}};
+    };
+    Result(Filed, RegionError) r2 = spawn () { return Filed {.n = 3, .t = []}; };
+    Int a = match r { Ok(b) => b.v.size, Err(e) => -1 };
+    Int b = match r2 { Ok(f) => f.n, Err(e) => -1 };
+    println(f"{a} {b}");
+    return 0;
+}

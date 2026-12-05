@@ -417,8 +417,33 @@ Bool lw_all_scalar_at(LW w, Str fields, Int i) {
 }
 
 // Keys adopt the wanted key type only for fixed-capacity parts: a key
-// widened past its lookups' type would hash apart from them.
-Str lw_map_key_want(Str want) { return if (lw_mentions_fixed(want)) { lw_want_arg(want, "Map", 0) } else { "" }; }
+// widened past its lookups' type would hash apart from them. And for a
+// wide integer key (lw_wide_key): its lookups are boxes of that type, and
+// a literal's bare integer key stored as an Int was never found.
+Str lw_map_key_want(Str want) { return if (lw_mentions_fixed(want) || lw_wide_key(lw_want_arg(want, "Map", 0))) { lw_want_arg(want, "Map", 0) } else { "" }; }
+
+Bool lw_wide_key(Str t) { return t != "" && is_wide_box(num_norm_cg(t)); }
+
+// Whether a type holds, at any depth of its arguments, a Map or Set keyed
+// by a wide integer: a literal of it must reach its wanted type through
+// Some/Ok/Err, a branch or an arm (lw_expr_as), or it stores Int keys
+// that the map's own lookups, keys() and moves read as wide boxes.
+Bool lw_wide_keyed(Str t0) {
+    Str t = str_trim(t0);
+    if (t == "") { return false; }
+    if (ty_is(t, "Map(") && lw_wide_key(lw_want_arg(t, "Map", 0))) { return true; }
+    if (ty_is(t, "Set(") && lw_wide_key(lw_want_arg(t, "Set", 0))) { return true; }
+    return lw_any_wide_keyed(ty_args_cg(t), 0);
+}
+
+Bool lw_any_wide_keyed(List(Str) ts, Int i) {
+    if (i >= ts.len()) { return false; }
+    return lw_wide_keyed(ts[i]) || lw_any_wide_keyed(ts, i + 1);
+}
+
+// A map key or set element of a wide integer type, made of that type: a
+// literal `5` in `m.get(5)` or `{5, 7}` is an Int until then.
+GT lw_key_as(GT v, Str kt) { return if (lw_wide_key(kt)) { lw_adopt(v, kt) } else { v }; }
 
 // cg_map_or_set_lit (map form) and cg_map_lit_rest.
 GT lw_map_lit(LW w, Int id, List(Str) env, GT c) {
@@ -464,7 +489,8 @@ GT lw_map_rest(LW w, Int id, Int i, Str kt, Str vt, List(Str) env, GT m) {
 
 // cg_map_or_set_lit (set forms) and cg_set_lit_rest.
 GT lw_set_lit(LW w, Int id, List(Str) env, GT c) {
-    Str we = lw_want_arg(w.want, "Set", 0);
+    Str we0 = lw_want_arg(w.want, "Set", 0);
+    Str we = if (lw_mentions_fixed(we0) || lw_wide_key(we0)) { we0 } else { "" };
     GT first0 = lw_part(w, lw_kid(w, id, 0), we, env, c);
     if (first0.err != "") { return first0; }
     GT first = lw_adopt(first0, we);
@@ -647,7 +673,7 @@ GT lw_orelse(LW w, Int id, List(Str) env, GT c, Bool start_ok) {
     GT fv0 = GT {.pos = 0, .val = "", .ty = "", .cnt = 0, .err = "", .glines = lhs.glines, .lines = q5, .tmp = lhs.tmp + 3, .lbl = l3, .tail = false};
     // The fallback is for the payload's type (a fixed-capacity literal
     // gets its own storage).
-    GT fv = lw_arm(lw_wanting(w, if (is_fixed_type(ety)) { ety } else { "" }), fb, env, fv0);
+    GT fv = lw_arm(lw_wanting(w, if (is_fixed_type(ety) || lw_wide_keyed(ety)) { ety } else { "" }), fb, env, fv0);
     if (fv.err != "") { return fv; }
     List(Str) x2 = fv.lines.concat(["br label %" + labm, labp + ":"]);
     GT c1 = GT {.pos = 0, .val = "", .ty = "", .cnt = 0, .err = "", .glines = fv.glines, .lines = x2, .tmp = fv.tmp, .lbl = max(fv.lbl, l3), .tail = false};
@@ -664,7 +690,7 @@ GT lw_orelse(LW w, Int id, List(Str) env, GT c, Bool start_ok) {
 // lin_get_else.
 GT lw_get_else(LW w, GT base, GT ka, Str kt, Str vt, Int fb, List(Str) env) {
     Int kk = lin_key_kind(kt);
-    GT kw = lin_word("", ka, kk, env, w.fs);
+    GT kw = lin_word("", lw_key_as(ka, kt), kk, env, w.fs);
     Int t1 = kw.tmp + 1;
     Str fr = f"%t{t1}";
     Str fnd = f"%t{t1 + 1}";
@@ -678,7 +704,7 @@ GT lw_get_else(LW w, GT base, GT ka, Str kt, Str vt, Int fb, List(Str) env) {
     Str labm = f"L{l0 + 4}";
     List(Str) q = kw.lines.concat(lin_kk_reg(kt)).concat([fr + " = call i128 @resid_map_find(ptr " + base.val + ", i8 " + lin_kk_txt(kt) + ", i64 " + kw.val + f", i8 {lin_vk(vt)})", fr + "h = lshr i128 " + fr + ", 64", fnd + " = trunc i128 " + fr + "h to i64", ok + " = icmp ne i64 " + fnd + ", 0", wv + " = trunc i128 " + fr + " to i64", lin_from_word(pv, wv, vt), "br i1 " + ok + ", label %" + labp + ", label %" + labf, labf + ":"]);
     GT fv0 = GT {.pos = 0, .val = "", .ty = "", .cnt = 0, .err = "", .glines = kw.glines, .lines = q, .tmp = t1 + 4, .lbl = l0 + 4, .tail = false};
-    GT fv = lw_arm(w, fb, env, fv0);
+    GT fv = lw_arm(if (lw_wide_keyed(vt)) { lw_wanting(w, vt) } else { w }, fb, env, fv0);
     if (fv.err != "") { return fv; }
     Int tr = fv.tmp + 1;
     Str res = f"%t{tr}";
@@ -1744,8 +1770,8 @@ Bool lw_marg_ctx(LW w, Int id, Int i) { return lw_sib_wants(w, id, i + 1, 0) || 
 GT lw_marg_as(LW w, Int id, Int i, Str want, List(Str) env, GT c) {
     if (i + 1 >= w.g.ns[id].nk) { return lw_gerr("method arity", c); }
     Str ak = lw_kind(w, lw_kid(w, id, i + 1));
-    Bool lit = ak == "list" || ak == "map";
-    if (!lit && !is_fixed_type(want) && !lw_mentions_fixed(want)) { return lw_expr_sc(w, lw_kid(w, id, i + 1), env, c, lw_marg_ctx(w, id, i)); }
+    Bool lit = ak == "list" || ak == "map" || ak == "set";
+    if (!lit && !is_fixed_type(want) && !lw_mentions_fixed(want) && !lw_wide_keyed(want)) { return lw_expr_sc(w, lw_kid(w, id, i + 1), env, c, lw_marg_ctx(w, id, i)); }
     return lw_expr_as(w, lw_kid(w, id, i + 1), want, env, c);
 }
 
@@ -2068,8 +2094,8 @@ GT lw_expr_as(LW w, Int id, Str want, List(Str) env, GT c) {
     // to its branches (a literal there gets its own storage).
     Str bk = lw_kind(w, id);
     Bool branches = bk == "ifx" || bk == "match" || bk == "tern" || bk == "bexpr" || bk == "paren";
-    Bool cwant = ty_is(want, "List(") || ty_is(want, "Map(");
-    if (branches && (lw_mentions_fixed(want) || lw_fixed_bkind(want) || cwant)) { return lw_expr(lw_wanting(w, want), id, env, c); }
+    Bool cwant = ty_is(want, "List(") || ty_is(want, "Map(") || ty_is(want, "Set(");
+    if (branches && (lw_mentions_fixed(want) || lw_fixed_bkind(want) || cwant || lw_wide_keyed(want))) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A fresh builder where a fixed-capacity one is expected: no storage
     // yet (fb_block allocates it on first use).
     if (lw_fixed_bkind(want) && lw_kind(w, id) == "call" && w.g.ns[id].nk == 0 && fn_index(w.fs, lw_text(w, id)) < 0) {
@@ -2079,10 +2105,12 @@ GT lw_expr_as(LW w, Int id, Str want, List(Str) env, GT c) {
     // A container literal or constructor whose parts are fixed-capacity
     // values gives each part its type.
     Bool parts = (bk == "list" && !is_fixed_type(want)) || bk == "map" || bk == "set" || bk == "call";
-    if (parts && lw_mentions_fixed(want)) { return lw_expr(lw_wanting(w, want), id, env, c); }
+    if (parts && (lw_mentions_fixed(want) || lw_wide_keyed(want))) { return lw_expr(lw_wanting(w, want), id, env, c); }
+    // A spawn's returns are lowered for its value type (lw_spawn_mode).
+    if (bk == "spawn" && lw_wide_keyed(want)) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A container literal takes the wanted type's parts: raw slots are read
     // as the declared element type, so the literal must store that.
-    Bool lit_want = (bk == "list" && ty_is(want, "List(")) || (bk == "map" && ty_is(want, "Map("));
+    Bool lit_want = (bk == "list" && ty_is(want, "List(")) || (bk == "map" && ty_is(want, "Map(")) || (bk == "set" && ty_is(want, "Set("));
     if (lit_want && !is_fixed_type(want)) { return lw_expr(lw_wanting(w, want), id, env, c); }
     // A fresh ListBuf() takes its slots' kind from the wanted element type.
     Bool lb_new = bk == "call" && lw_text(w, id) == "ListBuf" && w.g.ns[id].nk == 0 && ty_is(want, "ListBuf(");
@@ -2808,8 +2836,9 @@ GT lw_map_method(LW w, Int id, GT base, Str m, List(Str) env) {
     if (m == "len") { return lw_rt1(base, "i64", "@resid_map_len(ptr " + base.val + ")", "Int"); }
     if (m == "keys") { return lw_rawify(lw_rt1(base, "ptr", "@resid_map_keys(ptr " + base.val + ")", "List(" + kt + ")"), kt); }
     if (m == "values") { return lw_inline(fs, lw_rawify(lw_rt1(base, "ptr", "@resid_map_values(ptr " + base.val + ")", "List(" + vt + ")"), vt), vt); }
-    GT arg = lw_marg_as(w, id, 0, kt, env, base);
-    if (arg.err != "") { return arg; }
+    GT arg0 = lw_marg_as(w, id, 0, kt, env, base);
+    if (arg0.err != "") { return arg0; }
+    GT arg = lw_key_as(arg0, kt);
     Bool m_owned = lo_is(w, id, 1);
     if (m == "get") { return lw_map_get(base, arg, kt, vt, env, fs); }
     Int fv = if (m == "insert") { lw_kid(w, id, 2) } else { -1 };
@@ -2866,8 +2895,9 @@ GT lw_set_method(LW w, Int id, GT base, Str m, List(Str) env) {
     Str set_et = lin_set_elem(base.ty);
     Bool s_owned = lo_is(w, id, 1);
     Bool whole = m == "union" || m == "difference" || m == "intersection";
-    GT arg = lw_marg_as(w, id, 0, if (whole) { base.ty } else { et }, env, base);
-    if (arg.err != "") { return arg; }
+    GT arg0 = lw_marg_as(w, id, 0, if (whole) { base.ty } else { et }, env, base);
+    if (arg0.err != "") { return arg0; }
+    GT arg = if (whole) { arg0 } else { lw_key_as(arg0, et) };
     if (m == "contains" && lin_typed_key(set_et)) { return lw_map_has(base, arg, set_et, env, fs); }
     if ((m == "insert" || m == "remove") && (s_owned || lin_typed_key(set_et))) {
         Int sk = if (m == "insert") { lin_key_kind(set_et) } else { lin_key_kind(set_et) };
@@ -2946,7 +2976,7 @@ GT lw_index(LW w, Int id, List(Str) env, GT c) {
         Str vt = map_val_type_cg(base.ty);
         GT ix = lw_expr(w, ixn, env, base);
         if (ix.err != "") { return ix; }
-        return lw_map_get(base, ix, map_key_type_cg(base.ty), vt, env, w.fs);
+        return lw_map_get(base, lw_key_as(ix, map_key_type_cg(base.ty)), map_key_type_cg(base.ty), vt, env, w.fs);
     }
     if (str_find_char(base.ty, 40, 0) < 0) { return gt_err("indexing non-list " + base.ty, base); }
     Str ety = elem_type(base.ty);
@@ -4506,7 +4536,7 @@ GT lw_con_freezes(LW w, List(Int) rs, Int i, List(Str) env, GT c) {
     if (i >= rs.len()) { return c; }
     // Only a variable bound to such a type is lowered again (a ref is a
     // register or a load; a future's would wait again).
-    Str bty = ct_base_of(w.fs.ctn, w.fs.ctb, strip_owned_cg(cg_env_ty(env_lookup(env, lw_text(w, rs[i])))));
+    Str bty = ct_erase_f(w.fs, strip_owned_cg(cg_env_ty(env_lookup(env, lw_text(w, rs[i])))));
     if (!lo_whole(w.lo, bty)) { return lw_con_freezes(w, rs, i + 1, env, c); }
     GT r = lw_expr(w, rs[i], env, c);
     if (r.err != "") { return r; }
@@ -4932,7 +4962,7 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
     // `R r = spawn (...) { ... };`: the region runs while the function goes
     // on; `r` names the running region until its first use waits for it.
     if (vk == "spawn") {
-        GT sp = lw_spawn_mode(w, ve, env, gt_of_st(g), true);
+        GT sp = lw_spawn_mode(lw_wanting(w, dtyb), ve, env, gt_of_st(g), true);
         if (sp.err != "") { return st_err(sp.err, g); }
         return ST {.pos = 0, .dead = g.dead, .err = "", .env = env_add(env, "__fut_" + name + ":" + sp.val + ":" + dtyb), .glines = sp.glines, .hlines = g.hlines, .lines = sp.lines, .tmp = sp.tmp, .lbl = sp.lbl, .rety = g.rety};
     }
@@ -5001,7 +5031,10 @@ ST lw_ret(LW w, Int id, List(Str) env, Bool in_main, ST g) {
     Int rfx = lw_fx_size(g.rety);
     List(Str) renv = if (rfx > 0) { env.concat([f"#fxdst{rv}:%fx.ret:Marker"]) } else { env };
     // A returned lambda takes the function's closure return type.
-    GT v = if (lw_kind(w, rv) == "lambda" && is_fn_type(g.rety)) { lw_lambda(w, rv, g.rety, renv, gt_of_st(g)) } else { lw_expr_as(w, rv, g.rety, renv, gt_of_st(g)) };
+    // A spawn body's return: for the region's value type when it is known.
+    Str sty = if (g.rety == "__spawn") { cg_env_ty(env_lookup(env, "__spawnty")) } else { "" };
+    Str swant = if (sty != "") { sty } else { g.rety };
+    GT v = if (lw_kind(w, rv) == "lambda" && is_fn_type(g.rety)) { lw_lambda(w, rv, g.rety, renv, gt_of_st(g)) } else { lw_expr_as(w, rv, swant, renv, gt_of_st(g)) };
     if (v.err != "") { return st_err(v.err, g); }
     if (g.rety == "__spawn") {
         GT hb = box_heap_("", v, env, w.fs);
@@ -5501,7 +5534,18 @@ ST lw_with_binds(LW w, Int id, Int i, List(Str) outer, List(Str) env, Bool in_ma
     GT v = lw_expr(w, lw_kid(w, b, w.g.ns[b].nk - 1), env, gt_of_st(g));
     if (v.err != "") { return st_err(v.err, g); }
     List(Str) env2 = env_add(env_add(env, lw_text(w, b) + ":" + v.val + ":" + ty), "__with:" + v.val + ":" + ty);
-    ST g2 = ST {.pos = 0, .dead = false, .err = "", .env = env2, .glines = v.glines, .hlines = g.hlines, .lines = v.lines, .tmp = v.tmp, .lbl = v.lbl, .rety = g.rety};
+    // A File the header did not open is ended by the block's end only
+    // under a grant that may close it (gk_with_facts; spec §20): the
+    // force-time guard asks for `filesystem!` before the body runs.
+    // (A local named `filesystem` makes the header a user call, as lowering
+    // reads it: then it is not an open.)
+    Bool wopen = with_opens(w.g, lw_kid(w, b, w.g.ns[b].nk - 1)) && env_lookup(env, "filesystem") == "";
+    Bool wcheck = ct_erase_f(w.fs, ty) == "File" && !wopen;
+    Int wt = v.tmp + 1;
+    Str wg = f"@.wcap{wt}";
+    List(Str) wgl = if (wcheck) { v.glines.concat([wg + " = private unnamed_addr constant [12 x i8] c\"filesystem!\\00\""]) } else { v.glines };
+    List(Str) wl = if (wcheck) { v.lines.concat(["call void @resid_cap_check(ptr " + wg + ")"]) } else { v.lines };
+    ST g2 = ST {.pos = 0, .dead = false, .err = "", .env = env2, .glines = wgl, .hlines = g.hlines, .lines = wl, .tmp = if (wcheck) { wt } else { v.tmp }, .lbl = v.lbl, .rety = g.rety};
     return lw_with_binds(w, id, i + 1, outer, env2, in_main, g2);
 }
 
@@ -5935,11 +5979,15 @@ GT lw_lambda(LW w, Int id, Str fnty, List(Str) env, GT c) {
 List(Str) lw_clo_moves(Funcs fs, List(Str) tys, Int i, List(Str) acc) {
     if (i >= tys.len()) { return acc; }
     Str t = ct_erase_f(fs, strip_owned_cg(tys[i]));
-    Bool word = cap_is_i64_int(t) || t == "Bool" || t == "Float" || t == "Float(64)";
+    Bool word = cap_is_i64_int(t) || (cap_int(t) && ll_width_of(t) < 64) || t == "Bool" || t == "Float" || t == "Float(64)";
     // A fixed value is captured as a copy of its bytes (clos_store_lines):
     // that block moves whole when nothing in it points.
     Str fx = if (is_fixed_type(t) && lr_fx_flat(t)) { f"@resid_mv_rec(ptr %V, i64 {fx_n(fixed_bytes(t))}, i8 0, ptr %C)" } else { "" };
-    Str m = if (word) { "-" } else { if (is_fixed_type(t)) { fx } else { if (ll_ty(t) != "ptr") { "" } else { lr_move(fs, t, []) } } };
+    // A capture moves as it did before RB-52 (lr_rb52_off): a closure's
+    // mover runs wherever the closure is, a growing map of closures
+    // included, which a new capture move would make walk whole at every
+    // compaction.
+    Str m = if (word) { "-" } else { if (is_fixed_type(t)) { fx } else { if (ll_ty(t) != "ptr") { "" } else { lr_move(fs, t, [lr_rb52_off()]) } } };
     return lw_clo_moves(fs, tys, i + 1, acc.concat([m]));
 }
 
@@ -6022,8 +6070,12 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     Int ncap = cap0.n;
     Str fnm = f"@spw{w.g.ns[id].sp + 5 - w.base}";
     CapPrel pr0 = cap_prelude(cap0.ids, cap0.tys, ncap, 0, CapPrel {.lines = ["%env = ptrtoint ptr %envp to i64", "%envbase = inttoptr i64 %env to ptr"], .benv = nil_list(), .idx = 0});
-    ST g0 = ST {.pos = 0, .dead = false, .err = "", .env = pr0.benv, .glines = c.glines, .hlines = nil_list(), .lines = nil_list(), .tmp = c.tmp, .lbl = c.lbl, .rety = "__spawn"};
-    ST body = lw_block(w, lw_kid(w, id, 0), pr0.benv, false, g0);
+    // The region's value type, when its literals need it (lw_wide_keyed):
+    // its returns are lowered for it (lw_ret, `__spawnty`).
+    Str swant = lw_want_arg(w.want, "Result", 0);
+    List(Str) benv = if (lw_wide_keyed(swant)) { pr0.benv.concat(["__spawnty:x:" + swant]) } else { pr0.benv };
+    ST g0 = ST {.pos = 0, .dead = false, .err = "", .env = benv, .glines = c.glines, .hlines = nil_list(), .lines = nil_list(), .tmp = c.tmp, .lbl = c.lbl, .rety = "__spawn"};
+    ST body = lw_block(lw_wanting(w, ""), lw_kid(w, id, 0), benv, false, g0);
     if (body.err != "") { return gt_err(body.err, c); }
     List(Str) b1 = if (body.dead) { body.lines } else { body.lines.concat(["ret ptr null"]) };
     // The child runs in its own capability frame: only the spawn's list
@@ -6043,11 +6095,23 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
     LSC sc0 = lw_share_caps(w, cap0.vals, cap0.tys, 0, LSC {.g = lw_step(c, "", "", c.lines, imax(c.tmp, body.tmp)), .vals = nil_list()});
     Int tf0 = sc0.g.tmp + 1;
     Str arr = f"%t{tf0}";
+    // Spec §19, at run time: every File the region captures, directly or
+    // inside a captured value, moves into its job before the job can run
+    // (resid_job_new, then each File's box marked the job's: the
+    // resid.fmv.T visitors, lr_fmv_fns), so the spawner's other copies of
+    // it, through any alias, can no longer act on it.
+    Str jreg = f"%fmj{tf0}";
+    // Only what the region names: every variable in scope is captured.
+    Map(Str, Int) used = lw_names_used(w.g, lw_kid(w, id, 0), {});
+    List(Str) fmv = lw_fmv_calls(w.fs, sc0.vals, cap0.tys, cap0.ids, used, 0, jreg, []);
+    Str gap = lw_fmv_gaps(w.fs, cap0.tys, cap0.ids, used, 0);
+    if (gap != "") { return gt_err("a spawn region cannot capture " + gap + " inside a list, map, Option, Result or sum: a File there cannot be moved into the region (spec §19); keep it in a record, a variable or a plain list", c); }
+    List(Str) fmv2 = if (fmv.len() == 0) { fmv } else { [jreg + " = call i64 @resid_job_new()"].concat(fmv) };
     // The captures are staged in this frame (an argument array, which a
     // loop's lowering moves to the entry block) and copied by the runtime
     // under the start's catch: a refused allocation of them is then the
     // spawn's Err(RegionError), not an abort of this thread.
-    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat([arr + f" = alloca [{ncap + 1} x ptr]"]));
+    List(Str) cl5 = clos_store_lines(sc0.vals, cap0.tys, ncap, 0, arr, tf0 + 1, sc0.g.lines.concat(fmv2).concat([arr + f" = alloca [{ncap + 1} x ptr]"]));
     Int tn = tf0 + 1 + ncap * 2;
     Str r = f"%t{tn}";
     Str rtf = if (start) { "@resid_spawn_start_c" } else { "@resid_spawn_c" };
@@ -6056,6 +6120,234 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start) {
 
 // Captured values made shared (frozen maps, shared records), in order.
 type LSC = { GT g; List(Str) vals; };
+
+// The visitor call moving into the job the Files capture i holds, for
+// each capture the region names (a spawn captures every variable in
+// scope: one it does not name keeps its Files). A name the region also
+// binds counts as named (the outer one may be meant): moving a File the
+// job then does not use only fails the spawner's later uses of it.
+List(Str) lw_fmv_calls(Funcs fs, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i, Str j, List(Str) acc) {
+    if (i >= vals.len()) { return acc; }
+    Str t = ct_erase_f(fs, strip_owned_cg(tys[i]));
+    Bool go = i < ids.len() && used.contains(ids[i]) && lr_fmv_ok(fs, t);
+    List(Str) one = if (go) { ["call void @" + lr_fmv_fn(t) + "(ptr " + vals[i] + ", i64 " + j + ")"] } else { [] };
+    return lw_fmv_calls(fs, vals, tys, ids, used, i + 1, j, acc.concat(one));
+}
+
+// The first named capture whose File lies beyond the visitors (lr_fmv_gap):
+// "name (its type: the fixed-capacity T)", or "".
+Str lw_fmv_gaps(Funcs fs, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i) {
+    if (i >= tys.len() || i >= ids.len()) { return ""; }
+    Str t = ct_erase_f(fs, strip_owned_cg(tys[i]));
+    Str g = if (used.contains(ids[i])) { lr_fmv_gap(fs, t, []) } else { "" };
+    if (g != "") { return ids[i] + " (" + t + ": a File in the fixed-capacity " + g + ")"; }
+    return lw_fmv_gaps(fs, tys, ids, used, i + 1);
+}
+
+// The names node id's subtree reads: refs, and calls (a closure variable
+// called by its name).
+Map(Str, Int) lw_names_used(Kg g, Int id, Map(Str, Int) acc) {
+    KN n = g.ns[id];
+    Map(Str, Int) a2 = if (n.kind == "ref" || n.kind == "call") { acc.insert(n.text, 1) } else { acc };
+    return lw_names_used_kids(g, id, 0, a2);
+}
+
+Map(Str, Int) lw_names_used_kids(Kg g, Int id, Int i, Map(Str, Int) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    return lw_names_used_kids(g, id, i + 1, lw_names_used(g, kg_kid(g, id, i), acc));
+}
+
+// ─── Moving Files into a spawn's job (spec §19) ─────────────────────
+// `resid.fmv.T`(value, job) marks every File value of type T holds as the
+// job's (resid_file_move): records by their fields, sums, Option and
+// Result by their payloads, lists and maps by their elements and values
+// (resid_fmv_list, resid_fmv_map). A closure is not walked: one that
+// carries a File cannot be captured by a spawn (the checker refuses it,
+// gk_moved_more). Nor is a fixed-capacity value (it is a frame's).
+
+Str lr_fmv_fn(Str t) { return "\"resid.fmv." + t + "\""; }
+
+// Whether a value of type t can hold a File the visitor reaches. A
+// fixed-capacity list is walked in place (its slots in the frame or the
+// record holding it); other fixed values (text, bytes, builders) hold none.
+Bool lr_fmv_ok(Funcs fs, Str t) {
+    if (t == "File") { return true; }
+    if (is_list_fixed(t)) { return lr_fmv_ok(fs, ct_erase_f(fs, fixed_elem(t))); }
+    if (ll_ty(t) != "ptr" || lr_is_clo(t) || lw_fx_size(t) > 0) { return false; }
+    return lr_reach_tok(fs, [t], 0, [], "File");
+}
+
+// Where a File in a value of type t lies beyond the visitors' reach, as a
+// description, or "": a fixed-capacity value holding one inside a list,
+// map, Option, Result or sum (stored there in a layout of its own). A
+// spawn capturing such a value is refused (lw_spawn_mode).
+Str lr_fmv_gap(Funcs fs, Str t, List(Str) seen) {
+    if (t == "File" || seen.contains(t) || !lr_fmv_ok(fs, t)) { return ""; }
+    List(Str) s2 = seen.concat([t]);
+    if (is_list_fixed(t)) { return lr_fmv_gap(fs, ct_erase_f(fs, fixed_elem(t)), s2); }
+    Int si = struct_index(fs, t);
+    if (si >= 0) { return lr_fmv_gap_all(fs, lr_fmv_ftypes(fs.stf[si], 0, []), false, s2, 0); }
+    if (lr_is_sum(fs, t)) { return lr_fmv_gap_all(fs, lr_fmv_pays(lr_sum_vars(fs, t), 0, []), true, s2, 0); }
+    if (lr_wraps(t, "List(")) { return lr_fmv_gap_all(fs, [elem_type(t)], true, s2, 0); }
+    if (lr_wraps(t, "Map(")) { return lr_fmv_gap_all(fs, [map_val_type_cg(t)], true, s2, 0); }
+    return "";
+}
+
+Str lr_fmv_gap_all(Funcs fs, List(Str) ts, Bool held, List(Str) seen, Int i) {
+    if (i >= ts.len()) { return ""; }
+    Str t = ct_erase_f(fs, strip_owned_cg(str_trim(ts[i])));
+    if (held && lw_fx_size(t) > 0 && lr_fmv_ok(fs, t)) { return t; }
+    Str g = lr_fmv_gap(fs, t, seen);
+    if (g != "") { return g; }
+    return lr_fmv_gap_all(fs, ts, held, seen, i + 1);
+}
+
+// The field types of a record's "name:Type,name:Type" table.
+List(Str) lr_fmv_ftypes(Str fields, Int i, List(Str) acc) {
+    Int fl = str_len(fields);
+    if (i >= fl) { return acc; }
+    Int ce = _find_comma_at_depth_cg(fields, i, 0, 0);
+    Int end = if (ce >= 0) { ce } else { fl };
+    Str ent = str_slice(fields, i, end);
+    Int co = str_find_char(ent, 58, 0);
+    return lr_fmv_ftypes(fields, end + 1, if (co < 0) { acc } else { acc.concat([str_slice(ent, co + 1, str_len(ent))]) });
+}
+
+List(Str) lr_fmv_pays(List(Str) vs, Int i, List(Str) acc) {
+    if (i >= vs.len()) { return acc; }
+    return lr_fmv_pays(vs, i + 1, acc.concat(str_split(str_split(vs[i], "|")[3], "\x1f")));
+}
+
+// lr_reach_buf's walk for an identifier tok.
+Bool lr_reach_tok(Funcs fs, List(Str) ws, Int i, List(Str) seen, Str tok) {
+    if (i >= ws.len()) { return false; }
+    List(Str) toks = lr_idents(ws[i], 0, 0, []);
+    if (toks.contains(tok)) { return true; }
+    List(Str) n1 = lr_named_in(fs.stn, toks, seen, 0, []);
+    List(Str) seen1 = seen.concat(n1);
+    List(Str) n2 = lr_named_in(fs.sun, toks, seen1, 0, []);
+    List(Str) seen2 = seen1.concat(n2);
+    List(Str) n3 = lr_named_in(fs.ctn, toks, seen2, 0, []);
+    List(Str) more = lr_texts(fs, n1, true, 0, lr_texts(fs, n2, false, 0, lr_alias_texts(fs, n3, 0, [])));
+    return lr_reach_tok(fs, ws.concat(more), i + 1, seen2.concat(n3), tok);
+}
+
+// Every visitor the lines call, defined once; a visitor calls others, so
+// to a fixed point.
+List(Str) lr_fmv_fns(Funcs fs, List(Str) ls) {
+    Map(Str, Int) e0 = {};
+    Map(Str, Int) done = {};
+    return lr_fmv_fns_at(fs, lr_fmv_refs(ls, 0, e0).keys(), done, []);
+}
+
+List(Str) lr_fmv_fns_at(Funcs fs, List(Str) todo, Map(Str, Int) done, List(Str) acc) {
+    List(Str) fresh = lr_sum_new(todo, done, 0, []);
+    if (fresh.len() == 0) { return acc; }
+    List(Str) defs = lr_fmv_defs(fs, fresh, 0, []);
+    Map(Str, Int) e0 = {};
+    return lr_fmv_fns_at(fs, lr_fmv_refs(defs, 0, e0).keys(), lr_set_add(done, fresh, 0), acc.concat(defs));
+}
+
+List(Str) lr_fmv_defs(Funcs fs, List(Str) ts, Int i, List(Str) acc) {
+    if (i >= ts.len()) { return acc; }
+    return lr_fmv_defs(fs, ts, i + 1, acc.concat(lr_fmv_def(fs, ts[i])));
+}
+
+// Every `@"resid.fmv.T"` in the lines: its T.
+Map(Str, Int) lr_fmv_refs(List(Str) ls, Int i, Map(Str, Int) acc) {
+    if (i >= ls.len()) { return acc; }
+    Str l = ls[i];
+    Map(Str, Int) a2 = if (str_contains(l, "@\"resid.fmv.")) { lr_fmv_refs_in(l, 0, acc) } else { acc };
+    return lr_fmv_refs(ls, i + 1, a2);
+}
+
+Map(Str, Int) lr_fmv_refs_in(Str l, Int from, Map(Str, Int) acc) {
+    Int at = str_index_of(l, "@\"resid.fmv.", from);
+    if (at < 0) { return acc; }
+    Int b = at + 12;
+    Int e = str_find_char(l, 34, b);
+    if (e < 0) { return acc; }
+    return lr_fmv_refs_in(l, e + 1, acc.insert(str_slice(l, b, e), 1));
+}
+
+List(Str) lr_fmv_def(Funcs fs, Str t) {
+    List(Str) head = ["define internal void @" + lr_fmv_fn(t) + "(ptr %v, i64 %j) {", "entry:", "%vi = ptrtoint ptr %v to i64", "%sm = icmp ult i64 %vi, 4096", "br i1 %sm, label %done, label %go", "go:"];
+    List(Str) body = lr_fmv_body(fs, t);
+    return head.concat(body).concat(["br label %done", "done:", "ret void", "}"]);
+}
+
+List(Str) lr_fmv_body(Funcs fs, Str t) {
+    if (t == "File") { return ["call void @resid_file_move(ptr %v, i64 %j)"]; }
+    // A fixed-capacity list at %v: each of its slots (a word, or a fixed
+    // element's storage in place); an unused slot is zero.
+    if (is_list_fixed(t)) {
+        Str et = ct_erase_f(fs, fixed_elem(t));
+        Bool inl = lw_fx_size(et) > 0;
+        Int each = if (inl) { fixed_bytes(et) } else { 8 };
+        List(Str) visit = if (inl) { ["call void @" + lr_fmv_fn(et) + "(ptr %xp, i64 %j)"] } else { ["%xe = load ptr, ptr %xp", "call void @" + lr_fmv_fn(et) + "(ptr %xe, i64 %j)"] };
+        return ["br label %xl", "xl:", "%xi = phi i64 [ 0, %go ], [ %xn, %xb ]", f"%xc = icmp ult i64 %xi, {fixed_cap(t)}", "br i1 %xc, label %xb, label %done", "xb:", f"%xo = mul i64 %xi, {each}", "%xp = getelementptr i8, ptr %v, i64 %xo"].concat(visit).concat(["%xn = add i64 %xi, 1", "br label %xl"]);
+    }
+    Int si = struct_index(fs, t);
+    if (si >= 0) { return lr_fmv_fields(fs, fs.stf[si], "%v", "f", 0, 0, []); }
+    if (lr_is_sum(fs, t)) {
+        List(Str) vs = lr_sum_vars(fs, t);
+        if (vs.len() == 0) { return []; }
+        Str sw = str_join(lr_sum_cases(vs, 0, []), " ");
+        return ["%tg = load i32, ptr %v", "switch i32 %tg, label %done [ " + sw + " ]"].concat(lr_fmv_arms(fs, vs, 0, []));
+    }
+    if (lr_wraps(t, "List(") && !is_list_fixed(t)) {
+        Str et = ct_erase_f(fs, elem_type(t));
+        return if (lr_fmv_ok(fs, et)) { ["call void @resid_fmv_list(ptr %v, ptr @" + lr_fmv_fn(et) + ", i64 %j)"] } else { [] };
+    }
+    if (lr_wraps(t, "Map(")) {
+        Str vt = ct_erase_f(fs, strip_owned_cg(map_val_type_cg(t)));
+        return if (lr_fmv_ok(fs, vt)) { ["call void @resid_fmv_map(ptr %v, ptr @" + lr_fmv_fn(vt) + ", i64 %j)"] } else { [] };
+    }
+    return [];
+}
+
+// Each field of a record (its "name:Type" table) at base that can hold a
+// File: loaded from its slot and visited.
+List(Str) lr_fmv_fields(Funcs fs, Str fields, Str base, Str pre, Int i, Int k, List(Str) acc) {
+    Int fl = str_len(fields);
+    if (i >= fl) { return acc; }
+    Int ce = _find_comma_at_depth_cg(fields, i, 0, 0);
+    Int end = if (ce >= 0) { ce } else { fl };
+    Str ent = str_slice(fields, i, end);
+    Int co = str_find_char(ent, 58, 0);
+    Str nm = str_slice(ent, 0, co);
+    Str ty = ct_erase_f(fs, str_trim(str_slice(ent, co + 1, str_len(ent))));
+    Int off = field_slot(fields, nm) * 8;
+    Str g = f"%{pre}g{k}";
+    Str f = f"%{pre}f{k}";
+    // A fixed-capacity field lies in the record: visited at its address.
+    Bool inl = lw_fx_size(ty) > 0;
+    List(Str) one = if (!lr_fmv_ok(fs, ty)) { [] } else if (inl) { [g + " = getelementptr i8, ptr " + base + f", i64 {off}", "call void @" + lr_fmv_fn(ty) + "(ptr " + g + ", i64 %j)"] } else { [g + " = getelementptr i8, ptr " + base + f", i64 {off}", f + " = load ptr, ptr " + g, "call void @" + lr_fmv_fn(ty) + "(ptr " + f + ", i64 %j)"] };
+    return lr_fmv_fields(fs, fields, base, pre, end + 1, k + 1, acc.concat(one));
+}
+
+// A sum's arms: an inline record payload by its fields at the slots, else
+// each slot that can hold a File.
+List(Str) lr_fmv_arms(Funcs fs, List(Str) vs, Int i, List(Str) acc) {
+    if (i >= vs.len()) { return acc; }
+    List(Str) q = str_split(vs[i], "|");
+    List(Str) pays = str_split(q[3], "\x1f");
+    Str slots = f"%s{i}";
+    List(Str) base = [f"v{i}:", slots + " = getelementptr i8, ptr %v, i64 16"];
+    Int si = if (str_parse_int(q[1]) >= 0) { struct_index(fs, ct_erase_f(fs, pays[0])) } else { -1 };
+    List(Str) body = if (si >= 0) { lr_fmv_fields(fs, fs.stf[si], slots, f"a{i}", 0, 0, []) } else { lr_fmv_slots(fs, pays, lr_kinds(q[2]), slots, i, 0, []) };
+    return lr_fmv_arms(fs, vs, i + 1, acc.concat(base).concat(body).concat(["br label %done"]));
+}
+
+List(Str) lr_fmv_slots(Funcs fs, List(Str) pays, List(Int) rk, Str slots, Int v, Int i, List(Str) acc) {
+    if (i >= pays.len()) { return acc; }
+    Bool raw = i < rk.len() && rk[i] > 0;
+    Str pt = ct_erase_f(fs, str_trim(pays[i]));
+    Str g = f"%a{v}g{i}";
+    Str f = f"%a{v}f{i}";
+    List(Str) one = if (!raw && lr_fmv_ok(fs, pt)) { [g + " = getelementptr i8, ptr " + slots + f", i64 {i * 8}", f + " = load ptr, ptr " + g, "call void @" + lr_fmv_fn(pt) + "(ptr " + f + ", i64 %j)"] } else { [] };
+    return lr_fmv_slots(fs, pays, rk, slots, v, i + 1, acc.concat(one));
+}
 
 LSC lw_share_caps(LW w, List(Str) vals, List(Str) tys, Int i, LSC acc) {
     if (i >= vals.len()) { return acc; }
@@ -8437,6 +8729,27 @@ Bool lr_same_in(List(Str) parts, Int k, Str reg) {
 
 Bool lr_word_ty(Str t) { return lin_kk(t) == 1 || lin_vk(t) != 0 || t == "Str" || lr_sized_int(t); }
 
+// A File is a handle: a box from the runtime's malloc (rt_fs_open), never
+// in a region, that every copy of the File shares (closing one closes
+// them all, spec §16). It moves as a word: the pointer is kept, so the
+// copies still name one open file. Asked as a word by every mover (a
+// field, a payload, a capture, a list element); with no move a loop
+// carrying one kept every step's garbage (RB-52).
+Bool lr_handle_ty(Str t) { return t == "File"; }
+
+// A wide integer (128 bits and up) as a list element is a scalar box,
+// which elem_move copies with its limbs. Not in the compiler's own build,
+// which keeps the regions it had (see lr_move).
+Bool lr_box_ty(Str t) { return is_wide_box(t) && !resid_internals(); }
+
+// The moves RB-52 added (a File, a Bytes, a list of wide integers) are
+// asked for only where `seen` lacks this mark: with it, lr_move answers
+// as it did before them. A map or set moves only where it moved then
+// (lr_move): a compaction walks a moved map whole (map_move), so a loop
+// growing one that had no region before ran 30-80 times slower with one.
+Str lr_rb52_off() { return "\x01rb52-off"; }
+Bool lr_new_ok(List(Str) seen) { return !seen.contains(lr_rb52_off()); }
+
 // UInt(N), Int(N) for N up to 32 and their Secret(...) copies: list
 // elements are immediate tagged words, and a move reads only the tag bits
 // (elem_move), so a secret value never steers it (tests/ct). Wider ones are
@@ -8554,8 +8867,12 @@ pub Str lr_move(Funcs fs, Str t, List(Str) seen) {
     // A fixed-capacity value is in a frame (a loop parameter's own slot):
     // nothing to move unless it holds pointers.
     if (lw_fx_size(t) > 0) { return if (lr_fx_flat(t)) { "-" } else { "" }; }
-    if (ll_ty(t) != "ptr") { return "-"; }
-    if (t == "Str") { return "@resid_mv_str(ptr %V, ptr %C)"; }
+    if (ll_ty(t) != "ptr" || (lr_handle_ty(t) && lr_new_ok(seen))) { return "-"; }
+    if ((lr_wraps(t, "Map(") || lr_wraps(t, "Set(")) && lr_new_ok(seen) && lr_move(fs, t, seen.concat([lr_rb52_off()])) == "") { return ""; }
+    // A heap Bytes is a string's buffer, ending at its first zero byte
+    // (spec §14), moved as one. Never as a list element is (elem_move): a
+    // first byte 255 reads as a box's header.
+    if (t == "Str" || (t == "Bytes" && lr_new_ok(seen))) { return "@resid_mv_str(ptr %V, ptr %C)"; }
     Str base = lr_evac_fn(t);
     if (base != "") { return base; }
     if (lr_list_wide(t)) { return "@resid_mv_list(ptr %V, ptr %C)"; }
@@ -8598,6 +8915,10 @@ pub Str lr_move(Funcs fs, Str t, List(Str) seen) {
             Str em = lr_move(fs, et, seen.concat([et]));
             if (em != "" && em != "-") { return "@resid_mv_list_f(ptr %V, ptr @" + lr_sum_fn(et) + ", ptr %C)"; }
         }
+        // A list of handles or wide integers: each element as a list's
+        // word (elem_move), which leaves a handle where it is and copies a
+        // wide integer's box.
+        if ((lr_handle_ty(et) || lr_box_ty(et)) && lr_new_ok(seen)) { return "@resid_mv_list(ptr %V, ptr %C)"; }
         // A list of closures or maps: each element by its compiled
         // `resid.mv.E` (outside the compiler's own build, as for maps above).
         Str em2 = if (!resid_internals() && ll_ty(et) == "ptr" && !lr_word_ty(et) && et != "Str" && !lr_wraps(et, "List(")) { lr_move(fs, et, seen.concat([t])) } else { "" };
@@ -12353,8 +12674,10 @@ pub PG lw_program(Kg gk0, Int unit, Funcs fs0, PG g0, Bool dbg, GAF df, Bool fac
     List(Str) ffs = if (r0.err != "") { [] } else { lo_freeze_fns(fs, lo, 0, []) };
     // Closure movers (lw_lambda) are in the global lines.
     List(Str) sfs = if (r0.err != "" || resid_rtmod()) { [] } else { lr_mv_sum_fns(fs, r0.lines.concat(rfs).concat(r0.glines)) };
+    // The visitors moving captured Files into spawns' jobs (lw_spawn_mode).
+    List(Str) vfs = if (r0.err != "" || resid_rtmod()) { [] } else { lr_fmv_fns(fs, r0.lines.concat(r0.glines)) };
     Str lost = if (r0.err != "") { "" } else { lr_lost_err(rfs.concat(sfs), 0) };
-    PG r = PG {.pos = r0.pos, .err = if (lost != "") { lost } else { r0.err }, .glines = r0.glines, .hlines = r0.hlines, .lines = r0.lines.concat(rfs).concat(ffs).concat(sfs), .tmp = r0.tmp, .lbl = r0.lbl};
+    PG r = PG {.pos = r0.pos, .err = if (lost != "") { lost } else { r0.err }, .glines = r0.glines, .hlines = r0.hlines, .lines = r0.lines.concat(rfs).concat(ffs).concat(sfs).concat(vfs), .tmp = r0.tmp, .lbl = r0.lbl};
     PG r1 = r;
     if (r1.err != "" || dbg || resid_rtmod()) { return r1; }
     return PG {.pos = r1.pos, .err = r1.err, .glines = r1.glines, .hlines = r1.hlines, .lines = rz_module_x(vl_module(ol_module(r1.lines)), rz_extra(r1.glines.concat(r1.hlines).concat(cmp_defs_all(fs)), 0, ListBuf()).finish()), .tmp = r1.tmp, .lbl = r1.lbl};

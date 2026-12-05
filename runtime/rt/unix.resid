@@ -723,10 +723,13 @@ pub Int rt_disp_fd_read(Int fd, Int max0) {
     return out;
 }
 
-// Bytes from offset `at` until `max`, end of file or an error.
+// Bytes from offset `at` until `max` or the end of the file; nothing (0)
+// when a read fails, never the part before it (EINTR: read again).
 Int pread_all(Int fd, Int buf, Int at, Int max) {
     if (at >= max) { return at; }
     Int r = resid_raw_syscall(17, fd, buf + at, max - at, at, 0, 0);   // pread64
+    if (r == 0 - 4) { return pread_all(fd, buf, at, max); }
+    if (r < 0) { return 0; }
     return if (r > 0) { pread_all(fd, buf, at + r, max) } else { at };
 }
 
