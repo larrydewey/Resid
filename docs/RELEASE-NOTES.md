@@ -7,6 +7,7 @@
 - **Memory budget.** A thread waiting for a job while it keeps cached memory sleeps until the job ends or something waits for memory. Before, it woke every 10 ms: 300 such threads used 7.3 s of system time in 5 s.
 - **Memory budget.** Starting a job from inside a tail-loop job, or from any job it started, waits for room as that job's other allocations do. Before, such a start failed at once whenever it needed a new page past the limit: under load, about one child in twelve came back as `Err(RegionError)` though room came back moments later.
 - **Memory budget.** Before memory is refused without waiting (a start refused because room is short, an allocation in a job that may not wait), threads waiting for a job are asked to give back the free memory they keep, and the memory is tried again: a wait of at most 10 ms for those threads, never for room or a job, and only when what they keep could make up what is missing (otherwise the refusal comes at once). Before, a loop job's starts could be refused, and a job could fail, while that memory sat unused in a waiting thread.
+- **Memory budget.** An allocation that is refused no longer counts against the budget while it is being refused. Before, a refused 100 MB allocation made the budget look 100 MB fuller for a moment, and jobs that could not wait failed with it: under a 64 MB budget, all 8 fork-join jobs failed while another job's 100 MB allocations were refused.
 
 ## Known limits
 

@@ -1271,7 +1271,10 @@ Rules:
     failure later spawns try once until one of the
     thread's regions ends.
   - Under a memory budget (RESID_MEM_LIMIT), four
-    rules:
+    rules. An allocation that is refused never
+    counts against the budget, not even for a
+    moment: it cannot make another allocation
+    fail.
     1. An allocation that does not fit waits: the
        parent's (a step with no catch, while any
        region runs) and a tail-loop region's own

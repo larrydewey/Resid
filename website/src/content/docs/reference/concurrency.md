@@ -48,7 +48,9 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   send, a reply). Once one such wait has failed, later spawns try once,
   without waiting, until one of the thread's regions ends. A region run in
   the parent that waits for a region spawned after it hangs.
-- **Memory budget** (`RESID_MEM_LIMIT`). Four rules:
+- **Memory budget** (`RESID_MEM_LIMIT`). An allocation that is refused
+  never counts against the budget, not even for a moment, so it cannot
+  make another allocation fail. Four rules:
   1. An allocation that does not fit waits: the parent's, the own
      allocation of a region a tail loop lets run on, and that of any
      region such a region started, at any depth, including what their

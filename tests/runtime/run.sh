@@ -1031,6 +1031,19 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_jr_gap.resid -o "$W/spawn_
 else
     fail=$((fail + 1)); echo "FAIL a refusal waits for joiners' caches only when they could serve it: $(cat "$W/spawn_jr_gap.out" "$W/spawn_jr_gap.err" 2>/dev/null | sort | uniq -c | head -5 | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_jr_gap.log" 2>/dev/null)"
 fi
+# Round 19: a refused charge never shows on the budget's total (malloc.resid,
+# mem_charge_now: checked and moved in one step): 8 fork-join jobs, whose
+# children may not wait, run while main's jobs ask for 100 MB under 64 MB
+# 20,000 times; none of them or their children fails (spawn_overcount;
+# before, the refused 100 MB counted for a moment and all 8 failed).
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_overcount.resid -o "$W/spawn_overcount") > "$W/spawn_overcount.log" 2>&1 \
+    && RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_overcount" 1000 8 20000 0 3000 > "$W/spawn_overcount.out" 2> "$W/spawn_overcount.err" \
+    && [ "$(cat "$W/spawn_overcount.out")" = "refused 20000 of 20000; fork-join jobs failed 0 of 8; children refused 0" ] \
+    && ! grep -qv '^took [0-9]* ms; rounds [0-9]*$' "$W/spawn_overcount.err"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL a refused charge never counts against the budget: $(cat "$W/spawn_overcount.out" "$W/spawn_overcount.err" 2>/dev/null | sort | uniq -c | head -5 | tr '\n' ' ') $(grep -m1 -i error "$W/spawn_overcount.log" 2>/dev/null)"
+fi
 # Round 13, "charge less + break the jam": a started job is charged the
 # pages it touches, so 200 waiting jobs never hold the loop's cap between
 # them and all finish (spawn_pile; before, 180 jobs each charged 141 KB up

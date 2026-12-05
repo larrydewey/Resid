@@ -218,20 +218,20 @@ pub Int rt_mem_limit_set(Int mb) {
 // one and then filled it with no further charge, five times past the
 // limit.
 pub Int mem_take(Int n) {
-    Int now = resid_raw_fetch_add(mem_used(), n) + n;
     Int lim = limit_bytes();
     // Refused: the bytes were never taken, so they are not counted (an
     // abort caught by a spawned region leaves the budget as it was). A
     // loop job's own allocation stops at the reserve (mem_cap).
-    if (lim > 0) { return mem_take_lim(n, now, lim); }
-    return 0;
+    if (lim > 0) { return mem_take_lim(n, lim); }
+    return resid_raw_fetch_add(mem_used(), n) * 0;
 }
 
 // mem_take under a budget (kept apart: with no budget the take stays as
 // small as it was: inlined, it kept page_charge from being inlined into
 // region_grow, AWFY's CD 0.3% more instructions).
 @cold
-Int mem_take_lim(Int n, Int now, Int lim) {
+Int mem_take_lim(Int n, Int lim) {
+    Int now = ld64(mem_used()) + n;
     // Loop regions compact without slack while room is short, or while an
     // allocation waits for room (region.resid, rg_slack): jobs stop at the
     // reserve, so a step whose loop kept its slack of garbage just above it
@@ -245,9 +245,8 @@ Int mem_take_lim(Int n, Int now, Int lim) {
     // flush, and kept up to 21 MB of a 32 MB budget in freed lists while
     // its jobs waited their 10 s and failed (round 12, stepfirst2 512).
     _ = if (d > 0) { mem_caches_back() } else { 0 };
-    if (d > 0 && mem_wq_blocks(n, now, lim)) { return mem_unget(n) + mem_retry(n, lim); }
-    if (mem_past_cap(now, lim, n)) { return mem_unget(n) + mem_retry(n, lim); }
-    return 0;
+    if (mem_charge_now(n, lim)) { return 0; }
+    return mem_retry(n, lim);
 }
 
 // Whether this thread holds caches mem_caches_back would give back. The
@@ -311,10 +310,8 @@ Int mem_retry(Int n, Int lim) {
     Int big = ld64(heap_tls() + 408);
     _ = cache_flush(heap_tls());
     if (rg_cache_flush() + big == 0) { return mem_wait(n, lim); }
-    Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    Int d = mem_wanted();
-    if (mem_past_cap(now, lim, n) || (d > 0 && mem_wq_blocks(n, now, lim))) { return mem_unget(n) + mem_wait(n, lim); }
-    return 0;
+    if (mem_charge_now(n, lim)) { return 0; }
+    return mem_wait(n, lim);
 }
 
 // Rules 1 and 2 (ctl.resid, "Memory under a budget"). The step's
@@ -354,12 +351,21 @@ Int mem_wait_not(Int n, Int lim) {
 }
 
 // n bytes charged when they fit now, under the cap and behind no waiter
-// (mem_past_cap, mem_wq_blocks); false, charging nothing, when not.
+// (mem_past_cap, mem_wq_blocks); false, charging nothing, when not. The
+// total is checked and moved in one step (compare and swap): a charge
+// that does not fit never shows on it. Before (round 18 and earlier), the
+// bytes were added first and taken back when refused, so for a moment
+// the budget looked that much fuller: while a job's 100 MB charge was
+// being refused under 64 MB, the charges of 8 fork-join jobs that may not
+// wait were refused with it, and all 8 failed (red team, round 19,
+// churn3; spawn_overcount).
 Bool mem_charge_now(Int n, Int lim) {
-    Int now = resid_raw_fetch_add(mem_used(), n) + n;
-    Int d = mem_wanted();
-    if (mem_past_cap(now, lim, n) || (d > 0 && mem_wq_blocks(n, now, lim))) { return mem_unget(n) * 0 != 0; }
-    return true;
+    Int u = ld64(mem_used());
+    Int now = u + n;
+    if (mem_past_cap(now, lim, n)) { return false; }
+    if (mem_wanted() > 0 && mem_wq_blocks(n, now, lim)) { return false; }
+    if (resid_raw_cas(mem_used(), u, now)) { return true; }
+    return mem_charge_now(n, lim);
 }
 
 // One waiter (its thread's record r) waits in steps of up to 10 ms until a
@@ -394,9 +400,7 @@ Int mem_wait_retry(Int n, Int lim, Int c, Int r, Int t0) {
     // Charged only when it looks as if it fits: a waiter's charge given
     // straight back still counted for a moment, and a hundred jobs each
     // trying 2 MB every 10 ms made the step look over budget.
-    Int now = if (fits) { resid_raw_fetch_add(mem_used(), n) + n } else { lim * 2 };
-    if (now <= c) { return mem_wq_out(r, n) + fx_unlock(q + 16); }
-    _ = if (now != lim * 2) { mem_unget(n) } else { 0 };
+    if (fits && mem_add_upto(n, c)) { return mem_wq_out(r, n) + fx_unlock(q + 16); }
     Bool jam = !fits && mem_wq_jam(r, used);
     _ = if (jam) { mem_wq_out(r, n) } else { 0 };
     _ = fx_unlock(q + 16);
@@ -405,6 +409,15 @@ Int mem_wait_retry(Int n, Int lim, Int c, Int r, Int t0) {
     if (used + n <= c) { return mem_wait_retry(n, lim, c, r, ts); }
     if (ts - t0 >= sp_stall_ns()) { return mem_wq_leave(r, n) + over_budget(lim); }
     return mem_wait_retry(n, lim, c, r, t0);
+}
+
+// n bytes charged if the total with them stays within c (checked and
+// moved in one step, as mem_charge_now); false, charging nothing, if not.
+Bool mem_add_upto(Int n, Int c) {
+    Int u = ld64(mem_used());
+    if (u + n > c) { return false; }
+    if (resid_raw_cas(mem_used(), u, u + n)) { return true; }
+    return mem_add_upto(n, c);
 }
 
 // The waiters' queue: 0 the bytes all waiters want, 8 the last ticket
@@ -640,8 +653,6 @@ pub Int heap_cache_flush() {
 
 pub Int mem_give(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0; }
 
-// A refused charge taken back (it was never handed out: no give).
-Int mem_unget(Int n) { return resid_raw_fetch_add(mem_used(), 0 - n) * 0; }
 
 // n bytes charged when the budget has room for them (always, with no
 // budget); false, charging nothing, when it has not. Never refuses by
