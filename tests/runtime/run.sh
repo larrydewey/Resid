@@ -978,9 +978,10 @@ sys.exit(0 if oa == ob and oa.strip() != "" and ea == "" and eb == "" and b <= 4
     && RESID_FAULT=7 RESID_FAULT_EVERY=300 RESID_MEM_LIMIT=64 timeout 60 "$W/spawn_joinheld" 8000 20 30 39500 >> "$W/spawn_joinheld.out" 2>> "$W/spawn_joinheld.err" \
     && [ "$(tr '\n' '|' < "$W/spawn_joinheld.out")" = "job got 39500 KB within 2 s: true|loop 5700 1|job got 39500 KB within 2 s: true|loop 5700 1|" ] && [ ! -s "$W/spawn_joinheld.err" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_smallrule.resid -o "$W/spawn_smallrule") > "$W/spawn_smallrule.log" 2>&1 \
-    && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 12 8 4 14 8400 > "$W/spawn_smallrule.out" 2> "$W/spawn_smallrule.err" \
-    && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 20 0 4 10 6400 >> "$W/spawn_smallrule.out" 2>> "$W/spawn_smallrule.err" \
-    && [ "$(tr '\n' '|' < "$W/spawn_smallrule.out")" = "W1 got 8 MB|W2 got 4 MB within 3 s: true|H took 2100 lists|ended 4 1|W2 got 4 MB within 3 s: true|H took 1600 lists|ended 4 1|" ] && [ ! -s "$W/spawn_smallrule.err" ] \
+    && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 12 8 4 14 8400 > "$W/spawn_smallrule.out1" 2> "$W/spawn_smallrule.err" \
+    && RESID_FAULT=6 RESID_FAULT_EVERY=2000 RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_smallrule" 20 0 4 10 6400 > "$W/spawn_smallrule.out2" 2>> "$W/spawn_smallrule.err" \
+    && { LC_ALL=C sort "$W/spawn_smallrule.out1"; LC_ALL=C sort "$W/spawn_smallrule.out2"; } > "$W/spawn_smallrule.out" \
+    && [ "$(tr '\n' '|' < "$W/spawn_smallrule.out")" = "H took 2100 lists|W1 got 8 MB|W2 got 4 MB within 3 s: true|ended 4 1|H took 1600 lists|W2 got 4 MB within 3 s: true|ended 4 1|" ] && [ ! -s "$W/spawn_smallrule.err" ] \
     && (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_bigcap.resid -o "$W/spawn_bigcap") > "$W/spawn_bigcap.log" 2>&1 \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_bigcap" 18 8 5 > "$W/spawn_bigcap.out" 2> "$W/spawn_bigcap.err" \
     && [ "$(tr '\n' '|' < "$W/spawn_bigcap.out")" = "J got 5 MB after G ended: true|ended 2 1|" ] && [ ! -s "$W/spawn_bigcap.err" ]; then
@@ -1021,7 +1022,7 @@ fi
 TC="main got 1600 KB within 1 s: true|ended 2 1|"
 TF="resid: a spawn whose result nobody read failed: memory budget exceeded (40 MB); set RESID_MEM_LIMIT (MB) to raise it"
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_treecap.resid -o "$W/spawn_treecap") > "$W/spawn_treecap.log" 2>&1 \
-    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 1 650 page 1600 > "$W/spawn_treecap.out1" 2> "$W/spawn_treecap.err1" \
+    && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 1 650 pad 1600 > "$W/spawn_treecap.out1" 2> "$W/spawn_treecap.err1" \
     && [ "$(tr '\n' '|' < "$W/spawn_treecap.out1")" = "$TC" ] && [ "$(cat "$W/spawn_treecap.err1")" = "$TF" ] \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 2 650 page 1600 > "$W/spawn_treecap.out2" 2> "$W/spawn_treecap.err" \
     && RESID_MEM_LIMIT=40 timeout 60 "$W/spawn_treecap" 25 3 650 page 1600 >> "$W/spawn_treecap.out2" 2>> "$W/spawn_treecap.err" \

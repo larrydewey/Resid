@@ -18,42 +18,58 @@
 // the half of its reserve the step keeps against small charges; a 2 MB
 // list, a 3 MB charge, is not). Prints whether main got it within 1 s.
 // J's tree then waits at its cap and gives up when nothing else runs
-// (rule 2's jam): at depth 1 that is J, whose unread failure is said.
+// (rule 2's jam): at depth 1, with kind "pad" (below), that is J, whose
+// unread failure is said.
 import "clock.resid";
 Int pg(Int i) { return i; }
 Int own(Int i) { List(Int) z = []; List(Int) b = z.grow(2048, i); return b[7] - i + i; }
-@requires(clock) Int rec(Int k, Int d, Bool mine) {
+@requires(clock) Int rec(Int k, Int d, Int kind) {
     if (k >= d) { _ = clock_sleep_ms(1500); return 0; }
-    Result(Int, RegionError) r = spawn () { return if (mine) { own(k) } else { pg(k) }; };
-    Int v = rec(k + 1, d, mine);
+    Result(Int, RegionError) r = spawn () { return if (kind == 1) { own(k) } else { pg(k) }; };
+    Int v = rec(k + 1, d, kind);
     return v + (r else { 1 });
+}
+// Kind "pad": as "page", and each level also holds a 64 KB list until the
+// recursion unwinds. A level's scope took a page of the loop job's own
+// before RB-46 capped the scalar scopes at 256 (alloc.resid,
+// scope_try_cap); past that depth the levels share one region, the tree
+// stays under the cap and nothing fails. The list puts the level's page
+// back, so the tree reaches the cap and its jam fails J (run.sh's depth 1
+// check, the note TF).
+@requires(clock) Int recp(Int k, Int d) {
+    if (k >= d) { _ = clock_sleep_ms(1500); return 0; }
+    Result(Int, RegionError) r = spawn () { return pg(k); };
+    List(Int) z = [];
+    List(Int) pad = z.grow(8192, 0);
+    Int v = recp(k + 1, d);
+    return v + pad[3] + (r else { 1 });
 }
 @requires(clock) Int slow(Int i) { _ = clock_sleep_ms(3000); return i; }
 // The bottom job: a child that sleeps 3 s keeps a thread running (no jam
 // meanwhile), then the recursion.
-@requires(clock) Int bottom(Int d, Bool mine) {
+@requires(clock) Int bottom(Int d, Int kind) {
     Result(Int, RegionError) c = spawn (clock) { return slow(1); };
     _ = clock_sleep_ms(100);
-    Int v = rec(0, d, mine);
+    Int v = if (kind == 2) { recp(0, d) } else { rec(0, d, kind) };
     return v + (c else { 0 });
 }
-@requires(clock) Int tree(Int depth, Int d, Bool mine) {
-    if (depth <= 1) { return bottom(d, mine); }
-    Result(Int, RegionError) r = spawn (clock) { return tree(depth - 1, d, mine); };
+@requires(clock) Int tree(Int depth, Int d, Int kind) {
+    if (depth <= 1) { return bottom(d, kind); }
+    Result(Int, RegionError) r = spawn (clock) { return tree(depth - 1, d, kind); };
     return r else { 0 };
 }
-@requires(clock) Int jj(Int depth, Int d, Bool mine) { return tree(depth, d, mine); }
-@requires(clock(readonly), clock) Int lp(Int i, Int depth, Int d, Bool mine, Int ask) {
+@requires(clock) Int jj(Int depth, Int d, Int kind) { return tree(depth, d, kind); }
+@requires(clock(readonly), clock) Int lp(Int i, Int depth, Int d, Int kind, Int ask) {
     if (i >= 2) { return i; }
     List(Int) z = [];
     List(Int) g = z.grow(2, i);
-    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return jj(depth + g[0], d, mine); }; return lp(i + 1, depth, d, mine, ask); }
+    if (i == 0) { Result(Int, RegionError) r = spawn (clock) { return jj(depth + g[0], d, kind); }; return lp(i + 1, depth, d, kind, ask); }
     List(Int) fill = z.grow(6 * 131072, 1);
     _ = clock_sleep_ms(400);
     Int t0 = clock_monotonic_ns();
     List(Int) b = z.grow(ask * 128, 1);
     println(f"main got {ask} KB within 1 s: {clock_monotonic_ns() - t0 < 1000000000}");
-    return lp(i + 1, depth, d, mine, ask + b[0] - 1 + fill[0] - 1);
+    return lp(i + 1, depth, d, kind, ask + b[0] - 1 + fill[0] - 1);
 }
 // Kind "wait": J starts H, which holds `d` MB for 500 ms, and then C,
 // which 100 ms later asks for `ask` KB. With H's memory C's charge goes
@@ -98,7 +114,7 @@ Int own(Int i) { List(Int) z = []; List(Int) b = z.grow(2048, i); return b[7] - 
     }
     List(Int) z = [];
     List(Int) keep = z.grow(str_parse_int(args.get(1)) * 131072, 1);
-    Int n = lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)), args.get(4) == "own", str_parse_int(args.get(5)));
+    Int n = lp(0, str_parse_int(args.get(2)), str_parse_int(args.get(3)), if (args.get(4) == "own") { 1 } else { if (args.get(4) == "pad") { 2 } else { 0 } }, str_parse_int(args.get(5)));
     println(f"ended {n} {keep[1]}");
     return 0;
 }

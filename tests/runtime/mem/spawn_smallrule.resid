@@ -10,15 +10,24 @@
 // Without the rule H takes W2's room and W2 waits until H ends; so too if
 // W1's leaving had not raised W2's mark (the marks are taken again when a
 // waiter leaves: a small charge above every mark skips the scan). Prints
-// what each got, whether W2 waited under 3 s, and the loop's end.
+// what each got, whether W2 waited under 3 s, and the loop's end; run.sh
+// compares the lines of each run in any order (the jobs print as they go).
 import "clock.resid";
 @requires(clock) Int eat(Int k, Int n) {
     if (k >= n) { println(f"H took {n} lists"); _ = clock_sleep_ms(3000); return 0; }
     List(Int) z = [];
     List(Int) p = z.grow(500, k);
-    Int v = eat(k + 1, n);
+    // Through eat_b and eat_c, not eat itself: a scalar binding of the
+    // function's own call (or of one that calls it back) opens its scope
+    // only while fewer than 256 are open (RB-46, alloc.resid
+    // scope_try_cap), and past that H's lists shared one region and took
+    // less than W2's room, so the rule went untested. A longer cycle opens
+    // one at every level (resid_scope_push), as each level did before.
+    Int v = eat_b(k + 1, n);
     return v + p[0];
 }
+@requires(clock) Int eat_b(Int k, Int n) { return eat_c(k, n); }
+@requires(clock) Int eat_c(Int k, Int n) { return eat(k, n); }
 @requires(clock) Int hj(Int h) { _ = clock_sleep_ms(2450); return eat(0, h / 4); }
 @requires(clock(readonly), clock) Int wj(Int name, Int at, Int w) {
     _ = clock_sleep_ms(at);

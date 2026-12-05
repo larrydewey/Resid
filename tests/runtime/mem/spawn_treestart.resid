@@ -14,10 +14,20 @@ Int kid(Int i) { return i; }
 Int kids(Int i, Int m) {
     if (i >= m) { return 0; }
     Result(Int, RegionError) r = spawn () { return kid(i); };
-    Int rest = kids(i + 1, m);
+    // Through kids_b and kids_c, not kids itself: a scalar binding of the
+    // function's own call (or of one that calls it back) opens a scope only
+    // while fewer than 256 are open (RB-46, alloc.resid scope_try_cap).
+    // Past that the levels took no new page of J's own, so J never failed
+    // on its next page; it went on starting jobs, each refused at once,
+    // while the jobs already started waited their 10 s each, never the
+    // newest waiter (docs/RELEASE-NOTES.md, known limits): 25 s, not 2.
+    // A longer cycle opens a scope at every level (resid_scope_push).
+    Int rest = kids_b(i + 1, m);
     Int v = r else { 0 - 1 };
     return rest + (if (v < 0) { 1 } else { 0 });
 }
+Int kids_b(Int i, Int m) { return kids_c(i, m); }
+Int kids_c(Int i, Int m) { return kids(i, m); }
 @requires(clock) Int holder(Int kb) {
     _ = clock_sleep_ms(100);
     List(Int) z = [];
