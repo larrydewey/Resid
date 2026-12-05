@@ -1,1 +1,1 @@
-handle h was moved into a spawn region and cannot be used after it (spec §19: mutable handles are moved; its value holds a File)
+handle h was moved into a spawn region and cannot be used after it (spec §19: mutable handles are moved)

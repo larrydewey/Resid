@@ -1,1 +1,1 @@
-returns values, not handles
+a spawn region returns values, not open files (spec §19): its result type is File

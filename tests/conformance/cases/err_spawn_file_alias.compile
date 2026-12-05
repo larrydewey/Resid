@@ -1,2 +1,2 @@
 a spawn region returns values, not open files (spec §19)
-Fh -> Fh = File
+its result type is File
