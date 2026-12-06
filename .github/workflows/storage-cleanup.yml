@@ -1,0 +1,30 @@
+# Keeps this repository's Actions storage to the built artifacts. The
+# workflows save no caches; this deletes any Actions cache that appears
+# anyway (from an action's default caching, say), daily and on demand.
+# Artifacts expire through each upload's retention-days.
+name: Storage cleanup
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  caches:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete every Actions cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          ids=$(gh api --paginate "repos/$REPO/actions/caches?per_page=100" --jq '.actions_caches[].id')
+          n=0
+          for id in $ids; do
+            gh api -X DELETE "repos/$REPO/actions/caches/$id" >/dev/null
+            n=$((n + 1))
+          done
+          echo "Deleted $n caches."
