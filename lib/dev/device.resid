@@ -788,6 +788,9 @@ pub DvReq dv_prep_session(MmioWin op, List(PciWindow) ws) {
     return DvReq {.err = "", .req = dv_session_more(b1, ws, rs, 1).finish(), .outs = [DvSlot {.num = true, .max = 8, .secret = false}]};
 }
 
+/// Why the windows of `ws` from `i` on cannot be in one session on a
+/// descriptor of `size` bytes, or "" when they can: each is of the first
+/// window's PCI function, in resource 0 to 5, and inside `size`.
 pub Str dv_session_bad(Int size, List(PciWindow) ws, Int i) {
     if (i >= ws.len()) { return ""; }
     PciWindow w = ws[i];
@@ -798,19 +801,21 @@ pub Str dv_session_bad(Int size, List(PciWindow) ws, Int i) {
     return dv_session_bad(size, ws, i + 1);
 }
 
-// The resources the windows name, each once, in the order first named.
+/// The resources the windows name, each once, in the order first named.
 pub List(Int) dv_session_res(List(PciWindow) ws, Int i, List(Int) acc) {
     if (i >= ws.len()) { return acc; }
     return dv_session_res(ws, i + 1, if (acc.contains(ws[i].resource)) { acc } else { acc.concat([ws[i].resource]) });
 }
 
-// The end of the last window in resource `res`.
+/// The end of the last window in resource `res`.
 pub Int dv_session_size(List(PciWindow) ws, Int res, Int i, Int acc) {
     if (i >= ws.len()) { return acc; }
     Int end = if (ws[i].resource == res) { ws[i].base + ws[i].len } else { 0 };
     return dv_session_size(ws, res, i + 1, if (end > acc) { end } else { acc });
 }
 
+/// Appends to a session request, for each resource of `rs` from `i` on,
+/// its number (1 byte) and the size to map (4 bytes, dv_session_size).
 pub ListBuf(Int) dv_session_more(ListBuf(Int) b, List(PciWindow) ws, List(Int) rs, Int i) {
     if (i >= rs.len()) { return b; }
     return dv_session_more(dv_u(dv_u(b, rs[i], 1), dv_session_size(ws, rs[i], 0, 0), 4), ws, rs, i + 1);
@@ -838,9 +843,9 @@ pub Result(List(DevOut), DeviceError) device_engine_session_open(MmioWin op, Lis
     return dv_tr_out(op.name, 0 - 1, dv_session_answer(op.name, dv_answer(op.name, r, resid_device_call(r.req))));
 }
 
-// The start of a request of kind `kind` (14 a session with memory for
-// the device, 19 one whose host runs a driver): a session's, then the
-// memory's size and address. "" in `err`, or why not.
+/// The start of a request of kind `kind` (14 a session with memory for
+/// the device, 19 one whose host runs a driver): a session's, then the
+/// memory's size and address. "" in `err`, or why not.
 type DvDma = { Str err; List(Int) b; };
 
 DvDma dv_dma_head(DmaDev op, List(PciWindow) ws, Int kind) {
@@ -1413,6 +1418,7 @@ Bool dv_fits(Int v, Int width) {
 // without the Yama ptrace policy); 12 the host did not finish
 // within the call's wall-clock limit (Timeout).
 
+/// Appends the `n` low bytes of `v` to `b`, least significant first.
 pub ListBuf(Int) dv_u(ListBuf(Int) b, Int v, Int n) {
     if (n <= 0) { return b; }
     return dv_u(b.push(v & 255), v >> 8, n - 1);

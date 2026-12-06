@@ -1025,6 +1025,10 @@ pub Bool crl_complete(List(Int) crl) {
     return s.ok && !s.removes && !s.scoped && !s.delta;
 }
 
+/// What crl_ext_ok and crl_complete decide from: whether the CRL parses
+/// with only extensions processed here, and whether it is scoped by an
+/// issuingDistributionPoint, is a delta CRL, or has an entry that
+/// un-revokes with removeFromCRL.
 pub CrlScan crl_scan(List(Int) crl) {
     Der tbs = der_child(crl, der_top(crl));
     if (!tbs.ok || tbs.tag != 48) { return crl_scan_bad(); }

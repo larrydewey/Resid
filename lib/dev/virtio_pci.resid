@@ -27,14 +27,18 @@ pub PciAttr virtio_pci_config_op() { return PciAttr {.name = "virtio_pci.config"
 /// configuration, the notification area, the interrupt status and the
 /// device-specific configuration.
 pub Int virtio_cfg_common() { return 1; }
+/// The notification area's block type (cfg_type 2).
 pub Int virtio_cfg_notify() { return 2; }
+/// The interrupt status block's type (cfg_type 3).
 pub Int virtio_cfg_isr() { return 3; }
+/// The device-specific configuration's block type (cfg_type 4).
 pub Int virtio_cfg_device() { return 4; }
 
+/// The PCI vendor id of every virtio device, 0x1af4.
+pub Int virtio_pci_vendor() { return 0x1af4; }
 /// The PCI device id of the virtio device of type `ty` (1 network, 2
 /// block, 4 entropy, 5 balloon, 16 GPU, ...) with the vendor id 0x1af4:
 /// 0x1040 + ty for a device that is not transitional (§4.1.2.1).
-pub Int virtio_pci_vendor() { return 0x1af4; }
 pub Int virtio_pci_device_id(Int ty) { return 0x1040 + ty; }
 
 /// Where the function at `a` keeps its block of type `cfg_type`.
