@@ -30,6 +30,9 @@ for f in compiler/*.resid lib/*.resid tools/*.resid examples/*.resid tests/confo
         tests/conformance/cases/err_import_missing.resid|tests/conformance/cases/err_device_import_alias.resid|tests/conformance/cases/*manifest_ceiling*.resid|tests/conformance/cases/behavior_replace_library.resid|tests/conformance/cases/err_instance_orphan.resid) continue ;;
         # Names `git`, which no scope binds, on purpose.
         tests/conformance/cases/err_git_provider_unreachable.resid) continue ;;
+        # Refused before the graph checks run, as err_layout_* (word,
+        # register and device-declaration rules: E0260, E0295, E0296, E0298).
+        tests/conformance/cases/err_device_driver_name.resid|tests/conformance/cases/err_device_member.resid|tests/conformance/cases/err_device_messages.resid|tests/conformance/cases/err_regs_bounds.resid|tests/conformance/cases/err_regs_overlap.resid|tests/conformance/cases/err_regs_two_kinds.resid|tests/conformance/cases/err_session_scope_mark.resid|tests/conformance/cases/err_word_device_owned.resid|tests/conformance/cases/err_word_field.resid|tests/conformance/cases/err_word_width.resid) continue ;;
     esac
     want_lint="graph-lint: 0 mixed-precedence expression(s)"
     case "$f" in *operator_precedence_*|*logical_short_circuit*) want_lint="$("$COMPILER" "$f" --graph-lint 2>&1 | grep '^graph-lint' | tail -1)" ;; esac

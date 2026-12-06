@@ -389,6 +389,9 @@ fi
 # that bound every module symbol (the host maps those pages PROT_BTI).
 # Needs the AArch64 builtins and the AArch64 runtime IR; it only builds.
 RH="${RESID_HOME:-$ROOT/build/boot}"
+# Runs a program with transparent huge pages off (PR_SET_THP_DISABLE), so
+# resident-memory bounds do not depend on the machine's THP setting.
+NOTHP='import ctypes, os, sys; ctypes.CDLL(None).prctl(41, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])'
 if { [ -n "${RESID_AARCH64_BUILTINS:-}" ] || [ -f "$RH/aarch64/libclang_rt.builtins.a" ]; } && [ -f "$RH/rt-aarch64.ll" ] && command -v nm > /dev/null && command -v python3 > /dev/null; then
     if (cd "$ROOT" && "$COMPILER" tests/conformance/cases/native_ok.resid --target aarch64 -native tiny=tests/conformance/native/aarch64/tiny.ll -o "$W/a64") > "$W/a64.log" 2>&1 \
         && nm "$W/a64" > "$W/a64.nm" && python3 - "$W/a64.native.tiny.ll" "$W/a64.nm" > "$W/a64.out" 2>&1 <<'PY'
@@ -743,7 +746,7 @@ fi
 # made while they run (F4): the connections hold their jobs, not the
 # garbage (base: 3.9 GB). The program reports its resident memory.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/spawn_pin.resid -o "$W/spawn_pin") > "$W/spawn_pin.log" 2>&1 \
-    && timeout 120 "$W/spawn_pin" 100000 100 16 > "$W/spawn_pin.out" 2>&1 \
+    && timeout 120 python3 -I -c "$NOTHP" "$W/spawn_pin" 100000 100 16 > "$W/spawn_pin.out" 2>&1 \
     && [ "$(tail -1 "$W/spawn_pin.out")" = "99999" ] \
     && [ "$(sed -n 's/^live connections 1000: rss \([0-9]*\) MB$/\1/p' "$W/spawn_pin.out")" -le 96 ] 2> /dev/null; then
     pass=$((pass + 1))
@@ -1508,7 +1511,8 @@ fi
 # they were charged 48 MB and refused even at a 48 MB limit.
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/large_block.resid -o "$W/large_block") > "$W/large_block.log" 2>&1 \
     && python3 -I -c '
-import resource, subprocess, sys, os
+import ctypes, resource, subprocess, sys, os
+ctypes.CDLL(None).prctl(41, 1, 0, 0, 0)  # PR_SET_THP_DISABLE: huge pages inflate the peak
 r = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=120, env=dict(os.environ, RESID_MEM_LIMIT="30"))
 peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
 print(f"rc {r.returncode} peak {peak} KB: {r.stdout.strip()} {r.stderr.strip()}")
@@ -1672,7 +1676,9 @@ fi
 # is hoisted out of the loop and the program never ends. Built from its own
 # directory (the entry's path must hold runtime/rt/), so the compiler is
 # told where its runtime is.
-if (cd "$ROOT/tests/runtime/internals" && RESID_HOME="$RH" "$COMPILER" runtime/rt/volatile_poll.resid --runtime-internals -o "$W/volatile_poll") > "$W/volatile_poll.log" 2>&1 \
+# From that directory keys/ is not found: name the repository's key.
+VK="${RESID_SIGNING_KEY:-}"; [ -z "$VK" ] && [ -f "$ROOT/keys/resid-ed25519.key" ] && VK="$ROOT/keys/resid-ed25519.key"
+if (cd "$ROOT/tests/runtime/internals" && RESID_HOME="$RH" RESID_SIGNING_KEY="$VK" "$COMPILER" runtime/rt/volatile_poll.resid --runtime-internals -o "$W/volatile_poll") > "$W/volatile_poll.log" 2>&1 \
     && [ "$(timeout 60 "$W/volatile_poll")" = "45150 1 8 9" ]; then
     pass=$((pass + 1))
 else
@@ -1711,7 +1717,9 @@ fl_run() { # fl_run <bin> [qemu]: the checks against one build
     # kept) or a device.
     echo keep > "$D/target"; chmod 600 "$D/target"; ln -s "$D/target" "$D/link"; ln "$D/target" "$D/hard"
     mkfifo -m 666 "$D/fifo"; mknod -m 666 "$D/null" c 1 3 2>/dev/null || : > "$D/null"
-    for p in link hard fifo null; do
+    # Without root mknod fails and "null" is a plain file, which create may take.
+    local devs="null"; [ -c "$D/null" ] || devs=""
+    for p in link hard fifo $devs; do
         line="$(timeout 10 $Q "$B" create "$D/$p")"; [ "$line" = "create false false" ] || { ok=0; echo "  create over $p: '$line'"; }
     done
     line="$(timeout 10 $Q "$B" new "$D/link")"; [ "$line" = "new false false" ] || { ok=0; echo "  create_new over a link: '$line'"; }

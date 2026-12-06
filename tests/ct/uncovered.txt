@@ -64,6 +64,23 @@ lib/dev/device.resid device_engine_read_pci_attr device I/O: the engine runs the
 lib/dev/device.resid device_engine_ctaphid device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
 lib/dev/device_write.resid device_engine_transact_chain_w device I/O: the writing engine; its secret outputs reach the program only through dv_answer
 lib/dev/device_write.resid device_engine_ctaphid_w device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device.resid device_engine_mmio device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device.resid device_engine_mmio_pci device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device.resid device_engine_mmio_win device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device.resid device_engine_pci_list device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device.resid device_engine_session_open device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device.resid device_batch_ro device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device.resid device_session_load device I/O: a load through the session's host (dv_answer), or in a driver's host the device's own word as a public OutNum
+lib/dev/device.resid dv_driver_answer device I/O: renames a driver host's refusals; an Ok result passes through untouched
+lib/dev/device.resid dv_session_answer device I/O: renames a session host's refusals; an Ok result passes through untouched
+lib/dev/device_write.resid device_engine_mmio_w device I/O: the writing engine; as device_engine_mmio
+lib/dev/device_write.resid device_engine_mmio_pci_w device I/O: the writing engine; as device_engine_mmio_pci
+lib/dev/device_write.resid device_engine_mmio_win_w device I/O: the writing engine; as device_engine_mmio_win
+lib/dev/device_write.resid device_engine_session_open_w device I/O: the writing engine; as device_engine_session_open
+lib/dev/device_write.resid device_engine_dma_open_w device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device_write.resid device_engine_driver_open_w device I/O: the engine runs the device host; its secret outputs reach the program only through dv_answer
+lib/dev/device_write.resid device_batch device I/O: the writing batch; as device_batch_ro
+lib/dev/device_write.resid device_session_store device I/O: a store through the session's host (dv_answer), or in a driver's host straight to the device; it returns no output
 lib/spdm_requester.resid spdm_connect transport I/O through the SpdmIo closure (GET_VERSION to ALGORITHMS); the requester's secret work is spdm_session's (spdm-session-secret) and the signing curves' (cases)
 lib/spdm_requester.resid spdm_get_digests transport I/O through the SpdmIo closure; nothing secret is computed, the connection's config (its key) is carried
 lib/spdm_requester.resid spdm_get_certificate transport I/O through the SpdmIo closure; nothing secret is computed, the connection's config (its key) is carried
