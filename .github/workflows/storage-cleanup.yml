@@ -1,19 +1,22 @@
 # Keeps this repository's Actions storage to the built artifacts. The
 # workflows save no caches; this deletes any Actions cache that appears
-# anyway (from an action's default caching, say), daily and on demand.
-# Artifacts expire through each upload's retention-days.
+# anyway (from an action's default caching, say). It also deletes every
+# artifact that a newer artifact of the same name supersedes, so only the
+# latest build of each stays; artifacts of runs still going are left alone.
+# The account's artifact storage is shared by all its repositories, and a
+# week of every push's builds fills it.
 name: Storage cleanup
 
 on:
   schedule:
-    - cron: "41 3 * * *"
+    - cron: "41 */6 * * *"
   workflow_dispatch:
 
 permissions:
   actions: write
 
 jobs:
-  caches:
+  storage:
     runs-on: ubuntu-latest
     steps:
       - name: Delete every Actions cache
@@ -28,3 +31,25 @@ jobs:
             n=$((n + 1))
           done
           echo "Deleted $n caches."
+      - name: Delete superseded artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          declare -A seen status
+          n=0
+          while IFS=$'\t' read -r id name run; do
+            if [[ -z ${seen[$name]:-} ]]; then
+              seen[$name]=1
+              continue
+            fi
+            if [[ -z ${status[$run]:-} ]]; then
+              status[$run]=$(gh api "repos/$REPO/actions/runs/$run" --jq .status 2>/dev/null || echo gone)
+            fi
+            [[ ${status[$run]} == completed || ${status[$run]} == gone ]] || continue
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" >/dev/null
+            n=$((n + 1))
+          done < <(gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, (.workflow_run.id // 0)] | @tsv' |
+            sort -t$'\t' -k3,3r | cut -f1,2,4)
+          echo "Deleted $n superseded artifacts."
