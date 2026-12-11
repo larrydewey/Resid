@@ -9923,6 +9923,7 @@ Str probe_lines(List(Str) ls, Int i, Str attrs, StrBuf acc) {
 // function) and never a musttail callee, is marked alwaysinline: LLVM's
 // threshold keeps such bodies out of line, and every avoided call saves
 // its frame (Towers -15%, Richards -11% instructions, measured 2026-10-19).
+// A function lowering kept noinline (a wide multiply, lw_wide_mul) stays so.
 // calls: call sites per callee; bad: excluded; lines: body size; edges:
 // "caller>callee" pairs; outs: each function's callees.
 type INL = { Map(Str, Int) calls; Map(Str, Int) bad; Map(Str, Int) lines; Map(Str, Int) edges; Map(Str, List(Str)) outs; };
@@ -9977,7 +9978,7 @@ Str inl_mark(List(Str) ls, Int i, INL s, StrBuf acc) {
     Int d = if (str_starts_with(l, "define ")) { str_index_of(l, " @__m_", 0) } else { 0 - 1 };
     Str f = if (d < 0) { "" } else { inl_callee(l, d + 1) };
     Int n = if (f == "") { 0 } else { s.calls.get(f) else { 0 } };
-    Bool ok0 = n >= 1 && n <= 3 && !s.bad.contains(f) && (s.lines.get(f) else { 0 }) <= inl_max_lines() && !str_contains(l, " naked ") && !str_contains(l, "alwaysinline");
+    Bool ok0 = n >= 1 && n <= 3 && !s.bad.contains(f) && (s.lines.get(f) else { 0 }) <= inl_max_lines() && !str_contains(l, " naked ") && !str_contains(l, "alwaysinline") && !str_contains(l, " noinline ");
     List(Str) none = [];
     Bool ok = ok0 && !inl_cycle(s, f, s.outs.get(f) else { none }, 0);
     Int p = if (ok) { str_index_of(l, ") ", d) } else { 0 - 1 };

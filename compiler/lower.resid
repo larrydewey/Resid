@@ -7028,12 +7028,43 @@ PG lw_fn_body(LW w0, Int d, PG g) {
     Int final_tmp = body.tmp;
     Int final_lbl = body.lbl;
     // Capability strings are named per function (`@resid.cap.<fn>.N`).
-    List(Str) own_lines = if (pp2.n > 0) { cap_rename(dg.lines, name, 0, ListBuf()) } else { dg.lines };
+    List(Str) own_lines1 = if (pp2.n > 0) { cap_rename(dg.lines, name, 0, ListBuf()) } else { dg.lines };
+    List(Str) own_lines = if (!resid_rtmod() && !is_main && lw_wide_mul(own_lines1, 0)) { lw_noinline_head(own_lines1) } else { own_lines1 };
     List(Str) own_glines = if (pp2.n > 0) { cap_rename(pp2.glines, name, 0, ListBuf()) } else { pp2.glines };
     List(Str) persisted_own_lines = resid_list_str_persist_copy(own_lines);
     List(Str) persisted_own_glines = resid_list_str_persist_copy(own_glines.concat(dg.meta));
     Int _arena_out = resid_arena_pop();
     return PG {.pos = dg.next, .err = "", .glines = g.glines.concat(persisted_own_glines), .hlines = g.hlines, .lines = g.lines.concat(persisted_own_lines), .tmp = final_tmp, .lbl = final_lbl};
+}
+
+// A function that multiplies integers of 2048 bits or more stays out of
+// line: LLVM's inliner counts such a multiply as one instruction, but it
+// expands to thousands, and copies in every caller swamp code generation.
+Bool lw_wide_mul(List(Str) ls, Int i) {
+    if (i >= ls.len()) { return false; }
+    Int at = str_index_of(ls[i], " = mul ", 0);
+    if (at >= 0 && lw_wide_ty(lw_skip_flags(str_slice(ls[i], at + 7, str_len(ls[i]))))) { return true; }
+    return lw_wide_mul(ls, i + 1);
+}
+
+Str lw_skip_flags(Str s) {
+    if (str_starts_with(s, "nuw ") || str_starts_with(s, "nsw ")) { return lw_skip_flags(str_slice(s, 4, str_len(s))); }
+    return s;
+}
+
+// "iN ..." with N >= 2048.
+Bool lw_wide_ty(Str s) {
+    Int sp = str_index_of(s, " ", 0);
+    Str ds = if (str_starts_with(s, "i") && sp > 1) { str_slice(s, 1, sp) } else { "" };
+    return ds != "" && str_is_int(ds) && str_parse_int(ds) >= 2048;
+}
+
+// The function's define line with noinline added before its "{".
+List(Str) lw_noinline_head(List(Str) ls) {
+    Int at = lw_find_prefix(ls, "define ", 0);
+    if (at < 0 || !str_ends_with(ls[at], " {") || str_contains(ls[at], "inline")) { return ls; }
+    Str l = ls[at];
+    return ls[0..at].concat([str_slice(l, 0, str_len(l) - 2) + " noinline {"]).concat(ls[at + 1..ls.len()]);
 }
 
 List(Str) cap_rename(List(Str) ls, Str name, Int i, ListBuf(Str) acc) {

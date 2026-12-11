@@ -1,0 +1,12 @@
+// A function multiplying 2048-bit integers is kept out of line (lowering
+// marks it noinline); a small one with one caller must not also be made
+// alwaysinline by the driver, which LLVM refuses.
+UInt(2048) sq(UInt(2048) x) { return wrapping_umul(x, x); }
+UInt(4096) wide(UInt(2048) a, UInt(2048) b) { return wrapping_umul((UInt(4096)) a, (UInt(4096)) b); }
+
+Int main() {
+    UInt(2048) x = (UInt(2048)) rt 4294967297;
+    UInt(4096) w = wide(x, x);
+    println(f"{sq(x) == (UInt(2048)) 18446744082299486209} {w >> 64}");
+    return 0;
+}
