@@ -1,0 +1,67 @@
+// Paillier on a 2048-bit key: lib/cggmp_secret_paillier.resid against the
+// variable-time lib/paillier.resid, with key preparation, encryption under
+// any key and under one's own (CRT), CRT and lambda decryption, and c^s.
+import "bignum.resid";
+import "paillier.resid";
+import "clock.resid";
+import "cose.resid";
+import "cggmp_secret_paillier.resid";
+UInt(1024) u1(List(Int) b, Int i, UInt(1024) acc) { if (i >= b.len()) { return acc; } return u1(b, i + 1, (acc << 8) | (UInt(1024)) wrapping_u64(b[i])); }
+UInt(2048) u2(List(Int) b, Int i, UInt(2048) acc) { if (i >= b.len()) { return acc; } return u2(b, i + 1, (acc << 8) | (UInt(2048)) wrapping_u64(b[i])); }
+List(UInt(64)) lb(List(Int) b) { return bn_from_be(b); }
+Secret(UInt(4096)) encs(CspPub k, Secret(UInt(2048)) m, Secret(UInt(2048)) r, Int n, Secret(UInt(4096)) acc) { if (n <= 0) { return acc; } return encs(k, m, r, n - 1, csp_enc(k, m, r)); }
+Secret(UInt(4096)) owns(CspPub k, CspSec s, Secret(UInt(2048)) m, Secret(UInt(2048)) r, Int n, Secret(UInt(4096)) acc) { if (n <= 0) { return acc; } return owns(k, s, m, r, n - 1, csp_enc_own(k, s, m, r)); }
+Secret(UInt(2048)) decs(CspSec s, Secret(UInt(4096)) c, Int n, Secret(UInt(2048)) acc) { if (n <= 0) { return acc; } return decs(s, c, n - 1, csp_dec(s, c)); }
+Secret(UInt(2048)) decl(CspPub k, Secret(UInt(2048)) l, Secret(UInt(2048)) mu, Secret(UInt(4096)) c, Int n, Secret(UInt(2048)) acc) { if (n <= 0) { return acc; } return decl(k, l, mu, c, n - 1, csp_dec_lambda(k, l, mu, c)); }
+Secret(UInt(4096)) scs(CspPub k, Secret(UInt(4096)) c, Secret(UInt(4096)) s, Int bits, Int n, Secret(UInt(4096)) acc) { if (n <= 0) { return acc; } return scs(k, c, s, bits, n - 1, csp_scale(k, c, s, bits)); }
+List(UInt(64)) vtenc(PaillierPub k, List(UInt(64)) m, List(UInt(64)) r, Int n, List(UInt(64)) acc) { if (n <= 0) { return acc; } return vtenc(k, m, r, n - 1, paillier_enc(k, m, r)); }
+List(UInt(64)) vtdec(PaillierPub k, PaillierSec s, List(UInt(64)) c, Int n, List(UInt(64)) acc) { if (n <= 0) { return acc; } return vtdec(k, s, c, n - 1, paillier_dec(s, k, c)); }
+List(UInt(64)) vtexp(List(UInt(64)) b, List(UInt(64)) e, List(UInt(64)) m, Int n, List(UInt(64)) acc) { if (n <= 0) { return acc; } return vtexp(b, e, m, n - 1, bn_modexp(b, e, m)); }
+@requires(clock, declassify)
+Int main() {
+    List(Int) pb = cose_hex_decode(rt "c79dbc121f04a6ffc272f5a7aa17c57cc61c96dbd8d4250d89df5e79bf7b6c6c3c2496ebac9261f1e429c87c9ecc7b5f75ff199d6ab6114f2207c6c03bf449fd2c564d56726c2c95f8dca309b5b39023fd09e37c7f9c13216bca9b3f18af266c3555d6ae15866ffb9fe5e39943cfeadf1279688cfce205cd1aefca62e22b64a7");
+    List(Int) qb = cose_hex_decode(rt "90b0f9e291643dd38873ed28b87391d3dc4247cfb2f17cc69ee106d01e3094bfb011444490c6871066a7835ade37ab493be023e25838c9530f00cbb64ed41825b651772c9316c1f27717065708b7764ccca665292e6a10e8a484fab7b69a03d8f9253ec0b4872b365158e05607d5a5b84ab7de1f365fc58ddfcebfeaa293ae03");
+    Secret(UInt(1024)) p = classify(u1(pb, 0, 0));
+    Secret(UInt(1024)) q = classify(u1(qb, 0, 0));
+    UInt(2048) n = wrapping_umul((UInt(2048)) u1(pb, 0, 0), (UInt(2048)) u1(qb, 0, 0));
+    Secret(UInt(2048)) m = classify(u2(cose_hex_decode(rt "250cebc57f2b22c179dc4d6b0bf5b72d46e5bd6196626414467440474b8bcea50472872b7d018d21351a954fdf30df9156b635c6ede7fd1f3d2260189b3b336be02aeb4e366708bd66d3d4f548ffb4b818f120e79a3640f0589f82eda796a411e5eeab939e4f208719c05eb9833e2e443ff7c46e99159a0f9fd5d85af79ed3dc60faac4f69e350a56bdbdf1226b733f7e2b6e1f6761c1a2d46d6267230b7566cd92b6af2a890b2b9f43a49de3054c23b8f1fadaf716d5641b70e99e8b13d01b6b9d2093eeb2bf652c7f9cf0420eb009322d71b98b91a80794dcbb0a4fd7ff242a3c21d44729d791e88149ad8edda527a95873b19729a1ca81eeb390932037740"), 0, 0));
+    Secret(UInt(2048)) rho = classify(u2(cose_hex_decode(rt "1bac1e494dcd8ddbd20344a4f15993b9d65b2d9c402c1b1920a28d03886769a4335af70776006b4a45f2ef44c6d1c9665bc4a3c4136b4a4d05d0887eeb486eba99dba9435d89f04501cef9c366dbbd687623daeec342d0d0c778c507aeef1c183261353d89c593b8fa734be3829cb8b57f2de69fc2cdf789acdbb97d1236d0fd3fa2581d2de32268405356586ba5233f2b36643db5fd7299df9328ac61614057136f8da9075b07eff7cbe085cb195773ef8eda397c10522dd3e1ca0720f72f5f3a8893941b7a959bee8c35c2f6c07f5a4f9894109bdc0d76729eaef47ad4716861d6e16e3347df95d216d6ab174d98aa41368144f7abe7d4c186ae67c88c9c22"), 0, 0));
+    Secret(UInt(2048)) lam = classify(u2(cose_hex_decode(rt "38695c8a4a3a0d536bcf68482b9f7c1575d3b3a16631d92230b5e24991d4b4c965ab49ba64d4f82d21e3e8c6f7ee97930a27029271467bc803912fb3686cef3e605079112f16af328c02b3a33bab459a86f6d1ad78af8f1ea298ac4183e2c83f829048991907c651c76d82362fedde50f5aba4551f98f56eff17e37ccd1ccf34dbd4572a22272dcde29437ae398efd9432e193cf19b71762e16e309050e1e0418d7446d40cfedd305fa41239fa414dc1835f530b525671e41861c7ee19f19877a4fd328f208c3541f98f9e061241607e577e186ae3f2707c58c20e0e09dfdbfe3d43f0b5af5f1c667185c8d91925b8c727ecc79b49a033e9d755fc6b8d08cea6"), 0, 0));
+    Secret(UInt(2048)) mu = classify(u2(cose_hex_decode(rt "036dcd4f303c39bb7c7d2be145cdd8e0c74731aff97687a5cc212ad68e764c549168ef8c8789b62a228bcaba897693246ed2213bfc187dd63f0769ef1fdf4e238e7a43018e30cbab979379a4af266ee21494325618d683d0aa81026de5e06d762bcb6a552b764f733431819dc6310f5d451be01e7c6e3e3927a8793028bd892e2c51bd4f4281f72ec527adf3390c2bee5b81cb60a2a9ca8f633e888567c65f3c3089889d5d0609cbe1debbc24db7a61d29e210d4e50f93d9c53449ff6be7fb339b70fc86681a9ab573dd9aa600a23f952d1eb0cf907a4dc51629fb941dde511df78d863f36469bf2bc3c9f8559a68131b9c85c15b1e17fa42815e4805461fd5c"), 0, 0));
+    Int t0 = clock_monotonic_ns();
+    CspPub k = csp_pub(n);
+    Int t1 = clock_monotonic_ns();
+    CspSec s = csp_sec(p, q);
+    Int t2 = clock_monotonic_ns();
+    Secret(UInt(4096)) c = encs(k, m, rho, 10, classify((UInt(4096)) 0));
+    Int t3 = clock_monotonic_ns();
+    Secret(UInt(4096)) c2 = owns(k, s, m, rho, 10, classify((UInt(4096)) 0));
+    Int t4 = clock_monotonic_ns();
+    Secret(UInt(2048)) d = decs(s, c, 10, classify((UInt(2048)) 0));
+    Int t5 = clock_monotonic_ns();
+    Secret(UInt(2048)) d2 = decl(k, lam, mu, c, 10, classify((UInt(2048)) 0));
+    Int t6 = clock_monotonic_ns();
+    Secret(UInt(4096)) e256 = scs(k, c, (UInt(4096)) m, 256, 10, c);
+    Int t7 = clock_monotonic_ns();
+    Secret(UInt(4096)) e768 = scs(k, c, (UInt(4096)) m, 768, 10, c);
+    Int t8 = clock_monotonic_ns();
+    // variable-time oracle path
+    List(UInt(64)) pl = lb(pb); List(UInt(64)) ql = lb(qb);
+    PaillierPub vk = paillier_pub(bn_mul(pl, ql));
+    Some(vs) = paillier_sec(pl, ql);
+    List(UInt(64)) ml = lb(cose_hex_decode(rt "250cebc57f2b22c179dc4d6b0bf5b72d46e5bd6196626414467440474b8bcea50472872b7d018d21351a954fdf30df9156b635c6ede7fd1f3d2260189b3b336be02aeb4e366708bd66d3d4f548ffb4b818f120e79a3640f0589f82eda796a411e5eeab939e4f208719c05eb9833e2e443ff7c46e99159a0f9fd5d85af79ed3dc60faac4f69e350a56bdbdf1226b733f7e2b6e1f6761c1a2d46d6267230b7566cd92b6af2a890b2b9f43a49de3054c23b8f1fadaf716d5641b70e99e8b13d01b6b9d2093eeb2bf652c7f9cf0420eb009322d71b98b91a80794dcbb0a4fd7ff242a3c21d44729d791e88149ad8edda527a95873b19729a1ca81eeb390932037740"));
+    List(UInt(64)) rl = lb(cose_hex_decode(rt "1bac1e494dcd8ddbd20344a4f15993b9d65b2d9c402c1b1920a28d03886769a4335af70776006b4a45f2ef44c6d1c9665bc4a3c4136b4a4d05d0887eeb486eba99dba9435d89f04501cef9c366dbbd687623daeec342d0d0c778c507aeef1c183261353d89c593b8fa734be3829cb8b57f2de69fc2cdf789acdbb97d1236d0fd3fa2581d2de32268405356586ba5233f2b36643db5fd7299df9328ac61614057136f8da9075b07eff7cbe085cb195773ef8eda397c10522dd3e1ca0720f72f5f3a8893941b7a959bee8c35c2f6c07f5a4f9894109bdc0d76729eaef47ad4716861d6e16e3347df95d216d6ab174d98aa41368144f7abe7d4c186ae67c88c9c22"));
+    Int t9 = clock_monotonic_ns();
+    List(UInt(64)) vc = vtenc(vk, ml, rl, 10, []);
+    Int t10 = clock_monotonic_ns();
+    List(UInt(64)) vd = vtdec(vk, vs, vc, 10, []);
+    Int t11 = clock_monotonic_ns();
+    List(UInt(64)) v256 = vtexp(vc, lb(cose_hex_decode(rt "a3c21d44729d791e88149ad8edda527a95873b19729a1ca81eeb390932037740")), vk.n2, 10, []);
+    Int t12 = clock_monotonic_ns();
+    Bool ok = declassify(c, "b") == declassify(c2, "b") && declassify(d, "b") == declassify(d2, "b") && declassify(d, "b") == declassify(m, "b");
+    Bool same = declassify(e256, "b") == declassify(e768, "b");
+    println(f"key load: pub {(t1 - t0) / 1000} us, sec {(t2 - t1) / 1000} us");
+    println(f"ct enc (other key) {(t3 - t2) / 10000} us | ct enc own (CRT) {(t4 - t3) / 10000} us | ct dec CRT {(t5 - t4) / 10000} us | ct dec lambda {(t6 - t5) / 10000} us | ct c^s 256 {(t7 - t6) / 10000} us | ct c^s 768 {(t8 - t7) / 10000} us | agree {ok}");
+    println(f"vt enc {(t10 - t9) / 10000} us | vt dec {(t11 - t10) / 10000} us | vt c^s 256 {(t12 - t11) / 10000} us | {vd.len()} {v256.len()}");
+    return 0;
+}

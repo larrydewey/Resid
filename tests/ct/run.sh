@@ -51,7 +51,7 @@ build "$W/b.ctcover" tools/resid-ctcover.resid -o "$W/ctcover"
 { for f in lib/*.resid lib/dev/*.resid lib/verify/*.resid; do echo "import \"$ROOT/$f\";"; done; echo 'Int main() { return 0; }'; } > "$W/surface.resid"
 build "$W/b.surface" "$W/surface.resid" --profile check --verify-lib-dev -o "$W/surface"
 "$W/ctcover" "$W/surface" surface > "$W/surface.txt" || { echo "FAIL ct surface: no secret functions found"; exit 1; }
-PROBES="ctprobe secretprobe tlsprobe devprobe kdfprobe cggmpprobe"
+PROBES="ctprobe secretprobe tlsprobe devprobe kdfprobe cggmpprobe ctmontprobe"
 for p in $PROBES; do
     build "$W/b.$p.g" "tests/ct/$p.resid" --profile check -o "$W/$p.g"
     "$W/ctcover" "$W/$p.g" cases ct_case_ > "$W/$p.cases" || { echo "FAIL ct cases: $p has no ct_case_ functions"; exit 1; }

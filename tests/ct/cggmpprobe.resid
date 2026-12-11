@@ -3,7 +3,6 @@
 import "word.resid";
 import "crypto.resid";
 import "cggmp_secret_scalar.resid";
-import "cggmp_secret_paillier.resid";
 import "cggmp_secret_types.resid";
 import "cggmp_secret_config.resid";
 import "cggmp_secret_protocol.resid";
@@ -30,27 +29,6 @@ Int ct_case_cggmp_secret_scalar() {
     UInt(576) out3 = ct_public(declassify(i, "CT probe output: CGGMP secret scalar inversion"));
     UInt(576) out4 = ct_public(declassify(l, "CT probe output: CGGMP secret scalar lift"));
     println(f"cggmp-secret-scalar {out} {out2} {out3} {out4}");
-    return 0;
-}
-
-@requires(declassify)
-Int ct_case_cggmp_secret_paillier() {
-    UInt(2048) n = 3233;
-    UInt(2048) n2 = 10452289;
-    UInt(64) ninv = 9637040130063542431;
-    UInt(64) n2inv = 5737276472071810367;
-    UInt(2048) r2 = 205;
-    UInt(4096) r2_2 = 8140690;
-    UInt(2048) one_mont = 1720;
-    UInt(4096) one_mont_2 = 8050375;
-    Secret(UInt(2048)) m = classify((UInt(2048)) 7);
-    Secret(UInt(2048)) rho = classify((UInt(2048)) 11);
-    Secret(UInt(4096)) c = csp_paillier_encrypt(m, rho, n, n2, ninv, n2inv, r2, r2_2, one_mont, one_mont_2);
-    Secret(UInt(2048)) p = csp_paillier_decrypt_lambda(c, classify((UInt(2048)) 780), classify((UInt(2048)) 1173), n, n2, ninv, n2inv, r2, r2_2, one_mont, one_mont_2);
-    Secret(UInt(2048)) bitmask = csp_exp_bit_mask(classify((UInt(2048)) 1), 0);
-    UInt(2048) out = ct_public(declassify(p, "CT probe output: CGGMP secret Paillier plaintext"));
-    UInt(2048) bout = ct_public(declassify(bitmask, "CT probe output: CGGMP secret exponent mask"));
-    println(f"cggmp-secret-paillier {out} {bout}");
     return 0;
 }
 
@@ -104,7 +82,6 @@ Int ct_case_cggmp_secret_protocol() {
 Int main() {
     Str c = args.get(1);
     if (c == "cggmp-secret-scalar") { return ct_case_cggmp_secret_scalar(); }
-    if (c == "cggmp-secret-paillier") { return ct_case_cggmp_secret_paillier(); }
     if (c == "cggmp-secret-material") { return ct_case_cggmp_secret_material(); }
     if (c == "cggmp-secret-config") { return ct_case_cggmp_secret_config(); }
     if (c == "cggmp-secret-protocol") { return ct_case_cggmp_secret_protocol(); }

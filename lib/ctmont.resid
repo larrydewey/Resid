@@ -1,0 +1,534 @@
+// ctmont.resid — constant-time modular arithmetic on fixed-width secret
+// integers: Montgomery multiplication, contexts for secret or public odd
+// moduli, and exponentiation with a fixed window.
+//
+// Written once over the CtmWord behavior and instantiated at 1024, 2048 and
+// 4096 bits (Secret(UInt(k)) words, Secret(UInt(2k)) products). Nothing
+// here branches on, or indexes memory by, a secret: every reduction and
+// table lookup is masked, and loop counts depend only on public widths. A
+// secret exponent is read as fixed-width windows over its full declared
+// length, so its leading zeros take as long as any other digits.
+//
+// The variable-time bignum.resid stays the path for public values; these
+// functions take only Secret words, so the type checker keeps a secret from
+// reaching it without a declassify.
+
+// ─── Words ───────────────────────────────────────────────────────────
+
+/// The word operations the Montgomery code needs at one width: words W of
+/// k bits, double words D of 2k bits, public words P of k bits and window
+/// digits L (8-bit: a list may hold secrets no wider than 32 bits). Arithmetic wraps; shift amounts are public.
+behavior CtmWord(W, D, P, L) {
+    W ctmw_add(W a, W b);
+    W ctmw_sub(W a, W b);
+    W ctmw_mullo(W a, W b);           // a * b mod 2^k
+    D ctmw_mul(W a, W b);             // the full 2k-bit product
+    W ctmw_lo(D t);                   // t mod 2^k
+    W ctmw_hi(D t);                   // t >> k
+    D ctmw_join(W hi, W lo);          // hi 2^k + lo
+    W ctmw_mont(W a, W b, W n, W ninv);  // a b 2^-k mod n (n odd, ninv = -n^-1 mod 2^k)
+    W ctmw_and(W a, W b);
+    W ctmw_or(W a, W b);
+    W ctmw_xor(W a, W b);
+    W ctmw_shr(W x, Int n);
+    W ctmw_shl(W x, Int n);
+    W ctmw_lift(P k);                 // a public value taking part
+    W ctmw_small(Int k);              // a small public constant (k >= 0)
+    W ctmw_mask(W bit);               // all ones when bit's low bit is 1, else 0
+    L ctmw_digit(W x, Int pos, Int w);   // (x >> pos) mod 2^w
+    W ctmw_eqmask(L d, Int j);        // all ones when d == j, else 0
+}
+
+// A 0/1 limb turned into a mask through ct_hide, so the optimizer cannot
+// turn the mask back into a branch.
+Secret(UInt(64)) ctm_bit64(Secret(UInt(64)) b) { return wrapping_u64(ct_hide(wrapping_i64(b & 1))); }
+// 1 when the digit d equals j, else 0 (j < 256).
+Secret(UInt(64)) ctm_eq64(Secret(UInt(8)) d, Int j) {
+    Secret(UInt(64)) x = (UInt(64)) d ^ wrapping_u64(j);
+    Secret(UInt(64)) nz = (x | wrapping_usub((UInt(64)) 0, x)) >> 63;
+    return ctm_bit64(nz ^ 1);
+}
+
+Secret(UInt(1024)) ctm1_add(Secret(UInt(1024)) a, Secret(UInt(1024)) b) { return wrapping_uadd(a, b); }
+Secret(UInt(1024)) ctm1_sub(Secret(UInt(1024)) a, Secret(UInt(1024)) b) { return wrapping_usub(a, b); }
+Secret(UInt(1024)) ctm1_mullo(Secret(UInt(1024)) a, Secret(UInt(1024)) b) { return wrapping_umul(a, b); }
+Secret(UInt(2048)) ctm1_mul(Secret(UInt(1024)) a, Secret(UInt(1024)) b) { return wrapping_umul((UInt(2048)) a, (UInt(2048)) b); }
+Secret(UInt(1024)) ctm1_lo(Secret(UInt(2048)) t) { return wrapping_u1024(t); }
+Secret(UInt(1024)) ctm1_hi(Secret(UInt(2048)) t) { return wrapping_u1024(t >> (UInt(2048)) 1024); }
+Secret(UInt(2048)) ctm1_join(Secret(UInt(1024)) hi, Secret(UInt(1024)) lo) { return ((UInt(2048)) hi << (UInt(2048)) 1024) | (UInt(2048)) lo; }
+Secret(UInt(1024)) ctm1_and(Secret(UInt(1024)) a, Secret(UInt(1024)) b) { return a & b; }
+Secret(UInt(1024)) ctm1_or(Secret(UInt(1024)) a, Secret(UInt(1024)) b) { return a | b; }
+Secret(UInt(1024)) ctm1_xor(Secret(UInt(1024)) a, Secret(UInt(1024)) b) { return a ^ b; }
+Secret(UInt(1024)) ctm1_shr(Secret(UInt(1024)) x, Int n) { return x >> (UInt(1024)) n; }
+Secret(UInt(1024)) ctm1_shl(Secret(UInt(1024)) x, Int n) { return x << (UInt(1024)) n; }
+Secret(UInt(1024)) ctm1_lift(UInt(1024) k) { return classify(k); }
+Secret(UInt(1024)) ctm1_small(Int k) { return classify((UInt(1024)) wrapping_u64(k)); }
+Secret(UInt(1024)) ctm1_mask(Secret(UInt(1024)) bit) { return wrapping_usub(classify((UInt(1024)) 0), (UInt(1024)) ctm_bit64(wrapping_u64(bit))); }
+Secret(UInt(8)) ctm1_digit(Secret(UInt(1024)) x, Int pos, Int w) { return wrapping_u8(x >> (UInt(1024)) pos) & wrapping_u8(wrapping_usub((UInt(64)) 1 << (UInt(64)) w, (UInt(64)) 1)); }
+Secret(UInt(1024)) ctm1_eqmask(Secret(UInt(8)) d, Int j) { return wrapping_usub(classify((UInt(1024)) 0), (UInt(1024)) ctm_eq64(d, j)); }
+
+CtmWord(Secret(UInt(1024)), Secret(UInt(2048)), UInt(1024), Secret(UInt(8))) = { .ctmw_add = ctm1_add, .ctmw_sub = ctm1_sub, .ctmw_mullo = ctm1_mullo, .ctmw_mul = ctm1_mul, .ctmw_lo = ctm1_lo, .ctmw_hi = ctm1_hi, .ctmw_join = ctm1_join, .ctmw_mont = ctm1_mont, .ctmw_and = ctm1_and, .ctmw_or = ctm1_or, .ctmw_xor = ctm1_xor, .ctmw_shr = ctm1_shr, .ctmw_shl = ctm1_shl, .ctmw_lift = ctm1_lift, .ctmw_small = ctm1_small, .ctmw_mask = ctm1_mask, .ctmw_digit = ctm1_digit, .ctmw_eqmask = ctm1_eqmask };
+
+Secret(UInt(2048)) ctm2_add(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return wrapping_uadd(a, b); }
+Secret(UInt(2048)) ctm2_sub(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return wrapping_usub(a, b); }
+Secret(UInt(2048)) ctm2_mullo(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return wrapping_umul(a, b); }
+Secret(UInt(4096)) ctm2_mul(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return wrapping_umul((UInt(4096)) a, (UInt(4096)) b); }
+Secret(UInt(2048)) ctm2_lo(Secret(UInt(4096)) t) { return wrapping_u2048(t); }
+Secret(UInt(2048)) ctm2_hi(Secret(UInt(4096)) t) { return wrapping_u2048(t >> (UInt(4096)) 2048); }
+Secret(UInt(4096)) ctm2_join(Secret(UInt(2048)) hi, Secret(UInt(2048)) lo) { return ((UInt(4096)) hi << (UInt(4096)) 2048) | (UInt(4096)) lo; }
+Secret(UInt(2048)) ctm2_and(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return a & b; }
+Secret(UInt(2048)) ctm2_or(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return a | b; }
+Secret(UInt(2048)) ctm2_xor(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return a ^ b; }
+Secret(UInt(2048)) ctm2_shr(Secret(UInt(2048)) x, Int n) { return x >> (UInt(2048)) n; }
+Secret(UInt(2048)) ctm2_shl(Secret(UInt(2048)) x, Int n) { return x << (UInt(2048)) n; }
+Secret(UInt(2048)) ctm2_lift(UInt(2048) k) { return classify(k); }
+Secret(UInt(2048)) ctm2_small(Int k) { return classify((UInt(2048)) wrapping_u64(k)); }
+Secret(UInt(2048)) ctm2_mask(Secret(UInt(2048)) bit) { return wrapping_usub(classify((UInt(2048)) 0), (UInt(2048)) ctm_bit64(wrapping_u64(bit))); }
+Secret(UInt(8)) ctm2_digit(Secret(UInt(2048)) x, Int pos, Int w) { return wrapping_u8(x >> (UInt(2048)) pos) & wrapping_u8(wrapping_usub((UInt(64)) 1 << (UInt(64)) w, (UInt(64)) 1)); }
+Secret(UInt(2048)) ctm2_eqmask(Secret(UInt(8)) d, Int j) { return wrapping_usub(classify((UInt(2048)) 0), (UInt(2048)) ctm_eq64(d, j)); }
+
+CtmWord(Secret(UInt(2048)), Secret(UInt(4096)), UInt(2048), Secret(UInt(8))) = { .ctmw_add = ctm2_add, .ctmw_sub = ctm2_sub, .ctmw_mullo = ctm2_mullo, .ctmw_mul = ctm2_mul, .ctmw_lo = ctm2_lo, .ctmw_hi = ctm2_hi, .ctmw_join = ctm2_join, .ctmw_mont = ctm2_mont, .ctmw_and = ctm2_and, .ctmw_or = ctm2_or, .ctmw_xor = ctm2_xor, .ctmw_shr = ctm2_shr, .ctmw_shl = ctm2_shl, .ctmw_lift = ctm2_lift, .ctmw_small = ctm2_small, .ctmw_mask = ctm2_mask, .ctmw_digit = ctm2_digit, .ctmw_eqmask = ctm2_eqmask };
+
+Secret(UInt(4096)) ctm4_add(Secret(UInt(4096)) a, Secret(UInt(4096)) b) { return wrapping_uadd(a, b); }
+Secret(UInt(4096)) ctm4_sub(Secret(UInt(4096)) a, Secret(UInt(4096)) b) { return wrapping_usub(a, b); }
+Secret(UInt(4096)) ctm4_mullo(Secret(UInt(4096)) a, Secret(UInt(4096)) b) { return wrapping_umul(a, b); }
+Secret(UInt(8192)) ctm4_mul(Secret(UInt(4096)) a, Secret(UInt(4096)) b) { return wrapping_umul((UInt(8192)) a, (UInt(8192)) b); }
+Secret(UInt(4096)) ctm4_lo(Secret(UInt(8192)) t) { return wrapping_u4096(t); }
+Secret(UInt(4096)) ctm4_hi(Secret(UInt(8192)) t) { return wrapping_u4096(t >> (UInt(8192)) 4096); }
+Secret(UInt(8192)) ctm4_join(Secret(UInt(4096)) hi, Secret(UInt(4096)) lo) { return ((UInt(8192)) hi << (UInt(8192)) 4096) | (UInt(8192)) lo; }
+Secret(UInt(4096)) ctm4_and(Secret(UInt(4096)) a, Secret(UInt(4096)) b) { return a & b; }
+Secret(UInt(4096)) ctm4_or(Secret(UInt(4096)) a, Secret(UInt(4096)) b) { return a | b; }
+Secret(UInt(4096)) ctm4_xor(Secret(UInt(4096)) a, Secret(UInt(4096)) b) { return a ^ b; }
+Secret(UInt(4096)) ctm4_shr(Secret(UInt(4096)) x, Int n) { return x >> (UInt(4096)) n; }
+Secret(UInt(4096)) ctm4_shl(Secret(UInt(4096)) x, Int n) { return x << (UInt(4096)) n; }
+Secret(UInt(4096)) ctm4_lift(UInt(4096) k) { return classify(k); }
+Secret(UInt(4096)) ctm4_small(Int k) { return classify((UInt(4096)) wrapping_u64(k)); }
+Secret(UInt(4096)) ctm4_mask(Secret(UInt(4096)) bit) { return wrapping_usub(classify((UInt(4096)) 0), (UInt(4096)) ctm_bit64(wrapping_u64(bit))); }
+Secret(UInt(8)) ctm4_digit(Secret(UInt(4096)) x, Int pos, Int w) { return wrapping_u8(x >> (UInt(4096)) pos) & wrapping_u8(wrapping_usub((UInt(64)) 1 << (UInt(64)) w, (UInt(64)) 1)); }
+Secret(UInt(4096)) ctm4_eqmask(Secret(UInt(8)) d, Int j) { return wrapping_usub(classify((UInt(4096)) 0), (UInt(4096)) ctm_eq64(d, j)); }
+
+CtmWord(Secret(UInt(4096)), Secret(UInt(8192)), UInt(4096), Secret(UInt(8))) = { .ctmw_add = ctm4_add, .ctmw_sub = ctm4_sub, .ctmw_mullo = ctm4_mullo, .ctmw_mul = ctm4_mul, .ctmw_lo = ctm4_lo, .ctmw_hi = ctm4_hi, .ctmw_join = ctm4_join, .ctmw_mont = ctm4_mont, .ctmw_and = ctm4_and, .ctmw_or = ctm4_or, .ctmw_xor = ctm4_xor, .ctmw_shr = ctm4_shr, .ctmw_shl = ctm4_shl, .ctmw_lift = ctm4_lift, .ctmw_small = ctm4_small, .ctmw_mask = ctm4_mask, .ctmw_digit = ctm4_digit, .ctmw_eqmask = ctm4_eqmask };
+
+// ─── Montgomery multiplication, per width ────────────────────────────
+//
+// a b R^-1 mod n for a, b < n < R = 2^k. t = a b and q = (t mod R) ninv
+// mod R make t + q n a multiple of R below 2nR. Its low halves add to 0
+// mod R with a carry exactly when t mod R is not zero, so (t + q n) / R is
+// hi(t) + hi(q n) + carry, summed a limb wider and reduced once. The final
+// choice is a mask from a ct_hide'd borrow bit, never a branch.
+
+// all ones when the low bit of b is 1, else 0, as a k-bit mask
+Secret(UInt(1088)) ctm_m1088(Secret(UInt(1088)) b) { return wrapping_usub(classify((UInt(1088)) 0), (UInt(1088)) ctm_bit64(wrapping_u64(b))); }
+Secret(UInt(2112)) ctm_m2112(Secret(UInt(2112)) b) { return wrapping_usub(classify((UInt(2112)) 0), (UInt(2112)) ctm_bit64(wrapping_u64(b))); }
+Secret(UInt(4160)) ctm_m4160(Secret(UInt(4160)) b) { return wrapping_usub(classify((UInt(4160)) 0), (UInt(4160)) ctm_bit64(wrapping_u64(b))); }
+
+Secret(UInt(1024)) ctm1_mont(Secret(UInt(1024)) a, Secret(UInt(1024)) b, Secret(UInt(1024)) n, Secret(UInt(1024)) ninv) {
+    Secret(UInt(2048)) t = wrapping_umul((UInt(2048)) a, (UInt(2048)) b);
+    Secret(UInt(1024)) tl = wrapping_u1024(t);
+    Secret(UInt(1024)) q = wrapping_umul(tl, ninv);
+    Secret(UInt(2048)) qn = wrapping_umul((UInt(2048)) q, (UInt(2048)) n);
+    Secret(UInt(1024)) nz = (tl | wrapping_usub((UInt(1024)) 0, tl)) >> (UInt(1024)) 1023;
+    Secret(UInt(1088)) u = wrapping_uadd(wrapping_uadd(wrapping_u1088(t >> (UInt(2048)) 1024), wrapping_u1088(qn >> (UInt(2048)) 1024)), (UInt(1088)) nz);
+    Secret(UInt(1088)) d = wrapping_usub(u, (UInt(1088)) n);
+    Secret(UInt(1088)) keep = ctm_m1088(d >> (UInt(1088)) 1087);
+    return wrapping_u1024((u & keep) | (d & (keep ^ wrapping_usub((UInt(1088)) 0, (UInt(1088)) 1))));
+}
+
+Secret(UInt(2048)) ctm2_mont(Secret(UInt(2048)) a, Secret(UInt(2048)) b, Secret(UInt(2048)) n, Secret(UInt(2048)) ninv) {
+    Secret(UInt(4096)) t = wrapping_umul((UInt(4096)) a, (UInt(4096)) b);
+    Secret(UInt(2048)) tl = wrapping_u2048(t);
+    Secret(UInt(2048)) q = wrapping_umul(tl, ninv);
+    Secret(UInt(4096)) qn = wrapping_umul((UInt(4096)) q, (UInt(4096)) n);
+    Secret(UInt(2048)) nz = (tl | wrapping_usub((UInt(2048)) 0, tl)) >> (UInt(2048)) 2047;
+    Secret(UInt(2112)) u = wrapping_uadd(wrapping_uadd(wrapping_u2112(t >> (UInt(4096)) 2048), wrapping_u2112(qn >> (UInt(4096)) 2048)), (UInt(2112)) nz);
+    Secret(UInt(2112)) d = wrapping_usub(u, (UInt(2112)) n);
+    Secret(UInt(2112)) keep = ctm_m2112(d >> (UInt(2112)) 2111);
+    return wrapping_u2048((u & keep) | (d & (keep ^ wrapping_usub((UInt(2112)) 0, (UInt(2112)) 1))));
+}
+
+// 4096 bits: two 2048-bit limbs (CIOS), each round a·b_i then one
+// reduction by q_i = t_0 ninv mod 2^2048; about a fifth faster than one
+// 8192-bit product here.
+Secret(UInt(4096)) ctm_wm(Secret(UInt(2048)) a, Secret(UInt(2048)) b) { return wrapping_umul((UInt(4096)) a, (UInt(4096)) b); }
+Secret(UInt(2048)) ctm_lo2(Secret(UInt(4096)) t) { return wrapping_u2048(t); }
+Secret(UInt(2048)) ctm_hi2(Secret(UInt(4096)) t) { return wrapping_u2048(t >> (UInt(4096)) 2048); }
+Secret(UInt(2112)) ctm_x(Secret(UInt(2048)) v) { return (UInt(2112)) v; }
+Secret(UInt(2048)) ctm_nz2(Secret(UInt(2048)) v) { return (v | wrapping_usub((UInt(2048)) 0, v)) >> (UInt(2048)) 2047; }
+
+Secret(UInt(4096)) ctm4_mont(Secret(UInt(4096)) a, Secret(UInt(4096)) b, Secret(UInt(4096)) n, Secret(UInt(4096)) ninv) {
+    Secret(UInt(2048)) a0 = wrapping_u2048(a);
+    Secret(UInt(2048)) a1 = wrapping_u2048(a >> (UInt(4096)) 2048);
+    Secret(UInt(2048)) b0 = wrapping_u2048(b);
+    Secret(UInt(2048)) b1 = wrapping_u2048(b >> (UInt(4096)) 2048);
+    Secret(UInt(2048)) n0 = wrapping_u2048(n);
+    Secret(UInt(2048)) n1 = wrapping_u2048(n >> (UInt(4096)) 2048);
+    Secret(UInt(2048)) ni = wrapping_u2048(ninv);
+    // round 0: t = a b0, then (t + q0 n) / W
+    Secret(UInt(4096)) p00 = ctm_wm(a0, b0);
+    Secret(UInt(4096)) p10 = ctm_wm(a1, b0);
+    Secret(UInt(2048)) t0 = ctm_lo2(p00);
+    Secret(UInt(2112)) s1 = wrapping_uadd(ctm_x(ctm_hi2(p00)), ctm_x(ctm_lo2(p10)));
+    Secret(UInt(2112)) s2 = wrapping_uadd(ctm_x(ctm_hi2(p10)), s1 >> (UInt(2112)) 2048);
+    Secret(UInt(2048)) q0 = wrapping_umul(t0, ni);
+    Secret(UInt(4096)) r0 = ctm_wm(q0, n0);
+    Secret(UInt(4096)) r1 = ctm_wm(q0, n1);
+    Secret(UInt(2112)) u0 = wrapping_uadd(wrapping_uadd(wrapping_uadd(ctm_x(wrapping_u2048(s1)), ctm_x(ctm_hi2(r0))), ctm_x(ctm_lo2(r1))), ctm_x(ctm_nz2(t0)));
+    Secret(UInt(2112)) u1 = wrapping_uadd(wrapping_uadd(ctm_x(wrapping_u2048(s2)), ctm_x(ctm_hi2(r1))), u0 >> (UInt(2112)) 2048);
+    // round 1: t = u + a b1, then (t + q1 n) / W
+    Secret(UInt(4096)) p01 = ctm_wm(a0, b1);
+    Secret(UInt(4096)) p11 = ctm_wm(a1, b1);
+    Secret(UInt(2112)) x0 = wrapping_uadd(ctm_x(wrapping_u2048(u0)), ctm_x(ctm_lo2(p01)));
+    Secret(UInt(2048)) w0 = wrapping_u2048(x0);
+    Secret(UInt(2112)) x1 = wrapping_uadd(wrapping_uadd(wrapping_uadd(u1, ctm_x(ctm_hi2(p01))), ctm_x(ctm_lo2(p11))), x0 >> (UInt(2112)) 2048);
+    Secret(UInt(2112)) x2 = wrapping_uadd(ctm_x(ctm_hi2(p11)), x1 >> (UInt(2112)) 2048);
+    Secret(UInt(2048)) q1 = wrapping_umul(w0, ni);
+    Secret(UInt(4096)) e0 = ctm_wm(q1, n0);
+    Secret(UInt(4096)) e1 = ctm_wm(q1, n1);
+    Secret(UInt(2112)) y0 = wrapping_uadd(wrapping_uadd(wrapping_uadd(ctm_x(wrapping_u2048(x1)), ctm_x(ctm_hi2(e0))), ctm_x(ctm_lo2(e1))), ctm_x(ctm_nz2(w0)));
+    Secret(UInt(2112)) y1 = wrapping_uadd(wrapping_uadd(x2, ctm_x(ctm_hi2(e1))), y0 >> (UInt(2112)) 2048);
+    // y1 W + lo(y0) < 2n: one masked subtraction
+    Secret(UInt(4160)) u = ((UInt(4160)) y1 << (UInt(4160)) 2048) | (UInt(4160)) wrapping_u2048(y0);
+    Secret(UInt(4160)) d = wrapping_usub(u, (UInt(4160)) n);
+    Secret(UInt(4160)) keep = ctm_m4160(d >> (UInt(4160)) 4159);
+    return wrapping_u4096((u & keep) | (d & (keep ^ wrapping_usub((UInt(4160)) 0, (UInt(4160)) 1))));
+}
+
+// ─── Branch-free helpers ─────────────────────────────────────────────
+
+/// 1 when v != 0, else 0, for a k-bit word.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_nonzero(W v, Int k) {
+    return ctmw_and(ctmw_shr(ctmw_or(v, ctmw_sub(ctmw_small(0), v)), k - 1), ctmw_small(1));
+}
+
+// The carry out of s = a + b (mod 2^k): 1 or 0.
+@needs(CtmWord(W, D, P, L))
+W ctm_carry(W a, W b, W s, Int k) {
+    W ns = ctmw_xor(s, ctmw_sub(ctmw_small(0), ctmw_small(1)));
+    return ctmw_shr(ctmw_or(ctmw_and(a, b), ctmw_and(ctmw_or(a, b), ns)), k - 1);
+}
+
+// The borrow out of d = a - b (mod 2^k): 1 when a < b, else 0.
+@needs(CtmWord(W, D, P, L))
+W ctm_borrow(W a, W b, W d, Int k) {
+    W ones = ctmw_sub(ctmw_small(0), ctmw_small(1));
+    W na = ctmw_xor(a, ones);
+    return ctmw_shr(ctmw_or(ctmw_and(na, b), ctmw_and(ctmw_or(na, b), d)), k - 1);
+}
+
+/// `a` when the low bit of `bit` is 1, else `b`.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_select(W bit, W a, W b) {
+    W m = ctmw_mask(bit);
+    W ones = ctmw_sub(ctmw_small(0), ctmw_small(1));
+    return ctmw_or(ctmw_and(a, m), ctmw_and(b, ctmw_xor(m, ones)));
+}
+
+// (hi 2^k + lo) - n when that is not negative, else lo, for a value below
+// 2n (hi is 0 or 1).
+@needs(CtmWord(W, D, P, L))
+W ctm_csub(W hi, W lo, W n, Int k) {
+    W d = ctmw_sub(lo, n);
+    W borrow = ctm_borrow(lo, n, d, k);
+    W take = ctmw_or(hi, ctmw_xor(borrow, ctmw_small(1)));
+    return ctm_select(take, d, lo);
+}
+
+// ─── Montgomery contexts ─────────────────────────────────────────────
+
+/// A Montgomery context for an odd modulus n of at most k bits (R = 2^k):
+/// ninv = -n^-1 mod R, r1 = R mod n (one in Montgomery form) and rr = R^2
+/// mod n. Every field is as secret as the word type W.
+pub type CtMod(W) = { W n; W ninv; W r1; W rr; Int bits; };
+
+// x (2 - n x) mod R, `steps` times from x = n (n n = 1 mod 8, and each step
+// doubles the correct low bits: 3 * 2^11 > 4096).
+@needs(CtmWord(W, D, P, L))
+W ctm_newton(W n, W x, Int steps) {
+    if (steps <= 0) { return x; }
+    W nx = ctmw_mullo(n, x);
+    return ctm_newton(n, ctmw_mullo(x, ctmw_sub(ctmw_small(2), nx)), steps - 1);
+}
+
+/// n^-1 mod 2^k for an odd n (Newton's iteration, a fixed 11 steps).
+@needs(CtmWord(W, D, P, L))
+pub W ctm_inv2k(W n) {
+    // ct_hide keeps the count opaque: LLVM would unroll the loop, and 22
+    // inline wide multiplications swamp its code generator.
+    Int steps = ct_hide(11);
+    return ctm_newton(n, n, steps);
+}
+
+/// 2x mod n for x < n < 2^k.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_double(W x, W n, Int k) {
+    W top = ctmw_and(ctmw_shr(x, k - 1), ctmw_small(1));
+    return ctm_csub(top, ctmw_shl(x, 1), n, k);
+}
+
+@needs(CtmWord(W, D, P, L))
+W ctm_doubles(W x, W n, Int k, Int count) {
+    if (count <= 0) { return x; }
+    return ctm_doubles(ctm_double(x, n, k), n, k, count - 1);
+}
+
+/// The context for an odd modulus `n` of at most `k` bits (k the word width).
+/// R mod n and R^2 mod n come from 2k masked doublings of 1, so `n` may be
+/// secret; n must exceed 1.
+@needs(CtmWord(W, D, P, L))
+pub CtMod(W) ctm_new(W n, Int k) {
+    Int count = ct_hide(k);
+    W r1 = ctm_doubles(ctmw_small(1), n, k, count);
+    return CtMod {.n = n, .ninv = ctmw_sub(ctmw_small(0), ctm_inv2k(n)), .r1 = r1, .rr = ctm_doubles(r1, n, k, count), .bits = k};
+}
+
+/// The context for an odd public modulus whose R mod n and R^2 mod n are
+/// already known (computed on public values elsewhere).
+@needs(CtmWord(W, D, P, L))
+pub CtMod(W) ctm_new_with(W n, W r1, W rr, Int k) {
+    return CtMod {.n = n, .ninv = ctmw_sub(ctmw_small(0), ctm_inv2k(n)), .r1 = r1, .rr = rr, .bits = k};
+}
+
+// ─── Montgomery multiplication ───────────────────────────────────────
+
+/// a b R^-1 mod n, for a, b < n.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_mul(CtMod(W) m, W a, W b) { return ctmw_mont(a, b, m.n, m.ninv); }
+
+/// a R mod n (into Montgomery form), for a < n.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_to(CtMod(W) m, W a) { return ctm_mul(m, a, m.rr); }
+
+/// a R^-1 mod n (out of Montgomery form), for a < n.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_from(CtMod(W) m, W a) { return ctm_mul(m, a, ctmw_small(1)); }
+
+/// a + b mod n, for a, b < n.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_addmod(CtMod(W) m, W a, W b) {
+    W s = ctmw_add(a, b);
+    return ctm_csub(ctm_carry(a, b, s, m.bits), s, m.n, m.bits);
+}
+
+/// a - b mod n, for a, b < n.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_submod(CtMod(W) m, W a, W b) {
+    W d = ctmw_sub(a, b);
+    W borrow = ctm_borrow(a, b, d, m.bits);
+    return ctm_select(borrow, ctmw_add(d, m.n), d);
+}
+
+/// x mod n for any x < 2^k (one masked subtraction when 2n > 2^k, else the
+/// Montgomery round trip x R R^-1).
+@needs(CtmWord(W, D, P, L))
+pub W ctm_reduce(CtMod(W) m, W x) {
+    // x = x R^-1 R: mont(x, rr) = x R mod n for any x < R (the product is
+    // below R n), then mont(., 1) takes R back off.
+    return ctm_mul(m, ctm_mul(m, x, m.rr), ctmw_small(1));
+}
+
+/// (hi R + lo) mod n for hi, lo < 2^k: a double-width value reduced, given
+/// rrr = R^3 mod n. The result is in Montgomery form: (hi R + lo) R mod n.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_reduce_wide_to(CtMod(W) m, W rrr, W hi, W lo) {
+    return ctm_addmod(m, ctm_mul(m, hi, rrr), ctm_mul(m, lo, m.rr));
+}
+
+/// R^3 mod n, for ctm_reduce_wide_to.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_rrr(CtMod(W) m) { return ctm_mul(m, m.rr, m.rr); }
+
+// ─── Exponentiation ──────────────────────────────────────────────────
+
+/// The window digits of a secret exponent of `nbits` bits (its declared
+/// width, public), w bits each, most significant first. Every digit is
+/// read, so leading zeros cost what any other digit costs.
+@needs(CtmWord(W, D, P, L))
+pub List(L) ctm_digits(W e, Int nbits, Int w) {
+    Int count = (nbits + w - 1) / w;
+    ListBuf(L) b = ListBuf();
+    return ctm_digits_from(e, w, count - 1, b);
+}
+
+@needs(CtmWord(W, D, P, L))
+List(L) ctm_digits_from(W e, Int w, Int i, ListBuf(L) acc) {
+    if (i < 0) { return acc.finish(); }
+    return ctm_digits_from(e, w, i - 1, acc.push(ctmw_digit(e, i * w, w)));
+}
+
+/// A window table: base^0 .. base^(size - 1) in Montgomery form (size 16
+/// or 32; the fields past size are unused). A record, not a list: a list
+/// may not hold a wide secret.
+pub type CtTab(W) = { Int size; W t0; W t1; W t2; W t3; W t4; W t5; W t6; W t7; W t8; W t9; W t10; W t11; W t12; W t13; W t14; W t15; W t16; W t17; W t18; W t19; W t20; W t21; W t22; W t23; W t24; W t25; W t26; W t27; W t28; W t29; W t30; W t31; };
+
+/// The table of powers of `bm` (a base in Montgomery form) for a window of
+/// `w` bits (4 or 5). Built by a recursion with one multiplication per
+/// entry, so the multiplication is not repeated inline per entry.
+@needs(CtmWord(W, D, P, L))
+pub CtTab(W) ctm_table(CtMod(W) m, W bm, Int w) {
+    Int size = ct_hide(if (w >= 5) { 32 } else { 16 });
+    W z = m.r1;
+    CtTab(W) t = CtTab {.size = size, .t0 = z, .t1 = z, .t2 = z, .t3 = z, .t4 = z, .t5 = z, .t6 = z, .t7 = z, .t8 = z, .t9 = z, .t10 = z, .t11 = z, .t12 = z, .t13 = z, .t14 = z, .t15 = z, .t16 = z, .t17 = z, .t18 = z, .t19 = z, .t20 = z, .t21 = z, .t22 = z, .t23 = z, .t24 = z, .t25 = z, .t26 = z, .t27 = z, .t28 = z, .t29 = z, .t30 = z, .t31 = z};
+    return ctm_table_from(m, bm, 2, size, bm, ctm_tab_set(t, 1, bm));
+}
+
+@needs(CtmWord(W, D, P, L))
+CtTab(W) ctm_table_from(CtMod(W) m, W bm, Int i, Int size, W last, CtTab(W) t) {
+    if (i >= size) { return t; }
+    W next = ctm_mul(m, last, bm);
+    return ctm_table_from(m, bm, i + 1, size, next, ctm_tab_set(t, i, next));
+}
+
+// The table with entry j (public) replaced by v.
+@needs(CtmWord(W, D, P, L))
+CtTab(W) ctm_tab_set(CtTab(W) t, Int j, W v) {
+    return CtTab {.size = t.size, .t0 = if (j == 0) { v } else { t.t0 }, .t1 = if (j == 1) { v } else { t.t1 }, .t2 = if (j == 2) { v } else { t.t2 }, .t3 = if (j == 3) { v } else { t.t3 }, .t4 = if (j == 4) { v } else { t.t4 }, .t5 = if (j == 5) { v } else { t.t5 }, .t6 = if (j == 6) { v } else { t.t6 }, .t7 = if (j == 7) { v } else { t.t7 }, .t8 = if (j == 8) { v } else { t.t8 }, .t9 = if (j == 9) { v } else { t.t9 }, .t10 = if (j == 10) { v } else { t.t10 }, .t11 = if (j == 11) { v } else { t.t11 }, .t12 = if (j == 12) { v } else { t.t12 }, .t13 = if (j == 13) { v } else { t.t13 }, .t14 = if (j == 14) { v } else { t.t14 }, .t15 = if (j == 15) { v } else { t.t15 }, .t16 = if (j == 16) { v } else { t.t16 }, .t17 = if (j == 17) { v } else { t.t17 }, .t18 = if (j == 18) { v } else { t.t18 }, .t19 = if (j == 19) { v } else { t.t19 }, .t20 = if (j == 20) { v } else { t.t20 }, .t21 = if (j == 21) { v } else { t.t21 }, .t22 = if (j == 22) { v } else { t.t22 }, .t23 = if (j == 23) { v } else { t.t23 }, .t24 = if (j == 24) { v } else { t.t24 }, .t25 = if (j == 25) { v } else { t.t25 }, .t26 = if (j == 26) { v } else { t.t26 }, .t27 = if (j == 27) { v } else { t.t27 }, .t28 = if (j == 28) { v } else { t.t28 }, .t29 = if (j == 29) { v } else { t.t29 }, .t30 = if (j == 30) { v } else { t.t30 }, .t31 = if (j == 31) { v } else { t.t31 }};
+}
+
+/// The entry at the public index `j`.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_at(CtTab(W) t, Int j) {
+    if (j == 0) { return t.t0; }
+    if (j == 1) { return t.t1; }
+    if (j == 2) { return t.t2; }
+    if (j == 3) { return t.t3; }
+    if (j == 4) { return t.t4; }
+    if (j == 5) { return t.t5; }
+    if (j == 6) { return t.t6; }
+    if (j == 7) { return t.t7; }
+    if (j == 8) { return t.t8; }
+    if (j == 9) { return t.t9; }
+    if (j == 10) { return t.t10; }
+    if (j == 11) { return t.t11; }
+    if (j == 12) { return t.t12; }
+    if (j == 13) { return t.t13; }
+    if (j == 14) { return t.t14; }
+    if (j == 15) { return t.t15; }
+    if (j == 16) { return t.t16; }
+    if (j == 17) { return t.t17; }
+    if (j == 18) { return t.t18; }
+    if (j == 19) { return t.t19; }
+    if (j == 20) { return t.t20; }
+    if (j == 21) { return t.t21; }
+    if (j == 22) { return t.t22; }
+    if (j == 23) { return t.t23; }
+    if (j == 24) { return t.t24; }
+    if (j == 25) { return t.t25; }
+    if (j == 26) { return t.t26; }
+    if (j == 27) { return t.t27; }
+    if (j == 28) { return t.t28; }
+    if (j == 29) { return t.t29; }
+    if (j == 30) { return t.t30; }
+    return t.t31;
+}
+
+// The entry masked unless the secret digit d is j.
+@needs(CtmWord(W, D, P, L))
+W ctm_pick(W v, L d, Int j) { return ctmw_and(v, ctmw_eqmask(d, j)); }
+
+/// The entry at the secret index `d`: every entry is read and masked.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_scan(CtTab(W) t, L d) {
+    W a = ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or(ctm_pick(t.t0, d, 0), ctm_pick(t.t1, d, 1)), ctm_pick(t.t2, d, 2)), ctm_pick(t.t3, d, 3)), ctm_pick(t.t4, d, 4)), ctm_pick(t.t5, d, 5)), ctm_pick(t.t6, d, 6)), ctm_pick(t.t7, d, 7)), ctm_pick(t.t8, d, 8)), ctm_pick(t.t9, d, 9)), ctm_pick(t.t10, d, 10)), ctm_pick(t.t11, d, 11)), ctm_pick(t.t12, d, 12)), ctm_pick(t.t13, d, 13)), ctm_pick(t.t14, d, 14)), ctm_pick(t.t15, d, 15));
+    if (t.size <= 16) { return a; }
+    W b = ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or( ctmw_or(ctm_pick(t.t16, d, 16), ctm_pick(t.t17, d, 17)), ctm_pick(t.t18, d, 18)), ctm_pick(t.t19, d, 19)), ctm_pick(t.t20, d, 20)), ctm_pick(t.t21, d, 21)), ctm_pick(t.t22, d, 22)), ctm_pick(t.t23, d, 23)), ctm_pick(t.t24, d, 24)), ctm_pick(t.t25, d, 25)), ctm_pick(t.t26, d, 26)), ctm_pick(t.t27, d, 27)), ctm_pick(t.t28, d, 28)), ctm_pick(t.t29, d, 29)), ctm_pick(t.t30, d, 30)), ctm_pick(t.t31, d, 31));
+    return ctmw_or(a, b);
+}
+
+@needs(CtmWord(W, D, P, L))
+W ctm_sqn(CtMod(W) m, W x, Int n) {
+    if (n <= 0) { return x; }
+
+    return ctm_sqn(m, ctm_mul(m, x, x), n - 1);
+}
+
+/// base^e in Montgomery form, for a secret exponent given as w-bit digits
+/// (ctm_digits) and the base's table (ctm_table for the same w). Each
+/// digit costs w squarings and one multiplication by a masked lookup.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_pow_digits(CtMod(W) m, CtTab(W) table, List(L) digits, Int w) {
+    if (digits.len() == 0) { return m.r1; }
+    // An opaque window width (as ctm_inv2k): unrolled squarings swamp LLVM.
+    Int ww = ct_hide(w);
+    return ctm_pow_from(m, table, digits, ww, 1, ctm_scan(table, digits[0]));
+}
+
+@needs(CtmWord(W, D, P, L))
+W ctm_pow_from(CtMod(W) m, CtTab(W) table, List(L) digits, Int w, Int i, W acc) {
+    if (i >= digits.len()) { return acc; }
+    W sq = ctm_sqn(m, acc, w);
+    return ctm_pow_from(m, table, digits, w, i + 1, ctm_mul(m, sq, ctm_scan(table, digits[i])));
+}
+
+/// base^e mod n for a secret exponent e below 2^ebits (`ebits` is its
+/// declared width: higher bits are not read), with base < n in normal
+/// form; a fixed window of `w` bits.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_pow(CtMod(W) m, W base, W e, Int ebits, Int w) {
+    CtTab(W) t = ctm_table(m, ctm_to(m, base), w);
+    return ctm_from(m, ctm_pow_digits(m, t, ctm_digits(e, ebits, w), w));
+}
+
+/// The window width for a secret exponent of `ebits` bits: 4 up to 512
+/// bits, else 5 (measured: the larger table pays off only on long
+/// exponents).
+pub Int ctm_window(Int ebits) { return if (ebits <= 512) { 4 } else { 5 }; }
+
+/// base^e in Montgomery form, from `bm` (the base in Montgomery form) and
+/// a secret exponent e below 2^ebits.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_pow_m(CtMod(W) m, W bm, W e, Int ebits) {
+    Int w = ctm_window(ebits);
+    return ctm_pow_digits(m, ctm_table(m, bm, w), ctm_digits(e, ebits, w), w);
+}
+
+/// base^e in Montgomery form, from `bm` (the base in Montgomery form) and
+/// public 5-bit digits of e (ctm_pub_digits with w = 5).
+@needs(CtmWord(W, D, P, L))
+pub W ctm_pow_pub_m(CtMod(W) m, W bm, List(Int) digits) {
+    return ctm_pow_pub_digits(m, ctm_table(m, bm, 5), digits, 5);
+}
+
+/// 2^w.
+pub Int ctm_pow2(Int w) { return if (w <= 0) { 1 } else { 2 * ctm_pow2(w - 1) }; }
+
+// ─── Public exponents ────────────────────────────────────────────────
+
+/// The w-bit digits of a public exponent given as limbs (least significant
+/// first, as bignum.resid), most significant first, over `nbits` bits.
+pub List(Int) ctm_pub_digits(List(UInt(64)) e, Int nbits, Int w) {
+    Int count = (nbits + w - 1) / w;
+    return ctm_pub_digits_from(e, w, count - 1, ListBuf());
+}
+
+List(Int) ctm_pub_digits_from(List(UInt(64)) e, Int w, Int i, ListBuf(Int) acc) {
+    if (i < 0) { return acc.finish(); }
+    return ctm_pub_digits_from(e, w, i - 1, acc.push(ctm_pub_bits(e, i * w, w, 0, 0)));
+}
+
+// Bits pos .. pos + w - 1 of e, as an Int.
+Int ctm_pub_bits(List(UInt(64)) e, Int pos, Int w, Int j, Int acc) {
+    if (j >= w) { return acc; }
+    Int p = pos + j;
+    Int limb = p / 64;
+    Int bit = if (limb >= e.len()) { 0 } else { wrapping_i64((e[limb] >> (UInt(64)) (p % 64)) & 1) };
+    return ctm_pub_bits(e, pos, w, j + 1, acc + bit * ctm_pow2(j));
+}
+
+/// base^e in Montgomery form for a public exponent (public digits): the
+/// table is read at public positions and zero digits skip their
+/// multiplication, so the work depends on e only, never on the base.
+@needs(CtmWord(W, D, P, L))
+pub W ctm_pow_pub_digits(CtMod(W) m, CtTab(W) table, List(Int) digits, Int w) {
+    Int ww = ct_hide(w);
+    return ctm_pow_pub_from(m, table, digits, ww, 0, false, m.r1);
+}
+
+@needs(CtmWord(W, D, P, L))
+W ctm_pow_pub_from(CtMod(W) m, CtTab(W) table, List(Int) digits, Int w, Int i, Bool started, W acc) {
+    if (i >= digits.len()) { return acc; }
+    Int d = digits[i];
+    W sq = if (started) { ctm_sqn(m, acc, w) } else { acc };
+    W next = if (d == 0) { sq } else { if (started) { ctm_mul(m, sq, ctm_at(table, d)) } else { ctm_at(table, d) } };
+    return ctm_pow_pub_from(m, table, digits, w, i + 1, started || d != 0, next);
+}

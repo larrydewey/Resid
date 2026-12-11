@@ -1,0 +1,112 @@
+// ctmont.resid and the CGGMP secret Paillier on secrets: every input
+// byte is marked undefined (ct_secret), so memcheck reports any branch,
+// select or address that depends on one. Results are opened only to print.
+
+import "ctmont.resid";
+import "cggmp_secret_paillier.resid";
+import "cose.resid";
+
+// The bytes marked secret, folded big-endian into a word.
+UInt(1024) f1(List(Int) b, Int i, UInt(1024) acc) { if (i >= b.len()) { return acc; } return f1(b, i + 1, (acc << 8) | (UInt(1024)) wrapping_u64(ct_secret(b[i]) & 255)); }
+UInt(2048) f2(List(Int) b, Int i, UInt(2048) acc) { if (i >= b.len()) { return acc; } return f2(b, i + 1, (acc << 8) | (UInt(2048)) wrapping_u64(ct_secret(b[i]) & 255)); }
+UInt(4096) f4(List(Int) b, Int i, UInt(4096) acc) { if (i >= b.len()) { return acc; } return f4(b, i + 1, (acc << 8) | (UInt(4096)) wrapping_u64(ct_secret(b[i]) & 255)); }
+Secret(UInt(1024)) s1(Str h) { return classify(f1(cose_hex_decode(h), 0, 0)); }
+Secret(UInt(2048)) s2(Str h) { return classify(f2(cose_hex_decode(h), 0, 0)); }
+Secret(UInt(4096)) s4(Str h) { return classify(f4(cose_hex_decode(h), 0, 0)); }
+UInt(2048) p2(List(Int) b, Int i, UInt(2048) acc) { if (i >= b.len()) { return acc; } return p2(b, i + 1, (acc << 8) | (UInt(2048)) wrapping_u64(b[i])); }
+
+@requires(declassify)
+UInt(64) o1(Secret(UInt(1024)) x) { return ct_public(wrapping_u64(declassify(x, "CT probe output: ctmont"))); }
+@requires(declassify)
+UInt(64) o2(Secret(UInt(2048)) x) { return ct_public(wrapping_u64(declassify(x, "CT probe output: ctmont"))); }
+@requires(declassify)
+UInt(64) o4(Secret(UInt(4096)) x) { return ct_public(wrapping_u64(declassify(x, "CT probe output: ctmont"))); }
+
+@requires(declassify)
+Int ct_case_ctmont_1024() {
+    CtMod(Secret(UInt(1024))) m = ctm_new(s1("d283eb3a5fbd238ec9cf158de6e96d45cae8c077377925b396a1da2c9cfbba43b8e3c71f6bf08d62331057ca7d411fab9fb932d4f039772216ff82e389e3995ab35331ceaf2ed9dd87e355b26210b784baa1c6f1404b6eaf162a01dec28753f8221c4e003f9931ee3af27f802dc5fd3d9974d75b333824fe61790134676b1b69"), 1024);
+    CtMod(Secret(UInt(1024))) mw = ctm_new_with(m.n, m.r1, m.rr, 1024);
+    Secret(UInt(1024)) a = s1("14b062ae88c88ad1eee1f220fd5475125ccedc773429e79c6cda4ccb01f35efe8ed5f03644f758cd0aeb34f96712489050fe32817812f170167a34d0c643e653ad689cf88759f153b7785728f2655b19153d3a3f56bc09cb91215785d99773382dd301c8a91afa5c7623c4dd26fb984f366c5acdaeafb905dc8ac0bb635b4c41");
+    Secret(UInt(1024)) b = s1("af11c1e779462a342bd2ed1c05f73dba1c1b5b32097ce80c2d0fd6d9a90965f580d16aaff1a41fe52d78dc4bfb9e8ddaecc2c55e986d484271143591cab5f7c4bf5cb443292af8f3b713b4c7ebb7344df3d2273a37403227210f4d0c5b86c0ef0d2329d9fa09ca46767389669b02a56d32b55d35e67646f184c69290764b5018");
+    Secret(UInt(1024)) e = s1("f0fc795a5a9331f620588857c3881083d33bf8206770fa788ba3fb8041f089dc7166a9f536209dbca3f3760f0e2eb028f94cf6b0c986fa9fe66471833367433467c3b9fe85fdadc422c4d84f5467115b618d3f430173745f9e0d54254f4f81b02495da1716055583a1cbb7236ce8571befca6c3a14c6e95e6b451936d1d5c42f");
+    Secret(UInt(1024)) ab = ctm_from(m, ctm_mul(mw, ctm_to(m, a), ctm_to(m, b)));
+    Secret(UInt(1024)) s = ctm_addmod(m, a, b);
+    Secret(UInt(1024)) d = ctm_submod(m, a, b);
+    Secret(UInt(1024)) r = ctm_reduce(m, e);
+    Secret(UInt(1024)) w = ctm_reduce_wide_to(m, ctm_rrr(m), e, a);
+    Secret(UInt(1024)) i = ctm_inv2k(m.n);
+    Secret(UInt(1024)) sel = ctm_select(ctm_nonzero(a, 1024), ctm_double(a, m.n, 1024), b);
+    Secret(UInt(1024)) p4 = ctm_pow(m, a, e, 1024, 4);
+    Secret(UInt(1024)) p5 = ctm_from(m, ctm_pow_m(m, ctm_to(m, a), e, 1024));
+    Secret(UInt(1024)) pp = ctm_from(m, ctm_pow_pub_m(m, ctm_to(m, a), ctm_pub_digits([65537, 3], 128, 5)));
+    println(f"ctmont-1024 {o1(ab)} {o1(s)} {o1(d)} {o1(r)} {o1(w)} {o1(i)} {o1(sel)} {o1(p4)} {o1(p5)} {o1(pp)}");
+    return 0;
+}
+
+@requires(declassify)
+Int ct_case_ctmont_2048() {
+    CtMod(Secret(UInt(2048))) m = ctm_new(s2("ae64ca6e17b8d92888cc55935ef852e5d04de5aa6a002d6562ccf670663fbdfbcff79c40d286a6a75635823a662b78f5608162c33760e399566223050c349a2ad5223ad895eff22502daa0b349a7a4bf8050cbb812881d4eada6af532f9a8bcb5c988a90d2856dcbdb9d1cca1e01b04f41f1fc30d89bacfa3be14460cc4779447fc73719c543e39651b0f6188f9b7341e163e7ce3523eb0dec9409ff25403cfd68ed8a232d7a2d12fdba24d02c941da54bc4f0a024c70f481e64176618b3205e1fd6833568865042f0f404719ba8272c26833ccabf49e557c768beaf9983d819b7e6ace5dd2a7afebd11e14f21846d9e0e4a1175ec15426979e48824b1eb72c9"), 2048);
+    CtMod(Secret(UInt(2048))) mw = ctm_new_with(m.n, m.r1, m.rr, 2048);
+    Secret(UInt(2048)) a = s2("28cfbcc79c6abc0dd389addea880efe7f7d6534c68ca03104a774418e1af27306e50e65541bffcfde561219aee096357209573198882afe07a231ebec9c7bf7552129007dfe55489af4f905ae83ea1204b04000580ce7b5711d6540941972530e85c3b23f6bc08476bcdcf547014b2fce1ecfcf814833575f5870b9fc062b6a47028fbe54bdf58996230a1f33fedb013b62c765dac9eb640b627e356cf2c92f7c395103137f66dd8505de7b2b8817318b01903e9dfcd8c1b1b12590a4f872dc7b84fbdd9a742d71339de23c8a7827019da845a334fb923ce3aef078671a8441cc55490dd660954fedb6d9f3eb8beb5e25f7ca3c8ec4c1908099fa987e12b6479");
+    Secret(UInt(2048)) b = s2("6396f6cbb3abd5aeb1d3e75dd9a82cdede304b8872510067e6da3df221732be4e0bc456720e35254543d112075f8733743ca0ebb2c18c4bfca0c2e68660097a765088190cb2aa305dd1c0115fde7f97b19a0e824c1b4b1b931aa3d014b906d61932d76ed9687e982b5fe9583f2c4a107a05bba7d8ea68aa9f8870b785e85a0284cba7aeb6ab1a1cf0eed8d91f60d226b082e9678949c5e371358a6db4eb86419ce6eb3d51aeb35afffe1c4350547349abd3e75fa3345da174999d6f0c4d901249b1ec183c3d9c44bd49db22da1b6c6c0c49290279eab75cda040024187f1a6ad8f749e3177d073cd6ab5d7a9bd2a3847d9f8c57fbfa2bcd3438f60f8348e50c8");
+    Secret(UInt(2048)) e = s2("0c39c2a10940944a65b304630c2833fdeb84bde9969088ba22dae2652a7df14942f41d1269f7e5e051af94dd953bd7420312d463a22d8cc3467d83bf88737a16ae3dbd6791d27b4801023f71bbd5928aa7ba083b55f3c58112780ac07e7ee6c4cbd7fba0546a42311d67f24003f21ae385eecaaa75ba2d1bff477d363d54a854881b1a7813228339fafdd23d2b63266daa3e3c3d79f24b45ea7ec403e3a6f1e5a037cd69e49705b392a2dbf27aab1d2fff860945efdbd373e9a52ea1d3a057f02f04a4ab61f5a13eb322eb50e3c78e5ed8270e93929a15ea7691ca9f460934a035260731400afd645c1e6b812dc811b7b70d1bb7f44f11c88fd78f206b0cbbac");
+    Secret(UInt(2048)) ab = ctm_from(m, ctm_mul(mw, ctm_to(m, a), ctm_to(m, b)));
+    Secret(UInt(2048)) s = ctm_addmod(m, a, b);
+    Secret(UInt(2048)) d = ctm_submod(m, a, b);
+    Secret(UInt(2048)) r = ctm_reduce(m, e);
+    Secret(UInt(2048)) w = ctm_reduce_wide_to(m, ctm_rrr(m), e, a);
+    Secret(UInt(2048)) i = ctm_inv2k(m.n);
+    Secret(UInt(2048)) sel = ctm_select(ctm_nonzero(a, 2048), ctm_double(a, m.n, 2048), b);
+    Secret(UInt(2048)) p4 = ctm_pow(m, a, e, 2048, 4);
+    Secret(UInt(2048)) p5 = ctm_from(m, ctm_pow_m(m, ctm_to(m, a), e, 2048));
+    Secret(UInt(2048)) pp = ctm_from(m, ctm_pow_pub_m(m, ctm_to(m, a), ctm_pub_digits([65537, 3], 128, 5)));
+    println(f"ctmont-2048 {o2(ab)} {o2(s)} {o2(d)} {o2(r)} {o2(w)} {o2(i)} {o2(sel)} {o2(p4)} {o2(p5)} {o2(pp)}");
+    return 0;
+}
+
+@requires(declassify)
+Int ct_case_ctmont_4096() {
+    CtMod(Secret(UInt(4096))) m = ctm_new(s4("c91ffab5e18654eb02e3df95f1929eff21fba88928a8f301f2d6c9904cf696b50537a3be6582c38a959791950bac7b0296dc240d503abe5a40c4c0405f84872d71a53456c627d1b42a9df555d6acfa6fe3ea9d91e01c5eeb2953af29d1385524e05e1d49148699c5e3ebeedfdfcb52e89a3a80e3cafdd23abba61b3671a01618911668633c402a90fd68ccdccb7bad9cc86337aa18d2c954cb14711eae9f8ad8eab44243607861a33b28ff2c0335a82dee072027bb0ea080857012b4f775c31da49525847f1e6318258555291c736625bd25431b2df8a7234eb60cac302020846fa6a63da00411b7cf36ae3e57a7aacfe4a12fec0d850e9cc5eec89257104315293e6cfd9c7032e2f7f7fceec2b3a9cb9bb740bf9d6f978f3b47498bb78984dbc84396c3def17a635a99c10f2aa3eddc611635e9a5886094834279d3c259dbc5087835b716256c2b8b9a4c2f267359c1230f5e9ad337f7e5202ddf26b98914551d1295d4ad8929e1be51092314dac27288f2a54cd0b11b86f5bfeda7a710b3125a8aedf9b3aa70992c73ac9c8f1aa6adc68d013732bfda1ceb36ef6a8f488fef1215d10b5d7bb286a8268a9d4686929e45d650a52bfd80fd7c12c7de1dfeadae30401201ce2bb3813ac713bb6aef8423c6686cf6b20ebbdb0eb8c0a170679de5d67c472528948d6c4acab5d0c169b0e48e25e5913ade632682e6ece757a6da9f"), 4096);
+    CtMod(Secret(UInt(4096))) mw = ctm_new_with(m.n, m.r1, m.rr, 4096);
+    Secret(UInt(4096)) a = s4("2af7c06b41abdd7dafbe8840d7454c372c2108653f987346e5bcde8cbcf7898779b4f7d522760d0c2c6f9f32ccf71d1ae7fe9bb833a10b7c9c83c19d6fb3c23f19b78bf9dacfedd7b728f62335599bdc7c115f5292a862b2bbcf79713b8d0a7628edd00d80809a705e9c7787174b626d9cba95f3eabbc5de7a69777321d089156f46454e5760a1813bba9fbb96961ac42a67228f12f31fe2723d2169fa065691fde2cfd3efdb92466554d19080c32bfa091d1bbca4c114baeec3511200d30089261acf3b6e3db117c3a2972c946ac53b2ee89017412d6471e1521740fd3c54940faf7f434cebb0f1a117367f2e03f029f40fd3f6e68bc7c121bab64033b8a38bd6708c380759dd69f19015d690c8a542011b0b836f493eda180d888b9132cc3cd7f326dc29f11e5b4282b268a5d69d6a3de4530e36504eb40df8776cfddc2cda6801f47f862cb1722c9565873a5306aec65594e7e6b7c74fb7326434832446416b4a259d66488304bd2bc4b049ed1d26f056ebfddcf3e064c381e7ef04bf21afaca46039b191d35f26975eb58c482df23a04c24e9c3ad3f3454ae80ed05b0ac1606c7fdf08d95eeaf7ff834bd43c62b3ce347fda53b350a8a9fb4d9855a40beed8b9859f513c459baefd62679b42415629f8ecd65a8ed6b60a50c11b12824d08cd36eb616d7068017e10c4cf1fa491d34a4425264bb516118e56321dcf4763f5");
+    Secret(UInt(4096)) b = s4("1ddf4a4dcef3461658498d4eb64a8fd153bb8fcc434865dfa505e58de780bbc38f289084c4864db2603772bee046d2458eeff4d36c7ad7647f467bc85ea8f382ba19cbd9f900309ad811a9f2b11ebc1814ba1aeb6f93b21da8511bfb1d2cbba16f1e42c70030ad25a51f653812099311f1007452c2b2a8a64183eec39ee833d057f3923438dccd08363d9fc22d0a8f25076fbff105836a0c12f5aba1c7a0cb852747cc2789cf00923eb5848560117423e3cd22185166db40f0fd246c5bdcbd00049f8bc0612cc41ddc748912d5b6fc2a140cc5fa9bb75cb1242182c73b4a20535addf57206f7be95f5560abff18c69e30e45f7e873d015ba32b7965142a823da87e631024e186454b253fe05246d47e663a51dbc5835acd628c7978e1d3419185d527cc8b9c6e510323cc9164b9ae6cb87c2b00f93c6edaa02984c8641423276abff1d56ec520cb4e67552e944aa7e4b2f63da6d4af8709da9bd0b0b0ccaff3cecda7589308b293050b05ccb0fe949aa6fcf5c3309ca1871f17c705e0793e07aa0bb4fffcb20505418d77c7c30681ebf7ee5f168558d6a209088f33cc461e3ab52f40238402098bd3ddaee01128e33018fb813a4863d4dc2653aea526bc67942b47a44a7afe5a0713a0deed98644fd483d91baf03c17ebc613c692d28b108e3ed9bece79dee41144eac5b0948126fe4bccfd487eac18b6ea840d2b55a6c6efdb");
+    Secret(UInt(4096)) e = s4("f2d767d044dbdd4513e359ec18a65232a1be518362daeb3b6b2bd7c5c073254a2f4a8b98d786f7144f4cb18b1acc87646a55c6a9b4a65d502d5f70cbff91963a496e6dfeb0d2e39bc61f9a02d1a6e61722849e29d680fa032ee3634649710379e0f6b8d3f0462795d49231366e01d045ff4ea7c403419f571b5f1ebefe494586a3e1d961aaf2c1c93424389337d34b71520742a4cca1b37e1f11ad8e0503f0b80488eec79427ec4a9618d445a85d98b9a9bb004be218e0566c61bde6313f549568f71150dcc9977a21340ad1a25dad4e1567be6c90278ffd0c2c853d0514119bb24f70ca15ca716998694f58ff0197d356a742b57d761fd7be218c53742a5486479fbeadecdf4b5b974db651117065ec355a96f4c66fc25765fbfb7a495a5d07ea87e3321b186243dde2008cdf1c6a65ec2f12fd88da9313b194377a9adf7e7e3c34d1f1ff1242138278a9a652266f4ac12d68b3edf27cc8cb44d50b6d027a31710a1c86b435ed58ce9a1f0ce6efee3df11cff41c3baac9d7e82f5ff4844b638048807d0bcda66721f381a3762280b86c6d6fd9213dffafc430d7056be636d279a17a8390450c5b085a1d5f571d81e3eaa47a749713845f9366fe5413e3c129b9ff741999f10a8814e8b51f7e0555092455f05621a3b61aa9ef48a585378d8c2445e03d4383ea9c40881cc2aee29895e107e134a3e545ffb87faae7845f5180a");
+    Secret(UInt(4096)) ab = ctm_from(m, ctm_mul(mw, ctm_to(m, a), ctm_to(m, b)));
+    Secret(UInt(4096)) s = ctm_addmod(m, a, b);
+    Secret(UInt(4096)) d = ctm_submod(m, a, b);
+    Secret(UInt(4096)) r = ctm_reduce(m, e);
+    Secret(UInt(4096)) w = ctm_reduce_wide_to(m, ctm_rrr(m), e, a);
+    Secret(UInt(4096)) i = ctm_inv2k(m.n);
+    Secret(UInt(4096)) sel = ctm_select(ctm_nonzero(a, 4096), ctm_double(a, m.n, 4096), b);
+    Secret(UInt(4096)) p4 = ctm_pow(m, a, e, 4096, 4);
+    Secret(UInt(4096)) p5 = ctm_from(m, ctm_pow_m(m, ctm_to(m, a), e, 4096));
+    Secret(UInt(4096)) pp = ctm_from(m, ctm_pow_pub_m(m, ctm_to(m, a), ctm_pub_digits([65537, 3], 128, 5)));
+    println(f"ctmont-4096 {o4(ab)} {o4(s)} {o4(d)} {o4(r)} {o4(w)} {o4(i)} {o4(sel)} {o4(p4)} {o4(p5)} {o4(pp)}");
+    return 0;
+}
+
+@requires(declassify)
+Int ct_case_cggmp_secret_paillier() {
+    CspPub k = csp_pub(p2(cose_hex_decode("558b2a8e769c0d2348ec24a17d8b7d473efaf21e968d139dbbc968e303003d16af769d5c4f758d0536660f51339e6be0b4592e77cba15f91df281b7e2b6835e0907596a797961ab76e955ecf47677564aa34bffe4e2322a46d87a336f900b83cb1bdff0b24ba3831172785195533945d608ae5449526bd6e499dd98a78713cb71fb74b6d99c358de29069c4e96d3e800d70e86d3aac34b71be75a8d658ecfe069d8063459d73914c7200f7247b130d1c1d33a6198927f53178fe789a5490ce8c7f7b5dad63d7238daee38d93aebdcd7b24d57739428e093f210360dee2bef084bbc003bf98d1731f6f8949eab0592bd29771acaf6579a720b4e629c7a5345359"), 0, 0));
+    CspSec s = csp_sec(s1("83a242c5db37db070bb30115483d0fd1f6d21d38ca921c58361dccb6c2c80290b878cf629170b6e58a2358cf42b9d364bc37f96904e115df5667b8bfaa3e2b6b7f138f265e3a5bd0d570c6fc1c07bfb8f7eecda958b2d93074fd109da033c104cce43c46aa506a7b69b4678a4e194af7e1788206ac04970ef9a611b13c530819"), s1("a65d40c8fb1e174132af2962f0cca472b77cd92d60d25db0cfd106173c06aa2b22ec49192f368f4dc009bff6a65bfffa5e0ed10746b4007ef00e00fa678a8949255be9dbedde399ce78653c8a94b4610c4d99fd06305abe3333f50783e90db7c01cf40abc7d1d3b27be3e385ae6a69356e74a88fc0dcebf5d351caf451260d41"));
+    Secret(UInt(2048)) m1 = s2("0533db11bc55d0c3634950ae7aae9150f427fb86d459ff96e559600f61bb0b4971e1649bf1a4cb4e2d428c19db1d4d82fd2ff02f88d8f69c602f7eca34b3b3170e305d1224d945c9ce6511e7ce2133521486c9d56ee9adaa64e6daaa1329166ecca676935d5467d8fa8d915879b34310146f22f51a198590952bb8bad6f63637abdb353fd117b08e523933d718a844da5566b6f51a773d01db0462a2bba9137c9a12bc898e0d5acc4dad7372eec880f12a108e05adf16e118dc309f292b77dada518b68e11f341c09119156027ff64ec64e425900ff2197ef4ab3f0f964ff285df41f3742608ebd866074e1b1eb764ff125e98e6c0503f24c649d2feff30b5e8");
+    Secret(UInt(2048)) rho = s2("1f50c0c720d87ee281a863e84b939da022628b8203e27900477ff94b3e060af52dee584b62e5ec289a5fdf1c1d6fcd87f5df036c7cef9aa81eb7f999e427313197937226edb72845a34658944f6aef1c2af6d6418c5a815f8adbffa8ca4b96ac4708f749e08cdeb1b052817d22628c6030ac6fc44e15cae21e508bf264863f1055e109df05c30316a2711af1ed12a28c2e8b20413fdab2762632a44712716796bc52014f3c646f825e7fc7172d91eff71fffb8b59ce2db6aff00d788d541b25ad922562a0fd49cc547bf973046ca2dfe838310fa6d1f80e4a6796b3c8c472a384f721017e5ec398f9ebca0e47bb01a49dad056a2323a0f29a12ffbe11ea40928");
+    Secret(UInt(4096)) c1 = csp_enc(k, m1, rho);
+    Secret(UInt(4096)) c2 = csp_enc_own(k, s, s2("54d61f0202a315891dd0810b0067241c0b6cbc27ef1c3376c8f09f9f12690cc3cc4b3ce8a4de92516c8e69d38f48829f7c05fa08518f415944b5c8e78bd03f4e8c67c2e1b857f205941d66fdf6b86160225607a3860602f8b59f681057ea040adab208c037628d92370f152bf64ce08fc1a99d01269a52bc1fc41f994b5d855edebe20cd2b22ca000e154156eee724f9c6f6dfc35753ef704eb22eba92fd8c40cf1ea10a808fc62e486ef6e52d8963c665bd1693e32f416bf1689df78e2a47288720a5a454b08b715a3c82e4d0a9939ce23d46fd1e314522b1910536b04451e8fdff6112950c9748015109a9433dd29dbbefdef56694b030e792dd48c2d675ba"), rho);
+    Secret(UInt(4096)) sum = csp_add(k, c1, c2);
+    Secret(UInt(4096)) sc = csp_scale(k, c1, (UInt(4096)) m1, 256);
+    Secret(UInt(2048)) d1 = csp_dec(s, sum);
+    Secret(UInt(2048)) d2 = csp_dec_lambda(k, s2("0ab16551ced381a4691d84942fb16fa8e7df5e43d2d1a273b7792d1c606007a2d5eed3ab89eeb1a0a6ccc1ea2673cd7c168b25cef9742bf23be5036fc56d06bc120eb2d4f2f2c356edd2abd9e8eceeac954697ffc9c464548db0f466df2017079637bfe16497470622e4f0a32aa6728bac115ca892a4d7adc933bb314f0e2796beb6f8fbd86dacd2bd548e3acbb946778517f20dafebda2d1710dac10b43ca29584369593b99896324fa7bcbd23fa737a05d9b7527b25bda665117dc0859033afb617c9562f7d1c3fe3d8e59dd2d58f62d01a137f0dab0856f18dff9207f4a807da190d9a4d5e69e313e1fdb567aaef4a8f090431f1304837cfdc9a442f767c0"), s2("535a4b4c3d7a393f58c18d32ec7bb4f209f749b2391301879aab67182a9178530a5df698c5029fdfba39ce69d9297eb437b81aec86ed4e1bf6d8c382e70903e5479fb09cbac12f612c8f5abb187a1336c45d03b5d0c6d1849730995c8b06722478d67f3f340c7b836eb6398fe21ae2abdcc23147b7e6d64690e1ba5002f22c2e77e23b60a1ce3ba60ea12896a0d8e3a66032877e2f95ba93607d7f6612aeb1587d5caec5df82d956e2a57d10f295d55decd3fd1f593e7f274dba80be90141ff55ae453133698de255e0dd10697a8bb6120ba4ff91003817d6d8e5f523d8f336e8b16bbffe4b7afa48624bc1b80ea36f52e10a0ee54d640c26dfef58a3f3aa058"), sc);
+    println(f"cggmp-secret-paillier {o4(c1)} {o4(c2)} {o2(d1)} {o2(d2)} {o4(csp_rho_n_own(k, s, rho))}");
+    return 0;
+}
+
+@requires(args, declassify)
+Int main() {
+    Str c = args.get(1);
+    if (c == "ctmont-1024") { return ct_case_ctmont_1024(); }
+    if (c == "ctmont-2048") { return ct_case_ctmont_2048(); }
+    if (c == "ctmont-4096") { return ct_case_ctmont_4096(); }
+    if (c == "cggmp-secret-paillier") { return ct_case_cggmp_secret_paillier(); }
+    return 1;
+}

@@ -1,0 +1,150 @@
+// Modular exponentiation: variable-time bignum.resid against
+// lib/ctmont.resid (secret exponent, 4- and 5-bit windows; public exponent)
+// at 1024, 2048 and 4096 bits, and one Montgomery multiplication. Results
+// are compared, not just timed.
+import "bignum.resid";
+import "clock.resid";
+import "ctmont.resid";
+import "cggmp_secret_paillier.resid";
+
+List(UInt(64)) rnd_limbs(UInt(64) s, Int n, ListBuf(UInt(64)) acc) {
+    if (n <= 0) { return acc.finish(); }
+    UInt(64) x = wrapping_uadd(wrapping_umul(s, (UInt(64)) 6364136223846793005), (UInt(64)) 1442695040888963407);
+    UInt(64) y = x ^ (x >> 29);
+    return rnd_limbs(x, n - 1, acc.push(wrapping_umul(y, (UInt(64)) 11400714819323198485)));
+}
+List(UInt(64)) ot(List(UInt(64)) x, Int i, ListBuf(UInt(64)) acc) {
+    if (i >= x.len()) { return acc.finish(); }
+    UInt(64) v = if (i == 0) { x[i] | 1 } else { x[i] };
+    UInt(64) w = if (i == x.len() - 1) { v | (UInt(64)) 9223372036854775808 } else { v };
+    return ot(x, i + 1, acc.push(w));
+}
+List(UInt(64)) brun(List(UInt(64)) b, List(UInt(64)) e, List(UInt(64)) m, Int k, List(UInt(64)) last) {
+    if (k <= 0) { return last; }
+    return brun(b, e, m, k - 1, bn_modexp(b, e, m));
+}
+
+UInt(1024) u1024(List(UInt(64)) x, Int i, UInt(1024) acc) { if (i < 0) { return acc; } return u1024(x, i - 1, (acc << 64) | (UInt(1024)) x[i]); }
+Secret(UInt(1024)) c1024run(CtMod(Secret(UInt(1024))) m, Secret(UInt(1024)) b, Secret(UInt(1024)) e, Int ebits, Int w, Int reps, Secret(UInt(1024)) last) {
+    if (reps <= 0) { return last; }
+    return c1024run(m, b, e, ebits, w, reps - 1, ctm_pow(m, b, e, ebits, w));
+}
+Secret(UInt(1024)) p1024run(CtMod(Secret(UInt(1024))) m, Secret(UInt(1024)) b, List(Int) dg, Int w, Int reps, Secret(UInt(1024)) last) {
+    if (reps <= 0) { return last; }
+    return p1024run(m, b, dg, w, reps - 1, ctm_from(m, ctm_pow_pub_digits(m, ctm_table(m, ctm_to(m, b), w), dg, w)));
+}
+Secret(UInt(1024)) mm1024(CtMod(Secret(UInt(1024))) m, Secret(UInt(1024)) a, Secret(UInt(1024)) b, Int reps) {
+    if (reps <= 0) { return a; }
+    return mm1024(m, ctm_mul(m, a, b), b, reps - 1);
+}
+@requires(clock, declassify)
+Int bench1024(Int ebits, Int reps) {
+    Int limbs = 1024 / 64;
+    List(UInt(64)) mod = ot(rnd_limbs((UInt(64)) 1024, limbs, ListBuf()), 0, ListBuf());
+    List(UInt(64)) base = bn_mod(rnd_limbs((UInt(64)) 7, limbs, ListBuf()), mod);
+    List(UInt(64)) ex = rnd_limbs((UInt(64)) 9, ebits / 64, ListBuf());
+    Int t0 = clock_monotonic_ns();
+    List(UInt(64)) r0 = brun(base, ex, mod, reps, []);
+    Int t1 = clock_monotonic_ns();
+    CtMod(Secret(UInt(1024))) m = ctm_new(classify(u1024(mod, limbs - 1, 0)), 1024);
+    Secret(UInt(1024)) sb = classify(u1024(base, limbs - 1, 0));
+    Secret(UInt(1024)) se = classify(u1024(ex, ex.len() - 1, 0));
+    Int t2 = clock_monotonic_ns();
+    Secret(UInt(1024)) r4 = c1024run(m, sb, se, ebits, 4, reps, sb);
+    Int t3 = clock_monotonic_ns();
+    Secret(UInt(1024)) r5 = c1024run(m, sb, se, ebits, 5, reps, sb);
+    Int t4 = clock_monotonic_ns();
+    Secret(UInt(1024)) rp = p1024run(m, sb, ctm_pub_digits(ex, ebits, 5), 5, reps, sb);
+    Int t5 = clock_monotonic_ns();
+    Secret(UInt(1024)) rm = mm1024(m, sb, sb, 2000);
+    Int t6 = clock_monotonic_ns();
+    Bool same = declassify(r4, "bench") == u1024(r0, r0.len() - 1, 0) && declassify(r5, "bench") == u1024(r0, r0.len() - 1, 0) && declassify(rp, "bench") == u1024(r0, r0.len() - 1, 0);
+    UInt(1024) lowbit = declassify(rm, "bench") & 1;
+    println(f"1024-bit modulus, {ebits}-bit exponent: vt {(t1 - t0) / reps / 1000} us | ct w4 {(t3 - t2) / reps / 1000} us | ct w5 {(t4 - t3) / reps / 1000} us | ct public exp w5 {(t5 - t4) / reps / 1000} us | mont mul {(t6 - t5) / 2000} ns | agree {same} {lowbit}");
+    return 0;
+}
+UInt(2048) u2048(List(UInt(64)) x, Int i, UInt(2048) acc) { if (i < 0) { return acc; } return u2048(x, i - 1, (acc << 64) | (UInt(2048)) x[i]); }
+Secret(UInt(2048)) c2048run(CtMod(Secret(UInt(2048))) m, Secret(UInt(2048)) b, Secret(UInt(2048)) e, Int ebits, Int w, Int reps, Secret(UInt(2048)) last) {
+    if (reps <= 0) { return last; }
+    return c2048run(m, b, e, ebits, w, reps - 1, ctm_pow(m, b, e, ebits, w));
+}
+Secret(UInt(2048)) p2048run(CtMod(Secret(UInt(2048))) m, Secret(UInt(2048)) b, List(Int) dg, Int w, Int reps, Secret(UInt(2048)) last) {
+    if (reps <= 0) { return last; }
+    return p2048run(m, b, dg, w, reps - 1, ctm_from(m, ctm_pow_pub_digits(m, ctm_table(m, ctm_to(m, b), w), dg, w)));
+}
+Secret(UInt(2048)) mm2048(CtMod(Secret(UInt(2048))) m, Secret(UInt(2048)) a, Secret(UInt(2048)) b, Int reps) {
+    if (reps <= 0) { return a; }
+    return mm2048(m, ctm_mul(m, a, b), b, reps - 1);
+}
+@requires(clock, declassify)
+Int bench2048(Int ebits, Int reps) {
+    Int limbs = 2048 / 64;
+    List(UInt(64)) mod = ot(rnd_limbs((UInt(64)) 2048, limbs, ListBuf()), 0, ListBuf());
+    List(UInt(64)) base = bn_mod(rnd_limbs((UInt(64)) 7, limbs, ListBuf()), mod);
+    List(UInt(64)) ex = rnd_limbs((UInt(64)) 9, ebits / 64, ListBuf());
+    Int t0 = clock_monotonic_ns();
+    List(UInt(64)) r0 = brun(base, ex, mod, reps, []);
+    Int t1 = clock_monotonic_ns();
+    CtMod(Secret(UInt(2048))) m = ctm_new(classify(u2048(mod, limbs - 1, 0)), 2048);
+    Secret(UInt(2048)) sb = classify(u2048(base, limbs - 1, 0));
+    Secret(UInt(2048)) se = classify(u2048(ex, ex.len() - 1, 0));
+    Int t2 = clock_monotonic_ns();
+    Secret(UInt(2048)) r4 = c2048run(m, sb, se, ebits, 4, reps, sb);
+    Int t3 = clock_monotonic_ns();
+    Secret(UInt(2048)) r5 = c2048run(m, sb, se, ebits, 5, reps, sb);
+    Int t4 = clock_monotonic_ns();
+    Secret(UInt(2048)) rp = p2048run(m, sb, ctm_pub_digits(ex, ebits, 5), 5, reps, sb);
+    Int t5 = clock_monotonic_ns();
+    Secret(UInt(2048)) rm = mm2048(m, sb, sb, 2000);
+    Int t6 = clock_monotonic_ns();
+    Bool same = declassify(r4, "bench") == u2048(r0, r0.len() - 1, 0) && declassify(r5, "bench") == u2048(r0, r0.len() - 1, 0) && declassify(rp, "bench") == u2048(r0, r0.len() - 1, 0);
+    UInt(2048) lowbit = declassify(rm, "bench") & 1;
+    println(f"2048-bit modulus, {ebits}-bit exponent: vt {(t1 - t0) / reps / 1000} us | ct w4 {(t3 - t2) / reps / 1000} us | ct w5 {(t4 - t3) / reps / 1000} us | ct public exp w5 {(t5 - t4) / reps / 1000} us | mont mul {(t6 - t5) / 2000} ns | agree {same} {lowbit}");
+    return 0;
+}
+UInt(4096) u4096(List(UInt(64)) x, Int i, UInt(4096) acc) { if (i < 0) { return acc; } return u4096(x, i - 1, (acc << 64) | (UInt(4096)) x[i]); }
+Secret(UInt(4096)) c4096run(CtMod(Secret(UInt(4096))) m, Secret(UInt(4096)) b, Secret(UInt(4096)) e, Int ebits, Int w, Int reps, Secret(UInt(4096)) last) {
+    if (reps <= 0) { return last; }
+    return c4096run(m, b, e, ebits, w, reps - 1, ctm_pow(m, b, e, ebits, w));
+}
+Secret(UInt(4096)) p4096run(CtMod(Secret(UInt(4096))) m, Secret(UInt(4096)) b, List(Int) dg, Int w, Int reps, Secret(UInt(4096)) last) {
+    if (reps <= 0) { return last; }
+    return p4096run(m, b, dg, w, reps - 1, ctm_from(m, ctm_pow_pub_digits(m, ctm_table(m, ctm_to(m, b), w), dg, w)));
+}
+Secret(UInt(4096)) mm4096(CtMod(Secret(UInt(4096))) m, Secret(UInt(4096)) a, Secret(UInt(4096)) b, Int reps) {
+    if (reps <= 0) { return a; }
+    return mm4096(m, ctm_mul(m, a, b), b, reps - 1);
+}
+@requires(clock, declassify)
+Int bench4096(Int ebits, Int reps) {
+    Int limbs = 4096 / 64;
+    List(UInt(64)) mod = ot(rnd_limbs((UInt(64)) 4096, limbs, ListBuf()), 0, ListBuf());
+    List(UInt(64)) base = bn_mod(rnd_limbs((UInt(64)) 7, limbs, ListBuf()), mod);
+    List(UInt(64)) ex = rnd_limbs((UInt(64)) 9, ebits / 64, ListBuf());
+    Int t0 = clock_monotonic_ns();
+    List(UInt(64)) r0 = brun(base, ex, mod, reps, []);
+    Int t1 = clock_monotonic_ns();
+    CtMod(Secret(UInt(4096))) m = ctm_new(classify(u4096(mod, limbs - 1, 0)), 4096);
+    Secret(UInt(4096)) sb = classify(u4096(base, limbs - 1, 0));
+    Secret(UInt(4096)) se = classify(u4096(ex, ex.len() - 1, 0));
+    Int t2 = clock_monotonic_ns();
+    Secret(UInt(4096)) r4 = c4096run(m, sb, se, ebits, 4, reps, sb);
+    Int t3 = clock_monotonic_ns();
+    Secret(UInt(4096)) r5 = c4096run(m, sb, se, ebits, 5, reps, sb);
+    Int t4 = clock_monotonic_ns();
+    Secret(UInt(4096)) rp = p4096run(m, sb, ctm_pub_digits(ex, ebits, 5), 5, reps, sb);
+    Int t5 = clock_monotonic_ns();
+    Secret(UInt(4096)) rm = mm4096(m, sb, sb, 2000);
+    Int t6 = clock_monotonic_ns();
+    Bool same = declassify(r4, "bench") == u4096(r0, r0.len() - 1, 0) && declassify(r5, "bench") == u4096(r0, r0.len() - 1, 0) && declassify(rp, "bench") == u4096(r0, r0.len() - 1, 0);
+    UInt(4096) lowbit = declassify(rm, "bench") & 1;
+    println(f"4096-bit modulus, {ebits}-bit exponent: vt {(t1 - t0) / reps / 1000} us | ct w4 {(t3 - t2) / reps / 1000} us | ct w5 {(t4 - t3) / reps / 1000} us | ct public exp w5 {(t5 - t4) / reps / 1000} us | mont mul {(t6 - t5) / 2000} ns | agree {same} {lowbit}");
+    return 0;
+}
+@requires(clock, declassify)
+Int main() {
+    _ = bench1024(1024, 20); _ = bench1024(256, 50);
+    _ = bench2048(2048, 6); _ = bench2048(1024, 10); _ = bench2048(256, 20);
+    _ = bench4096(4096, 2); _ = bench4096(2048, 3); _ = bench4096(256, 6);
+    return 0;
+}
