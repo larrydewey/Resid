@@ -37,7 +37,7 @@ function interface; real-time guarantees.
 | Who may declare one | Driver packages, bound in the manifest to the devices they name (PCI ids, paths), recorded in provenance; E0260 relaxes for them only | Any code under a grant (a wide grant dependencies could ask for); standard library only (too slow to add a device) |
 | Definitions | `resid-devgen` extended (SVD, device tree, PCI capabilities, DRM and VFIO uapi) and packed word types for registers (§11, proposed) | Hand-written layouts only (drift) |
 | Labels | A region read is External; layout checks are the total parser | A device-scoped label; Internal after attestation (both later, on the attestation plan) |
-| GPU | A `Gpu` behavior; vendor instances written in Resid; virtio-gpu first | A confined host running a vendor's C driver (kept only as a possible fallback instance) |
+| GPU | A `Gpu` behavior; vendor instances written in Resid; virtio-gpu first. Changed 2026-12-22: the confined Vulkan host of `PLAN-gpu-host.md` comes first, these instances later behind the same commands | |
 | Freestanding trust root | `Platform` behavior; instances: seL4, and a bare-metal platform package | A native IR shim (the most dangerous code would not be Resid) |
 | More than one CPU | One state value under one lock first; a multikernel (per-CPU state, messages between cores) to scale | Shared mutable kernel state |
 
