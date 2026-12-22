@@ -39,6 +39,26 @@ JOB = '''List(Int) job(List(Int) p, Int d) {
     List(Int) z = [];
     return r else { z };
 }
+Int peek(List(Int) p, Int d) {
+    Result(Int, RegionError) r = spawn () { return sum(p, 0, d); };
+    Result(Int, RegionError) s = spawn () { return sum(p, 0, 1) + p.len(); };
+    Int h = p[0];
+    return (h + (r else { 0 }) + (s else { 0 })) % 1000003;
+}
+Box look(Box b, List(Int) p) {
+    List(Int) xs = b.xs;
+    Result(List(Int), RegionError) r = spawn () { return bump(xs, 0, p[0]); };
+    Result(Int, RegionError) s = spawn () { return sum(p, 0, 2); };
+    List(Int) z = [];
+    return Box {.xs = r else { z }, .n = b.n + (s else { 0 })};
+}
+List(Int) relay(List(Int) p, List(Int) q, Int k) {
+    if (k <= 0) { return p; }
+    Result(List(Int), RegionError) r = spawn () { return bump(p, 0, q[1]); };
+    Int h = q[k % 2];
+    List(Int) z = [];
+    return relay(r else { z }, q, k - 1).with(0, h);
+}
 '''
 
 
@@ -63,16 +83,18 @@ class Gen:
     def lst(self):
         """An expression of type List(Int) that may update what it names."""
         r = self.r
-        k, d, l, m = r.randint(0, 11), r.randint(1, 9), r.choice(self.lists), r.choice(self.lists)
+        k, d, l, m = r.randint(0, 14), r.randint(1, 9), r.choice(self.lists), r.choice(self.lists)
         b, q = r.choice(self.boxes), r.choice(self.pairs)
         return [f'bump({l}, 0, {d})', f'{l}.with({r.randint(0, 2)}, {d})', l, f'{b}.xs',
                 f'slow({b}.xs, {d % 3 + 1})', f'{q}.r', f'{q}.l.xs', f'bump({q}.r, 0, {d})',
                 f'pick({l}, {m}, k)', f'{l}.concat([{d}])', f'bump({l}.with(1, {d}), 0, {d})',
-                f'job({l}, {d % 3 + 1})'][k]
+                f'job({l}, {d % 3 + 1})',
+                f'look({b}, {l}).xs', f'relay({l}, {m}, {d % 3 + 1})',
+                f'{l}.with(0, peek({m}, {d}))'][k]
 
     def step(self):
         r = self.r
-        k, d = r.randint(0, 15), r.randint(1, 9)
+        k, d = r.randint(0, 17), r.randint(1, 9)
         if k <= 2:
             e, v = self.lst(), self.new('v')
             self.emit(f'List(Int) {v} = {e};')
@@ -118,9 +140,13 @@ class Gen:
             e, f, w = self.lst(), self.lst(), self.new('v')
             self.emit(f'List(Int) {w} = if (k % {r.randint(2, 3)} == 0) {{ {e} }} else {{ {f} }};')
             self.lists.append(w)
+        elif k == 16:
+            b, l, v = r.choice(self.boxes), r.choice(self.lists), self.new('v')
+            self.emit(f'Box {v} = look({b}, {l});')
+            self.boxes.append(v)
         else:
             l, w = r.choice(self.lists), self.new('s')
-            self.emit(f'Int {w} = sum({l}, 0, 0);')
+            self.emit(f'Int {w} = ' + r.choice([f'sum({l}, 0, 0)', f'peek({l}, {d})']) + ';')
             self.terms.append(w)
 
     def program(self):

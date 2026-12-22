@@ -9,7 +9,8 @@
 #   2. AWFY: the harness must verify every benchmark (it aborts on a wrong
 #      result);
 #   3. cases/: each regression program must print the same with
-#      ownership off and on, and with every update a copy;
+#      ownership off and on, and with every update a copy; and the lists
+#      job_handover gives its spawn regions must stay unshared;
 #   4. self-compile: a compiler built with --no-ownership must compile the
 #      compiler to the same IR as the default compiler does.
 #
@@ -88,6 +89,18 @@ for c in "$ROOT"/tests/own/cases/*.resid; do
         bad "case $n"
     fi
 done
+
+# 3b. Jobs: what is handed to a spawn region and back, or lent to it, is not
+# frozen (a frozen list is copied by its next update), and what the function
+# goes on using is.
+JI="$TMP/c_on_job_handover.ll"
+fnir() { awk -v n="^define .*@$1[(]" '$0 ~ n, /^}/' "$JI"; }
+if [ -f "$JI" ] && [ "$(grep -c 'call ptr @resid_list_take' "$JI")" -ge 1 ] \
+    && ! fnir there | grep -q 'resid_list_freeze' && ! fnir lend | grep -q 'resid_list_freeze' && fnir both | grep -q 'resid_list_freeze'; then
+    ok "lists handed to a region, back and lent stay unshared"
+else
+    bad "lists handed to a region, back and lent stay unshared"
+fi
 
 # 4. The compiler itself.
 if [ "$QUICK" = 0 ]; then

@@ -1,0 +1,63 @@
+// Lists handed to a spawn region and back (lo_to_job, lo_jobs) and lent to
+// one (lo_lent), beside values that must stay shared. run.sh also reads the
+// IR of this program: `there` takes its list and hands it back unfrozen,
+// `lend` freezes nothing, and `both` freezes the list it goes on using.
+type Box = { List(Int) xs; Int n; };
+
+List(Int) bump(List(Int) p, Int i, Int d) {
+    if (i >= p.len()) { return p; }
+    return bump(p.with(i, p[i] * 3 + d), i + 1, d);
+}
+Int sum(List(Int) p, Int i, Int a) {
+    if (i >= p.len()) { return a; }
+    return sum(p, i + 1, (a * 7 + p[i]) % 1000003);
+}
+
+// Handed over, written, grown, and handed back.
+List(Int) there(List(Int) p, Int d) {
+    Result(List(Int), RegionError) r = spawn () { return bump(p, 0, d).concat([d]); };
+    List(Int) none = [];
+    return r else { none };
+}
+// Lent to two regions; the caller goes on updating it afterwards.
+Int lend(List(Int) p) {
+    Result(Int, RegionError) a = spawn () { return sum(p, 0, 1); };
+    Result(Int, RegionError) b = spawn () { return sum(p, 0, 2); };
+    return (a else { 0 }) + (b else { 0 }) + p[0];
+}
+// Used by the region and by the function: shared, so each has its own.
+List(Int) both(List(Int) p) {
+    Result(List(Int), RegionError) r = spawn () { return bump(p, 0, 1); };
+    List(Int) mine = bump(p, 0, 2);
+    List(Int) none = [];
+    List(Int) theirs = r else { none };
+    return [sum(p, 0, 0), sum(mine, 0, 0), sum(theirs, 0, 0)];
+}
+// A result read twice stays an ordinary value.
+List(Int) twice(List(Int) p) {
+    Result(List(Int), RegionError) r = spawn () { return bump(p, 0, 5); };
+    List(Int) none = [];
+    List(Int) a = bump(r else { none }, 0, 1);
+    List(Int) b = bump(r else { none }, 0, 2);
+    return [sum(a, 0, 0), sum(b, 0, 0)];
+}
+// A list a record still holds is not the region's to write.
+List(Int) held(Box b) {
+    List(Int) xs = b.xs;
+    Result(List(Int), RegionError) r = spawn () { return bump(xs, 0, 4); };
+    List(Int) none = [];
+    List(Int) t = r else { none };
+    return [sum(t, 0, 0), sum(b.xs, 0, 0)];
+}
+
+Int go(List(Int) p, Int k) {
+    if (k <= 0) { return p.len(); }
+    println(f"{k} {lend(p)} {both(p)} {twice(p)} {held(Box {.xs = p, .n = k})} {sum(p, 0, 0)}");
+    return go(bump(there(p, k), 0, 1), k - 1);
+}
+
+Int main() {
+    List(Int) z = [];
+    println(f"{go(z.grow(3, 1), 4)} {go(z.grow(700, 2), 3)}");
+    return 0;
+}

@@ -1912,7 +1912,10 @@ Int list_move(Int l, Int ek0, Int ctx) {
     Int ek = if (lraw(l)) { 1 } else { ek0 };
     Int root = lroot(l);
     Int n = lcount(l);
-    Bool adopt = root != 0 && ltransient(l) && ld64(resid_raw_tls("rg_compact", 8)) != 0 && !mv_src(ctx, root);
+    // A job's result too, but for a buffer of raw slots: it is one the job was
+    // handed (rt_list_take), in a region as old as the one that takes the
+    // result, or older, and no store into it can need a move.
+    Bool adopt = root != 0 && ltransient(l) && ld64(resid_raw_tls("rg_compact", 8)) != 0 && !mv_src(ctx, root) && !(lraw(l) && ctx == resid_raw_tls("rg_mv_spawn", 24));
     Int nroot = if (adopt) { flat_copy(root, n, ek, ctx) } else { if (lflat(l) && root != 0) { flat_move(root, n, ek, ctx) } else { if (root != 0) { pvec_move(root, lshift(l), ek, ctx) } else { root } } };
     if (nroot == root && !mv_src(ctx, l)) { return l; }
     Int f = fw_get(ctx, l);
@@ -3150,6 +3153,23 @@ Int cat_fill(Int f, Int b, Int n, Int j, Int m) {
     if (j >= m) { return 0; }
     _ = st64(f + 24 + (n + j) * 8, bar_keep(f, list_at(b, j)));
     return cat_fill(f, b, n, j + 1, m);
+}
+
+// A list handed over to a spawn region (lo_to_job in the compiler), taken
+// by the job's thread as it starts: nothing the spawner still runs names
+// it. A transient of raw slots gets a header in the job's own region over
+// the same buffer, so the job writes it in place and grows it in its own
+// region, never in the spawner's, whose pages are the spawner's to hand
+// out. The old header is left empty: a reader the analysis had missed
+// would see no elements, not another thread's writes. Any other list is an
+// ordinary value from here, copied by its first update.
+@export("resid_list_take", "ptr(ptr)")
+pub Int rt_list_take(Int l) {
+    if (l == 0) { return l; }
+    if (!ltransient(l) || lbytes(l) || !raw_kind(ltype(l)) || lroot(l) == 0) { return rt_list_freeze(l); }
+    Int t = set_list(list_hdr(), lcount(l), 0 - 2, lroot(l), ltype(l));
+    _ = st32(t + 12, ld32(l + 12));
+    return st64(l, 0) * 0 + st32(l + 8, 0 - 1) * 0 + st64(l + 16, 0) * 0 + t;
 }
 
 // A list leaving its owner's chain: from now on it is an ordinary value.

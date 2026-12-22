@@ -5037,7 +5037,14 @@ ST lw_ret(LW w, Int id, List(Str) env, Bool in_main, ST g) {
     GT v = if (lw_kind(w, rv) == "lambda" && is_fn_type(g.rety)) { lw_lambda(w, rv, g.rety, renv, gt_of_st(g)) } else { lw_expr_as(w, rv, swant, renv, gt_of_st(g)) };
     if (v.err != "") { return st_err(v.err, g); }
     if (g.rety == "__spawn") {
-        GT hb = box_heap_("", v, env, w.fs);
+        // The result has one reader when the region is flagged (lo_jobs) and
+        // may go back unshared; any other is an ordinary value, frozen (a
+        // call's was, unless a chain of the region's own kept it owned).
+        Int sid = str_parse_int(str_split(env_lookup(env, "__spawnid"), ":")[1]);
+        Bool back = lo_is(w, sid, 1) && lw_job_list(v.ty);
+        Bool done = lw_kind(w, rv) == "call" && !lo_is(w, rv, 1);
+        GT vf = if (back || done) { v } else { lo_freeze(w, -1, v) };
+        GT hb = box_heap_("", vf, env, w.fs);
         // The result moved by its type's move with the job's context
         // (resid_spawn_out): out of the job's region to the heap when the
         // spawn was made at depth 0, which has no region to take the job's
@@ -6096,7 +6103,12 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave, B
     // The region's value type, when its literals need it (lw_wide_keyed):
     // its returns are lowered for it (lw_ret, `__spawnty`).
     Str swant = lw_want_arg(w.want, "Result", 0);
-    List(Str) benv = if (lw_wide_keyed(swant)) { pr0.benv.concat(["__spawnty:x:" + swant]) } else { pr0.benv };
+    Map(Str, Int) used = lw_names_used(w.g, lw_kid(w, id, 0), {});
+    // A list handed over (lo_to_job) is taken by the job as it starts: it
+    // gets a header of the job's own, and is empty for anyone else.
+    LTK tk = lw_job_takes(w, id, cap0.ids, cap0.tys, pr0.benv, used, 0, LTK {.lines = nil_list(), .env = nil_list()});
+    List(Str) benv0 = tk.env.concat([f"__spawnid:{id}:Marker"]);
+    List(Str) benv = if (lw_wide_keyed(swant)) { benv0.concat(["__spawnty:x:" + swant]) } else { benv0 };
     ST g0 = ST {.pos = 0, .dead = false, .err = "", .env = benv, .glines = c.glines, .hlines = nil_list(), .lines = nil_list(), .tmp = c.tmp, .lbl = c.lbl, .rety = "__spawn"};
     ST body = lw_block(lw_wanting(w, ""), lw_kid(w, id, 0), benv, false, g0);
     if (body.err != "") { return gt_err(body.err, c); }
@@ -6111,11 +6123,13 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave, B
     // Its loops' tagged and fixed allocas go to its entry block, as a
     // named function's do (lw_fx_hoist): left in a loop, each step would
     // take a new slot until the spawn's stack runs out.
-    List(Str) fb = lw_fx_hoist(pr0.lines.concat(pe.lines).concat(lw_declassify_check(w.g, lw_kid(w, id, 0))).concat(pi.lines), 0);
+    List(Str) fb = lw_fx_hoist(pr0.lines.concat(tk.lines).concat(pe.lines).concat(lw_declassify_check(w.g, lw_kid(w, id, 0))).concat(pi.lines), 0);
     List(Str) fl = cap_rename_to(["define ptr " + fnm + "(ptr %envp) {", "entry:"].concat(fb).concat(["}"]).concat(pi.glines), cpre, 0, ListBuf());
-    // The region may run while this function goes on: what it captures is
-    // shared from here (no in-place update or record reuse may touch it).
-    LSC sc0 = lw_share_caps(w, cap0.vals, cap0.tys, 0, LSC {.g = lw_step(c, "", "", c.lines, imax(c.tmp, body.tmp)), .vals = nil_list()});
+    // The region may run while this function goes on: what it names is
+    // shared from here (no in-place update or record reuse may touch it),
+    // unless it is handed over. A value it does not name is untouched: its
+    // captured word is never read.
+    LSC sc0 = lw_share_used(w, id, cap0.vals, cap0.tys, cap0.ids, used, 0, LSC {.g = lw_step(c, "", "", c.lines, imax(c.tmp, body.tmp)), .vals = nil_list()});
     Int tf0 = sc0.g.tmp + 1;
     Str arr = f"%t{tf0}";
     // Spec §19, at run time: every File the region captures, directly or
@@ -6125,7 +6139,6 @@ GT lw_spawn_mode(LW w, Int id, List(Str) env, GT c, Bool start, Bool mayleave, B
     // it, through any alias, can no longer act on it.
     Str jreg = f"%fmj{tf0}";
     // Only what the region names: every variable in scope is captured.
-    Map(Str, Int) used = lw_names_used(w.g, lw_kid(w, id, 0), {});
     List(Str) fmv = lw_fmv_calls(w.fs, sc0.vals, cap0.tys, cap0.ids, used, 0, jreg, []);
     Str gap = lw_fmv_gaps(w.fs, cap0.tys, cap0.ids, used, 0);
     if (gap != "") { return gt_err("a spawn region cannot capture " + gap + " inside a list, map, Option, Result or sum: a File there cannot be moved into the region (spec §19); keep it in a record, a variable or a plain list", c); }
@@ -6566,6 +6579,75 @@ List(Str) lr_fmv_slots(Funcs fs, List(Str) pays, List(Int) rk, Str slots, Int v,
     return lr_fmv_slots(fs, pays, rk, slots, v, i + 1, acc.concat(one));
 }
 
+// lw_share_caps for a spawn: of its captures, those the region names, but
+// not a list handed over to it.
+LSC lw_share_used(LW w, Int sp, List(Str) vals, List(Str) tys, List(Str) ids, Map(Str, Int) used, Int i, LSC acc) {
+    if (i >= vals.len()) { return acc; }
+    Bool keep = i < ids.len() && (!used.contains(ids[i]) || lw_job_takes_it(w, sp, ids[i], tys[i]) || lw_job_lent(w, sp, ids[i], tys[i]));
+    GT c = lw_step(acc.g, vals[i], tys[i], acc.g.lines, acc.g.tmp);
+    GT f = if (keep) { c } else { lo_freeze(w, -1, c) };
+    return lw_share_used(w, sp, vals, tys, ids, used, i + 1, LSC {.g = f, .vals = acc.vals.concat([f.val])});
+}
+
+// Whether region sp takes the captured list v, of type ty: its first
+// reference there is flagged (lo_to_job), and it has raw slots.
+Bool lw_job_takes_it(LW w, Int sp, Str v, Str ty) {
+    if (!lw_job_list(ty)) { return false; }
+    Int r = lo_first_ref(w.g, sp, v);
+    return r >= 0 && lo_is(w, r, 1);
+}
+
+// A list whose storage another thread may write: one of numbers or Bools.
+// Not of bytes (their lists have writers of their own), nor of secrets
+// (whose buffers the thread that made them wipes).
+Bool lw_job_list(Str ty) {
+    Str t = strip_owned_cg(ty);
+    if (!lo_is_list(t)) { return false; }
+    Str e = strip_owned_cg(elem_type(t));
+    return sec_inner(e) == e && lst_raw(e) != 0 && !lst_bytes(e);
+}
+
+// Whether region sp is only lent the captured v (lo_lent).
+Bool lw_job_lent(LW w, Int sp, Str v, Str ty) {
+    Int r = lo_first_ref(w.g, sp, v);
+    return r >= 0 && lo_is(w, r, 32) && lw_job_lendable(w.fs, strip_owned_cg(ty), 0);
+}
+
+// A value several threads may read at once while it is transient: reading
+// a list of raw slots, or a record's field, writes nothing. (A read of
+// a list of records may clear an element's unique bit, and a table's reads
+// are the runtime's own business.) Nested records to a small depth.
+Bool lw_job_lendable(Funcs fs, Str t, Int depth) {
+    if (lo_is_list(t)) {
+        Str e = strip_owned_cg(elem_type(t));
+        return sec_inner(e) == e && lst_raw(e) != 0;
+    }
+    if (depth > 4) { return false; }
+    Int k = lr_index(fs.stn, t, 0);
+    if (k < 0 || k >= fs.stf.len()) { return false; }
+    Map(Str, Str) m = lo_ftypes_of(fs, t, fs.stf[k], 0, lo_nomap());
+    return lw_job_lendable_all(fs, m.values(), 0, depth);
+}
+
+Bool lw_job_lendable_all(Funcs fs, List(Str) ts, Int i, Int depth) {
+    if (i >= ts.len()) { return true; }
+    Str t = strip_owned_cg(ts[i]);
+    Bool sc = scal_ll(ll_ty(t)) && !is_fixed_type(t) && sec_inner(t) == t;
+    if (!sc && t != "Str" && !lw_job_lendable(fs, t, depth + 1)) { return false; }
+    return lw_job_lendable_all(fs, ts, i + 1, depth);
+}
+
+// The body's names for the captures, each list handed over taken first.
+type LTK = { List(Str) lines; List(Str) env; };
+LTK lw_job_takes(LW w, Int sp, List(Str) ids, List(Str) tys, List(Str) benv, Map(Str, Int) used, Int i, LTK acc) {
+    if (i >= benv.len()) { return acc; }
+    if (i >= ids.len() || !used.contains(ids[i]) || !lw_job_takes_it(w, sp, ids[i], tys[i])) {
+        return lw_job_takes(w, sp, ids, tys, benv, used, i + 1, LTK {.lines = acc.lines, .env = acc.env.concat([benv[i]])});
+    }
+    Str reg = f"%c{i}t";
+    return lw_job_takes(w, sp, ids, tys, benv, used, i + 1, LTK {.lines = acc.lines.concat([reg + f" = call ptr @resid_list_take(ptr %c{i}c)"]), .env = acc.env.concat([ids[i] + ":" + reg + ":" + tys[i]])});
+}
+
 LSC lw_share_caps(LW w, List(Str) vals, List(Str) tys, Int i, LSC acc) {
     if (i >= vals.len()) { return acc; }
     GT f = lo_freeze(w, -1, lw_step(acc.g, vals[i], tys[i], acc.g.lines, acc.g.tmp));
@@ -6945,7 +7027,7 @@ PG lw_fn_body(LW w0, Int d, PG g) {
     Kg sg = if (cached) { csf.g } else { if (w1.lo.lists && !lg_closure(w1.g, lw_kid(w1, d, n - 1))) { lo_snap(w1.g, lw_kid(w1, d, n - 1), 0, w1.lo, fs) } else { w1.g } };
     LOF lf = if (cached) { csf.lf } else { lo_fn_flags(sg, d, w1.lo, fs) };
     Map(Str, Int) sdup = if (cached) { csf.dup } else { su_dupmap(sg, d) };
-    Map(Str, Int) suv = su_vars(SUC {.g = sg, .fs = fs, .lop = w1.lo, .p = w1.lo.su, .fl = lf.fl, .ro = lf.ro, .suv = su_novars(), .dup = su_novars()}, d, sdup);
+    Map(Str, Int) suv = su_vars(SUC {.g = sg, .fs = fs, .lop = w1.lo, .p = w1.lo.su, .fl = su_fl(sg, d, lf.fl, w1.lo), .ro = lf.ro, .suv = su_novars(), .dup = su_novars()}, d, sdup);
     // Ownership (on unless --no-ownership): a literal the analysis rebuilds in place
     // reuses its source's record statically, as an SU source does.
     Map(Int, Str) ow = w1.own.get(d) else { lw_noro() };
@@ -10014,7 +10096,7 @@ Str lw_fields_src(Str v, Str fields, Int i, Str acc) {
 // sm: each struct type with Map/Set fields, to those fields' names.
 // hdr: the struct types some returned literal may reuse a record of,
 // whose records carry a header (resid_rec_new).
-type LOP = { Map(Str, Str) lin; Map(Str, Str) mut; Map(Str, Str) ret; Map(Str, Str) sm; Map(Str, Str) hdr; Bool lists; Map(Str, Str) carry; Map(Str, List(Str)) fu; Map(Str, Str) ft; Map(Int, LOS) lm; Map(Str, Str) ne; SUP su; };
+type LOP = { Map(Str, Str) lin; Map(Str, Str) mut; Map(Str, Str) ret; Map(Str, Str) sm; Map(Str, Str) hdr; Bool lists; Map(Str, Str) carry; Map(Str, List(Str)) fu; Map(Str, Str) ft; Map(Int, LOS) lm; Map(Str, Str) ne; SUP su; Map(Str, Int) sp; };
 // A tracked item: Map/Set variable `v` (f == "", !whole), its struct's
 // Map/Set field `v.f` (a path), or struct variable `v` whole. mfs: the
 // struct's Map/Set fields.
@@ -10029,6 +10111,220 @@ Bool lg_closure(Kg g, Int id) {
     Str k = g.ns[id].kind;
     if (k == "lambda" || k == "spawn") { return true; }
     return lg_closure_kids(g, id, 0);
+}
+
+// A lambda (which may run any number of times, and later): a function
+// holding one is left out of the analysis. A spawn region is not: it runs
+// once, from its statement on (Jobs, below).
+Bool lg_lambda(Kg g, Int id) {
+    if (g.ns[id].kind == "lambda") { return true; }
+    return lg_lambda_kids(g, id, 0);
+}
+
+Bool lg_lambda_kids(Kg g, Int id, Int i) {
+    if (i >= g.ns[id].nk) { return false; }
+    if (lg_lambda(g, kg_kid(g, id, i))) { return true; }
+    return lg_lambda_kids(g, id, i + 1);
+}
+
+// ─── Jobs ─────────────────────────────────────────────────────────────
+// A spawn region (`R r = spawn (..) { .. };`) runs beside the function
+// that starts it, on another thread. What it names is shared from there
+// (lw_share_used freezes it), so an owned update on either side copies.
+// Three things need no copy, and no freeze:
+//
+// - A value the function and its regions only read (lo_lent): it is lent.
+//   The function's returns join its regions, so a caller that updates the
+//   value in place after the call finds no reader left.
+// - A whole list the region alone uses from there on (lo_stmts): the
+//   region consumes it as a call's linear parameter does. The reference in
+//   the region is flagged, and the region takes the list (resid_list_take).
+// - The region's result, when `r` is read once, by one `r else { .. }`
+//   that runs at most once per start, into a linear place (lo_anon): the
+//   spawn node is flagged, and its return is not frozen (lw_ret).
+//
+// The flags are permissions. The runtime still updates in place only a
+// list that is transient, so a value that has another holder, which the
+// rest of the analysis keeps frozen, is copied as before. What changes
+// hands is a list of raw slots only (lw_job_list): storing into one writes
+// no pointer, which the region's thread could not move into another
+// thread's region. What is lent is such lists, and records of them
+// (lw_job_lendable): reading them writes nothing.
+
+Map(Str, Int) lo_nojobs() {
+    Map(Str, Int) m = {};
+    return m;
+}
+
+// The spawn a statement binds, or -1.
+Int lo_job_of(Kg g, Int s) {
+    Str k = g.ns[s].kind;
+    if ((k != "bind" && k != "rbind") || g.ns[s].nk == 0) { return -1; }
+    Int e = lo_unparen(g, kg_kid(g, s, g.ns[s].nk - 1));
+    return if (g.ns[e].kind == "spawn") { e } else { -1 };
+}
+
+// A function's jobs: each region result that is read once, as above, to
+// its spawn node; and "" when the function holds any spawn.
+Map(Str, Int) lo_jobs(Kg g, Int body) {
+    if (!lg_closure(g, body)) { return lo_nojobs(); }
+    return lo_jobs_in(g, body, body, lo_nojobs().insert("", -1));
+}
+
+Map(Str, Int) lo_jobs_in(Kg g, Int body, Int id, Map(Str, Int) acc) {
+    if (g.ns[id].kind == "lambda") { return acc; }
+    Map(Str, Int) a1 = if (g.ns[id].kind == "block" || g.ns[id].kind == "bexpr") { lo_jobs_blk(g, body, id, 0, acc) } else { acc };
+    return lo_jobs_kids(g, body, id, 0, a1);
+}
+
+Map(Str, Int) lo_jobs_kids(Kg g, Int body, Int id, Int i, Map(Str, Int) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    return lo_jobs_kids(g, body, id, i + 1, lo_jobs_in(g, body, kg_kid(g, id, i), acc));
+}
+
+Map(Str, Int) lo_jobs_blk(Kg g, Int body, Int blk, Int i, Map(Str, Int) acc) {
+    if (i >= g.ns[blk].nk) { return acc; }
+    Int s = kg_kid(g, blk, i);
+    Int sp = lo_job_of(g, s);
+    Str r = g.ns[s].text;
+    // Named twice in all: by its binding, and by the one read.
+    Bool once = sp >= 0 && lo_named_n(g, body, r) == 2 && lo_read_once(g, blk, i + 1, r);
+    return lo_jobs_blk(g, body, blk, i + 1, if (once) { acc.insert(r, sp) } else { acc });
+}
+
+// How many nodes write the name v.
+Int lo_named_n(Kg g, Int id, Str v) { return lo_named_kids(g, id, 0, v, if (lo_here(g, id, v)) { 1 } else { 0 }); }
+
+Int lo_named_kids(Kg g, Int id, Int i, Str v, Int acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    return lo_named_kids(g, id, i + 1, v, acc + lo_named_n(g, kg_kid(g, id, i), v));
+}
+
+// Whether v is read in a later statement of its block, in no loop, closure
+// or region: at most once for each time it was bound.
+Bool lo_read_once(Kg g, Int blk, Int i, Str v) {
+    if (i >= g.ns[blk].nk) { return false; }
+    Int s = kg_kid(g, blk, i);
+    if (lo_named_n(g, s, v) > 0) { return lo_read_plain(g, s, v); }
+    return lo_read_once(g, blk, i + 1, v);
+}
+
+Bool lo_read_plain(Kg g, Int id, Str v) {
+    Str k = g.ns[id].kind;
+    if (k == "while" || k == "for" || k == "lambda" || k == "spawn") { return lo_named_n(g, id, v) == 0; }
+    return lo_read_plain_kids(g, id, 0, v);
+}
+
+Bool lo_read_plain_kids(Kg g, Int id, Int i, Str v) {
+    if (i >= g.ns[id].nk) { return true; }
+    if (!lo_read_plain(g, kg_kid(g, id, i), v)) { return false; }
+    return lo_read_plain_kids(g, id, i + 1, v);
+}
+
+// Whether a spawn region under id names v, in any way (a read of any
+// field, too: lo_has does not count a field another item covers).
+Bool lo_in_job(Kg g, Int id, Str v) {
+    if (g.ns[id].kind == "spawn") { return lo_named_n(g, id, v) > 0; }
+    return lo_in_job_kids(g, id, 0, v);
+}
+
+Bool lo_in_job_kids(Kg g, Int id, Int i, Str v) {
+    if (i >= g.ns[id].nk) { return false; }
+    if (lo_in_job(g, kg_kid(g, id, i), v)) { return true; }
+    return lo_in_job_kids(g, id, i + 1, v);
+}
+
+// The first reference to v under id, or -1.
+Int lo_first_ref(Kg g, Int id, Str v) {
+    if (g.ns[id].kind == "ref" && g.ns[id].text == v) { return id; }
+    return lo_first_ref_kids(g, id, 0, v);
+}
+
+Int lo_first_ref_kids(Kg g, Int id, Int i, Str v) {
+    if (i >= g.ns[id].nk) { return -1; }
+    Int r = lo_first_ref(g, kg_kid(g, id, i), v);
+    if (r >= 0) { return r; }
+    return lo_first_ref_kids(g, id, i + 1, v);
+}
+
+// Whether v (of tracked type ty), declared before statement i of blk, is
+// named by a region and only ever read, by the regions too: nothing in its
+// scope updates it, keeps it or hands it on. The lop given to lo_rd says
+// that it may look into regions ("\x01").
+Bool lo_lent(Kg g, Int blk, Int i, Str v, Str ty, LOP lop) {
+    if (!lop.sp.contains("") || !lo_in_job_from(g, blk, i, v)) { return false; }
+    LOP l2 = LOP {.lin = lop.lin, .mut = lop.mut, .ret = lop.ret, .sm = lop.sm, .hdr = lop.hdr, .lists = lop.lists, .carry = lop.carry, .fu = lop.fu, .ft = lop.ft, .lm = lop.lm, .ne = lop.ne, .su = lop.su, .sp = lop.sp.insert("\x01", -1)};
+    if (lo_whole(lop, ty)) { return lo_rd_from(g, blk, i, lo_var(v, ""), l2); }
+    List(Str) mfs = lo_mfs(lop, ty);
+    return lo_rd_from(g, blk, i, LV {.v = v, .f = "\x01", .whole = false, .mfs = mfs, .rl = ""}, l2) && lo_lent_fields(g, blk, i, v, mfs, 0, l2);
+}
+
+Bool lo_lent_fields(Kg g, Int blk, Int i, Str v, List(Str) mfs, Int j, LOP lop) {
+    if (j >= mfs.len()) { return true; }
+    if (!lo_rd_from(g, blk, i, LV {.v = v, .f = mfs[j], .whole = false, .mfs = mfs, .rl = ""}, lop)) { return false; }
+    return lo_lent_fields(g, blk, i, v, mfs, j + 1, lop);
+}
+
+Bool lo_rd_from(Kg g, Int blk, Int i, LV lov, LOP lop) {
+    if (i >= g.ns[blk].nk) { return true; }
+    if (!lo_rd(g, kg_kid(g, blk, i), lov, lop)) { return false; }
+    return lo_rd_from(g, blk, i + 1, lov, lop);
+}
+
+Bool lo_in_job_from(Kg g, Int blk, Int i, Str v) {
+    if (i >= g.ns[blk].nk) { return false; }
+    if (lo_in_job(g, kg_kid(g, blk, i), v)) { return true; }
+    return lo_in_job_from(g, blk, i + 1, v);
+}
+
+// The first reference to v in each region (the outermost ones) from
+// statement i of blk, marked for bit 32 (lo_flag): the region is lent v.
+List(Int) lo_lent_marks(Kg g, Int blk, Int i, Str v, List(Int) acc) {
+    if (i >= g.ns[blk].nk) { return acc; }
+    return lo_lent_marks(g, blk, i + 1, v, lo_lent_marks_in(g, kg_kid(g, blk, i), v, acc));
+}
+
+List(Int) lo_lent_marks_in(Kg g, Int id, Str v, List(Int) acc) {
+    if (g.ns[id].kind == "spawn") {
+        Int r = lo_first_ref(g, id, v);
+        List(Int) a1 = if (r >= 0) { acc.concat([lo_root_mark(r)]) } else { acc };
+        // A region inside it is lent v by it in turn.
+        return lo_lent_marks(g, id, 0, v, a1);
+    }
+    return lo_lent_marks(g, id, 0, v, acc);
+}
+
+// Statement s names item V in a region. Only a whole list, map or set
+// that nothing names after s, in the block it is declared in (or one that
+// ends in a return), may go to the region, which s binds: it is consumed
+// there. The region's own body then says how: as an item linear in it, its
+// updates may be in place (its first reference is flagged when there are
+// any); otherwise it is frozen as it is captured. Anything else V names in
+// a region makes it shared.
+LOS lo_to_job(Kg g, Int blk, Int i, Int s, LV lov, Bool top, LOP lop, Funcs fs, LOS acc) {
+    Int sp = lo_job_of(g, s);
+    Bool whole = lov.f == "" && !lov.whole && lov.mfs.len() == 0;
+    if (sp < 0 || !whole || lo_named_from(g, blk, i + 1, lov.v) || (!top && !lo_term(g, blk))) { return lo_fail(); }
+    LOS b = lo_stmts(g, kg_kid(g, sp, 0), 0, lov, true, lop, fs, lo_empty());
+    if (!b.ok) { return LOS {.ok = acc.ok, .mut = true, .ce = acc.ce, .chain = acc.chain, .fw = false}; }
+    Int r = lo_first_ref(g, sp, lov.v);
+    if (!b.mut || r < 0) { return lo_merge(acc, b); }
+    return lo_merge(acc, LOS {.ok = true, .mut = true, .ce = b.ce.concat([r]), .chain = b.chain, .fw = false});
+}
+
+Bool lo_named_from(Kg g, Int blk, Int i, Str v) {
+    if (i >= g.ns[blk].nk) { return false; }
+    if (lo_named_n(g, kg_kid(g, blk, i), v) > 0) { return true; }
+    return lo_named_from(g, blk, i + 1, v);
+}
+
+// The regions whose result goes back unshared: their returned chains are
+// owned too, as a function's are (lo_rets).
+Map(Int, Int) lo_job_rets(Kg g, List(Str) rs, Int i, LOP lop, Map(Int, Int) fl) {
+    if (i >= rs.len()) { return fl; }
+    Int sp = lop.sp.get(rs[i]) else { -1 };
+    Bool on = sp >= 0 && ((fl.get(sp) else { 0 }) & 1) != 0;
+    return lo_job_rets(g, rs, i + 1, lop, if (on) { lo_rets_kids(g, sp, 0, lop, fl) } else { fl });
 }
 
 Bool lg_closure_kids(Kg g, Int id, Int i) {
@@ -10233,6 +10529,7 @@ Bool lo_borrow(LOP lop, Str f, Int i) { return lo_bit(lop.lin, f, i) && !lo_bit(
 Bool lo_rd(Kg g, Int id, LV lov, LOP lop) {
     Str k = g.ns[id].kind;
     if (k == "lit" || k == "fpart" || k == "fspec") { return true; }
+    if (k == "spawn" && !lop.sp.contains("\x01")) { return lo_named_n(g, id, lov.v) == 0; }
     Int c = lo_cls(g, id, lov);
     if (c == 2 || c == 4) { return true; }
     if (c == 1 || c == 3) { return false; }
@@ -10480,6 +10777,14 @@ LOC lo_anon(Kg g, Int id, LOP lop) {
         LOC b = if (a.ok) { lo_anon(g, lo_branch_val(g, kg_kid(g, u, 2)), lop) } else { a };
         if (b.ok) { return LOC {.ok = true, .mut = a.mut || b.mut, .ce = a.ce.concat(b.ce), .bare = false}; }
     }
+    // A region's result read once (lo_jobs): nothing else refers to it. The
+    // default, when it is a name, is one that is not linear (lo_ce takes no
+    // such read), so frozen.
+    if (k == "orelse" && g.ns[u].nk > 0) {
+        Int b = lo_unparen(g, kg_kid(g, u, 0));
+        Int sp = if (g.ns[b].kind == "ref") { lop.sp.get(g.ns[b].text) else { -1 } } else { -1 };
+        if (sp >= 0) { return LOC {.ok = true, .mut = false, .ce = [sp], .bare = false}; }
+    }
     if (k == "struct") {
         // A struct literal is new: its record is referred to from here only.
         LOC fa = lo_anon_fields(g, u, 0, lop, lo_cfail());
@@ -10597,8 +10902,10 @@ Str lo_bind_ty(Kg g, Int s, Funcs fs) { return ct_erase_f(fs, g.ns[kg_kid(g, s, 
 LOS lo_stmts(Kg g, Int blk, Int i, LV lov, Bool top, LOP lop, Funcs fs, LOS acc) {
     if (!acc.ok || i >= g.ns[blk].nk) { return acc; }
     Int s = kg_kid(g, blk, i);
-    if (!lo_has_l(g, s, lov, lop)) { return lo_stmts(g, blk, i + 1, lov, top, lop, fs, acc); }
+    Bool job = lop.sp.contains("") && lo_in_job(g, s, lov.v);
+    if (!job && !lo_has_l(g, s, lov, lop)) { return lo_stmts(g, blk, i + 1, lov, top, lop, fs, acc); }
     Str k = g.ns[s].kind;
+    if (job && k != "if" && k != "while" && k != "for" && k != "block") { return lo_to_job(g, blk, i, s, lov, top, lop, fs, acc); }
     if (k == "ret") {
         Int e = kg_kid(g, s, 0);
         if (lo_rd(g, e, lov, lop)) { return acc; }
@@ -10668,7 +10975,8 @@ ListBuf(List(Int)) lo_binds(Kg g, Int blk, Int i, LOP lop, Funcs fs, ListBuf(Lis
     Int s = kg_kid(g, blk, i);
     Str k = g.ns[s].kind;
     ListBuf(List(Int)) a1 = if ((k == "bind" || k == "rbind") && lo_tracked(lop, lo_bind_ty(g, s, fs))) { acc.push([s, blk, i]) } else { acc };
-    ListBuf(List(Int)) a2 = if (k == "if") { lo_binds_if(g, s, lop, fs, a1) } else { if (k == "while") { lo_binds(g, kg_kid(g, s, 1), 0, lop, fs, a1) } else { if (k == "for") { lo_binds(g, kg_kid(g, s, 2), 0, lop, fs, a1) } else { if (k == "block") { lo_binds(g, s, 0, lop, fs, a1) } else { a1 } } } };
+    Int sp = lo_job_of(g, s);
+    ListBuf(List(Int)) a2 = if (sp >= 0) { lo_binds(g, kg_kid(g, sp, 0), 0, lop, fs, a1) } else { if (k == "if") { lo_binds_if(g, s, lop, fs, a1) } else { if (k == "while") { lo_binds(g, kg_kid(g, s, 1), 0, lop, fs, a1) } else { if (k == "for") { lo_binds(g, kg_kid(g, s, 2), 0, lop, fs, a1) } else { if (k == "block") { lo_binds(g, s, 0, lop, fs, a1) } else { a1 } } } } };
     return lo_binds(g, blk, i + 1, lop, fs, a2);
 }
 
@@ -10683,7 +10991,7 @@ ListBuf(List(Int)) lo_binds_if(Kg g, Int s, LOP lop, Funcs fs, ListBuf(List(Int)
 LOP lo_with_memo(Kg g, Int body, Str rl, LOP lop, Funcs fs) {
     ListBuf(List(Int)) e = ListBuf();
     List(List(Int)) bs = lo_binds(g, body, 0, lop, fs, e).finish();
-    LOP l0 = LOP {.lin = lop.lin, .mut = lop.mut, .ret = lop.ret, .sm = lop.sm, .hdr = lop.hdr, .lists = lop.lists, .carry = lop.carry, .fu = lop.fu, .ft = lop.ft, .lm = lo_nolm(), .ne = lop.ne, .su = lop.su};
+    LOP l0 = LOP {.lin = lop.lin, .mut = lop.mut, .ret = lop.ret, .sm = lop.sm, .hdr = lop.hdr, .lists = lop.lists, .carry = lop.carry, .fu = lop.fu, .ft = lop.ft, .lm = lo_nolm(), .ne = lop.ne, .su = lop.su, .sp = lo_jobs(g, body)};
     return lo_memo_at(g, bs, bs.len() - 1, rl, l0, fs);
 }
 
@@ -10691,7 +10999,7 @@ LOP lo_memo_at(Kg g, List(List(Int)) bs, Int j, Str rl, LOP lop, Funcs fs) {
     if (j < 0) { return lop; }
     List(Int) b = bs[j];
     LOS r = lo_item(g, b[1], b[2] + 1, g.ns[b[0]].text, lo_bind_ty(g, b[0], fs), rl, lop, fs);
-    LOP l2 = LOP {.lin = lop.lin, .mut = lop.mut, .ret = lop.ret, .sm = lop.sm, .hdr = lop.hdr, .lists = lop.lists, .carry = lop.carry, .fu = lop.fu, .ft = lop.ft, .lm = lop.lm.insert(b[0], r), .ne = lop.ne, .su = lop.su};
+    LOP l2 = LOP {.lin = lop.lin, .mut = lop.mut, .ret = lop.ret, .sm = lop.sm, .hdr = lop.hdr, .lists = lop.lists, .carry = lop.carry, .fu = lop.fu, .ft = lop.ft, .lm = lop.lm.insert(b[0], r), .ne = lop.ne, .su = lop.su, .sp = lop.sp};
     return lo_memo_at(g, bs, j - 1, rl, l2, fs);
 }
 
@@ -10700,6 +11008,7 @@ LOP lo_memo_at(Kg g, List(List(Int)) bs, Int j, Str rl, LOP lop, Funcs fs) {
 // the struct types the function returns as literals (",T,"), one of
 // which may reuse a field-wise linear variable's record: an update.
 LOS lo_item(Kg g, Int blk, Int i, Str v, Str ty, Str rl, LOP lop, Funcs fs) {
+    if (lo_lent(g, blk, i, v, ty, lop)) { return LOS {.ok = true, .mut = false, .ce = lo_lent_marks(g, blk, i, v, []), .chain = [], .fw = false}; }
     if (lo_whole(lop, ty)) { return lo_stmts(g, blk, i, lo_var(v, rl), true, lop, fs, lo_empty()); }
     List(Str) mfs = lo_mfs(lop, ty);
     // Field-wise: each Map/Set field, and the struct itself only borrowed
@@ -10813,8 +11122,8 @@ LOP lo_init(Kg g, List(Int) ds, Int i, Funcs fs, LOP lop) {
     Int d = ds[i];
     Str f = g.ns[d].text;
     Int np = g.ns[d].nk - 2;
-    Bool cl = lg_closure(g, kg_kid(g, d, np + 1));
-    LOP lop2 = LOP {.lin = lop.lin.insert(f, lo_init_mask(g, d, 0, np, cl, false, lop, fs, "")), .mut = lop.mut.insert(f, lo_init_mask(g, d, 0, np, cl, true, lop, fs, "")), .ret = lop.ret.insert(f, ct_erase_f(fs, g.ns[kg_kid(g, d, 0)].text)), .sm = lop.sm, .hdr = lop.hdr, .lists = lop.lists, .carry = lop.carry, .fu = lop.fu, .ft = lop.ft, .lm = lop.lm, .ne = lop.ne, .su = lop.su};
+    Bool cl = lg_lambda(g, kg_kid(g, d, np + 1));
+    LOP lop2 = LOP {.lin = lop.lin.insert(f, lo_init_mask(g, d, 0, np, cl, false, lop, fs, "")), .mut = lop.mut.insert(f, lo_init_mask(g, d, 0, np, cl, true, lop, fs, "")), .ret = lop.ret.insert(f, ct_erase_f(fs, g.ns[kg_kid(g, d, 0)].text)), .sm = lop.sm, .hdr = lop.hdr, .lists = lop.lists, .carry = lop.carry, .fu = lop.fu, .ft = lop.ft, .lm = lop.lm, .ne = lop.ne, .su = lop.su, .sp = lop.sp};
     return lo_init(g, ds, i + 1, fs, lop2);
 }
 
@@ -10849,7 +11158,7 @@ LOR lo_round(Kg g, List(Int) ds, Int i, Funcs fs, LOR acc) {
     LOP pm = lo_with_memo(g, kg_kid(g, d, np + 1), rl, acc.p, fs);
     LOM m = lo_masks(g, d, 0, np, rl, pm, fs, LOM {.lin = "", .mut = ""});
     if (m.lin == l0 && m.mut == m0) { return lo_round(g, ds, i + 1, fs, acc); }
-    LOP p2 = LOP {.lin = acc.p.lin.insert(f, m.lin), .mut = acc.p.mut.insert(f, m.mut), .ret = acc.p.ret, .sm = acc.p.sm, .hdr = acc.p.hdr, .lists = acc.p.lists, .carry = acc.p.carry, .fu = acc.p.fu, .ft = acc.p.ft, .lm = acc.p.lm, .ne = acc.p.ne, .su = acc.p.su};
+    LOP p2 = LOP {.lin = acc.p.lin.insert(f, m.lin), .mut = acc.p.mut.insert(f, m.mut), .ret = acc.p.ret, .sm = acc.p.sm, .hdr = acc.p.hdr, .lists = acc.p.lists, .carry = acc.p.carry, .fu = acc.p.fu, .ft = acc.p.ft, .lm = acc.p.lm, .ne = acc.p.ne, .su = acc.p.su, .sp = acc.p.sp};
     return lo_round(g, ds, i + 1, fs, LOR {.p = p2, .changed = true});
 }
 
@@ -10864,15 +11173,15 @@ pub LOP lo_program(Kg g, Int unit, Funcs fs, Bool reuse) {
     // Lists are tracked only in a program that replaces list elements.
     Bool lists = reuse && lo_uses_with(g, 0);
     Map(Str, List(Str)) nofu = {};
-    LOP p0 = LOP {.lin = lo_nomap(), .mut = lo_nomap(), .ret = lo_nomap(), .sm = if (reuse) { lo_structs(fs, 0, lo_nomap(), lists) } else { lo_nomap() }, .hdr = lo_nomap(), .lists = lists, .carry = lo_nomap(), .fu = nofu, .ft = lo_ftypes(fs, 0, lo_nomap()), .lm = lo_nolm(), .ne = lo_nomap(), .su = su_none()};
+    LOP p0 = LOP {.lin = lo_nomap(), .mut = lo_nomap(), .ret = lo_nomap(), .sm = if (reuse) { lo_structs(fs, 0, lo_nomap(), lists) } else { lo_nomap() }, .hdr = lo_nomap(), .lists = lists, .carry = lo_nomap(), .fu = nofu, .ft = lo_ftypes(fs, 0, lo_nomap()), .lm = lo_nolm(), .ne = lo_nomap(), .su = su_none(), .sp = lo_nojobs()};
     List(Int) ds = lo_fns(g, unit, 0, p0, fs, ListBuf()).finish();
     LOP pi = lo_init(g, ds, 0, fs, p0);
-    LOP pc = LOP {.lin = pi.lin, .mut = pi.mut, .ret = pi.ret, .sm = pi.sm, .hdr = pi.hdr, .lists = pi.lists, .carry = cf_fix(g, ds, fs, cf_zero(g, ds, 0, lo_nomap()), 0, pi), .fu = fu_all(g, ds, 0, nofu), .ft = pi.ft, .lm = pi.lm, .ne = pi.ne, .su = pi.su};
+    LOP pc = LOP {.lin = pi.lin, .mut = pi.mut, .ret = pi.ret, .sm = pi.sm, .hdr = pi.hdr, .lists = pi.lists, .carry = cf_fix(g, ds, fs, cf_zero(g, ds, 0, lo_nomap()), 0, pi), .fu = fu_all(g, ds, 0, nofu), .ft = pi.ft, .lm = pi.lm, .ne = pi.ne, .su = pi.su, .sp = pi.sp};
     LOP p1 = lo_fix(g, ds, fs, pc, 0);
     List(Int) afs = lo_all_fns(g, unit, 0, ListBuf()).finish();
-    LOP pf = LOP {.lin = p1.lin, .mut = p1.mut, .ret = p1.ret, .sm = p1.sm, .hdr = lo_hdrs(g, afs, 0, p1, fs, lo_nomap()), .lists = lists, .carry = p1.carry, .fu = p1.fu, .ft = p1.ft, .lm = p1.lm, .ne = ne_fix(g, afs, fs, ne_init(g, afs, 0, fs, lo_nomap()), 0), .su = su_none()};
+    LOP pf = LOP {.lin = p1.lin, .mut = p1.mut, .ret = p1.ret, .sm = p1.sm, .hdr = lo_hdrs(g, afs, 0, p1, fs, lo_nomap()), .lists = lists, .carry = p1.carry, .fu = p1.fu, .ft = p1.ft, .lm = p1.lm, .ne = ne_fix(g, afs, fs, ne_init(g, afs, 0, fs, lo_nomap()), 0), .su = su_none(), .sp = p1.sp};
     // Statically unique records (W2): needs the final hdr and flags.
-    return LOP {.lin = pf.lin, .mut = pf.mut, .ret = pf.ret, .sm = pf.sm, .hdr = pf.hdr, .lists = pf.lists, .carry = pf.carry, .fu = pf.fu, .ft = pf.ft, .lm = pf.lm, .ne = pf.ne, .su = su_program(g, unit, afs, fs, pf)};
+    return LOP {.lin = pf.lin, .mut = pf.mut, .ret = pf.ret, .sm = pf.sm, .hdr = pf.hdr, .lists = pf.lists, .carry = pf.carry, .fu = pf.fu, .ft = pf.ft, .lm = pf.lm, .ne = pf.ne, .su = su_program(g, unit, afs, fs, pf), .sp = pf.sp};
 }
 
 // ─── Statically unique records (W2, stage 1) ──────────────────────────
@@ -11232,8 +11541,9 @@ SUR su_round_at(Kg g, List(Int) ds, Int i, Map(Int, SUF) lfs, Funcs fs, LOP lop,
     Int body = kg_kid(fg, d, np + 1);
     LOF lf = sf.lf;
     Map(Str, Int) e0 = {};
-    SUC c0 = SUC {.g = fg, .fs = fs, .lop = lop, .p = p, .fl = lf.fl, .ro = lf.ro, .suv = e0, .dup = su_novars()};
-    SUC c = SUC {.g = fg, .fs = fs, .lop = lop, .p = p, .fl = lf.fl, .ro = lf.ro, .suv = su_vars(c0, d, sf.dup), .dup = su_novars()};
+    Map(Int, Int) ffl = su_fl(fg, d, lf.fl, lop);
+    SUC c0 = SUC {.g = fg, .fs = fs, .lop = lop, .p = p, .fl = ffl, .ro = lf.ro, .suv = e0, .dup = su_novars()};
+    SUC c = SUC {.g = fg, .fs = fs, .lop = lop, .p = p, .fl = ffl, .ro = lf.ro, .suv = su_vars(c0, d, sf.dup), .dup = su_novars()};
     Str bm = su_bmask(c, d, 0, np, body, lf.ro.keys(), p.b.get(f) else { "" }, "");
     Bool rr = p.r.contains(f) && su_rets(c, body);
     SUP p2 = SUP {.u = acc.p.u, .b = acc.p.b.insert(f, bm), .r = if (rr) { acc.p.r } else { acc.p.r.remove(f) }, .dir = acc.p.dir, .spec = acc.p.spec, .fl = acc.p.fl};
@@ -11347,8 +11657,9 @@ Map(Str, Int) su_pats(Kg g, List(Int) ds, Int i, Map(Int, SUF) lfs, Funcs fs, LO
     Int d = ds[i];
     SUF sf = su_fof(g, lfs, d);
     Int np = sf.g.ns[d].nk - 2;
-    SUC c0 = SUC {.g = sf.g, .fs = fs, .lop = lop, .p = p, .fl = sf.lf.fl, .ro = sf.lf.ro, .suv = su_novars(), .dup = su_novars()};
-    SUC c = SUC {.g = sf.g, .fs = fs, .lop = lop, .p = p, .fl = sf.lf.fl, .ro = sf.lf.ro, .suv = su_vars(c0, d, sf.dup), .dup = su_novars()};
+    Map(Int, Int) ffl = su_fl(sf.g, d, sf.lf.fl, lop);
+    SUC c0 = SUC {.g = sf.g, .fs = fs, .lop = lop, .p = p, .fl = ffl, .ro = sf.lf.ro, .suv = su_novars(), .dup = su_novars()};
+    SUC c = SUC {.g = sf.g, .fs = fs, .lop = lop, .p = p, .fl = ffl, .ro = sf.lf.ro, .suv = su_vars(c0, d, sf.dup), .dup = su_novars()};
     return su_pats(g, ds, i + 1, lfs, fs, lop, p, su_pat_l(c, sf.calls, 0, acc));
 }
 
@@ -11461,7 +11772,7 @@ SPX su_clones(Kg g, Int unit, Funcs fs, LOP lo, List(Str) hs, Int i, SPX acc) {
     LOP l = acc.lo;
     SUP s = l.su;
     SUP s2 = SUP {.u = s.u.insert(hn, s.spec.get(h) else { "" }), .b = s.b.insert(hn, s.b.get(h) else { "" }), .r = if (s.r.contains(h)) { s.r.insert(hn, 1) } else { s.r }, .dir = s.dir, .spec = s.spec, .fl = s.fl};
-    LOP l2 = LOP {.lin = su_cp(l.lin, h, hn), .mut = su_cp(l.mut, h, hn), .ret = su_cp(l.ret, h, hn), .sm = l.sm, .hdr = l.hdr, .lists = l.lists, .carry = su_cp(l.carry, h, hn), .fu = if (l.fu.contains(h)) { l.fu.insert(hn, l.fu.get(h) else { [] }) } else { l.fu }, .ft = l.ft, .lm = l.lm, .ne = su_cp(l.ne, h, hn), .su = s2};
+    LOP l2 = LOP {.lin = su_cp(l.lin, h, hn), .mut = su_cp(l.mut, h, hn), .ret = su_cp(l.ret, h, hn), .sm = l.sm, .hdr = l.hdr, .lists = l.lists, .carry = su_cp(l.carry, h, hn), .fu = if (l.fu.contains(h)) { l.fu.insert(hn, l.fu.get(h) else { [] }) } else { l.fu }, .ft = l.ft, .lm = l.lm, .ne = su_cp(l.ne, h, hn), .su = s2, .sp = l.sp};
     return su_clones(g, unit, fs, lo, hs, i + 1, SPX {.g = k.g, .fs = f2, .lo = l2, .ids = acc.ids.concat([k.id])});
 }
 
@@ -11713,7 +12024,8 @@ Map(Str, Str) cf_round(Kg g, List(Int) ds, Int i, Funcs fs, Map(Str, Str) cm, LO
     if (!lo_tracked_ret(lop, g.ns[d].text)) { return cf_round(g, ds, i + 1, fs, cm, lop); }
     Int np = g.ns[d].nk - 2;
     Int body = kg_kid(g, d, np + 1);
-    Bool cl = lg_closure(g, body);
+    // What a region returns may hold anything it names (cf_kids).
+    Bool cl = lg_lambda(g, body);
     Str m = cf_mask(g, d, body, np, cl, fs, cm);
     return cf_round(g, ds, i + 1, fs, cm.insert(g.ns[d].text, m), lop);
 }
@@ -11981,7 +12293,8 @@ LOW lo_locals(Kg g, Int blk, Int i, Str rl, LOP lop, Funcs fs, LOW acc) {
     Str k = g.ns[s].kind;
     Bool tb = (k == "bind" || k == "rbind") && lo_tracked(lop, lo_bind_ty(g, s, fs));
     LOW a1 = if (!tb) { acc } else { if (lin_has_int(acc.chained, s, 0)) { lo_chained_cand(g, blk, i, s, rl, lop, fs, acc) } else { lo_local(g, blk, i, s, rl, lop, fs, acc) } };
-    LOW a2 = if (k == "ret") { lo_ret_reuse(g, s, acc.reuse, lop, a1) } else { if (k == "if") { lo_locals_if(g, s, rl, lop, fs, a1) } else { if (k == "while") { lo_nested(g, kg_kid(g, s, 1), rl, lop, fs, a1) } else { if (k == "for") { lo_nested(g, kg_kid(g, s, 2), rl, lop, fs, a1) } else { if (k == "block") { lo_nested(g, s, rl, lop, fs, a1) } else { a1 } } } } };
+    Int sp = lo_job_of(g, s);
+    LOW a2 = if (sp >= 0) { lo_nested(g, kg_kid(g, sp, 0), rl, lop, fs, a1) } else { if (k == "ret") { lo_ret_reuse(g, s, acc.reuse, lop, a1) } else { if (k == "if") { lo_locals_if(g, s, rl, lop, fs, a1) } else { if (k == "while") { lo_nested(g, kg_kid(g, s, 1), rl, lop, fs, a1) } else { if (k == "for") { lo_nested(g, kg_kid(g, s, 2), rl, lop, fs, a1) } else { if (k == "block") { lo_nested(g, s, rl, lop, fs, a1) } else { a1 } } } } } };
     return lo_locals(g, blk, i + 1, rl, lop, fs, a2);
 }
 
@@ -12044,11 +12357,12 @@ LOW lo_chained_cand(Kg g, Int blk, Int i, Int s, Str rl, LOP lop, Funcs fs, LOW 
     return LOW {.fl = acc.fl, .chained = acc.chained, .reuse = acc.reuse.concat([g.ns[s].text + ":" + strip_owned_cg(ty)]), .ro = acc.ro};
 }
 
-// The bindings among a chain's nodes.
+// The bindings among a chain's nodes, and the regions it is lent to.
 List(Int) lo_bind_nodes(Kg g, List(Int) ns, Int i, List(Int) acc) {
     if (i >= ns.len()) { return acc; }
-    Str k = g.ns[ns[i]].kind;
-    return lo_bind_nodes(g, ns, i + 1, if (k == "bind" || k == "rbind") { acc.concat([ns[i]]) } else { acc });
+    Bool mark = ns[i] < 0 - lo_root_off() / 2;
+    Str k = g.ns[if (mark) { ns[i] + lo_root_off() } else { ns[i] }].kind;
+    return lo_bind_nodes(g, ns, i + 1, if ((mark && k == "ref") || (!mark && (k == "bind" || k == "rbind"))) { acc.concat([ns[i]]) } else { acc });
 }
 
 // A linear local holds the only reference to its value, so an anonymous
@@ -12083,15 +12397,26 @@ Map(Int, Str) lo_nomap_is() {
     return f;
 }
 
+// The flags the record analysis (su_*) judges a function by: one that
+// holds a closure or a region is seen as before Jobs, only its returned
+// chains flagged, so none of its records counts as handed over unshared.
+Map(Int, Int) su_fl(Kg g, Int d, Map(Int, Int) fl, LOP lop) {
+    Int body = kg_kid(g, d, g.ns[d].nk - 1);
+    return if (lg_closure(g, body)) { lo_rets(g, body, lop, lo_nofl()) } else { fl };
+}
+
 LOF lo_fn_flags(Kg g, Int d, LOP lop, Funcs fs) {
     Int np = g.ns[d].nk - 2;
     Int body = kg_kid(g, d, np + 1);
-    Map(Int, Int) rf = lo_rets(g, body, lop, lo_nofl());
-    if (lg_closure(g, body)) { return LOF {.fl = rf, .ro = lo_nomap_is()}; }
+    if (lg_lambda(g, body)) { return LOF {.fl = lo_rets(g, body, lop, lo_nofl()), .ro = lo_nomap_is()}; }
     Str rl = lo_rl(g, body, ",");
     LOP pm = lo_with_memo(g, body, rl, lop, fs);
+    Map(Int, Int) rf = lo_rets(g, body, pm, lo_nofl());
     LOW w0 = lo_params(g, d, 0, np, rl, pm, fs, LOW {.fl = rf, .chained = [], .reuse = [], .ro = lo_nomap_is()});
     LOW w1 = lo_locals(g, body, 0, rl, pm, fs, w0);
+    // A function that starts jobs: its lists, maps and sets only. No record
+    // is reused, borrowed or kept in the frame beside a running region.
+    if (pm.sp.contains("")) { return LOF {.fl = lo_job_rets(g, pm.sp.keys(), 0, pm, w1.fl), .ro = lo_nomap_is()}; }
     Map(Int, Int) fb = lo_borrows(g, body, 0, pm, fs, w1.fl);
     Map(Int, Int) f3 = lo_fieldidx(g, body, lo_bw_dedup(g, fb, fb.keys(), 0, su_dupmap(g, d), lo_nofl()));
     return LOF {.fl = ne_flags(g, body, fs, lop.ne, false, -1, f3), .ro = w1.ro};
