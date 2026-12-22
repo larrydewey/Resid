@@ -614,3 +614,40 @@ the adversarial review, its findings to the owner, then phase S1.
 | 14 | Minor | Loader version; cwd and `HOME`/`XDG` | §8.2: loader >= 1.3.234 checked; cwd `/`; fixed environment |
 | 15 | Minor | Spec and `SECURITY.md` gaps; example misused a moved arena | §13; §10.1 example corrected with moved arenas and a `with` scope |
 | 16 | Minor | E0298/E0299 path look-alikes | §10.3: resolved against the install root, with a look-alike test |
+
+## 16. Review of revision 4 (2026-12-22): open findings
+
+An independent adversarial review, plus the author's own reading. **Nothing
+below is answered in the text above yet**; the proposed answers wait for
+the owner. S1 does not start before F1-F8 are settled. "Checked" means
+confirmed in source or by experiment; the rest is reasoning.
+
+| # | Severity | Finding | Proposed answer |
+|---|---|---|---|
+| F1 | Blocker, checked | §4: LLVM 22 turns `copy_shared`'s intrinsic into a call of `__llvm_memcpy_element_unordered_atomic_8`, which no library in our binaries has. A loop of atomic loads links but is not vectorized: up to twice as slow as `memcpy`, five times when misaligned | An assembly copy the compiler emits (`rep movsb` or SSE; `ldp`/`stp`), which LLVM can neither split nor read twice. As fast as `memcpy` in the experiment. State that a racing writer gives any mix of old and new bytes |
+| F2 | Blocker, checked | §7-§9: the GPU cannot import our shared memory on AMD. libdrm asks for anonymous memory only and the kernel refuses a memfd (`EPERM`). Software Vulkan has no such check, so every phase to G1 would pass and the ThinkPad would then fail | The host copies from the arena to its own staging buffer; G1 counts that copy. `/dev/udmabuf` avoids it but usually needs the `kvm` group: an optimization later, never a requirement |
+| F3 | Blocker, checked | §8.1 against §7: a confined program must not need `memfd_create`, yet it creates every arena with it; the confinement list refuses the call | The launcher creates and seals arenas; the program checks seals and size before mapping |
+| F4 | Major | S1: acquire and release alone lose wake-ups (each side can miss the other's last write), which would show as a false `DeviceLost` | A sequentially consistent exchange in S1, the sleep/wake protocol written down, and a stress test |
+| F5 | Major, checked | S1: the `fd_owner` registry duplicates `rt_fd_fam` (0.17), which marks sockets by family, and a list of what to refuse fails open | A GPU family in the existing table; descriptors never returned as `Int`; the poll builtins filter by family |
+| F6 | Major, checked | S1: nothing enforces "shared memory only through these operations"; the display writers already use plain copies on shared mappings | Addresses stay inside one runtime file that hands out handles, a source check on it, and the display writers converted in S1 |
+| F7 | Major, checked | **In the released runtime:** `shm_unlock`, `fdq_unlock` and `orphan_unlock` release a lock with a plain store. ARM may let writes made under the lock land after it. `fx_unlock`'s contended path has the same store. Not reproduced: no ARM machine here | Release stores in all four; its own fix, not waiting for this plan. Arenas are copied outside any lock |
+| F8 | Major | S1: no rule for misaligned atomics (ARM can fault), nor whether shared mappings count against the memory budget | Abort on a misaligned address; charge the mappings |
+| F9 | Major, checked | §8.1: a process forked before `main` was tried for devices and removed (`PLAN-device-access.md`): its `/proc` was readable and a tracer could forge replies. `hs_auth` expects the parent to be the program, not a launcher | Non-dumpable first, Yama in secret mode, a three-party handshake; ordered after the device and native host hooks |
+| F10 | Major | §8.2: "`ioctl` on any descriptor" includes an inherited terminal (`TIOCSTI` types into the user's shell) and, on Android, binder. `/dev/dri/*` includes the mode-setting node | `/dev/null` on 0-2, `close_range`, only DRM, sync-file and dma-buf requests, only `renderD*` |
+| F11 | Major, checked | §8.2: phase B kills on `open*` and `memfd_create`, which lavapipe and C libraries call lazily, against the plan's own rule for unseen paths; `ftruncate` refused gives lavapipe a `SIGBUS` | Allow `ftruncate`; `EPERM` for the others (Landlock already refuses the paths) |
+| F12 | Major, checked | §3, §10.1: using an arena after `submit` is not refused by an existing rule. The checker tracks handles moved into spawns, and only `File` | Consuming calls become compiler work in P4; until then a generation check at run time |
+| F13 | Major, checked | §3, §10.1: a `with` block releases nothing when an abort is caught in a spawn, so a host and its work would outlive the scope | A list of open devices per job, closed when the job ends or unwinds, as spawned jobs have |
+| F14 | Major | §11: G1 is unsound. Software Vulkan draws on the same cores it measures, a difference of two p99s is not a p99, and pinned cores hide a laptop's idle and frequency behaviour | Time each boundary step; paired per-frame differences; pinned and free runs; an early run on the ThinkPad before P5 |
+| F15 | Major, checked | §8A: Landlock is off in Android's common kernel config before 6.12, and an app cannot execute a memfd | As §8A.1; A0 on the phone decides. Until then no claim of file confinement on Android |
+| F16 | Major | §8A.2, D7: a window, touch and audio on Android need foreign calls that are not Vulkan. D7 forbids them, so no Android game is possible under it | The owner decides: a shell process with its own short descriptor list (recommended), or no Android until D9 |
+| F17 | Major, checked | §4 "Bulk copies" covers byte lists only. Phenom's columns are `List(Float(32))` and `List(Int(32))` | `shm_put_words` for the packed lists of `PLAN-packed-words.md`: one copy, no conversion |
+| F18 | Major | No phase shows a frame or compiles a shader, and phase A makes every pipeline before lockdown. A game makes pipelines while it runs | A presentation plan and a shader plan before the final go; prove on each driver that a pipeline can be made after phase B |
+| F19 | Minor, checked | §10.3: E0295-E0299, E0301 and E0302 are taken by other checks since | New numbers |
+| F20 | Minor | `vm.memfd_noexec=1` needs `MFD_EXEC`; a failed `TSYNC` returns a positive number; the runtime now has a `SIGSEGV` handler the hosted target must keep; validation layers need files phase A refuses, so CI runs twice (layers unconfined, then confined without them) | As stated |
+
+Found sound: racing plain loads really are the problem §4 says; sealing
+stops truncation, also through `/proc/self/fd`; the program maps only
+memory it checked; decoding private copies; Landlock before the driver's
+threads, then `TSYNC`.
+
+Not verified by anyone: real AMD, Mali or NVIDIA hardware.
