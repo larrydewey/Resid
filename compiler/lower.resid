@@ -12044,6 +12044,13 @@ LOW lo_chained_cand(Kg g, Int blk, Int i, Int s, Str rl, LOP lop, Funcs fs, LOW 
     return LOW {.fl = acc.fl, .chained = acc.chained, .reuse = acc.reuse.concat([g.ns[s].text + ":" + strip_owned_cg(ty)]), .ro = acc.ro};
 }
 
+// The bindings among a chain's nodes.
+List(Int) lo_bind_nodes(Kg g, List(Int) ns, Int i, List(Int) acc) {
+    if (i >= ns.len()) { return acc; }
+    Str k = g.ns[ns[i]].kind;
+    return lo_bind_nodes(g, ns, i + 1, if (k == "bind" || k == "rbind") { acc.concat([ns[i]]) } else { acc });
+}
+
 // A linear local holds the only reference to its value, so an anonymous
 // chain bound to it may update in place; so may its own chain, when it is
 // updated.
@@ -12054,7 +12061,12 @@ LOW lo_local(Kg g, Int blk, Int i, Int s, Str rl, LOP lop, Funcs fs, LOW acc) {
     LOC a = lo_anon(g, kg_kid(g, s, g.ns[s].nk - 1), lop);
     Map(Int, Int) f1 = if (a.ok) { lo_flag(acc.fl, a.ce, 0, 1) } else { acc.fl };
     List(Str) rc = if (r.fw) { acc.reuse.concat([g.ns[s].text + ":" + strip_owned_cg(ty)]) } else { acc.reuse };
-    if (!r.mut) { return LOW {.fl = f1, .chained = acc.chained, .reuse = rc, .ro = acc.ro}; }
+    // A chain that updates nothing needs no owned steps, but the binds in
+    // it still do their part: each freezes a value bound to a local that is
+    // not linear (lo_stmts), and the call result that chain starts from is
+    // no longer frozen (f1). Dropping them left a transient list with two
+    // names, and an update through one showed in the other.
+    if (!r.mut) { return LOW {.fl = lo_flag(f1, lo_bind_nodes(g, r.ce, 0, []), 0, 1), .chained = acc.chained, .reuse = rc, .ro = acc.ro}; }
     return LOW {.fl = lo_flag(f1, r.ce, 0, 1), .chained = acc.chained.concat(r.chain), .reuse = rc, .ro = acc.ro};
 }
 

@@ -9,7 +9,7 @@
 #   2. AWFY: the harness must verify every benchmark (it aborts on a wrong
 #      result);
 #   3. cases/: each regression program must print the same with
-#      ownership off and on;
+#      ownership off and on, and with every update a copy;
 #   4. self-compile: a compiler built with --no-ownership must compile the
 #      compiler to the same IR as the default compiler does.
 #
@@ -75,11 +75,14 @@ else
     grep -oE '\bd[0-9]*\.(cs|vs)\.(cs|vs|mark|r)\b' "$TMP/own.txt" | sort | uniq -c | head -5
 fi
 
-# 3. Regression programs (cases/): ownership off and on must print the same.
+# 3. Regression programs (cases/): ownership off and on must print what a
+# build that copies every update prints (--no-reuse: the linear reuse, on in
+# both others, can be wrong too).
 for c in "$ROOT"/tests/own/cases/*.resid; do
     n="$(basename "$c" .resid)"
-    if (cd "$ROOT" && "$COMPILER" "$c" -o "$TMP/c_off_$n" --no-ownership > /dev/null 2>&1 && "$COMPILER" "$c" -o "$TMP/c_on_$n" > /dev/null 2>&1) \
-        && [ "$("$TMP/c_off_$n")" = "$("$TMP/c_on_$n")" ]; then
+    if (cd "$ROOT" && "$COMPILER" "$c" -o "$TMP/c_ref_$n" --no-ownership --no-reuse > /dev/null 2>&1 \
+        && "$COMPILER" "$c" -o "$TMP/c_off_$n" --no-ownership > /dev/null 2>&1 && "$COMPILER" "$c" -o "$TMP/c_on_$n" > /dev/null 2>&1) \
+        && [ "$("$TMP/c_ref_$n")" = "$("$TMP/c_off_$n")" ] && [ "$("$TMP/c_ref_$n")" = "$("$TMP/c_on_$n")" ]; then
         ok "case $n"
     else
         bad "case $n"
