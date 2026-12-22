@@ -27,6 +27,21 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzg. A value holding one record twice, passed on unnamed (2026-12-22)
+
+- **An immutable value changed** (in v0.17.0; wrong values, no freed memory
+  read). A function that binds and returns no tracked value was left out of
+  the ownership analysis (`OPre.has`), so a call it makes with a temporary
+  (`f(g(x))`) was never counted among f's call sites. When `g` returns a
+  value that holds one record twice (`[c, d, c]`, a record with the same
+  record in two fields), that call must refuse ownership (`ow_twice`);
+  uncounted, f kept it and rewrote the record in place under its other
+  holder. Now a function that calls one with a tracked parameter is analysed
+  too (`ow_calls_trk` in `compiler/own.resid`).
+- Found by `tests/own/fuzz.sh` on fresh seeds: 28 of 300 programs disagreed
+  with a build that copies every update, 0 of the same 28 after.
+  `tests/own/cases/temp_argument.resid` is the small one.
+
 ### 0zze. Scoped scalar calls, per-test scopes, scalar aliases (RB-46, 2026-11-29)
 
 A call returning a scalar inside an expression or an expression statement
