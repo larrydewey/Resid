@@ -1,0 +1,23 @@
+// A program of the hosted target: spawn regions run on the C library's
+// threads; arguments, the environment, a child process and the exit code
+// go through its entry; and its own `dup` is no one else's.
+Int dup(Int a) { return a * 1000; }
+
+Int work(Int n, Int acc) { return if (n == 0) { acc } else { work(n - 1, (acc * 31 + n) % 1000003) }; }
+
+Int joined(Int n, Int sum) {
+    if (n == 0) { return sum; }
+    Result(Int, RegionError) a = spawn () { return work(1000 + n, 1); };
+    Result(Int, RegionError) b = spawn () { return work(2000 + n, 2); };
+    Int x = match a { Ok(v) => v, Err(_) => 0 - 1000000000 };
+    Int y = match b { Ok(v) => v, Err(_) => 0 - 1000000000 };
+    return joined(n - 1, sum + x + y);
+}
+
+@requires(args, environment, process)
+Int main() {
+    println(f"{dup(args.count())} {args.get(1)} {environment.get("HOSTED_T")}");
+    println(f"{joined(200, 0)}");
+    println(f"child {process.run("true")} {process.run("false")}");
+    return 7;
+}

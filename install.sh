@@ -66,6 +66,12 @@ if [ -f "$BOOT/rt-aarch64.ll" ]; then
     cp "$BOOT/rt-aarch64.ll" "$TARGET/.rt-aarch64.ll.new"
     mv -f "$TARGET/.rt-aarch64.ll.new" "$TARGET/rt-aarch64.ll"
 fi
+# The same for programs that link the system C library
+# (`residc --target x86_64-linux-hosted`).
+if [ -f "$BOOT/rt-hosted.ll" ]; then
+    cp "$BOOT/rt-hosted.ll" "$TARGET/.rt-hosted.ll.new"
+    mv -f "$TARGET/.rt-hosted.ll.new" "$TARGET/rt-hosted.ll"
+fi
 if [ -f "$BOOT/aarch64/libclang_rt.builtins.a" ]; then
     mkdir -p "$TARGET/aarch64"
     cp "$BOOT/aarch64/libclang_rt.builtins.a" "$TARGET/aarch64/libclang_rt.builtins.a"

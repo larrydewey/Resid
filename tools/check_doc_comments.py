@@ -2,7 +2,7 @@
 """Fail when a declaration of the standard library has no doc comment.
 
 The API reference (resid-book, `api = "../lib"` in website/book.toml) is
-generated from the `///` comments of lib/, lib/dev/ and lib/verify/: every
+generated from the `///` comments of lib/, lib/dev/, lib/verify/ and lib/host/: every
 top-level `pub` function and every `type` or `behavior` (visible to an
 importer even without `pub`) needs one, directly above its annotations.
 
@@ -15,7 +15,8 @@ import sys
 root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 files = sorted(glob.glob(os.path.join(root, "lib", "*.resid")) +
                glob.glob(os.path.join(root, "lib", "dev", "*.resid")) +
-               glob.glob(os.path.join(root, "lib", "verify", "*.resid")))
+               glob.glob(os.path.join(root, "lib", "verify", "*.resid")) +
+               glob.glob(os.path.join(root, "lib", "host", "*.resid")))
 missing = []
 total = 0
 for f in files:

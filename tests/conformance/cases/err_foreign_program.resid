@@ -1,0 +1,6 @@
+// A program may not reach them through lib/host/ either: only one whose
+// entry is there may hold a foreign call (E0314).
+import "host/foreign.resid";
+
+@requires(foreign)
+Int main() { return match (foreign_library("libc.so.6")) { Ok(_) => 0, Err(_) => 1 }; }

@@ -1,0 +1,466 @@
+// Calls to a shared library's functions (PLAN-gpu-host.md §6), for the GPU
+// host alone: only code in lib/host/ may name these entries (E0313), and
+// only a hosted program started from there may hold them (E0314).
+//
+// Resid code never holds an address here. A call is a request of bytes
+// (its words below, written by lib/host/foreign.resid): the buffers, which
+// words of them are pointers to other buffers or handles, and the
+// arguments. The buffers are laid out in one scratch mapping with a page
+// that faults on either side and random bytes between them; the call goes
+// through a stub the compiler wrote with the function's exact C type; and
+// only the bytes of the declared outputs come back, with the pointers in
+// them blanked.
+//
+// What the library returns as a handle, a pointer or an 8-byte id, stays
+// in a table here. The program holds the entry's number, which names one
+// entry of one type and dies with it or with its parent, so a forged,
+// stale or wrongly typed one is refused before the call.
+//
+// One thread makes every call: the one that opened the library. A second
+// would race on the table, and could destroy a handle under a call.
+
+// ─── The compiler's table ────────────────────────────────────────────
+// Per function: name, C type ("i32(ptr,i64)"), stub, its argument count,
+// and whether each argument is a pointer (bit i).
+Int fn_tab() { return resid_raw_global("rt_foreign_tab", 16); }
+
+@export("resid_foreign_table", "void(ptr,i64)")
+pub Int rt_foreign_table(Int t, Int n) { return st64(fn_tab(), t) + st64(fn_tab() + 8, n); }
+
+// The entry for `name` of C type `sig`, or 0.
+Int fn_entry(Int name, Int sig, Int i) {
+    if (i >= ld64(fn_tab() + 8)) { return 0; }
+    Int e = ld64(fn_tab()) + i * 40;
+    return if (c_strcmp(ld64(e), name) == 0 && c_strcmp(ld64(e + 8), sig) == 0) { e } else { fn_entry(name, sig, i + 1) };
+}
+
+// ─── State ───────────────────────────────────────────────────────────
+//   0 owner thread  8 handle table  16 slots ever used  24 first free slot
+//  32 scratch mapping  40 its usable bytes  48 the canary's 8 bytes
+Int fg() { return resid_raw_global("rt_foreign", 64); }
+
+Int fg_slots() { return 65536; }
+Int fg_tid() { return resid_raw_syscall(186, 0, 0, 0, 0, 0, 0); }
+
+// Ready, and on the thread that owns the library.
+Bool fg_mine() { return ld64(fg() + 8) != 0 && ld64(fg()) == fg_tid(); }
+
+Bool fg_start() {
+    if (ld64(fg()) != 0) { return fg_mine(); }
+    Int t = fg_tid();
+    if (!resid_raw_cas(fg(), 0, t)) { return false; }
+    if (resid_raw_syscall(318, fg() + 48, 8, 0, 0, 0, 0) != 8) { return false; }   // getrandom
+    Int m = resid_raw_syscall(9, 0, fg_slots() * 64, 3, 34 | 16384, 0 - 1, 0);     // mmap, NORESERVE: touched as used
+    if (m < 0) { return false; }
+    _ = st64(fg() + 8, m) + st64(fg() + 24, 0 - 1);
+    return true;
+}
+
+// ─── Handles ─────────────────────────────────────────────────────────
+// A slot, 64 bytes: 0 generation, 8 type (0: free), 16 the library's
+// value, 24 parent (a handle, or 0), 32 a function's table entry, a
+// mapping's size, or the size a mapping of the handle must lie in, 40 whether it has been a parent, 48 the next free slot.
+// A handle is generation * 65536 + slot; generations start at 1, so 0 is
+// never one. Types are the generated code's numbers from 16 up; 1 is a
+// library, 2 a function, 3 mapped memory.
+
+Int h_slot(Int i) { return ld64(fg() + 8) + i * 64; }
+
+// The slot handle h names, or 0.
+Int h_find(Int h) {
+    if (h <= 0 || ld64(fg() + 8) == 0) { return 0; }
+    Int e = h_slot(h & 65535);
+    return if (ld64(e + 8) != 0 && ld64(e) == (h >> 16)) { e } else { 0 };
+}
+
+Int h_find_ty(Int h, Int ty) {
+    Int e = h_find(h);
+    return if (e != 0 && ld64(e + 8) == ty) { e } else { 0 };
+}
+
+// Is h a live handle of the library's own objects? Only those end by a
+// call: never the library, a function or a mapping by itself.
+Bool h_is_object(Int h) {
+    Int e = h_find(h);
+    return e != 0 && ld64(e + 8) >= 16;
+}
+
+// Slots still free, those never used included.
+Int h_room(Int s, Int n) { return if (s < 0) { n + fg_slots() - ld64(fg() + 16) } else { h_room(ld64(h_slot(s) + 48), n + 1) }; }
+Bool h_has_room(Int n) { return fg_slots() - ld64(fg() + 16) >= n || h_room(ld64(fg() + 24), 0) >= n; }
+
+// A new entry; its handle, or 0 when the table is full.
+Int h_new(Int ty, Int v, Int parent, Int aux) {
+    Int f = ld64(fg() + 24);
+    Int used = ld64(fg() + 16);
+    if (f < 0 && used >= fg_slots()) { return 0; }
+    Int s = if (f >= 0) { f } else { used };
+    Int e = h_slot(s);
+    _ = if (f >= 0) { st64(fg() + 24, ld64(e + 48)) } else { st64(fg() + 16, used + 1) + st64(e, 1) };
+    _ = st64(e + 8, ty) + st64(e + 16, v) + st64(e + 24, parent) + st64(e + 32, aux) + st64(e + 40, 0);
+    Int p = h_find(parent);
+    _ = if (p != 0) { st64(p + 40, 1) } else { 0 };
+    return ld64(e) * 65536 + s;
+}
+
+// The live entry of this type, value and parent (a queue or a physical
+// device asked for twice is one handle), or 0.
+Int h_same(Int ty, Int v, Int parent, Int i) {
+    if (i >= ld64(fg() + 16)) { return 0; }
+    Int e = h_slot(i);
+    if (ld64(e + 8) == ty && ld64(e + 16) == v && ld64(e + 24) == parent) { return ld64(e) * 65536 + i; }
+    return h_same(ty, v, parent, i + 1);
+}
+
+// End handle h and everything made from it.
+Int h_end(Int h) {
+    Int e = h_find(h);
+    if (e == 0) { return 0; }
+    Int s = h & 65535;
+    Bool kids = ld64(e + 40) != 0;
+    _ = st64(e, ld64(e) + 1) + st64(e + 8, 0) + st64(e + 16, 0) + st64(e + 48, ld64(fg() + 24));
+    _ = st64(fg() + 24, s);
+    return if (kids) { h_end_kids(h, 0) } else { 0 };
+}
+
+Int h_end_kids(Int parent, Int i) {
+    if (i >= ld64(fg() + 16)) { return 0; }
+    Int e = h_slot(i);
+    _ = if (ld64(e + 8) != 0 && ld64(e + 24) == parent) { h_end(ld64(e) * 65536 + i) } else { 0 };
+    return h_end_kids(parent, i + 1);
+}
+
+// The live mapping (type 3) of handle `parent` from slot i on, or 0.
+Int h_map_of(Int parent, Int i) {
+    if (i >= ld64(fg() + 16)) { return 0; }
+    Int e = h_slot(i);
+    return if (ld64(e + 8) == 3 && ld64(e + 24) == parent) { ld64(e) * 65536 + i } else { h_map_of(parent, i + 1) };
+}
+
+// ─── Libraries and functions ─────────────────────────────────────────
+// Open a shared library by name or path: its handle, or 0. It stays loaded
+// until the program ends (a driver's threads may be running its code).
+@export("resid_foreign_open", "i64(ptr)")
+pub Int rt_foreign_open(Int path) {
+    if (!fg_start() || !h_has_room(1)) { return 0; }
+    Int l = hc_dlopen(path, 2);   // RTLD_NOW, RTLD_LOCAL
+    return if (l == 0) { 0 } else { h_new(1, l, 0, 0) };
+}
+
+// The function `name` of C type `sig` in library `lib`, or 0. The compiler
+// has a stub for every pair the program names, and no other is callable.
+@export("resid_foreign_sym", "i64(i64,ptr,ptr)")
+pub Int rt_foreign_sym(Int lib, Int name, Int sig) {
+    if (!fg_mine()) { return 0; }
+    Int l = h_find_ty(lib, 1);
+    Int t = fn_entry(name, sig, 0);
+    if (l == 0 || t == 0) { return 0; }
+    Int f = hc_dlsym(ld64(l + 16), name);
+    return if (f == 0) { 0 } else { h_new(2, f, lib, t) };
+}
+
+// The same through a getter of type ptr(ptr,ptr), as vkGetInstanceProcAddr
+// is: `of` the handle it asks about (0 for none), whose end is the
+// function's too.
+@export("resid_foreign_proc", "i64(i64,i64,ptr,ptr)")
+pub Int rt_foreign_proc(Int getter, Int of, Int name, Int sig) {
+    if (!fg_mine()) { return 0; }
+    Int g = h_find_ty(getter, 2);
+    Int o = h_find(of);
+    Int t = fn_entry(name, sig, 0);
+    if (g == 0 || t == 0 || (of != 0 && o == 0)) { return 0; }
+    if (c_strcmp(ld64(ld64(g + 32) + 8), resid_raw_addr("ptr(ptr,ptr)")) != 0) { return 0; }
+    if (o != 0 && ld64(o + 8) < 16) { return 0; }
+    Int a = xmalloc(16);
+    _ = st64(a, if (o != 0) { ld64(o + 16) } else { 0 }) + st64(a + 8, name);
+    Int f = resid_raw_call2(ld64(ld64(g + 32) + 16), ld64(g + 16), a);
+    _ = c_free(a) + 0;
+    return if (f == 0) { 0 } else { h_new(2, f, if (of != 0) { of } else { getter }, t) };
+}
+
+// ─── Scratch ─────────────────────────────────────────────────────────
+
+Int fg_max() { return 67108864; }
+
+// A mapping with n usable bytes between two pages that fault, or 0.
+Int fg_scratch(Int n) {
+    Int have = ld64(fg() + 40);
+    if (have >= n) { return ld64(fg() + 32) + 4096; }
+    Int want = max(65536, (n + 65535) & (0 - 65536));
+    _ = if (have > 0) { resid_raw_syscall(11, ld64(fg() + 32), have + 8192, 0, 0, 0, 0) + mem_give(have) + st64(fg() + 40, 0) } else { 0 };
+    if (!mem_try_take(want)) { return 0; }
+    Int m = resid_raw_syscall(9, 0, want + 8192, 0, 34, 0 - 1, 0);   // mmap, PROT_NONE
+    if (m < 0) { return mem_give(want) * 0; }
+    if (resid_raw_syscall(10, m + 4096, want, 3, 0, 0, 0) != 0) {    // mprotect, PROT_READ|WRITE
+        _ = resid_raw_syscall(11, m, want + 8192, 0, 0, 0, 0);
+        return mem_give(want) * 0;
+    }
+    _ = st64(fg() + 32, m) + st64(fg() + 40, want);
+    return m + 4096;
+}
+
+// ─── A call ──────────────────────────────────────────────────────────
+// The request, 8-byte little-endian words, then the buffers' bytes:
+//   header (6): arguments, buffers, fixups, outputs, flags, ended handle
+//   an argument (3): kind, a, b
+//       0 a number (b)   1 the address of buffer a, plus b
+//       2 the handle b, of type a   3 a null pointer or handle
+//   a buffer (3): direction (1 in, 2 out, 3 both), size, its bytes' offset
+//   a fixup (5): buffer, offset, kind, a, b (kinds 1 and 2, as above)
+//   an output handle (8): buffer, offset, type, whether one already known
+//       is the same handle, how many in a row, parent, size, and where in
+//       its parent a mapping starts. The size is a mapping's, or that of
+//       what the handle names if it can be mapped (device memory).
+// flags: 1, the result is a VkResult: a negative one makes no handle.
+//        2, the ended handle lives on, and only its mapping ends.
+//
+// The reply: status (0, or why the call was not made), the result, then
+// the bytes of every buffer of direction 2 or 3, in order.
+
+@export("resid_foreign_call", "ptr(i64,ptr)")
+pub Int rt_foreign_call(Int fnh, Int l) {
+    if (!fg_mine()) { return fg_no(1); }
+    Int f = h_find_ty(fnh, 2);
+    if (f == 0) { return fg_no(2); }
+    Int n = lcount(l);
+    if (!lbytes(l) || n < 48) { return fg_no(3); }
+    Int q = bl_data(l);
+    Int na = ld64(q);
+    Int nb = ld64(q + 8);
+    Int nr = ld64(q + 16);
+    Int no = ld64(q + 24);
+    if (!ult(na, 33) || !ult(nb, 65537) || !ult(nr, 1048577) || !ult(no, 65537)) { return fg_no(3); }
+    Int pb = 48 + na * 24;
+    Int pr = pb + nb * 24;
+    Int po = pr + nr * 40;
+    Int data = po + no * 64;
+    if (data > n) { return fg_no(3); }
+    Int used = fg_layout(q + pb, nb, n - data, 0, 16, 0);
+    if (used < 0) { return fg_no(4); }
+    Int t = ld64(f + 32);
+    if (na != ld64(t + 24)) { return fg_no(5); }
+    Int ended = ld64(q + 40);
+    if (ended != 0 && !h_is_object(ended)) { return fg_no(6); }
+    if (!h_has_room(fg_outs_count(q + po, no, 0, 0))) { return fg_no(7); }
+    // Where each buffer starts, then the argument words.
+    Int at = xmalloc(max(nb * 8 + na * 8, 8));
+    Int s = fg_scratch(used);
+    if (s == 0) { return fg_done(at, 8); }
+    _ = fg_fill(q + pb, nb, q + data, s, at, 16, 0);
+    Int bad = fg_fixups(q + pr, nr, q + pb, nb, at, 0);
+    if (bad != 0) { return fg_done(at, bad); }
+    Int ab = fg_args(q + 48, na, q + pb, nb, at, ld64(t + 32), 0);
+    if (ab != 0) { return fg_done(at, ab); }
+    Int oc = fg_outs_ok(q + po, no, q + pb, nb, 0);
+    if (oc != 0) { return fg_done(at, oc); }
+    Int r = resid_raw_call2(ld64(t + 16), ld64(f + 16), at + nb * 8);
+    if (!fg_intact(q + pb, nb, s, at, used, 0)) { return fg_overrun(ld64(t)); }
+    Bool failed = (ld64(q + 32) & 1) != 0 && r < 0;
+    _ = fg_outs(q + po, no, at, failed, 0) + (if (failed) { 0 } else { h_end(if ((ld64(q + 32) & 2) != 0) { h_map_of(ended, 0) } else { ended }) });
+    _ = fg_blank(q + pr, nr, at, 0);
+    Int len = 16 + fg_out_bytes(q + pb, nb, 0, 0);
+    Int out = bl_flat_new(len, 4);
+    _ = st64(out + 24, 0) + st64(out + 32, r) + fg_reply(q + pb, nb, at, out + 40, 0);
+    _ = st64(out, len) + st64(out + 16, len);
+    return fg_free(at) + bl_hdr(len, 0 - 1, out, 4);
+}
+
+Int fg_free(Int p) { return c_free(p) * 0; }
+Int fg_done(Int at, Int why) { return fg_free(at) + fg_no(why); }
+
+// A reply that says only why there was no call.
+Int fg_no(Int why) {
+    Int out = bl_flat_new(16, 4);
+    _ = st64(out + 24, why) + st64(out + 32, 0) + st64(out, 16) + st64(out + 16, 16);
+    return bl_hdr(16, 0 - 1, out, 4);
+}
+
+Int fg_up(Int n) { return (n + 15) & (0 - 16); }
+
+// The bytes the buffers take, each followed by its slack to 16 and 16
+// canary bytes more; -1 when one is malformed or they are too many.
+Int fg_layout(Int b, Int nb, Int nd, Int i, Int used, Int x) {
+    if (i >= nb) { return used; }
+    Int d = ld64(b + i * 24);
+    Int size = ld64(b + i * 24 + 8);
+    Int off = ld64(b + i * 24 + 16);
+    if (d < 1 || d > 3 || !ult(size, fg_max())) { return 0 - 1; }
+    if (d != 2 && (off < 0 || off > nd || size > nd - off)) { return 0 - 1; }
+    Int next = used + fg_up(size) + 16;
+    return if (next > fg_max()) { 0 - 1 } else { fg_layout(b, nb, nd, i + 1, next, x) };
+}
+
+Int fg_canary(Int p, Int e) {
+    if (p >= e) { return 0; }
+    _ = st8(p, ld8(fg() + 48 + (p & 7)));
+    return fg_canary(p + 1, e);
+}
+
+Bool fg_canary_ok(Int p, Int e) { return p >= e || (ld8(p) == ld8(fg() + 48 + (p & 7)) && fg_canary_ok(p + 1, e)); }
+
+Int fg_fill(Int b, Int nb, Int data, Int s, Int at, Int used, Int i) {
+    _ = if (i == 0) { fg_canary(s, s + 16) } else { 0 };
+    if (i >= nb) { return 0; }
+    Int size = ld64(b + i * 24 + 8);
+    Int p = s + used;
+    Int next = used + fg_up(size) + 16;
+    _ = st64(at + i * 8, p);
+    _ = if (ld64(b + i * 24) == 2) { resid_raw_fill(p, 0, size) } else { mcopy(p, data + ld64(b + i * 24 + 16), size) };
+    _ = fg_canary(p + size, s + next);
+    return fg_fill(b, nb, data, s, at, next, i + 1);
+}
+
+Bool fg_intact(Int b, Int nb, Int s, Int at, Int used, Int i) {
+    if (i == 0 && !fg_canary_ok(s, s + 16)) { return false; }
+    if (i >= nb) { return true; }
+    Int e = if (i + 1 < nb) { ld64(at + i * 8 + 8) } else { s + used };
+    return fg_canary_ok(ld64(at + i * 8) + ld64(b + i * 24 + 8), e) && fg_intact(b, nb, s, at, used, i + 1);
+}
+
+// Does [off, off + len) lie in buffer i?
+Bool fg_in(Int b, Int nb, Int i, Int off, Int len) {
+    if (!ult(i, nb)) { return false; }
+    Int size = ld64(b + i * 24 + 8);
+    return off >= 0 && off <= size && len <= size - off;
+}
+
+// Write each pointer and handle into the buffers. 0, or why not.
+Int fg_fixups(Int r, Int nr, Int b, Int nb, Int at, Int i) {
+    if (i >= nr) { return 0; }
+    Int e = r + i * 40;
+    Int bi = ld64(e);
+    Int k = ld64(e + 16);
+    if (!fg_in(b, nb, bi, ld64(e + 8), 8)) { return 3; }
+    Int h = if (k == 2) { h_find_ty(ld64(e + 32), ld64(e + 24)) } else { 0 };
+    if (k == 2 && h == 0) { return 6; }
+    if (k == 1 && !fg_in(b, nb, ld64(e + 24), ld64(e + 32), 0)) { return 3; }
+    if (k != 1 && k != 2) { return 3; }
+    Int v = if (k == 2) { ld64(h + 16) } else { ld64(at + ld64(e + 24) * 8) + ld64(e + 32) };
+    _ = st64(ld64(at + bi * 8) + ld64(e + 8), v);
+    return fg_fixups(r, nr, b, nb, at, i + 1);
+}
+
+// The argument words, after the addresses. A pointer parameter takes a
+// buffer, a handle or null, and never a number.
+Int fg_args(Int a, Int na, Int b, Int nb, Int at, Int ptrs, Int i) {
+    if (i >= na) { return 0; }
+    Int k = ld64(a + i * 24);
+    Int x = ld64(a + i * 24 + 8);
+    Int y = ld64(a + i * 24 + 16);
+    Bool p = ((ptrs >> i) & 1) != 0;
+    if ((k == 0 && p) || (k == 1 && !p) || !ult(k, 4)) { return 5; }
+    if (k == 1 && !fg_in(b, nb, x, y, 0)) { return 3; }
+    Int h = if (k == 2) { h_find_ty(y, x) } else { 0 };
+    if (k == 2 && h == 0) { return 6; }
+    Int v = if (k == 0) { y } else if (k == 1) { ld64(at + x * 8) + y } else if (k == 2) { ld64(h + 16) } else { 0 };
+    _ = st64(at + nb * 8 + i * 8, v);
+    return fg_args(a, na, b, nb, at, ptrs, i + 1);
+}
+
+Int fg_outs_count(Int o, Int no, Int i, Int n) {
+    if (i >= no) { return n; }
+    Int c = ld64(o + i * 64 + 32);
+    return if (!ult(c, 65537)) { 1 << 40 } else { fg_outs_count(o, no, i + 1, n + c) };
+}
+
+// Handles come only from a buffer of direction 2, which starts as zeros:
+// in one the program filled, a word the library left alone would pass for
+// a handle it gave.
+Int fg_outs_ok(Int o, Int no, Int b, Int nb, Int i) {
+    if (i >= no) { return 0; }
+    Int e = o + i * 64;
+    Int ty = ld64(e + 16);
+    if (!fg_in(b, nb, ld64(e), ld64(e + 8), ld64(e + 32) * 8) || ld64(b + ld64(e) * 24) != 2) { return 3; }
+    if (ty < 16 && ty != 3) { return 3; }
+    if (ld64(e + 48) < 0 || (ty == 3 && ld64(e + 32) != 1)) { return 3; }
+    Int p = h_find(ld64(e + 40));
+    if (p == 0 && (ld64(e + 40) != 0 || ty == 3)) { return 6; }
+    if (ty == 3 && !fg_map_ok(p, ld64(e + 56), ld64(e + 48))) { return 9; }
+    if (ty == 3 && h_map_of(ld64(e + 40), 0) != 0) { return 10; }
+    return fg_outs_ok(o, no, b, nb, i + 1);
+}
+
+// Is [off, off + n) in what the entry p was recorded to hold?
+Bool fg_map_ok(Int p, Int off, Int n) {
+    if (ld64(p + 8) < 16) { return false; }
+    Int size = ld64(p + 32);
+    return n > 0 && off >= 0 && off <= size && n <= size - off;
+}
+
+// Put every handle the library returned in the table, its number in the
+// buffer in place of it. A null one stays 0, and after a failure all are:
+// what the library left there is no handle, and may be an address.
+Int fg_outs(Int o, Int no, Int at, Bool failed, Int i) {
+    if (i >= no) { return 0; }
+    Int e = o + i * 64;
+    Int p = ld64(at + ld64(e) * 8) + ld64(e + 8);
+    _ = if (failed) { resid_raw_fill(p, 0, ld64(e + 32) * 8) } else { fg_outs_row(e, p, 0) };
+    return fg_outs(o, no, at, failed, i + 1);
+}
+
+Int fg_outs_row(Int e, Int p, Int j) {
+    if (j >= ld64(e + 32)) { return 0; }
+    Int v = ld64(p + j * 8);
+    Int ty = ld64(e + 16);
+    Int par = ld64(e + 40);
+    Int old = if (v != 0 && ld64(e + 24) != 0) { h_same(ty, v, par, 0) } else { 0 };
+    _ = if (v == 0) { 0 } else { st64(p + j * 8, if (old != 0) { old } else { h_new(ty, v, par, ld64(e + 48)) }) };
+    return fg_outs_row(e, p, j + 1);
+}
+
+// No address leaves: the words that were pointers or handles are zero.
+Int fg_blank(Int r, Int nr, Int at, Int i) {
+    if (i >= nr) { return 0; }
+    _ = st64(ld64(at + ld64(r + i * 40) * 8) + ld64(r + i * 40 + 8), 0);
+    return fg_blank(r, nr, at, i + 1);
+}
+
+Int fg_out_bytes(Int b, Int nb, Int i, Int n) {
+    if (i >= nb) { return n; }
+    return fg_out_bytes(b, nb, i + 1, if (ld64(b + i * 24) == 1) { n } else { n + ld64(b + i * 24 + 8) });
+}
+
+Int fg_reply(Int b, Int nb, Int at, Int d, Int i) {
+    if (i >= nb) { return 0; }
+    Int size = ld64(b + i * 24 + 8);
+    if (ld64(b + i * 24) == 1) { return fg_reply(b, nb, at, d, i + 1); }
+    _ = mcopy(d, ld64(at + i * 8), size);
+    return fg_reply(b, nb, at, d + size, i + 1);
+}
+
+// The library wrote outside the buffers it was given: what else it hit is
+// unknown, so the process ends here, past every catch.
+Int fg_overrun(Int name) {
+    Bool w = write_cstr(2, resid_raw_addr("resid: abort: ")) && write_cstr(2, name) && write_cstr(2, resid_raw_addr(" wrote outside its buffers\n"));
+    return resid_raw_syscall(231, if (w) { 122 } else { 122 }, 0, 0, 0, 0, 0);   // exit_group
+}
+
+// ─── Mapped memory ───────────────────────────────────────────────────
+// A handle of type 3 is memory the library mapped, which the device may
+// write at any moment: bytes are copied, each once, never read in place.
+
+Int map_at(Int h, Int off, Int n) {
+    Int e = if (fg_mine()) { h_find_ty(h, 3) } else { 0 };
+    if (e == 0 || off < 0 || n < 0 || off > ld64(e + 32) || n > ld64(e + 32) - off) { return 0; }
+    return ld64(e + 16) + off;
+}
+
+// n bytes at off, or none when the range or the handle is wrong.
+@export("resid_foreign_map_get", "ptr(i64,i64,i64)")
+pub Int rt_foreign_map_get(Int h, Int off, Int n) {
+    Int p = map_at(h, off, n);
+    if (p == 0 || n == 0) { return bl_hdr(0, 0 - 1, 0, 4); }
+    Int f = bl_flat_new(n, 4);
+    _ = resid_raw_copy_shared(f + 24, p, n);
+    _ = st64(f, n) + st64(f + 16, n);
+    return bl_hdr(n, 0 - 1, f, 4);
+}
+
+@export("resid_foreign_map_put", "i8(i64,i64,ptr)")
+pub Int rt_foreign_map_put(Int h, Int off, Int l) {
+    Int n = lcount(l);
+    Int p = map_at(h, off, n);
+    if (p == 0 || (n > 0 && !lbytes(l))) { return 0; }
+    _ = if (n > 0) { resid_raw_copy_shared(p, bl_data(l), n) } else { 0 };
+    return 1;
+}

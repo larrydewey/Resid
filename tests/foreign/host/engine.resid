@@ -1,0 +1,130 @@
+// The foreign engine against tests/foreign/lib.c. `mode` picks a run that
+// ends the process, or a clean one.
+import "foreign.resid";
+
+type Fns = { Int lib; Int get; Int mix; Int none; Int wide; Int make; Int destroy; Int number; Int queue; Int list; Int sum; Int map; Int poke; };
+
+@requires(foreign)
+Fns load(Int l) {
+    return Fns {.lib = l, .get = resid_foreign_sym(l, "t_get", "ptr(ptr,ptr)"), .mix = resid_foreign_sym(l, "t_mix", "i32(i32,float,i64,float,i32,i64,float,i32,i64,i32,float,i64)"),
+        .none = resid_foreign_sym(l, "t_none", "void()"), .wide = resid_foreign_sym(l, "t_wide", "i64()"), .make = resid_foreign_sym(l, "t_make", "i32(ptr,i32,ptr)"),
+        .destroy = resid_foreign_sym(l, "t_destroy", "void(ptr)"), .number = resid_foreign_sym(l, "t_number", "i32(ptr)"), .queue = resid_foreign_sym(l, "t_queue", "void(ptr,ptr)"),
+        .list = resid_foreign_sym(l, "t_list", "i32(ptr,ptr)"), .sum = resid_foreign_sym(l, "t_sum", "i64(ptr)"), .map = resid_foreign_sym(l, "t_map", "i32(ptr,i64,ptr)"), .poke = resid_foreign_sym(l, "t_poke", "void(ptr,i64,i32)")};
+}
+
+Str num(Result(Int, ForeignError) r) { return match (r) { Ok(n) => f"{n}", Err(e) => e.why }; }
+
+Str said(Result(Answer, ForeignError) r) {
+    return match (r) { Ok(a) => f"{a.result} {a.outs}", Err(e) => "refused: " + e.why };
+}
+
+@requires(foreign)
+Result(Answer, ForeignError) call(Int f, List(Arg) args) { return foreign_call("t", f, args, [], EndsNone, false); }
+
+@requires(foreign)
+Result(Handle, ForeignError) make(Fns t, Handle parent, Int fail) {
+    Answer a = foreign_call("t_make", t.make, [AHandle(parent), ANum(fail), AOut(8)], [OutHandle {.arg = 2, .at = 0, .kind = 16, .count = 1, .parent = parent, .shared = false, .size = 8192, .from = 0}], EndsNone, true)?;
+    return Ok(get_handle(a.outs[0], 0, 16));
+}
+
+@requires(foreign)
+Result(Handle, ForeignError) queue(Fns t, Handle of) {
+    Answer a = foreign_call("t_queue", t.queue, [AHandle(of), AOut(8)], [OutHandle {.arg = 1, .at = 0, .kind = 17, .count = 1, .parent = of, .shared = true, .size = 0, .from = 0}], EndsNone, false)?;
+    return Ok(get_handle(a.outs[0], 0, 17));
+}
+
+// A mapping of [from, from + size) of `c`; the library maps for `p`.
+@requires(foreign)
+Result(Handle, ForeignError) map_of(Fns t, Handle p, Handle c, Int from, Int size) {
+    Answer m = foreign_call("t_map", t.map, [AHandle(p), ANum(8192), AOut(8)], [OutHandle {.arg = 2, .at = 0, .kind = mapping_kind(), .count = 1, .parent = c, .shared = false, .size = size, .from = from}], EndsNone, true)?;
+    return Ok(get_handle(m.outs[0], 0, mapping_kind()));
+}
+
+Str why(Result(Handle, ForeignError) r) { return match (r) { Ok(_) => "mapped", Err(e) => e.why }; }
+
+Int bits(Float v) { return float32_bits((Float(32))v); }
+
+List(Mem) floats(List(Float(32)) ws, Int i, List(Mem) acc) { return if (i >= ws.len()) { acc } else { floats(ws, i + 1, acc.concat([mem_float(ws[i])])) }; }
+
+Mem inner(Str name, List(Float(32)) ws) {
+    return mem_join([mem_ptr(mem_text(name, 0)), mem_int(ws.len(), 4), mem_zero(4), mem_ptr(mem_join(floats(ws, 0, [])))]);
+}
+
+List(Int) ints(List(UInt(8)) b, Int i, Int n, List(Int) acc) { return if (i >= n) { acc } else { ints(b, i + 1, n, acc.concat([get_int(b, i * 4, 4)])) }; }
+
+@requires(foreign)
+Result(Int, ForeignError) clean(Fns t) {
+    println("mix " + said(call(t.mix, [ANum(-3), ANum(bits(1.5)), ANum(5), ANum(bits(0.25)), ANum(-7), ANum(11), ANum(bits(-2.5)), ANum(13), ANum(17), ANum(19), ANum(bits(-1.0)), ANum(23)])));
+    println("none " + said(call(t.none, [])) + " wide " + said(call(t.wide, [])));
+
+    Handle p = make(t, no_handle(), 0)?;
+    Handle c = make(t, p, 0)?;
+    Handle q = queue(t, p)?;
+    Handle q2 = queue(t, p)?;
+    println(f"numbers {said(call(t.number, [AHandle(p)]))} {said(call(t.number, [AHandle(c)]))} {said(call(t.number, [AHandle(no_handle())]))} same queue {q.id == q2.id}");
+    println(f"a failure makes no handle: {match (make(t, p, -4)) { Ok(h) => h.kind + h.id, Err(_) => -1 }}");
+
+    Handle forged = Handle {.kind = 16, .id = 4919};
+    Handle wrong = Handle {.kind = 16, .id = q.id};
+    Handle asfn = Handle {.kind = 16, .id = t.number};
+    println("forged " + said(call(t.number, [AHandle(forged)])));
+    println("wrong type " + said(call(t.number, [AHandle(wrong)])));
+    println("a function as a handle " + said(call(t.number, [AHandle(asfn)])));
+    println("a number as a pointer " + said(call(t.number, [ANum(4096)])));
+    println("a pointer as a number " + said(call(t.poke, [AOut(8), AOut(8), ANum(0)])));
+    println("too few " + said(call(t.number, [])));
+    println("not a function " + said(call(p.id, [])));
+
+    Answer n = call(t.list, [AInOut(mem_int(0, 4)), ANull])?;
+    Int have = get_int(n.outs[0], 0, 4);
+    Answer l = call(t.list, [AInOut(mem_int(have, 4)), AOut(have * 4)])?;
+    println(f"list {have}: {ints(l.outs[1], 0, have, [])}");
+    println("part " + said(call(t.list, [AInOut(mem_int(2, 4)), AOut(8)])));
+
+    Mem next = mem_join([mem_int(3, 4), mem_zero(4), mem_ptr(mem_join([mem_int(2, 4), mem_zero(4), mem_zero(8), mem_int(50, 8)])), mem_int(100, 8)]);
+    Mem outer = mem_join([mem_int(9, 4), mem_zero(4), mem_ptr(next), mem_int(2, 4), mem_zero(4), mem_ptr(mem_join([inner("four", [1.0, 0.5]), inner("seven77", [0.0625])])), mem_handle(c, 16, true), mem_int(200, 1), mem_zero(7)]);
+    println("nested " + said(call(t.sum, [AIn(outer)])));
+    println("pointers come back blank " + said(call(t.sum, [AInOut(outer)])));
+    println("bad text " + said(call(t.sum, [AIn(mem_ptr(mem_text("abcdef", 6)))])) + ", bad number " + said(call(t.sum, [AIn(mem_int(4294967296, 4))])));
+
+    println(f"maps past its memory: {why(map_of(t, p, c, 1, 8192))}; {why(map_of(t, p, c, -1, 8))}; {why(map_of(t, p, c, 0, 0))}; {why(map_of(t, p, q, 0, 8))}");
+    Handle first = map_of(t, p, c, 4096, 4096)?;
+    println(f"mapped again: {why(map_of(t, p, c, 0, 8192))}");
+    _ = foreign_call("t_number", t.number, [AHandle(c)], [], EndsMapping(c), false)?;
+    println(f"unmapped: {num(mapping_write(first, 0, [1]))}; its memory {said(call(t.number, [AHandle(c)]))}");
+    Handle map = map_of(t, p, c, 0, 8192)?;
+    Int w = mapping_write(map, 8190, [1, 2])?;
+    println(f"map {w} {mapping_read(map, 8188, 4)?}");
+    println("past its end " + (match (mapping_read(map, 8188, 5)) { Ok(_) => "read", Err(e) => e.why }) + ", " + num(mapping_write(map, -1, [1, 2])));
+
+    Int number = foreign_function("t_number", resid_foreign_proc(t.get, p.id, "t_number", "i32(ptr)"))?;
+    println("through the getter " + said(call(number, [AHandle(c)])));
+    Int nogetter = resid_foreign_proc(number, p.id, "t_number", "i32(ptr)");
+    Int absent = resid_foreign_sym(t.lib, "t_absent", "void()");
+    println("unknown " + num(foreign_function("t_queue", resid_foreign_proc(t.get, p.id, "t_queue", "void(ptr,ptr)"))) + f", through a function that is no getter {nogetter}, absent {absent}");
+
+    println("a call ends no library or function: " + said(foreign_call("t_none", t.none, [], [], Ends(Handle {.kind = 16, .id = t.lib}), false)) + "; " + said(foreign_call("t_none", t.none, [], [], Ends(Handle {.kind = 16, .id = t.none}), false)));
+
+    // The parent's end is the end of all that came from it.
+    println("destroy " + said(foreign_call("t_destroy", t.destroy, [AHandle(p)], [], Ends(p), false)));
+    println("after: the thing " + said(call(t.number, [AHandle(p)])) + ", its child " + said(call(t.number, [AHandle(c)])) + ", its function " + said(call(number, [ANull])) + ", its map " + num(mapping_write(map, 0, [1])));
+    Handle again = make(t, no_handle(), 0)?;
+    println(f"a new one in its place {said(call(t.number, [AHandle(again)]))}, the old one still " + said(call(t.number, [AHandle(p)])));
+
+    Result(Str, RegionError) other = spawn (foreign) { return said(call(t.none, [])); };
+    println("another thread " + (match (other) { Ok(s) => s, Err(e) => e.message }));
+    println("too much " + said(call(t.poke, [AOut(67108864), ANum(0), ANum(0)])));
+    return Ok(0);
+}
+
+@requires(foreign, args)
+Int main() {
+    Str mode = args.get(2);
+    Int l = match (foreign_library(args.get(1))) { Ok(v) => v, Err(e) => 0 };
+    if (l == 0) { println("cannot open the library"); return 3; }
+    Fns t = load(l);
+    if (mode == "past") { println(said(call(t.poke, [AOut(24), ANum(24), ANum(1)]))); return 0; }
+    if (mode == "before") { println(said(call(t.poke, [AOut(24), ANum(-1), ANum(1)]))); return 0; }
+    if (mode == "far") { println(said(call(t.poke, [AOut(24), ANum(65536), ANum(1)]))); return 0; }
+    return match (clean(t)) { Ok(_) => 0, Err(e) => if (println(e.what + ": " + e.why)) { 1 } else { 1 } };
+}

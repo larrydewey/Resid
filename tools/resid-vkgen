@@ -1,0 +1,1088 @@
+#!/usr/bin/env python3
+"""resid-vkgen: generate lib/host/vk_*.resid from the Khronos registry.
+
+PLAN-gpu-host.md §6. tools/vkgen/commands.toml lists the Vulkan commands the
+GPU host may call; this writes a typed Resid function for each, the records
+and sums for every struct and union they reach, their encoders and decoders,
+and the ranges their enums and flags are checked against. What it has no
+model for it refuses: a pointer it cannot size, a function pointer, a
+bitfield, an output that holds a pointer. Nothing is guessed.
+
+Offsets and sizes are clang's, for x86-64 and AArch64, read from the IR of a
+probe (as resid-devgen does; nothing is run), and must agree.
+
+Modes:
+  resid-vkgen --write         regenerate lib/host/vk_types.resid and
+                              vk_commands.resid from tools/vkgen/registry.xml
+  resid-vkgen --check         the same in memory; exit 1 on any difference
+                              from the committed files (offline)
+  resid-vkgen --extract FILE  cut tools/vkgen/registry.xml out of the full
+                              vk.xml that registry.toml pins by hash
+  resid-vkgen --headers DIR   compare the probe's layouts with the real
+                              vulkan/vulkan_core.h under DIR
+  --out DIR                   (with --write/--check) the lib/host directory
+"""
+import argparse
+import difflib
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import xml.etree.ElementTree as ET
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# RESID_VKGEN_INPUT: another directory of commands.toml, registry.toml and
+# registry.xml (tests/foreign uses copies).
+IN = os.environ.get("RESID_VKGEN_INPUT") or os.path.join(ROOT, "tools", "vkgen")
+TRIPLES = ("x86_64-linux-gnu", "aarch64-linux-gnu")
+
+
+class VkgenError(Exception):
+    pass
+
+
+def die(what, why):
+    raise VkgenError(f"{what}: {why}")
+
+
+# ─── The registry ────────────────────────────────────────────────────────
+
+def for_vulkan(e):
+    return "vulkan" in e.get("api", "vulkan").split(",")
+
+
+def ctext(e):
+    """An element's C text, its comment left out."""
+    s = e.text or ""
+    for c in e:
+        if c.tag != "comment":
+            s += ctext(c)
+        s += c.tail or ""
+    return s
+
+
+class Member:
+    """A struct member or a command parameter."""
+
+    def __init__(self, e, where):
+        self.name = e.findtext("name")
+        self.type = e.findtext("type")
+        text = " ".join(ctext(e).split())
+        self.where = f"{where}.{self.name}"
+        if not re.fullmatch(r"[A-Za-z_]\w*", self.name) or not re.fullmatch(r"[A-Za-z_]\w*", self.type):
+            die(self.where, "a name that is not an identifier")
+        pre, post = re.fullmatch(rf"(.*?)\b{self.name}\b(.*)", text).groups()
+        self.stars = pre.count("*")
+        self.const = pre.strip().startswith("const")
+        m = re.fullmatch(r"\s*(?:\[\s*(\w+)\s*\])?\s*", post)
+        if not m:
+            die(self.where, f"no model for `{text}`")
+        self.array = m.group(1)
+        self.len = e.get("altlen") or e.get("len")
+        self.optional = e.get("optional", "").split(",")[0] == "true"
+        self.noauto = e.get("noautovalidity") == "true"
+        self.values = e.get("values")
+
+
+class Registry:
+    def __init__(self, root):
+        self.root = root
+        self.types, self.enums, self.cmds, self.values = {}, {}, {}, {}
+        for t in root.find("types"):
+            n = t.get("name") or t.findtext("name")
+            if n and for_vulkan(t):
+                self.types.setdefault(n, t)
+        for e in root.findall("enums"):
+            self.enums[e.get("name")] = e
+        for c in root.find("commands"):
+            n = c.get("name") or c.findtext("proto/name")
+            if for_vulkan(c):
+                self.cmds.setdefault(n, c)
+        # Values: an enum's own, then what features and extensions add.
+        for n, e in self.enums.items():
+            self.values[n] = {}
+            for x in e.findall("enum"):
+                self.add(n, x, None)
+        for f in list(root.findall("feature")) + list(root.findall("extensions/extension")):
+            sup = f.get("supported", f.get("api", "vulkan"))
+            if "vulkan" not in sup.split(","):
+                continue
+            for r in f.findall("require"):
+                if for_vulkan(r):
+                    for x in r.findall("enum"):
+                        if x.get("extends") and for_vulkan(x):
+                            self.add(x.get("extends"), x, f.get("number"))
+
+    def add(self, enum, x, extnumber):
+        if x.get("alias") or not for_vulkan(x):
+            return
+        if x.get("bitpos") is not None:
+            v = 1 << int(x.get("bitpos"))
+        elif x.get("value") is not None:
+            t = x.get("value")
+            if not re.fullmatch(r"-?(0x[0-9A-Fa-f]+|\d+)", t):
+                return  # a constant like (~0U) or 1000.0F
+            v = int(t, 0)
+        elif x.get("offset") is not None:
+            v = 1000000000 + (int(x.get("extnumber") or extnumber) - 1) * 1000 + int(x.get("offset"))
+            v = -v if x.get("dir") == "-" else v
+        else:
+            return
+        have = self.values.setdefault(enum, {})
+        if have.get(x.get("name"), v) != v:
+            die(x.get("name"), "two values in the registry")
+        have[x.get("name")] = v
+
+    def alias(self, n):
+        while n in self.types and self.types[n].get("alias"):
+            n = self.types[n].get("alias")
+        return n
+
+    def const(self, n):
+        if n.isdigit():
+            return int(n)
+        v = self.values.get("API Constants", {}).get(n)
+        return v if v is not None else die(n, "not a known constant")
+
+    def members(self, s):
+        return [Member(m, s) for m in self.types[s].findall("member") if for_vulkan(m)]
+
+    def params(self, c):
+        return [Member(m, c) for m in self.cmds[c].findall("param") if for_vulkan(m)]
+
+
+INTS = {"uint8_t": (1, False), "uint16_t": (2, False), "uint32_t": (4, False), "int32_t": (4, True), "int": (4, True),
+        "uint64_t": (8, False), "int64_t": (8, True), "size_t": (8, False)}
+
+
+class Kind:
+    """What a type name means: int, bool, float, char, void, enum, bit (one
+    flag), flags, handle, struct or union; `n` its bytes, `of` its name."""
+
+    def __init__(self, k, n=0, of=None, signed=False, wide=False):
+        self.k, self.n, self.of, self.signed, self.wide = k, n, of, signed, wide
+
+
+def kind_of(reg, name, where):
+    n = reg.alias(name)
+    if n in INTS:
+        return Kind("int", INTS[n][0], signed=INTS[n][1])
+    if n in ("float", "char", "void"):
+        return Kind(n, {"float": 4, "char": 1, "void": 0}[n])
+    if n == "VkBool32":
+        return Kind("bool", 4)
+    t = reg.types.get(n)
+    c = t.get("category") if t is not None else None
+    if c == "basetype":
+        base = t.findtext("type")
+        return kind_of(reg, base, where) if base else die(where, f"no model for `{n}`")
+    if c == "handle":
+        # Both kinds are 8 bytes on the targets here.
+        return Kind("handle", 8, n, wide=t.findtext("type") == "VK_DEFINE_NON_DISPATCHABLE_HANDLE")
+    if c == "bitmask":
+        w = 8 if t.findtext("type") == "VkFlags64" else 4
+        return Kind("flags", w, t.get("bitvalues") or t.get("requires"))
+    if c == "enum":
+        e = reg.enums.get(n)
+        if e is not None and e.get("type") == "bitmask":
+            return Kind("bit", int(e.get("bitwidth", "32")) // 8, n)
+        return Kind("enum", 4, n)
+    if c in ("struct", "union"):
+        return Kind(c, 0, n)
+    die(where, f"no model for the type `{n}`")
+
+
+# ─── Names ───────────────────────────────────────────────────────────────
+
+RESERVED = {"type", "match", "in", "if", "else", "for", "while", "return", "import", "pub", "with", "lambda", "spawn",
+            "rt", "test", "behavior", "true", "false", "sandbox", "where", "using", "break", "continue", "known"}
+
+
+def snake(n):
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", n).lower()
+    return s + "_" if s in RESERVED else s
+
+
+# The providers' names, which nothing may be bound to.
+PROVIDERS = {"device", "filesystem", "environment", "args", "process", "network", "terminal", "clock", "display"}
+
+
+def field(n):
+    s = field_name(n)
+    return s + "_" if s in PROVIDERS else s
+
+
+def field_name(n):
+    m = re.fullmatch(r"p{1,2}([A-Z]\w*)", n)
+    return snake(m.group(1)) if m else snake(n)
+
+
+def strip_vk(n):
+    return n[2:] if n.startswith("Vk") else n
+
+
+# ─── Layout ──────────────────────────────────────────────────────────────
+
+def clang():
+    c = os.environ.get("CLANG") or shutil.which("clang") or shutil.which("clang-22")
+    return c or die("clang", "not found")
+
+
+def probe(src, exprs, triple, extra=()):
+    body = ",\n  ".join(f"(unsigned long long)({e})" for e in exprs)
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "probe.c")
+        with open(p, "w") as f:
+            f.write(f"{src}\nunsigned long long resid_probe[{len(exprs)}] = {{\n  {body}\n}};\n")
+        r = subprocess.run([clang(), f"--target={triple}", "-std=gnu11", "-w", *extra, "-S", "-emit-llvm", "-O0", "-o", "-", p],
+                           capture_output=True, text=True)
+    if r.returncode != 0:
+        die("the layout probe", r.stderr.strip().splitlines()[0] if r.stderr else "clang failed")
+    m = re.search(r"^@resid_probe = [^\n]*?\[(\d+) x i64\] \[([^\n]*)\]", r.stdout, re.M)
+    if not m or int(m.group(1)) != len(exprs):
+        die("the layout probe", "its IR cannot be read")
+    return [int(x.split()[1]) for x in m.group(2).split(",")]
+
+
+def ctype(reg, m):
+    k = kind_of(reg, m.type, m.where)
+    if m.stars:
+        return "void *"
+    base = {"int": {1: "uint8_t", 2: "uint16_t", 4: "int32_t" if k.signed else "uint32_t", 8: "uint64_t"}.get(k.n), "bool": "uint32_t", "float": "float", "char": "char",
+            "enum": "int32_t", "bit": "uint32_t" if k.n == 4 else "uint64_t", "flags": "uint32_t" if k.n == 4 else "uint64_t",
+            "handle": "void *" if not k.wide else "uint64_t"}.get(k.k)
+    return base or (k.of if k.k in ("struct", "union") else die(m.where, "no model for its type"))
+
+
+def layouts(reg, structs, headers=None):
+    """{struct: (size, {member: offset})}, equal on both targets."""
+    exprs, keys = [], []
+    src = "#include <stdint.h>\n" if not headers else "#include <vulkan/vulkan_core.h>\n"
+    for s in structs:  # in dependency order
+        ms = reg.members(s)
+        if not headers:
+            kw = reg.types[s].get("category")
+            src += f"typedef {kw} {{ " + " ".join(f"{ctype(reg, m)} {m.name}{'[' + str(reg.const(m.array)) + ']' if m.array else ''};" for m in ms) + f" }} {s};\n"
+        exprs.append(f"sizeof({s})")
+        keys.append((s, None))
+        for m in ms:
+            exprs.append(f"__builtin_offsetof({s}, {m.name})")
+            keys.append((s, m.name))
+    if not headers:
+        src = src.replace("#include <stdint.h>\n", "typedef unsigned char uint8_t; typedef unsigned short uint16_t; typedef unsigned int uint32_t; typedef int int32_t; typedef unsigned long uint64_t;\n")
+    # The real headers include the C library's, found for the host only.
+    per = [probe(src, exprs, t, ["-I", headers] if headers else ["-nostdinc", "-ffreestanding"]) for t in (TRIPLES[:1] if headers else TRIPLES)]
+    if any(p != per[0] for p in per):
+        die("layout", "the targets disagree")
+    out = {}
+    for (s, m), v in zip(keys, per[0]):
+        if m is None:
+            out[s] = (v, {})
+        else:
+            out[s][1][m] = v
+    return out
+
+
+# ─── Generation ──────────────────────────────────────────────────────────
+
+class Gen:
+    def __init__(self, reg, cfg, headers=None):
+        self.reg, self.cfg = reg, cfg
+        self.next = cfg.get("next", {})
+        self.structs = []            # in dependency order
+        self.inputs, self.outputs = set(), set()
+        self.handles, self.enums = [], []
+        for c, o in cfg["commands"].items():
+            if c not in reg.cmds:
+                die(c, "not a command of the registry")
+            if reg.cmds[c].get("alias"):
+                die(c, f"an alias; list {reg.cmds[c].get('alias')}")
+            for p in reg.params(c):
+                self.reach(p, p.const or not p.stars)
+        self.lay = layouts(reg, self.structs, headers)
+
+    def reach(self, m, inp):
+        k = kind_of(self.reg, m.type, m.where) if m.type != "VkAllocationCallbacks" else Kind("void")
+        if k.k == "handle" and k.of not in self.handles:
+            self.handles.append(k.of)
+        if k.k in ("enum", "bit") or (k.k == "flags" and k.of):
+            if k.of not in self.enums:
+                self.enums.append(k.of)
+        if k.k not in ("struct", "union"):
+            return
+        seen = self.inputs if inp else self.outputs
+        if k.of in seen:
+            return
+        seen.add(k.of)
+        ms = self.reg.members(k.of)
+        for x in ms:
+            if x.name != "pNext":
+                if x.stars and not inp:
+                    die(x.where, "an output with a pointer in it")
+                self.reach(x, inp)
+        for s in self.next.get(k.of, []):
+            t = self.reg.types.get(s)
+            if t is None or k.of not in (t.get("structextends") or "").split(","):
+                die(f"{k.of}.pNext", f"the registry does not let {s} extend it")
+            self.reach(Struct(s), inp)
+        if k.of not in self.structs:
+            self.structs.append(k.of)
+
+    # -- small pieces
+
+    def hk(self, h):
+        return f"vk_kind_{snake(strip_vk(h))}()"
+
+    def ranges(self, enum):
+        vs = sorted(set(self.reg.values.get(enum, {}).values()))
+        if not vs:
+            die(enum, "an enum with no values")
+        out = []
+        for v in vs:
+            if out and v == out[-1][1] + 1:
+                out[-1][1] = v
+            else:
+                out.append([v, v])
+        return "[" + ", ".join(str(x) for r in out for x in r) + "]"
+
+    def mask(self, bits):
+        r = 0
+        for v in self.reg.values.get(bits, {}).values() if bits else ():
+            r |= v
+        return r if r < 1 << 63 else die(bits, "a flag in the sign bit")
+
+    def rty(self, k):
+        """The Resid type of one value."""
+        if k.k in ("int", "enum", "bit", "flags"):
+            return "Int"
+        return {"bool": "Bool", "float": "Float(32)", "handle": "Handle"}.get(k.k) or k.of
+
+    def enc(self, k, v, m):
+        """The Mem of value `v`."""
+        if k.k == "int":
+            return f"mem_int({v}, {k.n})" if k.signed or k.n == 8 else f"mem_uint({v}, {k.n})"
+        if k.k == "bool":
+            return f"mem_uint(if ({v}) {{ 1 }} else {{ 0 }}, 4)"
+        if k.k == "float":
+            return f"mem_float({v})"
+        if k.k in ("enum", "bit"):
+            return f'mem_enum("{k.of}", {v}, vk_ranges_{snake(strip_vk(k.of))}(), {k.n})' if not (k.k == "bit" and m.optional) else f'mem_flags("{k.of}", {v}, {self.mask(k.of)}, {k.n})'
+        if k.k == "flags":
+            return f'mem_flags("{m.type}", {v}, {self.mask(k.of)}, {k.n})'
+        if k.k == "handle":
+            # One that may be null says so, or leaves its rule to the text.
+            return f"mem_handle({v}, {self.hk(k.of)}, {'true' if m.optional or m.noauto else 'false'})"
+        if k.k in ("struct", "union"):
+            return f"enc_{snake(k.of)}({v})"
+        die(m.where, "no encoder for its type")
+
+    def enc_list(self, k, v, m):
+        """The Mem of list `v`'s values in a row."""
+        if k.k == "int":
+            return f"mem_ints({v}, {k.n}, {'true' if k.signed or k.n == 8 else 'false'})"
+        if k.k == "float":
+            return f"mem_floats({v})"
+        if k.k == "handle":
+            return f"mem_handles({v}, {self.hk(k.of)}, {'true' if m.noauto else 'false'})"
+        if k.k in ("struct", "union"):
+            self.lists_in.add(k.of)
+            return f"encs_{snake(k.of)}({v})"
+        die(m.where, "no model for an array of its type")
+
+    def dec(self, k, b, at, m):
+        if k.k == "int" or k.k in ("bit", "flags"):
+            return f"get_i32({b}, {at})" if k.k == "int" and k.signed and k.n == 4 else f"get_int({b}, {at}, {k.n})"
+        if k.k == "enum":
+            return f"get_i32({b}, {at})"
+        if k.k == "bool":
+            return f"(get_int({b}, {at}, 4) != 0)"
+        if k.k == "float":
+            return f"get_float({b}, {at})"
+        if k.k == "handle":
+            return f"get_handle({b}, {at}, {self.hk(k.of)})"
+        if k.k == "struct":
+            return f"dec_{snake(k.of)}({b}, {at})"
+        die(m.where, "no decoder for its type")
+
+    def size(self, k):
+        return self.lay[k.of][0] if k.k in ("struct", "union") else k.n
+
+    def dec_list(self, k, b, at, n, m):
+        if k.k == "int" and k.n in (1, 4, 8) and not k.signed:
+            return f"get_ints({b}, {at}, {n}, {k.n})"
+        if k.k == "enum":
+            return f"get_ints({b}, {at}, {n}, 4)"
+        if k.k == "float":
+            return f"get_floats({b}, {at}, {n})"
+        if k.k == "handle":
+            return f"get_handles({b}, {at}, {n}, {self.hk(k.of)})"
+        if k.k == "struct":
+            self.lists_out.add(k.of)
+            return f"decs_{snake(k.of)}({b}, {at}, {n})"
+        die(m.where, "no model for an array of its type")
+
+    # -- the members of a struct, or parameters, that C sees and Resid does not
+
+    def plan(self, ms):
+        """For each input member: (kind, extra). Counts are derived from the
+        lists they count; `counts` maps one to those lists."""
+        names = {m.name: m for m in ms}
+        counts, plan = {}, {}
+        for m in ms:
+            if m.name == "pNext":
+                continue
+            if m.stars and m.len and m.len != "null-terminated":
+                ln = m.len.split(",")[0]
+                blob = re.fullmatch(r"(\w+) / 4", ln)
+                base = blob.group(1) if blob else ln
+                if base not in names or names[base].stars:
+                    if m.const:
+                        die(m.where, f"no model for the length `{ln}`")
+                    continue
+                if m.const:
+                    counts.setdefault(base, []).append(m)
+        for m in ms:
+            if m.name == "pNext":
+                continue
+            k = kind_of(self.reg, m.type, m.where) if m.type != "VkAllocationCallbacks" else None
+            if m.name in counts:
+                ls = counts[m.name]
+                if len(ls) > 1 and all(x.noauto for x in ls):
+                    die(m.where, "it counts one of several lists, and the registry does not say which")
+                # A count that matters without its lists stays a field.
+                plan[m.name] = ("count", counts[m.name], all(x.optional for x in counts[m.name]))
+            elif m.type == "VkAllocationCallbacks":
+                plan[m.name] = ("null",)
+            elif m.stars == 0:
+                plan[m.name] = ("array" if m.array else "value", k)
+            elif not m.const:
+                plan[m.name] = ("out", k)
+            elif m.stars == 2 or m.len and "," in m.len:
+                if k.k != "char" or not m.len.endswith(",null-terminated"):
+                    die(m.where, "no model for a pointer to pointers")
+                plan[m.name] = ("texts", k)
+            elif k.k == "char":
+                plan[m.name] = ("text", k) if m.len == "null-terminated" else die(m.where, "text without its end")
+            elif m.len:
+                unit = 4 if m.len.endswith(" / 4") else 1
+                plan[m.name] = ("blob", unit) if k.k == "void" or unit == 4 else ("list", k)
+            elif k.k == "void":
+                die(m.where, "a void pointer without a length")
+            else:
+                plan[m.name] = ("option" if m.optional else "ptr", k)
+        return plan, counts
+
+    def in_type(self, m, p):
+        """The Resid type of an input member, or None when derived."""
+        t = p[0]
+        if t in ("null", "out") or (t == "count" and not p[2]):
+            return None
+        if t == "count":
+            return "Int"
+        if t == "array":
+            return "Str" if p[1].k == "char" else f"List({self.rty(p[1])})"
+        if t == "texts":
+            return "List(Str)"
+        if t == "text":
+            return "Str"
+        if t == "blob":
+            return "List(UInt(8))"
+        if t == "list":
+            return f"List({self.rty(p[1])})"
+        if t == "option":
+            return f"Option({self.rty(p[1])})"
+        return self.rty(p[1])
+
+    def in_mem(self, m, p, v):
+        """An input member's Mem from its value `v` (`v(name)` gives any
+        member's)."""
+        t, x = p[0], v(m.name)
+        if t == "count":
+            k = kind_of(self.reg, m.type, m.where)
+            ls = p[1]
+            lens = ", ".join(f"{v(l.name)}.len()" for l in ls)
+            may = ", ".join("true" if l.noauto or l.optional else "false" for l in ls)
+            given = x if p[2] else "-1"
+            return f'mem_count("{m.name}", {given}, [{lens}], [{may}], {"true" if m.optional or m.noauto else "false"}, {k.n})'
+        if t == "value":
+            return self.enc(p[1], x, m)
+        if t == "array":
+            n = self.reg.const(m.array)
+            if p[1].k == "char":
+                return f"mem_text({x}, {n})"
+            return f"mem_exact({self.enc_list(p[1], x, m)}, {n * self.size(p[1])})"
+        if t == "text":
+            return f"mem_opt_text({x})" if m.optional else f"mem_ptr(mem_text({x}, 0))"
+        if t == "texts":
+            return f"mem_list(mem_texts({x}))"
+        if t == "blob":
+            return f"mem_list(mem_blob({x}, {p[1]}))"
+        if t == "list":
+            return f"mem_list({self.enc_list(p[1], x, m)})"
+        if t == "option":
+            return f"(match ({x}) {{ Some(o) => mem_ptr({self.enc(p[1], 'o', m)}), None => mem_zero(8) }})"
+        if t == "ptr":
+            return f"mem_ptr({self.enc(p[1], x, m)})"
+        die(m.where, "no model for it as an input")
+
+    # -- structs
+
+    def stype(self, s):
+        m = self.reg.members(s)[0]
+        if m.name != "sType":
+            return None
+        return self.reg.values["VkStructureType"].get(m.values) or (0 if m.values == "VK_STRUCTURE_TYPE_APPLICATION_INFO" else die(s, "no sType"))
+
+    def fields(self, s):
+        ms = self.reg.members(s)
+        plan, _ = self.plan(ms)
+        out = []
+        for m in ms:
+            if m.name == "sType":
+                continue
+            if m.name == "pNext":
+                if self.next.get(s) and s in self.inputs:
+                    ch = self.next[s]
+                    out.append((m, "next", f"Option({ch[0]})" if len(ch) == 1 else f"List({s}Next)"))
+                continue
+            t = self.in_type(m, plan[m.name])
+            if t:
+                out.append((m, field(m.name), t))
+        return ms, plan, out
+
+    def struct(self, s, w):
+        t = self.reg.types[s]
+        size, off = self.lay[s]
+        ms, plan, fs = self.fields(s)
+        chain = self.next.get(s) if s in self.inputs else None
+        w(f"/// `{s}`" + (f" (sType {self.stype(s)})" if self.stype(s) is not None else "") + f", {size} bytes.\n///\n"
+          f"/// Its counts are its lists' lengths" + (", and `next` its pNext chain" if chain else "") + ".")
+        w(f"pub type {s} = {{ " + " ".join(f"{ty} {n};" for _, n, ty in fs) + " };\n")
+        if chain and len(chain) > 1:
+            w(f"/// What may hang from a `{s}`, each at most once.")
+            w(f"pub type {s}Next = " + " | ".join(f"{strip_vk(s)}With{strip_vk(x)}({x})" for x in chain) + ";\n")
+        if s in self.inputs:
+            self.encoder(s, ms, plan, chain, size, off, w)
+        if s in self.outputs:
+            self.decoder(s, ms, fs, size, off, w)
+        bools = [m for m in ms if m.name not in ("sType", "pNext")]
+        if s in self.inputs and bools and all(m.type == "VkBool32" for m in bools):
+            self.feature_ctor(s, fs, w)
+
+    def encoder(self, s, ms, plan, chain, size, off, w):
+        fn = snake(s)
+        st = self.stype(s)
+        fmap = {m.name: f"s.{field(m.name)}" for m in ms}
+        parts, at = [], 0
+        for m in ms:
+            if off[m.name] < at:
+                die(m.where, "overlaps the member before it")
+            if off[m.name] > at:
+                parts.append(f"mem_zero({off[m.name] - at})")
+            if m.name == "sType":
+                e = f"mem_uint({st}, 4)"
+            elif m.name == "pNext":
+                e = "next"
+            else:
+                e = self.in_mem(m, plan[m.name], lambda n: fmap[n])
+            parts.append(e)
+            k = kind_of(self.reg, m.type, m.where)
+            at = off[m.name] + (8 if m.stars else self.size(k) * (self.reg.const(m.array) if m.array else 1))
+        if size > at:
+            parts.append(f"mem_zero({size - at})")
+        body = f"mem_exact(mem_join([{', '.join(parts)}]), {size})"
+        if st is None:
+            w(f"/// The bytes of a `{s}`.\npub Mem enc_{fn}({s} s) {{ return {body}; }}\n")
+        else:
+            w(f"/// The bytes of a `{s}`" + (", its chain hanging from it." if chain else "."))
+            tail = "mem_zero(8)"
+            if chain and len(chain) == 1:
+                if self.next.get(chain[0]):
+                    die(s, "its one chained struct has a chain of its own")
+                tail = f"match (s.next) {{ Some(x) => mem_ptr(at_{snake(chain[0])}(x, mem_zero(8))), None => mem_zero(8) }}"
+            elif chain:
+                tail = f"chain_{fn}(s.next, 0)"
+            w(f"pub Mem enc_{fn}({s} s) {{ return at_{fn}(s, {tail}); }}\n")
+            w(f"// `next` is what its pNext holds.\nMem at_{fn}({s} s, Mem next) {{ return {body}; }}\n")
+        if chain and len(chain) > 1:
+            arms = []
+            tags = []
+            for x in chain:
+                own = f"if (x.next.len() > 0) {{ mem_bad(\"a chained struct with a chain of its own\") }} else {{ at_{snake(x)}(x, r) }}" if self.next.get(x) else f"at_{snake(x)}(x, r)"
+                arms.append(f"{strip_vk(s)}With{strip_vk(x)}(x) => {own}")
+                tags.append(f"{strip_vk(s)}With{strip_vk(x)}(_) => {self.stype(x)}")
+            w(f"Int tag_{fn}({s}Next n) {{ return match (n) {{ {', '.join(tags)} }}; }}\n")
+            w(f"Bool twice_{fn}(List({s}Next) ns, Int i, Int t) {{ return i < ns.len() && (tag_{fn}(ns[i]) == t || twice_{fn}(ns, i + 1, t)); }}\n")
+            w(f"Mem chain_{fn}(List({s}Next) ns, Int i) {{\n    if (i >= ns.len()) {{ return mem_zero(8); }}\n"
+              f"    if (twice_{fn}(ns, i + 1, tag_{fn}(ns[i]))) {{ return mem_bad(\"the same struct twice in a pNext chain\"); }}\n"
+              f"    Mem r = chain_{fn}(ns, i + 1);\n    return mem_ptr(match (ns[i]) {{ {', '.join(arms)} }});\n}}\n")
+
+    def decoder(self, s, ms, fs, size, off, w):
+        fn = snake(s)
+        parts = []
+        for m, n, ty in fs:
+            if n == "next":
+                e = "None" if ty.startswith("Option") else "[]"
+            else:
+                k = kind_of(self.reg, m.type, m.where)
+                at = f"at + {off[m.name]}"
+                if m.array:
+                    c = self.reg.const(m.array)
+                    e = f"get_text(b, {at}, {c})" if k.k == "char" else self.dec_list(k, "b", at, c, m)
+                else:
+                    e = self.dec(k, "b", at, m)
+            parts.append(f".{n} = {e}")
+        w(f"/// The `{s}` in the {size} bytes at `at`.\npub {s} dec_{fn}(List(UInt(8)) b, Int at) {{ return {s} {{{', '.join(parts)}}}; }}\n")
+
+    def feature_ctor(self, s, fs, w):
+        fn = snake(s)[3:]
+        names = [(m, n) for m, n, _ in fs if n != "next"]
+        lst = ", ".join(f'"{m.name}"' for m, _ in names)
+        nx = "".join(f".next = {'None' if ty.startswith('Option') else '[]'}, " for _, n, ty in fs if n == "next")
+        w(f"/// A `{s}` with the named features on, by the registry's names\n/// (`\"{names[0][0].name}\"`), and the rest off; an unknown name is refused.")
+        w(f"pub Result({s}, ForeignError) {fn}_of(List(Str) on) {{\n    Int _n = known_names(\"{s}\", on, [{lst}])?;\n"
+          f"    return Ok({s} {{{nx}{', '.join(f'.{n} = on.contains(' + chr(34) + m.name + chr(34) + ')' for m, n in names)}}});\n}}\n")
+
+    def union(self, s, w):
+        size, _ = self.lay[s]
+        ms = self.reg.members(s)
+        vs, arms = [], []
+        for m in ms:
+            k = kind_of(self.reg, m.type, m.where)
+            if m.stars:
+                die(m.where, "a pointer in a union")
+            v = s + m.name[0].upper() + m.name[1:]
+            if m.array:
+                n = self.reg.const(m.array)
+                vs.append(f"{v}(List({self.rty(k)}))")
+                arms.append(f"{v}(x) => mem_exact({self.enc_list(k, 'x', m)}, {n * self.size(k)})")
+            else:
+                vs.append(f"{v}({self.rty(k)})")
+                arms.append(f"{v}(x) => {self.enc(k, 'x', m)}")
+        w(f"/// The union `{s}`: which member is set, and its value.\npub type {s} = {' | '.join(vs)};\n")
+        w(f"/// The bytes of a `{s}`; those its member leaves are zero.\npub Mem enc_{snake(s)}({s} u) {{ return mem_fit(match (u) {{ {', '.join(arms)} }}, {size}); }}\n")
+        if s in self.outputs:
+            die(s, "a union as an output says nothing of which member it holds")
+
+    # -- the modules
+
+    def types_text(self):
+        self.lists_in, self.lists_out = set(), set()
+        self.commands_body = self.commands()
+        body = []
+        w = body.append
+        for s in self.structs:
+            (self.union if self.reg.types[s].get("category") == "union" else self.struct)(s, w)
+        for s in sorted(self.lists_in):
+            fn = snake(s)
+            w(f"/// The bytes of each `{s}` in a row.\npub Mem encs_{fn}(List({s}) xs) {{ return encs_{fn}_at(xs, 0, ListBuf()); }}\n")
+            w(f"Mem encs_{fn}_at(List({s}) xs, Int i, ListBuf(Mem) acc) {{\n    if (i >= xs.len()) {{ return mem_join(acc.finish()); }}\n    return encs_{fn}_at(xs, i + 1, acc.push(enc_{fn}(xs[i])));\n}}\n")
+        for s in sorted(self.lists_out):
+            fn, size = snake(s), self.lay[s][0]
+            w(f"/// The `n` structs `{s}` in a row at `at`.\npub List({s}) decs_{fn}(List(UInt(8)) b, Int at, Int n) {{ return decs_{fn}_at(b, at, n, ListBuf()); }}\n")
+            w(f"List({s}) decs_{fn}_at(List(UInt(8)) b, Int at, Int n, ListBuf({s}) acc) {{\n    if (n <= 0) {{ return acc.finish(); }}\n    return decs_{fn}_at(b, at + {size}, n - 1, acc.push(dec_{fn}(b, at)));\n}}\n")
+        head = [self.header("vk_types.resid: Vulkan's types, as the GPU host uses them",
+                "A struct is a record without its sType, counts and unmodelled pNext; a\nunion a sum; an enum or flags an Int, checked against the registry's\nvalues when it is encoded; a handle a `Handle` of its type's kind.")]
+        w = head.append
+        w('import "foreign.resid";\n')
+        w("// ─── Handles ─────────────────────────────────────────────────────────\n")
+        for i, h in enumerate(sorted(self.handles)):
+            w(f"/// The kind of a `{h}`.\npub Int vk_kind_{snake(strip_vk(h))}() {{ return {16 + i}; }}\n")
+        w("// ─── Enums and flags ─────────────────────────────────────────────────\n")
+        w("/// A VkResult's name in the registry.\npub Str vk_result_text(Int r) {")
+        for n, v in sorted(self.reg.values["VkResult"].items(), key=lambda x: -x[1]):
+            w(f'    if (r == {v}) {{ return "{n}"; }}')
+        w('    return f"VkResult {r}";\n}\n')
+        used = "\n".join(body) + self.commands_body
+        listed = self.cfg.get("constants", {})
+        for e in self.enums:
+            if f"vk_ranges_{snake(strip_vk(e))}()" in used:
+                w(f"/// The values of `{e}`, as pairs of a first and a last one.\npub List(Int) vk_ranges_{snake(strip_vk(e))}() {{ return {self.ranges(e)}; }}\n")
+            vals = self.reg.values[e]
+            if e in listed:
+                for n in listed[e]:
+                    if n not in vals:
+                        die(e, f"no value {n}")
+                vals = {n: vals[n] for n in listed[e]}
+            for n, v in vals.items():
+                w(f"/// `{n}` of `{e}`.\npub Int {n.lower()}() {{ return {v}; }}\n")
+        w("// ─── Structs and unions ──────────────────────────────────────────────\n")
+        return "\n".join(head) + "\n" + "\n".join(body).rstrip("\n") + "\n"
+
+    def header(self, title, more):
+        text = "\n".join("// " + l if l else "//" for l in more.split("\n"))
+        return (f"// GENERATED by tools/resid-vkgen from the Vulkan registry {self.cfg['registry']['version']}; do not\n"
+                f"// edit: change tools/vkgen/commands.toml and run `tools/resid-vkgen --write`.\n//\n// lib/host/{title}\n// (PLAN-gpu-host.md §6).\n//\n{text}\n")
+
+    def level(self, c):
+        first = self.reg.params(c)[0]
+        t = first.type if not first.stars else ""
+        if t in ("VkInstance", "VkPhysicalDevice"):
+            return "Instance"
+        return "Device" if t in ("VkDevice", "VkQueue", "VkCommandBuffer") else "Global"
+
+    def sig(self, c):
+        r = self.reg.cmds[c].findtext("proto/type")
+        ret = {"VkResult": "i32", "void": "void"}.get(r) or die(c, f"no model for a result of type {r}")
+        ps = []
+        for p in self.reg.params(c):
+            k = kind_of(self.reg, p.type, p.where) if p.type != "VkAllocationCallbacks" else Kind("void")
+            if p.stars or p.array:
+                ps.append("ptr")
+            elif k.k == "float":
+                ps.append("float")
+            elif k.k == "handle":
+                ps.append("i64" if k.wide else "ptr")
+            elif k.n in (4, 8) and k.k != "struct":
+                ps.append(f"i{k.n * 8}")
+            else:
+                die(p.where, "no model for it as an argument")
+        return f"{ret}({','.join(ps)})"
+
+    def commands(self):
+        out = []
+        for c, o in self.cfg["commands"].items():
+            unknown = set(o) - {"parent", "shared", "ends", "unmaps", "size", "from"}
+            if unknown:
+                die(c, f"unknown keys {sorted(unknown)}")
+            out.append(self.command(c, o))
+        return "\n".join(out)
+
+    def arg(self, p, k, v):
+        """A by-value argument, checked: (statement or None, Arg)."""
+        if k.k == "handle":
+            return f'arg_handle({v}, {self.hk(k.of)}, {"true" if p.optional or p.noauto else "false"})'
+        if k.k == "float":
+            return f"ANum(float32_bits({v}))"
+        return f"arg_of({self.enc(k, v, p)})"
+
+    def command(self, c, o):
+        ps = self.reg.params(c)
+        plan, counts = self.plan(ps)
+        fn = snake(c)
+        lev = self.level(c)
+        vkr = self.reg.cmds[c].findtext("proto/type") == "VkResult"
+        succ = (self.reg.cmds[c].get("successcodes") or "VK_SUCCESS").split(",")
+        sig = [f"Vk{lev}Fns t"]
+        args, outs, ret = [], [], []        # ret: (type, expr)
+        ends = None
+        pre = []
+        names = {p.name: p for p in ps}
+        lists = [p for p in ps if plan[p.name][0] == "out" and p.len and p.len in names and names[p.len].stars]
+        if len(lists) > 1:
+            die(c, "two arrays filled at once")
+        two = lists[0] if lists else None
+        firsth = next((p for p in ps if not p.stars and kind_of(self.reg, p.type, p.where).k == "handle"), None)
+
+        def parent():
+            return path(o["parent"]) if o.get("parent") else field(firsth.name) if firsth is not None else "no_handle()"
+
+        def path(q):
+            a, _, b = q.partition(".")
+            if a not in names or (b and plan[a][0] != "ptr"):
+                die(c, f"no parameter {q}")
+            return field(a) + (f".{field(b)}" if b else "")
+
+        def outh(i, k, n):
+            shared = "true" if o.get("shared") else "false"
+            outs.append(f"OutHandle {{.arg = {i}, .at = 0, .kind = {self.hk(k.of)}, .count = {n}, .parent = {parent()}, .shared = {shared}, .size = {path(o['size']) if o.get('size') else 0}, .from = 0}}")
+
+        nout = 0
+        for i, p in enumerate(ps):
+            pl = plan[p.name]
+            t = pl[0]
+            if t == "null":
+                args.append("ANull")
+            elif two is not None and p.name == two.len:
+                args.append("AInOut(mem_uint(n, 4))")
+                nout += 1
+            elif p is two:
+                k = pl[1]
+                if k.k == "struct" and self.stype(k.of) is not None:
+                    die(p.where, "an array of chained outputs")
+                args.append(f"if (n < 0) {{ ANull }} else {{ AOut(n * {self.size(k)}) }}")
+                if k.k == "handle":
+                    outh(i, k, "n")
+                ret.append((f"List({self.rty(k)})", k, p))
+            elif t == "out":
+                k = pl[1]
+                if p.stars == 2 and k.k == "void":
+                    if not {"size", "from", "parent"} <= set(o):
+                        die(p.where, "a mapping without `size`, `from` and `parent`")
+                    args.append("AOut(8)")
+                    outs.append(f"OutHandle {{.arg = {i}, .at = 0, .kind = mapping_kind(), .count = 1, .parent = {parent()}, .shared = false, .size = {path(o['size'])}, .from = {path(o['from'])}}}")
+                    ret.append(("Handle", f"get_handle(a.outs[{nout}], 0, mapping_kind())"))
+                elif p.stars != 1 or k.k in ("void", "char", "union"):
+                    die(p.where, "no model for this output")
+                elif p.len:
+                    # As many as an input says: `n` or `pInfo->n`.
+                    if k.k != "handle":
+                        die(p.where, "no model for an output array but handles")
+                    m = re.fullmatch(r"(\w+)->(\w+)", p.len)
+                    if m:
+                        if m.group(1) not in names or plan[m.group(1)][0] != "ptr":
+                            die(p.where, "its length is of no parameter")
+                        n = f"{field(m.group(1))}.{field(m.group(2))}"
+                    elif p.len in counts:
+                        n = f"{field(counts[p.len][0].name)}.len()"
+                    else:
+                        die(p.where, f"no model for the length `{p.len}`")
+                    pre.append(f"    if ({n} < 0 || {n} > 65536) {{ return Err(ForeignError {{.what = \"{c}\", .why = \"a count out of range\"}}); }}")
+                    args.append(f"AOut({n} * 8)")
+                    outh(i, k, n)
+                    ret.append(("List(Handle)", f"get_handles(a.outs[{nout}], 0, {n}, {self.hk(k.of)})"))
+                elif k.k == "struct" and self.stype(k.of) is not None:
+                    chain = self.next.get(k.of, [])
+                    args.append(f"AInOut({self.blank(k.of, chain)})")
+                    ret.append((k.of, self.dec(k, f"a.outs[{nout}]", "0", p)))
+                    if chain and any(plan[q.name][0] == "out" for q in ps[i + 1:]):
+                        die(p.where, "a chained output that is not the last")
+                    for j, x in enumerate(chain):
+                        ret.append((x, f"dec_{snake(x)}(a.outs[{nout + 1 + j}], 0)"))
+                else:
+                    args.append(f"AOut({self.size(k)})")
+                    if k.k == "handle":
+                        outh(i, k, "1")
+                    ret.append((self.rty(k), self.dec(k, f"a.outs[{nout}]", "0", p)))
+                nout += 1
+            elif t == "value":
+                sig.append(f"{self.rty(pl[1])} {field(p.name)}")
+                args.append(self.arg(p, pl[1], field(p.name)))
+            elif t == "count":
+                if pl[2]:
+                    sig.append(f"Int {field(p.name)}")
+                args.append(f"arg_of({self.in_mem(p, pl, lambda n: field(n))})")
+            else:
+                sig.append(f"{self.in_type(p, pl)} {field(p.name)}")
+                x = self.in_mem(p, pl, lambda n: field(n))
+                args.append(f"arg_ptr({x})")
+        if o.get("ends") or o.get("unmaps"):
+            ends = f"Ends({path(o['ends'])})" if o.get("ends") else f"EndsMapping({path(o['unmaps'])})"
+        elif re.match(r"vk(Destroy|Free|Unmap|Reset)", c):
+            die(c, "it ends handles: say which (`ends`)")
+        more = [x for x in succ if x not in ("VK_SUCCESS", "VK_INCOMPLETE")]
+        if more and ret:
+            die(c, f"no model for an output beside {more}")
+        call = lambda: (f'foreign_call("{c}", t.{fn[3:]}, [{", ".join(args)}], [{", ".join(outs)}], {ends or "EndsNone"}, {"true" if vkr else "false"})')
+        check = f'    Int r = vk_check("{c}", a.result)?;\n' if vkr else ""
+        params = ", ".join(sig)
+        ptext = ", ".join(x.split(" ")[-1] for x in sig)
+        what = f"/// `{c}`"
+        if two is not None:
+            ty, k, p = ret[0]
+            body = (f"{what}: every one, asking for their number first.\n@requires(foreign)\npub Result({ty}, ForeignError) {fn}({params}) {{ return {fn}_try({ptext}, -1, 8); }}\n\n"
+                    f"// `n` of them (-1: how many are there), `left` tries before giving up on\n// a number that keeps growing.\n@requires(foreign)\nResult({ty}, ForeignError) {fn}_try({params}, Int n, Int left) {{\n")
+            # The first call has no array and so writes no handle.
+            cl = call().replace("mem_uint(n, 4)", "mem_uint(max(n, 0), 4)").replace(".count = n,", ".count = max(n, 0),")
+            if outs:
+                cl = cl.replace(f"[{', '.join(outs)}]".replace(".count = n,", ".count = max(n, 0),"), f"if (n < 0) {{ [] }} else {{ [{', '.join(outs)}] }}".replace(".count = n,", ".count = max(n, 0),"))
+            body += f"    Answer a = {cl}?;\n{check}    Int m = get_int(a.outs[0], 0, 4);\n"
+            body += (f'    if (m > 65536 || left == 0) {{ return Err(ForeignError {{.what = "{c}", .why = "too many, or a number that keeps growing"}}); }}\n'
+                     f"    if (n < 0{' || r == 5' if vkr else ''}) {{ return {fn}_try({ptext}, {'if (n < 0) { m } else { max(m, n) * 2 + 1 }' if vkr else 'm'}, left - 1); }}\n"
+                     f"    return Ok({self.dec_list(k, 'a.outs[1]', '0', 'min(m, n)', p)});\n}}\n")
+            return body
+        if len(ret) > 1:
+            ty = c[0].upper() + c[1:] + "Out"
+            fnames = [snake(strip_vk(t)) for t, _ in ret]
+            decl = f"/// What `{c}` answers: the struct it takes, and each chained to it.\npub type {ty} = {{ " + " ".join(f"{t} {n};" for (t, _), n in zip(ret, fnames)) + " };\n\n"
+            val = f"{ty} {{{', '.join(f'.{n} = {x}' for n, (_, x) in zip(fnames, ret))}}}"
+        elif ret:
+            decl, ty, val = "", ret[0][0], ret[0][1]
+        else:
+            decl, ty, val = "", "Int", "r" if vkr else "0"
+        note = f"; its result, {' or '.join(str(self.reg.values['VkResult'][x]) + ' (' + x + ')' for x in succ)}" if more else ""
+        cs = check if ret else check.replace("    Int r = ", "    Int r = ")
+        return (f"{decl}{what}{note}.\n@requires(foreign)\npub Result({ty}, ForeignError) {fn}({params}) {{\n" + "".join(x + "\n" for x in pre) +
+                f"    Answer a = {call()}?;\n{cs}    return Ok({val});\n}}\n")
+
+    def blank(self, s, chain):
+        """An output struct before the call: its sType, its chain, zeros."""
+        nx = "mem_zero(8)"
+        for x in reversed(chain):
+            nx = f"mem_ptr_out({self.blank1(x, nx)})"
+        return self.blank1(s, nx)
+
+    def blank1(self, s, nx):
+        size, off = self.lay[s]
+        if off["pNext"] != 8:
+            die(s, "pNext is not at 8")
+        return f"mem_join([mem_uint({self.stype(s)}, 4), mem_zero(4), {nx}, mem_zero({size - 16})])"
+
+    def commands_text(self):
+        w = []
+        w.append(self.header("vk_commands.resid: the Vulkan commands the GPU host may call",
+                 "Each takes the table of its level's functions, then its parameters\nwithout the allocator, counts and outputs, and answers its outputs, or\nwhy it failed. A command the driver lacks fails when it is called."))
+        w.append('import "foreign.resid";\nimport "vk_types.resid";\n')
+        w.append("// ─── The functions ───────────────────────────────────────────────────\n")
+        by = {"Global": [], "Instance": [], "Device": []}
+        for c in self.cfg["commands"]:
+            by[self.level(c)].append(c)
+        get = {"Global": "getter, 0", "Instance": "g.get_instance_proc_addr, instance.id", "Device": "i.get_device_proc_addr, dev.id"}
+        extra = {"Global": "get_instance_proc_addr", "Instance": "get_device_proc_addr", "Device": None}
+        doc = {"Global": "The functions there are before an instance.", "Instance": "An instance's functions, gone when it is destroyed.", "Device": "A device's functions, gone when it is destroyed."}
+        for lev, cs in by.items():
+            fs = ([extra[lev]] if extra[lev] else []) + [snake(c)[3:] for c in cs]
+            w.append(f"/// {doc[lev]}\n///\n/// Each is its number in the runtime, 0 for one the driver lacks.\npub type Vk{lev}Fns = {{ {' '.join(f'Int {f};' for f in fs)} }};\n")
+            rows = [f'.{snake(c)[3:]} = resid_foreign_proc({get[lev]}, "{c}", "{self.sig(c)}")' for c in cs]
+            if lev == "Global":
+                w.append("/// Opens the Vulkan loader or driver `path` (`\"libvulkan.so.1\"`) and finds\n/// its first functions.\n@requires(foreign)\npub Result(VkGlobalFns, ForeignError) vk_open(Str path) {\n"
+                         "    Int lib = foreign_library(path)?;\n    Int getter = foreign_function(\"vkGetInstanceProcAddr\", resid_foreign_sym(lib, \"vkGetInstanceProcAddr\", \"ptr(ptr,ptr)\"))?;\n"
+                         f"    return Ok(VkGlobalFns {{.get_instance_proc_addr = getter, {', '.join(rows)}}});\n}}\n")
+            elif lev == "Instance":
+                w.append("/// The functions of `instance`.\n@requires(foreign)\npub VkInstanceFns vk_instance_fns(VkGlobalFns g, Handle instance) {\n"
+                         f"    return VkInstanceFns {{.get_device_proc_addr = resid_foreign_proc(g.get_instance_proc_addr, instance.id, \"vkGetDeviceProcAddr\", \"ptr(ptr,ptr)\"), {', '.join(rows)}}};\n}}\n")
+            else:
+                w.append(f"/// The functions of device `dev`.\n@requires(foreign)\npub VkDeviceFns vk_device_fns(VkInstanceFns i, Handle dev) {{\n    return VkDeviceFns {{{', '.join(rows)}}};\n}}\n")
+        w.append("// A negative VkResult as an error.\nResult(Int, ForeignError) vk_check(Str what, Int r) {\n    return if (r < 0) { Err(ForeignError {.what = what, .why = vk_result_text(r)}) } else { Ok(r) };\n}\n")
+        w.append("// ─── The commands ────────────────────────────────────────────────────\n")
+        w.append(self.commands_body)
+        return "\n".join(w).rstrip("\n") + "\n"
+
+
+class Struct:
+    """A struct reached by its name alone (from a pNext list)."""
+
+    def __init__(self, s):
+        self.type = s
+        self.name = self.where = s
+        self.stars, self.const, self.array, self.len, self.optional, self.noauto = 0, True, None, None, False, False
+
+
+# ─── The committed part of the registry ──────────────────────────────────
+
+def extract(full, cfg):
+    """The elements of the registry that generation reads."""
+    reg = Registry(full)
+    g = Gen(reg, cfg)
+    keep = set(g.structs) | set(g.handles) | set(g.enums) | {"VkStructureType", "VkResult"}
+    todo = [m.type for s in g.structs for m in reg.members(s)] + [p.type for c in cfg["commands"] for p in reg.params(c)]
+    while todo:
+        n = todo.pop()
+        if n in keep and n not in reg.types:
+            continue
+        t = reg.types.get(n)
+        if t is None:
+            continue
+        keep.add(n)
+        for x in (t.get("alias"), t.findtext("type") if t.get("category") in ("basetype", "bitmask") else None, t.get("requires"), t.get("bitvalues")):
+            if x and x not in keep:
+                todo.append(x)
+    enums = {n for n in keep if n in reg.enums} | {"API Constants"}
+    stypes = {reg.members(s)[0].values for s in g.structs if reg.members(s)[0].name == "sType"}
+    root = ET.Element("registry")
+    root.append(ET.Comment(" Cut from vk.xml by tools/resid-vkgen (see registry.toml). "
+                           "Copyright 2015-2024 The Khronos Group Inc. SPDX-License-Identifier: Apache-2.0 OR MIT "))
+    ty = ET.SubElement(root, "types")
+    for t in full.find("types"):
+        n = t.get("name") or t.findtext("name")
+        if n in keep and for_vulkan(t) and t is reg.types[n]:
+            ty.append(t)
+    for e in full.findall("enums"):
+        if e.get("name") in enums:
+            root.append(e)
+    cs = ET.SubElement(root, "commands")
+    for c in cfg["commands"]:
+        cs.append(reg.cmds[c])
+    ex = ET.Element("extensions")
+    for f in list(full.findall("feature")) + list(full.findall("extensions/extension")):
+        att = {k: f.get(k) for k in ("api", "name", "number", "supported") if f.get(k)}
+        new = ET.Element(f.tag, att)
+        for r in f.findall("require"):
+            xs = [x for x in r.findall("enum") if x.get("extends") in enums and not x.get("alias") and (x.get("extends") != "VkStructureType" or x.get("name") in stypes)]
+            if xs:
+                nr = ET.SubElement(new, "require", {k: r.get(k) for k in ("api",) if r.get(k)})
+                nr.extend(xs)
+        if len(new):
+            (root if f.tag == "feature" else ex).append(new)
+    root.append(ex)
+    tidy(root)
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + ET.tostring(root, encoding="unicode") + "\n"
+
+
+LEAVES = ("member", "param", "proto")
+SPACED = ("registry", "types", "enums", "commands", "command", "require", "feature", "extensions", "extension")
+
+
+def tidy(e):
+    """Drops comments and aliases of values, and puts one element a line. The
+    C text inside a member, a parameter or a basic type is left as it is."""
+    e.attrib.pop("comment", None)
+    for c in list(e):
+        if c.tag == "comment" or (c.tag == "enum" and c.get("alias")):
+            if e.tag in LEAVES and c.tail:
+                die(c.text, "C text after a comment")
+            e.remove(c)
+    if e.tag in SPACED or (e.tag == "type" and e.find("member") is not None):
+        e.text = "\n"
+        for c in e:
+            c.tail = "\n"
+            if isinstance(c.tag, str):
+                tidy(c)
+
+
+def load_cfg():
+    with open(os.path.join(IN, "commands.toml"), "rb") as f:
+        cfg = tomllib.load(f)
+    with open(os.path.join(IN, "registry.toml"), "rb") as f:
+        cfg["registry"] = tomllib.load(f)
+    if not re.fullmatch(r"[0-9.]+", cfg["registry"]["version"]):
+        die("registry.toml", "a version that is not numbers and dots")
+    return cfg
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Generate lib/host/vk_*.resid from the Vulkan registry.")
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--write", action="store_true")
+    g.add_argument("--check", action="store_true")
+    g.add_argument("--extract", metavar="FILE")
+    g.add_argument("--headers", metavar="DIR")
+    ap.add_argument("--out", default=os.path.join(ROOT, "lib", "host"))
+    a = ap.parse_args()
+    cfg = load_cfg()
+    xml = os.path.join(IN, "registry.xml")
+    if a.extract:
+        with open(a.extract, "rb") as f:
+            data = f.read()
+        if hashlib.sha256(data).hexdigest() != cfg["registry"]["sha256"]:
+            die(a.extract, "not the registry that registry.toml pins")
+        with open(xml, "w") as f:
+            f.write(extract(ET.fromstring(data), cfg))
+        print("wrote", xml)
+        return 0
+    reg = Registry(ET.parse(xml).getroot())
+    gen = Gen(reg, cfg)
+    if a.headers:
+        real = layouts(reg, gen.structs, a.headers)
+        bad = [s for s in gen.structs if real[s] != gen.lay[s]]
+        print(f"{len(gen.structs)} structs, {len(bad)} laid out otherwise in the headers" + "".join(f"\n  {s}" for s in bad))
+        return 1 if bad else 0
+    files = {"vk_types.resid": gen.types_text()}
+    files["vk_commands.resid"] = gen.commands_text()
+    bad = 0
+    for n, t in files.items():
+        p = os.path.join(a.out, n)
+        if a.write:
+            with open(p, "w") as f:
+                f.write(t)
+            print("wrote", p)
+            continue
+        have = open(p).read() if os.path.exists(p) else ""
+        if have != t:
+            bad = 1
+            sys.stdout.writelines(list(difflib.unified_diff(have.splitlines(True), t.splitlines(True), p, "generated"))[:40])
+    if a.check:
+        print("resid-vkgen: " + ("lib/host/ differs from what the registry gives" if bad else f"{len(files)} files up to date"))
+    return bad
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except VkgenError as e:
+        print(f"resid-vkgen: {e}", file=sys.stderr)
+        sys.exit(2)

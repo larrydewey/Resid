@@ -1,0 +1,3 @@
+// `foreign` has no modes (E0213, spec §51.3).
+@requires(foreign(readonly))
+Int main() { return 0; }

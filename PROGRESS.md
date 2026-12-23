@@ -27,6 +27,50 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzm. Calls into a Vulkan driver (2026-12-23)
+
+Phase H2 of `PLAN-gpu-host.md`. Resid code in `lib/host/` calls a shared
+library: a request of bytes, laid out by `runtime/rt/foreign.resid` between
+pages that fault, with handles in a table whose entries end with their
+parents, and no address ever in the program. `tools/resid-vkgen` generates
+47 commands and 45 structs from the Khronos registry (1.3.275) and refuses
+any shape it has no model for. On lavapipe a Resid program makes an instance
+and a device, fills a buffer, clears an image, waits on a timeline and reads
+the bytes back; misuse is refused before the driver sees it. Found on the way
+and fixed: output handles were first taken from buffers the caller had filled
+(a forged handle), values left behind by a failed call would have come back
+as numbers, and nothing held a mapping inside its memory.
+
+Checked: fixed point and a clean boot; foreign 30/0 (4 of them 800,000 damaged requests each), the Vulkan run also under
+Khronos's validation layer with synchronization checks; conformance 1017/9,
+static and hosted (8 `device_*`, IPv6 loopback: the container's); runtime
+140/0, tls 266/0, crypto 21930/0, ct 108/0, http 6/0, reduce 29/0, labels
+14/0, lsp 20/0; graph 1446/1, own 32/1, pkg 130/1 and devgen 17/1, whose failures
+v0.17.0 has here too; attest 95/0, ml 1949/0, device 62/20 as on v0.17.0.
+Not run: spdm, any real GPU driver, any ARM.
+
+The driver runs in the host's own process, so a bug in it can still write
+anywhere there. Confining that process is the next phase (P3).
+
+
+### 0zzl. Programs that link the system C library (2026-12-23)
+
+Phase H1 of `PLAN-gpu-host.md`: `--target x86_64-linux-hosted`, for the GPU
+host, which must load a vendor's Vulkan driver. The program behaves as its
+static build does; the C library starts it and its threads, and it exports
+nothing. Its runtime is a third committed IR file, `build/boot/rt-hosted.ll`.
+The plan refused every name the C library reserves (E0315); programs use names
+like `dup` and `floor` as their own, and hidden symbols make that safe, so only
+the names the hosted runtime itself calls are refused.
+
+Checked: fixed point and a clean boot; conformance built for the hosted
+target 1014 passed, 9 failed, the same as for the static one (8 `device_*`,
+IPv6 loopback: the container's); runtime 140/0, tls 266/0, crypto 21930/0,
+ct 108/0, http 6/0, reduce 29/0, labels 14/0; graph 1442/1, own 32/1 and
+pkg 130/1, with only the failures v0.17.0 has there too. Not run: attest,
+device, ml, spdm, and any real GPU driver.
+
+
 ### 0zzk. Shared memory in one file (2026-12-23)
 
 Phase S1 of `PLAN-gpu-host.md` (branch `claude/gpu-host-plan`). Memory another

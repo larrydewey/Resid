@@ -1,0 +1,28 @@
+version 1.3 or later true, extensions true, named true
+vkCreateInstance: VK_ERROR_EXTENSION_NOT_PRESENT
+asked again, the same: true
+a name true, images of true, 3 counts
+timeline true, sync2 true, robust true
+device extensions true
+a graphics queue true
+VkPhysicalDeviceVulkan13Features: it has no syncronization2
+vkCreateDevice: argument 2: the same struct twice in a pNext chain
+vkWaitSemaphores: argument 2: semaphoreCount must not be 0
+vkCreateBuffer: argument 2: 1099511627776 has bits that are no VkBufferUsageFlags
+vkCreateBuffer: argument 2: 7 is no value of VkSharingMode
+vkCreateImage: argument 2: 999 is no value of VkFormat
+vkBindBufferMemory: argument 2: a null handle where one is required
+vkBindBufferMemory: argument 2: a handle of another type
+vkMapMemory: the mapping is not inside the memory it is of
+vkCreateShaderModule: argument 2: 5 bytes, not a multiple of 4
+vkCmdClearColorImage: argument 4: 12 bytes where there must be 16
+not yet: 2, at 0
+vkWaitSemaphores: argument 2: lists of different lengths for semaphoreCount
+done: 0, at 5
+the image [255, 0, 51, 255], the fill [120, 86, 52, 18] [120, 86, 52, 18]
+vkMapMemory: the memory is mapped already
+mapping_read: not a range of a live mapping
+vkBeginCommandBuffer: a handle is not a live one of the right type
+vkFreeMemory: a handle is not a live one of the right type
+vkDeviceWaitIdle: the library does not have this function, or what it was looked up for is gone
+vkEnumeratePhysicalDevices: the library does not have this function, or what it was looked up for is gone

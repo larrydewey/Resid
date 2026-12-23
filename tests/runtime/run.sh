@@ -1820,6 +1820,30 @@ if command -v qemu-aarch64 > /dev/null && [ -n "$A64GCC" ] && [ -f /usr/aarch64-
 else
     echo "skip shm_ops on aarch64: no qemu-aarch64 or cross libc"
 fi
+# The hosted target (--target x86_64-linux-hosted, PLAN-gpu-host.md §5): it
+# behaves as the static build does, exports nothing, needs only the C
+# library, and a library loaded into it (hosted/preload.c) reaches libc's
+# functions, not the program's own of the same name; a stack overflow on a
+# thread of the C library's is reported as on our own.
+ho_ok=1; ho_why=""
+for o in -O2 -O0; do
+    (cd "$ROOT" && "$COMPILER" tests/runtime/hosted/main.resid $o -o "$W/ho_static" && "$COMPILER" tests/runtime/hosted/main.resid $o --target x86_64-linux-hosted -o "$W/ho_main") > "$W/ho.log" 2>&1 \
+        || { ho_ok=0; ho_why="$ho_why build $o: $(grep -m1 -i error "$W/ho.log")"; continue; }
+    HOSTED_T=yes timeout 60 "$W/ho_static" one > "$W/ho_static.out" 2>&1; rs=$?
+    HOSTED_T=yes timeout 60 "$W/ho_main" one > "$W/ho_main.out" 2>&1; rm=$?
+    [ "$rs" = 7 ] && [ "$rm" = 7 ] && cmp -s "$W/ho_static.out" "$W/ho_main.out" || { ho_ok=0; ho_why="$ho_why run $o: exit $rm, static $rs"; }
+    [ -z "$(nm -D --defined-only "$W/ho_main")" ] || { ho_ok=0; ho_why="$ho_why $o exports $(nm -D --defined-only "$W/ho_main" | head -2 | tr '\n' ' ')"; }
+    [ "$(readelf -dW "$W/ho_main" | grep -c NEEDED)" = 1 ] && readelf -dW "$W/ho_main" | grep -q "NEEDED.*libc.so.6" && readelf -dW "$W/ho_main" | grep -q "NOW" || { ho_ok=0; ho_why="$ho_why $o libraries"; }
+    clang -shared -fPIC -O2 hosted/preload.c -o "$W/ho_pre.so" 2>> "$W/ho.log" \
+        && HOSTED_T=yes LD_PRELOAD="$W/ho_pre.so" timeout 60 "$W/ho_main" one > "$W/ho_pre.out" 2> "$W/ho_pre.err"
+    cmp -s "$W/ho_pre.out" "$W/ho_static.out" && grep -qx "library ok" "$W/ho_pre.err" || { ho_ok=0; ho_why="$ho_why $o preload: $(tr '\n' ' ' < "$W/ho_pre.err")"; }
+done
+for p in main spawn; do
+    (cd "$ROOT" && "$COMPILER" "tests/runtime/overflow/$p.resid" --target x86_64-linux-hosted -o "$W/ho_ov_$p") > "$W/ho.log" 2>&1
+    RESID_STACK_MB=16 RESID_SPAWN_STACK_MB=16 timeout 60 "$W/ho_ov_$p" > "$W/ho_ov.out" 2> "$W/ho_ov.err"; rc=$?
+    [ "$rc" = 121 ] && [ "$(cat "$W/ho_ov.out")" = "before" ] && grep -qF "$ov_msg" "$W/ho_ov.err" || { ho_ok=0; ho_why="$ho_why overflow $p: exit $rc"; }
+done
+if [ "$ho_ok" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL hosted target:$ho_why"; fi
 # Locks and done words are atomics in the ARM runtime (read, not run).
 if ord="$(python3 -I "$ROOT/tests/runtime/a64_order.py" "$ROOT/build/boot/rt-aarch64.ll")"; then
     pass=$((pass + 1))

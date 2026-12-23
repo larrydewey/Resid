@@ -79,7 +79,7 @@ Int env_find(Int e, Int name, Int nl) {
     return env_find(e + 8, name, nl);
 }
 
-pub Int c_fork() { return resid_raw_syscall(56, 17, 0, 0, 0, 0, 0); }   // clone(SIGCHLD): fork
+pub Int c_fork() { return if (hosted()) { host_fork() } else { resid_raw_syscall(56, 17, 0, 0, 0, 0, 0) }; }   // clone(SIGCHLD): fork
 
 pub Int c_execv(Int path, Int argv) { return resid_raw_syscall(59, path, argv, envp(), 0, 0, 0); }
 

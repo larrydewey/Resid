@@ -1300,7 +1300,7 @@ Str at_pins_at(List(Str) pins, Int i, Str stdroot, Str rtpath) {
     Int eq = str_find_char(pins[i], 61, 0);
     Str rel = str_slice(pins[i], 0, eq);
     Str want = str_slice(pins[i], eq + 1, str_len(pins[i]));
-    Bool rt = rel == "rt.ll" || rel == "rt-aarch64.ll";
+    Bool rt = rel == "rt.ll" || rel == "rt-aarch64.ll" || rel == "rt-hosted.ll";
     Bool skip = rt && !str_ends_with(rtpath, "/" + rel) && rtpath != rel;
     Str path = if (rt) { rtpath } else { stdroot + rel };
     Str got = if (skip) { want } else if (filesystem.exists(path)) { hex_encode(filesystem.sha256(path)) } else { "" };

@@ -1,0 +1,56 @@
+// Damaged requests: whatever the words say, the runtime refuses the call or
+// makes it safely. The function called (t_number) only reads its argument,
+// so a crash or an overrun here is the engine's.
+import "foreign.resid";
+
+type Tally = { Int made; Int refused; };
+
+Int next(Int s) { return wrapping_add(wrapping_mul(s, 6364136223846793005), 1442695040888963407); }
+Int pick(Int s, Int n) { return ((s >> 33) & 1073741823) % n; }
+
+// A word that is likely to be near a limit, or any at all.
+Int odd(Int s, Int len) {
+    List(Int) xs = [0, 1, -1, 2, 3, 8, 16, 17, 24, 63, 64, len, len - 1, len + 1, 65535, 65536, 65537, 1048577, 67108863, 67108864, 2147483647, 4294967296, 9223372036854775807, -9223372036854775807, -8, -48];
+    Int i = pick(s, xs.len() + 2);
+    return if (i < xs.len()) { xs[i] } else { s };
+}
+
+List(UInt(8)) damage(List(UInt(8)) r, Int s, Int times) {
+    if (times <= 0) { return r; }
+    Int a = next(s);
+    Int b = next(a);
+    if (pick(a, 12) == 0) { return damage(r[0..pick(b, r.len() + 1)], b, times - 1); }
+    if (r.len() < 8) { return r; }
+    Int at = pick(b, r.len() / 8) * 8;
+    List(UInt(8)) w = mem_int(odd(next(b), r.len()), 8).bytes;
+    return damage(r[0..at].concat(w).concat(r[at + 8..r.len()]), next(b), times - 1);
+}
+
+@requires(foreign)
+Tally go(Int f, List(UInt(8)) base, Int s, Int left, Tally t) {
+    if (left <= 0) { return t; }
+    List(UInt(8)) a = resid_foreign_call(f, damage(base, s, 1 + pick(s, 3)));
+    Bool ok = a.len() >= 16 && get_int(a, 0, 8) == 0;
+    return go(f, base, next(next(s)), left - 1, Tally {.made = t.made + (if (ok) { 1 } else { 0 }), .refused = t.refused + (if (ok) { 0 } else { 1 })});
+}
+
+// The second argument's length is the seed.
+@requires(foreign, args)
+Int main() {
+    Int l = match (foreign_library(args.get(1))) { Ok(v) => v, Err(_) => 0 };
+    Int mk = resid_foreign_sym(l, "t_make", "i32(ptr,i32,ptr)");
+    Int f = resid_foreign_sym(l, "t_number", "i32(ptr)");
+    OutHandle o = OutHandle {.arg = 2, .at = 0, .kind = 16, .count = 1, .parent = no_handle(), .shared = false, .size = 64, .from = 0};
+    Handle p = match (foreign_call("t_make", mk, [ANull, ANum(0), AOut(8)], [o], EndsNone, true)) { Ok(a) => get_handle(a.outs[0], 0, 16), Err(_) => no_handle() };
+    // One good request with every part: pointers two deep, a handle in a
+    // buffer, an output, and handles written to it.
+    Mem deep = mem_join([mem_int(7, 8), mem_ptr(mem_join([mem_int(9, 8), mem_handle(p, 16, false), mem_ptr_out(mem_zero(24))])), mem_zero(16)]);
+    Req good = request([AHandle(p)], [], EndsNone, false);
+    Req rich = request([AIn(deep)], [], EndsNone, true);
+    Int seed = str_len(args.get(2)) * 7919;
+    Tally t1 = go(f, good.bytes, seed + 1, 400000, Tally {.made = 0, .refused = 0});
+    Tally t2 = go(f, rich.bytes, seed + 2, 400000, Tally {.made = 0, .refused = 0});
+    Int again = match (foreign_function("t_number", resid_foreign_sym(l, "t_number", "i32(ptr)"))) { Ok(g) => g, Err(_) => 0 };
+    println(f"both ways taken {t1.made > 0 && t1.refused > 0 && t2.made > 0 && t2.refused > 0}, still answers {again != 0}");
+    return 0;
+}

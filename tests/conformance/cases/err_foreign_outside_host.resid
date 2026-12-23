@@ -1,0 +1,4 @@
+// Foreign calls are for the standard library's lib/host/ alone (E0313),
+// whatever a program is granted and whichever target it is built for.
+@requires(foreign)
+Int main() { return resid_foreign_open("libc.so.6"); }

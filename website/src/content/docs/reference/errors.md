@@ -81,6 +81,9 @@ network]`.
 | `E0290` | a program that reaches `lib/verify/` built against a closure or runtime this compiler was not released with (or with `-rt`/`-rtr`); `--verify-lib-dev` lifts it |
 | `E0299` | a declaration of a built-in record other than the built-in one: `RegionError` must be `{ Str message; }` and `SourceLoc` `{ Str file; Int line; Int col; }`, since the runtime and the compiler make their values with those fields |
 | `E0301` | a known value violates its constraint type |
+| `E0313` | a foreign call (`resid_foreign_*`) outside the standard library's `lib/host/`, or one whose function name or C type is not a string literal the compiler can read |
+| `E0314` | a program holds a foreign call, but its entry is not in the standard library's `lib/host/` or it is not built for the hosted target |
+| `E0315` | a program for the hosted target (`--target x86_64-linux-hosted`) defines a function whose name the runtime calls in the C library, such as `fork` |
 | `E0401` | a builder is not consumed on some path |
 | `E0402` | a builder is used twice |
 | `E0403` | a builder is used inside a loop (its body or a `while` condition) or lambda it was not created in |

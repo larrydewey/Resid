@@ -3352,6 +3352,31 @@ ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) p
         if (argtys == "Int") { return ERes {.pos = pos, .ty = if (name == "resid_disp_close") { "Bool" } else { "Int" }, .err = ""}; }
         return ERes {.pos = pos, .ty = "", .err = name + " expects (Int), got (" + argtys + ")"};
     }
+    // Calls to a shared library, for lib/host/ (runtime/rt/foreign.resid, E0313).
+    if (name == "resid_foreign_open") {
+        if (builtin_args(argtys, "Str")) { return ERes {.pos = pos, .ty = "Int", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_open expects (Str), got (" + argtys + ")"};
+    }
+    if (name == "resid_foreign_sym") {
+        if (builtin_args(argtys, "Int,Str,Str")) { return ERes {.pos = pos, .ty = "Int", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_sym expects (Int, Str, Str), got (" + argtys + ")"};
+    }
+    if (name == "resid_foreign_proc") {
+        if (builtin_args(argtys, "Int,Int,Str,Str")) { return ERes {.pos = pos, .ty = "Int", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_proc expects (Int, Int, Str, Str), got (" + argtys + ")"};
+    }
+    if (name == "resid_foreign_call") {
+        if (builtin_args(argtys, "Int,List(UInt(8))")) { return ERes {.pos = pos, .ty = "List(UInt(8))", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_call expects (Int, List(UInt(8))), got (" + argtys + ")"};
+    }
+    if (name == "resid_foreign_map_get") {
+        if (builtin_args(argtys, "Int,Int,Int")) { return ERes {.pos = pos, .ty = "List(UInt(8))", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_map_get expects (Int, Int, Int), got (" + argtys + ")"};
+    }
+    if (name == "resid_foreign_map_put") {
+        if (builtin_args(argtys, "Int,Int,List(UInt(8))")) { return ERes {.pos = pos, .ty = "Bool", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_map_put expects (Int, Int, List(UInt(8))), got (" + argtys + ")"};
+    }
     if (name == "resid_disp_shm_put") {
         if (builtin_args(argtys, "Int,Int,List(Int),Int")) { return ERes {.pos = pos, .ty = "Bool", .err = ""}; }
         return ERes {.pos = pos, .ty = "", .err = "resid_disp_shm_put expects (Int, Int, List(Int), Int), got (" + argtys + ")"};

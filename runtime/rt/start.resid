@@ -41,12 +41,12 @@ pub Int rt_start(Int sp, Int dyn) {
 }
 
 // The kernel's page size: 4 KB on x86-64; 4, 16 or 64 KB on AArch64.
-Int pagesz_w() { return resid_raw_global("rt_pagesz", 8); }
+pub Int pagesz_w() { return resid_raw_global("rt_pagesz", 8); }
 pub Int page_size() { return if (ld64(pagesz_w()) > 0) { ld64(pagesz_w()) } else { 4096 }; }
 
 // AT_SECURE plus one, as resid_start found it: 0 when resid_start did not
 // run (a C harness's main), and at_secure reads /proc/self/auxv instead.
-Int secure_w() { return resid_raw_global("rt_at_secure", 8); }
+pub Int secure_w() { return resid_raw_global("rt_at_secure", 8); }
 
 // Whether the kernel started this process in secure mode (set-id, file
 // capabilities, an LSM transition): 1 also when that cannot be read.
@@ -76,7 +76,7 @@ Int auxv_get_or(Int a, Int key, Int none) {
 pub Int sigchld_default() { return sigchld_default_at(resid_raw_tls("sigchld", 64)); }
 
 // The same with 64 bytes of scratch at b (two struct sigaction).
-Int sigchld_default_at(Int b) {
+pub Int sigchld_default_at(Int b) {
     _ = resid_raw_fill(b, 0, 64);
     if (resid_raw_syscall(13, 17, 0, b, 8, 0, 0) != 0 || ld64(b) != 1) { return 0; }   // rt_sigaction(SIGCHLD); SIG_IGN is 1
     return resid_raw_syscall(13, 17, b + 32, 0, 8, 0, 0);
@@ -242,6 +242,8 @@ pub Int thread_spawn_rec(Int rec, Int fn, Int arg, Int stack) {
     _ = resid_raw_syscall(10, stk, guard, 0, 0, 0, 0);   // mprotect PROT_NONE
     _ = st64(rec + 32, stk) + st64(rec + 40, size);
     _ = segv_install();
+    // On the hosted target the C library starts the thread.
+    if (hosted()) { return if (host_thread(rec, stk + guard, stack) == 0) { rec } else { sys_munmap(stk, size) * 0 + c_free(rec) * 0 }; }
     // The child pops its entry and argument off its new stack.
     Int top = (stk + guard + stack) & (0 - 16);
     Int sp = top - 16;
@@ -297,6 +299,11 @@ Int segv_install() {
     _ = st64(sa + 16, resid_raw_fn("resid_sigreturn"));
     _ = st64(sa + 24, 0);                                         // no signal blocked beyond SIGSEGV
     _ = st64(on, 1);
+    // A handler the driver of a hosted program set first stays.
+    if (hosted()) {
+        Int old = resid_raw_global("rt_segv_old", 32);
+        if (resid_raw_syscall(13, 11, 0, old, 8, 0, 0) != 0 || ld64(old) != 0) { return 0; }
+    }
     return resid_raw_syscall(13, 11, sa, 0, 8, 0, 0);            // rt_sigaction(SIGSEGV)
 }
 
@@ -344,7 +351,7 @@ pub Int rt_stack_left() {
 
 // Wait for the thread to finish; its result. The record goes.
 pub Int thread_join(Int rec) {
-    _ = futex_wait_zero(rec + 24);
+    _ = if (hosted()) { host_join(ld64(rec + 24)) } else { futex_wait_zero(rec + 24) };
     Int res = ld64(rec + 16);
     _ = sys_munmap(ld64(rec + 32), ld64(rec + 40));
     return c_free(rec) * 0 + res;

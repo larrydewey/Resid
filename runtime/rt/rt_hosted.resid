@@ -1,0 +1,7 @@
+// The runtime of the hosted target (--target x86_64-linux-hosted,
+// PLAN-gpu-host.md §5), lowered into build/boot/rt-hosted.ll: the same
+// modules as rt.resid, with the system C library's entry points
+// (hosted.resid) in place of host_none.resid's stand-ins.
+import "rt_all.resid";
+import "hosted.resid";
+import "foreign.resid";

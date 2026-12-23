@@ -1,0 +1,510 @@
+// lib/host/foreign.resid: calls to a shared library's functions, for the
+// GPU host (PLAN-gpu-host.md §6). Only modules in this directory may use
+// the runtime's resid_foreign_* entries (E0313), and only a program whose
+// entry is in it may hold them (E0314).
+//
+// What C takes a pointer to is a `Mem` here: bytes, and at which of their
+// offsets a pointer to another Mem, or a handle, belongs. A struct in a
+// struct or in an array is its Mem joined to its neighbours', a pointer to
+// a struct is `mem_ptr` of it, so the generated encoders (lib/host/vk_*)
+// only join pieces. `foreign_call` flattens the tree into one request; the
+// runtime (runtime/rt/foreign.resid) places the bytes, writes the
+// addresses and checks every handle. No code here ever has an address.
+
+/// Why a foreign call was not made, or what it answered.
+///
+/// `what` names the function or the value, `why` says what is wrong with it.
+pub type ForeignError = { Str what; Str why; };
+
+/// A handle the library gave: `kind` is its type's number, `id` its entry
+/// in the runtime's table. An `id` of 0 is the null handle.
+///
+/// It says nothing about the library's own value, and one made up is
+/// refused by the runtime when it is used.
+pub type Handle = { Int kind; Int id; };
+
+/// Bytes a C function is given, with the pointers and handles in them.
+///
+/// `err` is set by an encoder that was given a value out of range; the call
+/// then is not made.
+pub type Mem = { List(UInt(8)) bytes; List(MemRef) refs; Str err; };
+
+/// What belongs at offset `at` of a `Mem`.
+pub type MemRef = { Int at; RefTo to; };
+
+/// The target of a `MemRef`: a pointer to bytes the function reads, one to
+/// bytes it writes too, or a handle.
+pub type RefTo = ToMem(Mem) | ToOut(Mem) | ToHandle(Handle);
+
+/// One argument of a call.
+///
+/// `ANum` a number (a Float(32) as its bits), `ANull` a null pointer,
+/// `AHandle` a handle, `AIn` a pointer to bytes the function reads, `AOut`
+/// one to that many zeroed bytes it writes, `AInOut` one to bytes it reads
+/// and writes.
+pub type Arg = ANum(Int) | ANull | AHandle(Handle) | AIn(Mem) | AOut(Int) | AInOut(Mem);
+
+/// Handles the function writes: `count` in a row at `at` of argument
+/// `arg`'s buffer (an `AOut`), of type `kind`.
+///
+/// `parent`'s end is theirs. `shared` is set for what the library only
+/// looks up (a queue): the same value again is the same handle. `size` is
+/// that of device memory, or of a mapping (kind 3) at `from` of its parent,
+/// which must lie inside the parent's; else 0.
+pub type OutHandle = { Int arg; Int at; Int kind; Int count; Handle parent; Bool shared; Int size; Int from; };
+
+/// What a call ends: nothing, a handle with all made from it, or only the
+/// mapping of one (memory that is unmapped).
+pub type Ended = EndsNone | Ends(Handle) | EndsMapping(Handle);
+
+/// What a call answered: its result, and each `AOut` and `AInOut` buffer's
+/// bytes in the order of the arguments, then those a `ToOut` points to.
+pub type Answer = { Int result; List(List(UInt(8))) outs; };
+
+/// The handle that is none.
+pub Handle no_handle() { return Handle {.kind = 0, .id = 0}; }
+
+/// The kind of a mapping of the device's memory.
+pub Int mapping_kind() { return 3; }
+
+// ─── Building bytes ──────────────────────────────────────────────────
+
+/// No bytes.
+pub Mem mem_none() { return Mem {.bytes = [], .refs = [], .err = ""}; }
+
+/// These bytes, with no pointers in them.
+pub Mem mem_bytes(List(UInt(8)) b) { return Mem {.bytes = b, .refs = [], .err = ""}; }
+
+/// A value an encoder refuses: `why` stops the call.
+pub Mem mem_bad(Str why) { return Mem {.bytes = [], .refs = [], .err = why}; }
+
+/// `n` zero bytes.
+pub Mem mem_zero(Int n) { return mem_bytes(zeros(n)); }
+
+/// The low `n` bytes of `v`, little-endian; `v` must fit them as an
+/// unsigned or a signed number.
+pub Mem mem_int(Int v, Int n) {
+    if (n < 8 && (v >= 1 << (n * 8) || v < 0 - (1 << (n * 8 - 1)))) { return mem_bad(f"{v} does not fit {n * 8} bits"); }
+    return mem_bytes(le_bytes(v, 0, n, ListBuf()));
+}
+
+/// A Float(32).
+pub Mem mem_float(Float(32) v) { return mem_int(float32_bits(v), 4); }
+
+/// A pointer to `m`.
+pub Mem mem_ptr(Mem m) {
+    if (m.err != "") { return m; }
+    return Mem {.bytes = zeros(8), .refs = [MemRef {.at = 0, .to = ToMem(m)}], .err = ""};
+}
+
+/// A pointer to `m`, whose bytes the function writes too: they are among
+/// the answer's, after the arguments'.
+pub Mem mem_ptr_out(Mem m) {
+    if (m.err != "") { return m; }
+    return Mem {.bytes = zeros(8), .refs = [MemRef {.at = 0, .to = ToOut(m)}], .err = ""};
+}
+
+/// `v` as an unsigned number of `n` bytes, 1 to 4.
+pub Mem mem_uint(Int v, Int n) {
+    if (v < 0 || v >= 1 << (n * 8)) { return mem_bad(f"{v} is not an unsigned number of {n * 8} bits"); }
+    return mem_bytes(le_bytes(v, 0, n, ListBuf()));
+}
+
+/// Value `v` of enum `name`, which must lie in one of `ranges`, pairs of a
+/// first and a last value.
+pub Mem mem_enum(Str name, Int v, List(Int) ranges, Int n) {
+    return if (in_ranges(v, ranges, 0)) { mem_int(v, n) } else { mem_bad(f"{v} is no value of " + name) };
+}
+
+Bool in_ranges(Int v, List(Int) rs, Int i) { return i + 1 < rs.len() && ((v >= rs[i] && v <= rs[i + 1]) || in_ranges(v, rs, i + 2)); }
+
+/// Flags `v` of type `name`, which must all be in `known`.
+pub Mem mem_flags(Str name, Int v, Int known, Int n) {
+    return if ((v & known) == v) { mem_int(v, n) } else { mem_bad(f"{v} has bits that are no " + name) };
+}
+
+/// The numbers in a row, `n` bytes each: any 64-bit or signed ones, or
+/// unsigned ones only.
+pub Mem mem_ints(List(Int) xs, Int n, Bool signed) { return ints_at(xs, n, signed, 0, ListBuf()); }
+
+Mem ints_at(List(Int) xs, Int n, Bool signed, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return ints_at(xs, n, signed, i + 1, acc.push(if (signed) { mem_int(xs[i], n) } else { mem_uint(xs[i], n) }));
+}
+
+/// The Float(32)s in a row.
+pub Mem mem_floats(List(Float(32)) xs) { return floats_at(xs, 0, ListBuf()); }
+
+Mem floats_at(List(Float(32)) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return floats_at(xs, i + 1, acc.push(mem_float(xs[i])));
+}
+
+/// The handles in a row, each as `mem_handle` has it.
+pub Mem mem_handles(List(Handle) hs, Int kind, Bool optional) { return handles_at(hs, kind, optional, 0, ListBuf()); }
+
+Mem handles_at(List(Handle) hs, Int kind, Bool optional, Int i, ListBuf(Mem) acc) {
+    if (i >= hs.len()) { return mem_join(acc.finish()); }
+    return handles_at(hs, kind, optional, i + 1, acc.push(mem_handle(hs[i], kind, optional)));
+}
+
+/// `m`, which must be `n` bytes long: what a generated encoder ends with,
+/// so a struct never has a size C does not expect.
+pub Mem mem_exact(Mem m, Int n) {
+    return if (m.err != "" || m.bytes.len() == n) { m } else { mem_bad(f"{m.bytes.len()} bytes where there must be {n}") };
+}
+
+/// `m` with zeros after it up to `n` bytes: a union's member.
+pub Mem mem_fit(Mem m, Int n) {
+    return if (m.err != "") { m } else if (m.bytes.len() > n) { mem_bad(f"{m.bytes.len()} bytes in a union of {n}") } else { mem_join([m, mem_zero(n - m.bytes.len())]) };
+}
+
+/// The count `name` of `n` bytes that lists of `lens` items share: `given`,
+/// or their length when that is -1. Each list must have as many, except
+/// that one with `may` set may be empty instead. It is not 0 unless `none`.
+pub Mem mem_count(Str name, Int given, List(Int) lens, List(Bool) may, Bool none, Int n) {
+    if (given < -1) { return mem_bad(name + " is negative"); }
+    Int c = if (given >= 0) { given } else { longest(lens, 0, 0) };
+    if (c == 0 && !none) { return mem_bad(name + " must not be 0"); }
+    return if (lens_ok(lens, may, c, 0)) { mem_int(c, n) } else { mem_bad("lists of different lengths for " + name) };
+}
+
+Int longest(List(Int) xs, Int i, Int m) { return if (i >= xs.len()) { m } else { longest(xs, i + 1, max(m, xs[i])) }; }
+Bool lens_ok(List(Int) xs, List(Bool) may, Int c, Int i) { return i >= xs.len() || ((xs[i] == c || (xs[i] == 0 && may[i])) && lens_ok(xs, may, c, i + 1)); }
+
+/// A pointer to list `m`'s bytes, null for an empty one.
+pub Mem mem_list(Mem m) { return if (m.err == "" && m.bytes.len() == 0) { mem_zero(8) } else { mem_ptr(m) }; }
+
+/// A pointer to each text in a row.
+pub Mem mem_texts(List(Str) ts) { return texts_at(ts, 0, ListBuf()); }
+
+Mem texts_at(List(Str) ts, Int i, ListBuf(Mem) acc) {
+    if (i >= ts.len()) { return mem_join(acc.finish()); }
+    return texts_at(ts, i + 1, acc.push(mem_ptr(mem_text(ts[i], 0))));
+}
+
+/// A pointer to text `s`, null for "".
+pub Mem mem_opt_text(Str s) { return if (s == "") { mem_zero(8) } else { mem_ptr(mem_text(s, 0)) }; }
+
+/// Bytes that C reads as units of `unit` bytes.
+pub Mem mem_blob(List(UInt(8)) b, Int unit) {
+    return if (b.len() % unit == 0) { mem_bytes(b) } else { mem_bad(f"{b.len()} bytes, not a multiple of {unit}") };
+}
+
+/// Handle `h`, which must be of type `kind`; the null one only where
+/// `optional`.
+pub Mem mem_handle(Handle h, Int kind, Bool optional) {
+    if (h.id == 0) { return if (optional) { mem_zero(8) } else { mem_bad("a null handle where one is required") }; }
+    if (h.kind != kind) { return mem_bad("a handle of another type"); }
+    return Mem {.bytes = zeros(8), .refs = [MemRef {.at = 0, .to = ToHandle(h)}], .err = ""};
+}
+
+/// `s` as C text of exactly `n` bytes, or as long as it needs for `n` = 0.
+/// A NUL inside is refused, since C would stop there.
+pub Mem mem_text(Str s, Int n) {
+    ListBuf(UInt(8)) b = ListBuf();
+    List(UInt(8)) t = resid_bytes_append_str(b, s).finish();
+    if (resid_bytes_find(t, 0, t.len(), zeros(1)) >= 0) { return mem_bad("text with a NUL in it"); }
+    if (n > 0 && t.len() >= n) { return mem_bad(f"text longer than {n - 1} bytes"); }
+    return mem_bytes(t.concat(zeros(if (n > 0) { n - t.len() } else { 1 })));
+}
+
+/// The pieces one after another; the first refused one's reason if any is.
+pub Mem mem_join(List(Mem) ms) {
+    Str e = first_bad(ms, 0);
+    return if (e != "") { mem_bad(e) } else { mem_join_at(ms, 0, 0, ListBuf(), ListBuf()) };
+}
+
+Str first_bad(List(Mem) ms, Int i) { return if (i >= ms.len()) { "" } else if (ms[i].err != "") { ms[i].err } else { first_bad(ms, i + 1) }; }
+
+Mem mem_join_at(List(Mem) ms, Int i, Int at, ListBuf(UInt(8)) b, ListBuf(MemRef) r) {
+    if (i >= ms.len()) { return Mem {.bytes = b.finish(), .refs = r.finish(), .err = ""}; }
+    Mem m = ms[i];
+    Int n = m.bytes.len();
+    return mem_join_at(ms, i + 1, at + n, resid_bytes_append(b, m.bytes, 0, n), shift_refs(m.refs, at, 0, r));
+}
+
+ListBuf(MemRef) shift_refs(List(MemRef) rs, Int by, Int i, ListBuf(MemRef) acc) {
+    if (i >= rs.len()) { return acc; }
+    return shift_refs(rs, by, i + 1, acc.push(MemRef {.at = rs[i].at + by, .to = rs[i].to}));
+}
+
+List(UInt(8)) zeros(Int n) {
+    UInt(8) z = 0;
+    List(UInt(8)) none = [];
+    return none.grow(n, z);
+}
+
+ListBuf(UInt(8)) put_le(ListBuf(UInt(8)) b, Int v, Int i, Int n) {
+    if (i >= n) { return b; }
+    return put_le(b.push((UInt(8))((v >> (i * 8)) & 255)), v, i + 1, n);
+}
+
+List(UInt(8)) le_bytes(Int v, Int i, Int n, ListBuf(UInt(8)) b) { return put_le(b, v, i, n).finish(); }
+
+/// The 32 bits of a Float(32), as an unsigned number.
+///
+/// By arithmetic, as the language has no bit cast; every NaN is the quiet
+/// one.
+pub Int float32_bits(Float(32) x) {
+    Float v = (Float)x;
+    if (v != v) { return 2143289344; }
+    Int s = if (v < 0.0 || (v == 0.0 && 1.0 / v < 0.0)) { 2147483648 } else { 0 };
+    Float a = if (v < 0.0) { 0.0 - v } else { v };
+    if (a == 0.0) { return s; }
+    if (a > 340282346638528859811704183484516925440.0) { return s + 2139095040; }
+    return s + f32_scale(a, 127);
+}
+
+// a = m * 2^(e - 127), 1 <= m < 2, or a subnormal at e = 1.
+Int f32_scale(Float a, Int e) {
+    if (a >= 2.0) { return f32_scale(a / 2.0, e + 1); }
+    if (a < 1.0 && e > 1) { return f32_scale(a * 2.0, e - 1); }
+    Int m = (Int)(a * 8388608.0);
+    return if (m >= 8388608) { e * 8388608 + m - 8388608 } else { m };
+}
+
+// ─── Reading bytes ───────────────────────────────────────────────────
+
+/// The unsigned number in the `n` bytes at `at` (8 bytes as an Int).
+pub Int get_int(List(UInt(8)) b, Int at, Int n) { return get_le(b, at, n - 1, 0); }
+
+Int get_le(List(UInt(8)) b, Int at, Int i, Int acc) {
+    if (i < 0) { return acc; }
+    return get_le(b, at, i - 1, (acc << 8) | (Int)b[at + i]);
+}
+
+/// The signed 32-bit number at `at`.
+pub Int get_i32(List(UInt(8)) b, Int at) {
+    Int v = get_int(b, at, 4);
+    return if (v >= 2147483648) { v - 4294967296 } else { v };
+}
+
+/// The `n` unsigned numbers in a row at `at`, `size` bytes each.
+pub List(Int) get_ints(List(UInt(8)) b, Int at, Int n, Int size) { return get_ints_at(b, at, n, size, ListBuf()); }
+
+List(Int) get_ints_at(List(UInt(8)) b, Int at, Int n, Int size, ListBuf(Int) acc) {
+    return if (n <= 0) { acc.finish() } else { get_ints_at(b, at + size, n - 1, size, acc.push(get_int(b, at, size))) };
+}
+
+/// The `n` Float(32)s in a row at `at`.
+pub List(Float(32)) get_floats(List(UInt(8)) b, Int at, Int n) { return get_floats_at(b, at, n, ListBuf()); }
+
+List(Float(32)) get_floats_at(List(UInt(8)) b, Int at, Int n, ListBuf(Float(32)) acc) {
+    return if (n <= 0) { acc.finish() } else { get_floats_at(b, at + 4, n - 1, acc.push(get_float(b, at))) };
+}
+
+/// The Float(32) at `at`.
+pub Float(32) get_float(List(UInt(8)) b, Int at) {
+    Int v = get_int(b, at, 4);
+    Int e = (v >> 23) & 255;
+    Int m = v & 8388607;
+    Float a = if (e == 255) { if (m == 0) { 1.0 / 0.0 } else { 0.0 / 0.0 } } else if (e == 0) { f_pow2((Float)m / 8388608.0, 0 - 126) } else { f_pow2(1.0 + (Float)m / 8388608.0, e - 127) };
+    return (Float(32))(if (v >= 2147483648) { a * -1.0 } else { a });
+}
+
+Float f_pow2(Float v, Int e) {
+    if (e > 0) { return f_pow2(v * 2.0, e - 1); }
+    return if (e < 0) { f_pow2(v / 2.0, e + 1) } else { v };
+}
+
+/// The C text in the `n` bytes at `at`, up to its NUL.
+pub Str get_text(List(UInt(8)) b, Int at, Int n) {
+    Int z = resid_bytes_find(b, at, n, zeros(1));
+    return resid_str_from_bytes(b, at, if (z < 0) { n } else { z - at });
+}
+
+/// The handle of type `kind` at `at` of an answer.
+pub Handle get_handle(List(UInt(8)) b, Int at, Int kind) {
+    Int id = get_int(b, at, 8);
+    return Handle {.kind = if (id == 0) { 0 } else { kind }, .id = id};
+}
+
+/// The `n` handles of type `kind` in a row at `at` of an answer.
+pub List(Handle) get_handles(List(UInt(8)) b, Int at, Int n, Int kind) { return get_handles_at(b, at, n, kind, ListBuf()); }
+
+List(Handle) get_handles_at(List(UInt(8)) b, Int at, Int n, Int kind, ListBuf(Handle) acc) {
+    return if (n <= 0) { acc.finish() } else { get_handles_at(b, at + 8, n - 1, kind, acc.push(get_handle(b, at, kind))) };
+}
+
+// ─── Arguments, for the generated commands ───────────────────────────
+
+/// The number an encoder made, as an argument; its refusal stops the call.
+pub Arg arg_of(Mem m) { return if (m.err != "") { AIn(m) } else { ANum(get_int(m.bytes, 0, m.bytes.len())) }; }
+
+/// Handle `h` as an argument, by the rules of `mem_handle`.
+pub Arg arg_handle(Handle h, Int kind, Bool optional) {
+    Mem m = mem_handle(h, kind, optional);
+    return if (m.err != "") { AIn(m) } else { AHandle(h) };
+}
+
+/// The pointer that `m` is (from `mem_ptr` or `mem_list`), as an argument.
+pub Arg arg_ptr(Mem m) {
+    if (m.err != "") { return AIn(m); }
+    if (m.refs.len() == 0) { return ANull; }
+    return match (m.refs[0].to) { ToMem(x) => AIn(x), ToOut(x) => AInOut(x), ToHandle(h) => AHandle(h) };
+}
+
+/// Checks that every name in `on` is one of `all`, the fields of `what`.
+pub Result(Int, ForeignError) known_names(Str what, List(Str) on, List(Str) all) { return known_from(what, on, all, 0); }
+
+Result(Int, ForeignError) known_from(Str what, List(Str) on, List(Str) all, Int i) {
+    if (i >= on.len()) { return Ok(i); }
+    if (!all.contains(on[i])) { return Err(ForeignError {.what = what, .why = "it has no " + on[i]}); }
+    return known_from(what, on, all, i + 1);
+}
+
+// ─── The request ─────────────────────────────────────────────────────
+// Its words are listed in runtime/rt/foreign.resid.
+
+/// What is still to place: buffer number `n` holding `m`.
+type Todo = { Int dir; Mem m; Int n; };
+
+/// Calls function `f` (from `foreign_function`), named `what` in errors.
+///
+/// `outs` are the handles it writes, `ended` what it destroys, and `vkresult` whether its result is a VkResult, whose
+/// negative values are failures that write no handle.
+@requires(foreign)
+pub Result(Answer, ForeignError) foreign_call(Str what, Int f, List(Arg) args, List(OutHandle) outs, Ended ended, Bool vkresult) {
+    Req r = request(args, outs, ended, vkresult);
+    if (r.err != "") { return Err(ForeignError {.what = what, .why = r.err}); }
+    List(UInt(8)) a = resid_foreign_call(f, r.bytes);
+    Int st = get_int(a, 0, 8);
+    if (st != 0) { return Err(ForeignError {.what = what, .why = refusal(st)}); }
+    return Ok(Answer {.result = get_int(a, 8, 8), .outs = split_outs(a, 16, r.sizes, 0, ListBuf())});
+}
+
+// Why the runtime made no call (its status words).
+Str refusal(Int st) {
+    if (st == 1) { return "called from a thread that did not open the library"; }
+    if (st == 2) { return "the library does not have this function, or what it was looked up for is gone"; }
+    if (st == 4) { return "its buffers are over 64 MB together"; }
+    if (st == 5) { return "its arguments do not match its C type"; }
+    if (st == 6) { return "a handle is not a live one of the right type"; }
+    if (st == 7) { return "the handle table is full"; }
+    if (st == 8) { return "no memory for its buffers"; }
+    if (st == 9) { return "the mapping is not inside the memory it is of"; }
+    if (st == 10) { return "the memory is mapped already"; }
+    return "a malformed request";
+}
+
+List(List(UInt(8))) split_outs(List(UInt(8)) a, Int at, List(Int) sizes, Int i, ListBuf(List(UInt(8))) acc) {
+    if (i >= sizes.len()) { return acc.finish(); }
+    return split_outs(a, at + sizes[i], sizes, i + 1, acc.push(a[at..at + sizes[i]]));
+}
+
+/// A call's request as bytes, the sizes of its answer's buffers, and what
+/// is wrong with it ("" when nothing is).
+pub type Req = { List(UInt(8)) bytes; List(Int) sizes; Str err; };
+
+/// The request `foreign_call` hands the runtime; a pure function, so what
+/// an encoder builds can be checked without a library.
+pub Req request(List(Arg) args, List(OutHandle) outs, Ended ended, Bool vkresult) {
+    Placed p = place_args(args, 0, [], [], []);
+    if (p.err != "") { return Req {.bytes = [], .sizes = [], .err = p.err}; }
+    Laid l = lay(p.bufs, 0, p.bufs.len(), [], 0, [], [], []);
+    if (l.err != "") { return Req {.bytes = [], .sizes = [], .err = l.err}; }
+    List(Int) ow = out_words(outs, p.where, 0, []);
+    List(Int) head = [args.len(), l.rows.len() / 3, l.fixes.len() / 5, outs.len(), (if (vkresult) { 1 } else { 0 }) + (match (ended) { EndsMapping(_) => 2, _ => 0 }), match (ended) { EndsNone => 0, Ends(h) => h.id, EndsMapping(h) => h.id }];
+    ListBuf(UInt(8)) b = put_words(ow, 0, put_words(l.fixes, 0, put_words(l.rows, 0, put_words(p.words, 0, put_words(head, 0, ListBuf())))));
+    return Req {.bytes = joined(l.data, 0, b).finish(), .sizes = out_sizes(l.rows, 0, ListBuf()), .err = ""};
+}
+
+ListBuf(UInt(8)) put_words(List(Int) ws, Int i, ListBuf(UInt(8)) b) {
+    if (i >= ws.len()) { return b; }
+    return put_words(ws, i + 1, put_le(b, ws[i], 0, 8));
+}
+
+ListBuf(UInt(8)) joined(List(List(UInt(8))) ds, Int i, ListBuf(UInt(8)) b) {
+    if (i >= ds.len()) { return b; }
+    return joined(ds, i + 1, resid_bytes_append(b, ds[i], 0, ds[i].len()));
+}
+
+// The sizes of the buffers that come back, in order.
+List(Int) out_sizes(List(Int) rows, Int i, ListBuf(Int) acc) {
+    if (i >= rows.len()) { return acc.finish(); }
+    return out_sizes(rows, i + 3, if (rows[i] != 1) { acc.push(rows[i + 1]) } else { acc });
+}
+
+/// The arguments, placed.
+///
+/// Their own buffers come first, numbered in order; `where` maps an
+/// argument to its buffer (-1 for none).
+type Placed = { List(Int) words; List(Todo) bufs; List(Int) where; Str err; };
+
+Placed place_args(List(Arg) args, Int i, List(Int) ws, List(Todo) bufs, List(Int) wh) {
+    if (i >= args.len()) { return Placed {.words = ws, .bufs = bufs, .where = wh, .err = ""}; }
+    Int n = bufs.len();
+    Str e = match (args[i]) { AIn(m) => m.err, AInOut(m) => m.err, AOut(k) => if (k < 0) { "a negative size" } else { "" }, _ => "" };
+    if (e != "") { return Placed {.words = [], .bufs = [], .where = [], .err = f"argument {i + 1}: " + e}; }
+    List(Int) w = match (args[i]) { ANum(v) => [0, 0, v], ANull => [3, 0, 0], AHandle(h) => if (h.id == 0) { [3, 0, 0] } else { [2, h.kind, h.id] }, _ => [1, n, 0] };
+    List(Todo) none = [];
+    List(Todo) t = match (args[i]) {
+        AIn(m) => [Todo {.dir = 1, .m = m, .n = n}],
+        AOut(k) => [Todo {.dir = 2, .m = mem_none(), .n = k}],
+        AInOut(m) => [Todo {.dir = 3, .m = m, .n = n}],
+        _ => none,
+    };
+    return place_args(args, i + 1, ws.concat(w), bufs.concat(t), wh.concat([if (t.len() > 0) { n } else { 0 - 1 }]));
+}
+
+/// Every buffer's row, the fixups and the bytes, or what is wrong.
+type Laid = { List(Int) rows; List(Int) fixes; List(List(UInt(8))) data; Str err; };
+
+// Buffer i's row and fixups; each pointer in it adds a buffer to the end of
+// the queue, so the walk ends when no buffer is left.
+Laid lay(List(Todo) q, Int i, Int next, List(Int) rows, Int at, List(Int) fixes, List(List(UInt(8))) data, List(Int) x) {
+    if (i >= q.len()) { return Laid {.rows = rows, .fixes = fixes, .data = data, .err = ""}; }
+    if (q.len() > 65536) { return Laid {.rows = [], .fixes = [], .data = [], .err = "more than 65536 buffers"}; }
+    Todo t = q[i];
+    if (t.dir == 2) { return lay(q, i + 1, next, rows.concat([2, t.n, 0]), at, fixes, data, x); }
+    Int n = t.m.bytes.len();
+    Refs r = lay_refs(t.m.refs, 0, i, next, [], []);
+    return lay(q.concat(r.todo), i + 1, next + r.todo.len(), rows.concat([t.dir, n, at]), at + n, fixes.concat(r.fixes), data.concat([t.m.bytes]), x);
+}
+
+/// One buffer's fixups, and the buffers they point to.
+type Refs = { List(Int) fixes; List(Todo) todo; };
+
+Refs lay_refs(List(MemRef) rs, Int j, Int i, Int next, List(Int) fixes, List(Todo) todo) {
+    if (j >= rs.len()) { return Refs {.fixes = fixes, .todo = todo}; }
+    Int at = rs[j].at;
+    List(Int) w = match (rs[j].to) { ToMem(_) => [i, at, 1, next + todo.len(), 0], ToOut(_) => [i, at, 1, next + todo.len(), 0], ToHandle(h) => [i, at, 2, h.kind, h.id] };
+    List(Todo) none = [];
+    List(Todo) t = match (rs[j].to) { ToMem(m) => [Todo {.dir = 1, .m = m, .n = 0}], ToOut(m) => [Todo {.dir = 3, .m = m, .n = 0}], ToHandle(_) => none };
+    return lay_refs(rs, j + 1, i, next, fixes.concat(w), todo.concat(t));
+}
+
+List(Int) out_words(List(OutHandle) os, List(Int) wh, Int i, List(Int) acc) {
+    if (i >= os.len()) { return acc; }
+    OutHandle o = os[i];
+    return out_words(os, wh, i + 1, acc.concat([wh[o.arg], o.at, o.kind, if (o.shared) { 1 } else { 0 }, o.count, o.parent.id, o.size, o.from]));
+}
+
+// ─── Libraries and mapped memory ─────────────────────────────────────
+
+/// Opens the shared library `path`: its number, for the lookups of the
+/// generated modules. The thread that does makes every later call.
+@requires(foreign)
+pub Result(Int, ForeignError) foreign_library(Str path) {
+    Int l = resid_foreign_open(path);
+    return if (l == 0) { Err(ForeignError {.what = path, .why = "the library cannot be opened"}) } else { Ok(l) };
+}
+
+/// `f` as a function's number, or that `what` was not found.
+pub Result(Int, ForeignError) foreign_function(Str what, Int f) {
+    return if (f == 0) { Err(ForeignError {.what = what, .why = "the library does not have this function"}) } else { Ok(f) };
+}
+
+/// The `n` bytes at `off` of mapping `m`.
+@requires(foreign)
+pub Result(List(UInt(8)), ForeignError) mapping_read(Handle m, Int off, Int n) {
+    List(UInt(8)) b = resid_foreign_map_get(m.id, off, n);
+    return if (b.len() != n) { Err(ForeignError {.what = "mapping_read", .why = "not a range of a live mapping"}) } else { Ok(b) };
+}
+
+/// Writes `b` at `off` of mapping `m`.
+@requires(foreign)
+pub Result(Int, ForeignError) mapping_write(Handle m, Int off, List(UInt(8)) b) {
+    return if (resid_foreign_map_put(m.id, off, b)) { Ok(b.len()) } else { Err(ForeignError {.what = "mapping_write", .why = "not a range of a live mapping"}) };
+}

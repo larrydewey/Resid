@@ -4429,7 +4429,8 @@ Str gk_caps_err(Str ty) {
     Str nm = gk_native_moded(str_split(r.ty, ","), 0);
     if (nm != "") { return "`" + nm + "` has no modes: a native module is reached in full or not at all (spec §47)"; }
     if (gk_display_moded(str_split(r.ty, ","), 0)) { return "`display` has no modes: a program reaches the window server in full or not at all (spec §20)"; }
-    if (gk_a11y_moded(str_split(r.ty, ","), 0)) { return "`accessibility` has no modes: the accessibility bus is reached in full or not at all (spec §20)"; }
+    if (gk_fam_moded(str_split(r.ty, ","), "foreign", 0)) { return "`foreign` has no modes: calls into a shared library are granted in full or not at all (spec §51.3)"; }
+    if (gk_fam_moded(str_split(r.ty, ","), "accessibility", 0)) { return "`accessibility` has no modes: the accessibility bus is reached in full or not at all (spec §20)"; }
     if (sec_declassify_moded(str_split(r.ty, ","), 0)) { return "`declassify` has no modes: publishing a secret is granted in full or not at all"; }
     if (sec_provision_moded(str_split(r.ty, ","), 0)) { return "`provision` has no modes: relying on a provisioned key is granted in full or not at all"; }
     if (sec_assume_moded(str_split(r.ty, ","), 0)) { return "`assume` has no modes: relying on an assumption is granted in full or not at all"; }
@@ -4443,13 +4444,12 @@ Str gk_native_moded(List(Str) cs, Int i) {
     return gk_native_moded(cs, i + 1);
 }
 
-// The accessibility family given a mode: refused, like display's (the
-// accessibility bus is reached in full or not at all).
-Bool gk_a11y_moded(List(Str) cs, Int i) {
+// Family `fam`, which has none, given a mode (`accessibility:ro`,
+// `foreign(readonly)`).
+Bool gk_fam_moded(List(Str) cs, Str fam, Int i) {
     if (i >= cs.len()) { return false; }
     Str c = str_trim(cs[i]);
-    Bool m = str_starts_with(c, "accessibility:") || str_starts_with(c, "accessibility(");
-    return if (m) { true } else { gk_a11y_moded(cs, i + 1) };
+    return str_starts_with(c, fam + ":") || str_starts_with(c, fam + "(") || gk_fam_moded(cs, fam, i + 1);
 }
 
 // The display family given a mode (`display:ro` or `display(readonly)`)
@@ -4569,8 +4569,8 @@ Str gk_unknown_family(List(Str) fs, Int i) {
     if (i >= fs.len()) { return ""; }
     Str f = fs[i];
     Bool native = str_starts_with(f, "native_") && gk_module_name_ok(str_slice(f, 7, str_len(f)), 0);
-    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
-    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, accessibility, declassify, provision, assume, native_<module>)"; }
+    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
+    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
     return gk_unknown_family(fs, i + 1);
 }
 
@@ -7762,8 +7762,16 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     Bool lit = kd == "struct" && op_opaque_decl(k, ty_head(k.g.ns[id].text)) >= 0;
     Bool chal = (kd == "call" || kd == "ref") && (str_starts_with(k.g.ns[id].text, "resid_chal_") || str_starts_with(k.g.ns[id].text, "resid_tr_")) && kg_def(k.rs, id) < 0 && op_chal_home(k.g.ns[id].text) != "";
     Bool prov = kd == "call" && (k.g.ns[id].text == "provisioned_key" || k.g.ns[id].text == "assumed") && kg_def(k.rs, id) < 0;
-    if (!lit && !chal && !prov) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
+    Bool frn = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_foreign_") && kg_def(k.rs, id) < 0;
+    if (!lit && !chal && !prov && !frn) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
     Str p = imp_normalize(gk_src_path(k, id, nls, smap));
+    if (frn) {
+        // Directly in <stdroot>/host/, as lib/dev/ for a device (E0260).
+        Str hd = root + "host/";
+        Bool in = str_starts_with(p, hd) && !str_contains(str_slice(p, str_len(hd), str_len(p)), "/");
+        Bool fb = if (in) { false } else { dv_diag("E0313", "`" + k.g.ns[id].text + "` calls foreign code: only the standard library's lib/host/, the GPU host's own modules, may name it, so what a program can reach outside Resid is reviewed in one place", k.g, id, src, smap) };
+        return op_scan(k, id + 1, nls, src, smap, root, acc || fb);
+    }
     Str n = if (lit) { ty_head(k.g.ns[id].text) } else { k.g.ns[id].text };
     // The standard library relies on a provisioned key only where it loads
     // one (lib/tlskey.resid), passing the reliance to its callers' grant.
