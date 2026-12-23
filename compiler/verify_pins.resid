@@ -89,7 +89,7 @@ pub List(Str) vp_pins() {
         "x25519.resid=4ae393aa47d5ed7ff504188b888a4c1effa47922798f37042da2a35c12971897",
         "x25519g.resid=37b2a1330996e77a452ab7df621b24a25ccff7227b3502719b9737d35e315fea",
         "x509.resid=177eb4693b09157251d43cc7af6ce83eba8448cd41cec362b27726f1711e4fb7",
-        "rt.ll=4097ecefeeb2c363504bfa654e35bbf5d7b16d8840488ac7b92cb91d9949614b",
-        "rt-aarch64.ll=96a9245ebd471e5dc6f4a7d39bfcd10564e45e41194262ef70ec5ca34aa5750b"
+        "rt.ll=5f4fdb0db75a10cf728edc8ce509da1bec155a1b6ffed1c07fc749df2f8211bc",
+        "rt-aarch64.ll=0cc9e960ccbb542cb49081f8389ebcd28411a8fbd03e5710b1dad3e0ceca7fb2"
     ];
 }
