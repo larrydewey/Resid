@@ -27,7 +27,7 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
-### 0zzh. A record a spawn reads a field of, rewritten under it (2026-12-23)
+### 0zzi. A record a spawn reads a field of, rewritten under it (2026-12-23)
 
 - **A job read the next step's record** (in v0.17.0; wrong values; no freed
   memory read under `RESID_UNMAP_FREED`). The statically-unique pass (W2,
