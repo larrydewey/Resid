@@ -9,6 +9,7 @@ each function below must hold the atomic it needs, itself or inlined.
 import re
 import sys
 
+# An unlock may be fx_unlock's: then fx_unlock holds the release.
 RELEASE = ["shm_unlock", "fdq_unlock", "orphan_unlock", "ch_unlock", "tr_unlock", "in_unlock", "fx_unlock"]
 ACQUIRE = ["futex_wait0", "futex_wait_zero", "sp_join_wait", "pool_park", "tm_raw_wait"]
 
@@ -19,9 +20,9 @@ for m in re.finditer(r'^define [^\n]*@"?([\w.]+)"?\([^\n]*\{\n(.*?)^\}', text, r
 
 
 def calls(name):
-    """The body of name and of the ld/st helpers it calls directly."""
+    """The body of name and of the ld/st helpers (and fx_unlock) it calls."""
     b = bodies[name]
-    return b + "".join(bodies.get(c, "") for c in re.findall(r"@((?:rt\w*[._])?(?:la32|la64|sr64)[\w.]*)\(", b))
+    return b + "".join(calls(c) for c in re.findall(r"@((?:\w*[._])?(?:la32|la64|sr64|fx_unlock)[\w.]*)\(", b) if c in bodies and c != name)
 
 
 bad = []
