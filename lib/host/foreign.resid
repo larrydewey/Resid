@@ -357,7 +357,7 @@ Result(Int, ForeignError) known_from(Str what, List(Str) on, List(Str) all, Int 
 // ─── The request ─────────────────────────────────────────────────────
 // Its words are listed in runtime/rt/foreign.resid.
 
-// What is still to place: buffer number `n` holding `m`.
+/// What is still to place: buffer number `n` holding `m`.
 type Todo = { Int dir; Mem m; Int n; };
 
 /// Calls function `f` (from `foreign_function`), named `what` in errors.
@@ -426,8 +426,10 @@ List(Int) out_sizes(List(Int) rows, Int i, ListBuf(Int) acc) {
     return out_sizes(rows, i + 3, if (rows[i] != 1) { acc.push(rows[i + 1]) } else { acc });
 }
 
-// The arguments' own buffers come first, numbered in order; `where` maps an
-// argument to its buffer (-1 for none).
+/// The arguments, placed.
+///
+/// Their own buffers come first, numbered in order; `where` maps an
+/// argument to its buffer (-1 for none).
 type Placed = { List(Int) words; List(Todo) bufs; List(Int) where; Str err; };
 
 Placed place_args(List(Arg) args, Int i, List(Int) ws, List(Todo) bufs, List(Int) wh) {
@@ -446,6 +448,7 @@ Placed place_args(List(Arg) args, Int i, List(Int) ws, List(Todo) bufs, List(Int
     return place_args(args, i + 1, ws.concat(w), bufs.concat(t), wh.concat([if (t.len() > 0) { n } else { 0 - 1 }]));
 }
 
+/// Every buffer's row, the fixups and the bytes, or what is wrong.
 type Laid = { List(Int) rows; List(Int) fixes; List(List(UInt(8))) data; Str err; };
 
 // Buffer i's row and fixups; each pointer in it adds a buffer to the end of
@@ -460,6 +463,7 @@ Laid lay(List(Todo) q, Int i, Int next, List(Int) rows, Int at, List(Int) fixes,
     return lay(q.concat(r.todo), i + 1, next + r.todo.len(), rows.concat([t.dir, n, at]), at + n, fixes.concat(r.fixes), data.concat([t.m.bytes]), x);
 }
 
+/// One buffer's fixups, and the buffers they point to.
 type Refs = { List(Int) fixes; List(Todo) todo; };
 
 Refs lay_refs(List(MemRef) rs, Int j, Int i, Int next, List(Int) fixes, List(Todo) todo) {
