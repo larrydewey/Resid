@@ -1,0 +1,113 @@
+// par_rows on one column of each element type, compared with the same
+// function run over the pieces in order on this thread. run.sh runs it
+// with 1, 2, 4 and 8 threads and wants the same text each time.
+import "../../lib/par.resid";
+
+List(T) each_in(List(T) xs, T closure(T) f, Int i, ListBuf(T) acc) { return if (i >= xs.len()) { acc.finish() } else { each_in(xs, f, i + 1, acc.push(f(xs[i]))) }; }
+List(T) each(List(T) xs, T closure(T) f) { ListBuf(T) b = ListBuf(); return each_in(xs, f, 0, b); }
+List(T) make_in(Int n, T closure(Int) f, Int i, ListBuf(T) acc) { return if (i >= n) { acc.finish() } else { make_in(n, f, i + 1, acc.push(f(i))) }; }
+List(T) make(Int n, T closure(Int) f) { ListBuf(T) b = ListBuf(); return make_in(n, f, 0, b); }
+
+type Air = { Int add; List(Int) table; };
+
+List(Int) step_i(List(Int) p, Air a, Int lo, Int i) {
+    if (i >= p.len()) { return p; }
+    return step_i(p.with(i, (p[i] * 3 + a.add + a.table[(lo + i) % a.table.len()]) % 1000003), a, lo, i + 1);
+}
+Piece(List(Int), Int) ints(Air a, Int lo, List(Int) p) {
+    List(Int) q = step_i(p, a, lo, 0);
+    return Piece { .rows = q, .out = lo + q.len() };
+}
+
+List(Float(32)) fall(List(Float(32)) p, Float(32) dt, Int i) {
+    if (i >= p.len()) { return p; }
+    return fall(p.with(i, p[i] * dt + (Float(32))0.25), dt, i + 1);
+}
+Piece(List(Float(32)), Int) floats(Float(32) dt, Int lo, List(Float(32)) p) { return Piece { .rows = fall(p, dt, 0), .out = lo }; }
+
+Piece(List(UInt(8)), Str) bytes(Int k, Int lo, List(UInt(8)) p) {
+    List(UInt(8)) q = each(p, lambda(x) { wrapping_u8((Int)x + k) });
+    return Piece { .rows = q, .out = f"at {lo}" };
+}
+Piece(List(Bool), List(Int)) flags(Int k, Int lo, List(Bool) p) {
+    return Piece { .rows = each(p, lambda(x) { !x }), .out = [lo, k] };
+}
+Piece(List(Int(32)), Int) small(Int k, Int lo, List(Int(32)) p) { return Piece { .rows = each(p, lambda(x) { x + 1 }), .out = lo }; }
+Piece(List(UInt(32)), Int) unsig(Int k, Int lo, List(UInt(32)) p) { return Piece { .rows = each(p, lambda(x) { x ^ (UInt(32))5 }), .out = lo }; }
+Piece(List(Float), Float) wide(Float k, Int lo, List(Float) p) { return Piece { .rows = each(p, lambda(x) { x * k }), .out = p[0] }; }
+
+Int sum(List(Int) p, Int i, Int a) { return if (i >= p.len()) { a } else { sum(p, i + 1, (a * 31 + p[i]) % 1000000007) }; }
+
+// Fails at every piece from `from` on: the lowest one's failure is told.
+Piece(List(Int), Int) breaks(Int from, Int lo, List(Int) p) {
+    if (lo >= from) { assert(false, f"piece at {lo}"); }
+    return Piece { .rows = p, .out = lo };
+}
+Piece(List(Int), Int) shrinks(Int at, Int lo, List(Int) p) {
+    return Piece { .rows = if (lo == at) { p[0..p.len() - 1] } else { p }, .out = lo };
+}
+Piece(List(Int), Int) grows(Int at, Int lo, List(Int) p) {
+    return Piece { .rows = if (lo == at) { p.concat([1]) } else { p }, .out = lo };
+}
+// Reads the whole old column while a new one is written.
+Piece(List(Int), Int) blur(List(Int) old, Int lo, List(Int) p) {
+    return Piece { .rows = make(p.len(), lambda(i) { old[(lo + i + 1) % old.len()] + p[i] }), .out = lo };
+}
+// A run inside a piece.
+Piece(List(Int), Int) nested(Int k, Int lo, List(Int) p) {
+    Air a = Air { .add = k, .table = [1, 2, 3] };
+    Swept(List(Int), Int) s = par_rows(p, a, 10, ints);
+    return Piece { .rows = s.rows, .out = s.outs.len() };
+}
+
+// What the pieces give in order, with no par_rows: the answer to match.
+List(Int) serial(List(Int) xs, Air a, Int size, Int lo, List(Int) acc) {
+    if (lo >= xs.len()) { return acc; }
+    Int hi = if (xs.len() - lo < size) { xs.len() } else { lo + size };
+    return serial(xs, a, size, hi, acc.concat(ints(a, lo, xs[lo..hi]).rows));
+}
+Bool agree(List(Int) xs, Air a, Int size) {
+    Swept(List(Int), Int) s = par_rows(xs, a, size, ints);
+    return f"{s.rows}" == f"{serial(xs, a, size, 0, [])}";
+}
+
+Str told(Result(Swept(List(Int), Int), RegionError) r) {
+    return match r { Ok(s) => f"ok {s.rows.len()} {sum(s.rows, 0, 7)} outs {s.outs.len()} {sum(s.outs, 0, 1)}", Err(e) => "err " + e.message };
+}
+
+List(Int) turns(List(Int) xs, Air a, Int k) {
+    if (k <= 0) { return xs; }
+    Swept(List(Int), Int) s = par_rows(xs, a, 64, ints);
+    return turns(s.rows, a, k - 1);
+}
+
+Int main() {
+    Air a = Air { .add = 11, .table = [5, 7, 9, 11, 13] };
+    List(Int) base = make(5000, lambda(i) { i * 17 % 4099 });
+    println(told(par_rows_try(base, a, 64, ints)));
+    println(f"agree {agree(base, a, 64)} {agree(base, a, 1)} {agree(base, a, 4999)} {agree(base, a, 5000)}");
+    println(f"kept {sum(base, 0, 7)}");
+    println(told(par_rows_try(base, a, 5000, ints)) + " " + told(par_rows_try(base, a, 9999, ints)));
+    println(told(par_rows_try(base, a, 1, ints)));
+    List(Int) none = [];
+    println(told(par_rows_try(none, a, 64, ints)));
+    println(f"turns {sum(turns(base, a, 40), 0, 7)} {sum(base, 0, 7)}");
+    println(told(par_rows_try(base, base, 100, blur)));
+    println(told(par_rows_try(base, 3, 500, nested)));
+    println(told(par_rows_try(base, 1300, 100, breaks)) + "; " + told(par_rows_try(base, 0, 100, breaks)));
+    println(told(par_rows_try(base, 4900, 100, shrinks)) + "; " + told(par_rows_try(base, 700, 100, grows)));
+    println(f"kept {sum(base, 0, 7)}");
+    List(Float(32)) fs = make(3000, lambda(i) { (Float(32))((Float)i) });
+    println(match par_rows_try(fs, (Float(32))0.5, 100, floats) { Ok(s) => f"f32 {s.rows[0]} {s.rows[1]} {s.rows[2999]} {s.outs.len()} {s.outs[29]}", Err(e) => e.message });
+    List(UInt(8)) bs = make(1000, lambda(i) { wrapping_u8(i) });
+    println(match par_rows_try(bs, 3, 300, bytes) { Ok(s) => f"u8 {s.rows[0]} {s.rows[999]} {s.outs}", Err(e) => e.message });
+    List(Bool) bl = make(1000, lambda(i) { i % 3 == 0 });
+    println(match par_rows_try(bl, 3, 300, flags) { Ok(s) => f"bool {s.rows[0]} {s.rows[1]} {s.rows[999]} {s.outs}", Err(e) => e.message });
+    List(Int(32)) is = make(1000, lambda(i) { (Int(32))i });
+    println(match par_rows_try(is, 3, 300, small) { Ok(s) => f"i32 {s.rows[0]} {s.rows[999]} {s.outs}", Err(e) => e.message });
+    List(UInt(32)) us = make(1000, lambda(i) { (UInt(32))i });
+    println(match par_rows_try(us, 3, 300, unsig) { Ok(s) => f"u32 {s.rows[0]} {s.rows[999]} {s.outs}", Err(e) => e.message });
+    List(Float) ds = make(1000, lambda(i) { (Float)i });
+    println(match par_rows_try(ds, 1.5, 300, wide) { Ok(s) => f"f64 {s.rows[1]} {s.rows[999]} {s.outs}", Err(e) => e.message });
+    return 0;
+}

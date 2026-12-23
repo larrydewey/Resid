@@ -72,3 +72,41 @@ the region failed
 ```
 
 Regions nest: a region can start regions of its own.
+
+## Several threads, one list
+
+`par_rows` from `par.resid` cuts a list of numbers into pieces, gives each
+piece to a thread and puts the results back in place. The answer is the
+same with one thread or sixteen:
+
+```resid
+import "par.resid";
+
+List(Float) step(List(Float) p, Float dt, Int i) {
+    if (i >= p.len()) { return p; }
+    return step(p.with(i, p[i] * dt + 0.25), dt, i + 1);
+}
+
+// The rows from `lo` on, changed, and one more value: how many.
+Piece(List(Float), Int) moved(Float dt, Int lo, List(Float) p) {
+    return Piece { .rows = step(p, dt, 0), .out = p.len() };
+}
+
+Int main() {
+    List(Float) ys = [1.0, 2.0, 3.0, 4.0, 5.0];
+    Swept(List(Float), Int) s = par_rows(ys, 0.5, 2, moved);
+    println(f"{s.rows} {s.outs}");
+    return 0;
+}
+```
+
+```text title="Output"
+[0.75, 1.25, 1.75, 2.25, 2.75] [2, 2, 1]
+```
+
+- The second argument (`0.5` here) is whatever else the function reads.
+- The function runs with no capability, so all it can do is compute.
+- A piece that fails fails the call. `par_rows_try` gives it as an `Err`,
+  but copies the list each time where `par_rows` can write it in place.
+- Pick a piece that takes tens of microseconds, often a few thousand rows.
+  Threads start only when enough work is left after the first piece.

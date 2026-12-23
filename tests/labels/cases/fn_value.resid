@@ -1,0 +1,13 @@
+// A function named as a value: the closure's result has the label the
+// function's own call would.
+@requires(args)
+Int outside(Int x) { return str_len(args.get(1)) + x; }
+Int twice(Int x) { return x * 2; }
+@requires(args)
+Int main() {
+    Int closure(Int) f = outside;
+    Int closure(Int) g = twice;
+    Int a = f(1);
+    Int b = g(1);
+    return a + b;
+}

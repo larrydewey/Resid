@@ -1,0 +1,1 @@
+function `main` uses (through `slurp`) capability `filesystem(readonly)`

@@ -2594,6 +2594,23 @@ Str want0(Str op) {
     return want;
 }
 
+// `want` with its last `List(_)` as the list given there, when that is a
+// list of plain numbers or Bools (resid_par_put).
+Str par_want(Str argtys, Str want) {
+    if (want != "Int,Int,List(_)" || !str_starts_with(argtys, "Int,Int,List(")) { return want; }
+    Str l = str_slice(argtys, 8, str_len(argtys));
+    return if (par_col(l)) { "Int,Int," + l } else { want };
+}
+
+// Whether t is a heap list of integers of at most 64 bits, Bools or
+// binary floats of 32 or 64 bits: a column par_rows may write.
+pub Bool par_col(Str t) {
+    if (!ty_is(t, "List(") || is_list_fixed(t)) { return false; }
+    Str e = num_norm(str_slice(t, 5, str_len(t) - 1));
+    if (e == "Bool" || e == "Float(64)" || e == "Float(32)") { return true; }
+    return e == "Int(64)" || e == "Int(32)" || e == "Int(16)" || e == "Int(8)" || e == "UInt(64)" || e == "UInt(32)" || e == "UInt(16)" || e == "UInt(8)";
+}
+
 ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) pt_list) {
     Str argtys = canon64(rawtys);
     // comptime_print(e) (spec §37): reports e's reduced value at compile
@@ -3369,10 +3386,10 @@ ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) p
         if (builtin_args(argtys, "Int,List(UInt(8))")) { return ERes {.pos = pos, .ty = "List(UInt(8))", .err = ""}; }
         return ERes {.pos = pos, .ty = "", .err = "resid_foreign_call expects (Int, List(UInt(8))), got (" + argtys + ")"};
     }
-    Str gs = if (str_starts_with(name, "resid_gpu_") || str_starts_with(name, "resid_foreign_")) { gpu_builtin(name) } else { "" };
+    Str gs = if (str_starts_with(name, "resid_gpu_") || str_starts_with(name, "resid_foreign_") || str_starts_with(name, "resid_par_")) { gpu_builtin(name) } else { "" };
     if (gs != "") {
         Int bar = str_find_char(gs, 124, 0);
-        Str want = str_slice(gs, bar + 1, str_len(gs));
+        Str want = par_want(argtys, str_slice(gs, bar + 1, str_len(gs)));
         if (argtys == want || (want != "" && argtys != "" && builtin_args(argtys, want))) { return ERes {.pos = pos, .ty = str_slice(gs, 0, bar), .err = ""}; }
         return ERes {.pos = pos, .ty = "", .err = name + " expects (" + want + "), got (" + argtys + ")"};
     }

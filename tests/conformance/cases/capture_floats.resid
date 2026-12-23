@@ -1,0 +1,27 @@
+// A closure and a spawn capture floats of every width (a Float(16),
+// Float(32) or Float(128) was dropped: "undefined variable").
+Int id(Int x) { return x; }
+Int main() {
+    Float(16) h = (Float(16))((Float)id(5) / 4.0);
+    Float(32) a = (Float(32))((Float)id(3) / 2.0);
+    Float(128) q = (Float(128))((Float)id(7) / 2.0);
+    Float(32) closure(Float(32)) g = lambda(x) { x + a };
+    Float(16) closure(Float(16)) gh = lambda(x) { x + h };
+    Bool closure(Float(128)) gq = lambda(x) { x == q };
+    println(f"{g(a)} {(Float)gh(h)} {gq(q)} {gq(q + q)}");
+    Result(Float(32), RegionError) j = spawn () { return a * a; };
+    Result(Bool, RegionError) k = spawn () { return h + h == (Float(16))2.5 && q + q == (Float(128))7.0; };
+    println(match j { Ok(v) => f"{v}", Err(e) => e.message });
+    println(match k { Ok(v) => f"{v}", Err(e) => e.message });
+    Int n = steps([(Float(32))0.5, (Float(32))1.5], 0, 0);
+    println(f"{n}");
+    return 0;
+}
+// A job let go of by its step: the captures move into its region.
+Int steps(List(Float(32)) xs, Int i, Int acc) {
+    if (i >= 200) { return acc; }
+    Float(32) x = xs[i % 2];
+    Result(Int, RegionError) r = spawn () { return if (x > (Float(32))1.0) { 1 } else { 0 }; };
+    Int v = match r { Ok(z) => z, Err(e) => -1000 };
+    return steps(xs, i + 1, acc + v);
+}

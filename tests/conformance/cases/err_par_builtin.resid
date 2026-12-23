@@ -1,0 +1,6 @@
+// The parts of a parallel run are lib/par.resid's alone.
+Int main() {
+    Int h = resid_par_new(10, 2);
+    println(f"{h}");
+    return 0;
+}

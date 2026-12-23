@@ -1,0 +1,12 @@
+bind a @ fn_value.resid:10:5: External
+  fn_value.resid:4:37  mcall get  -- outside data enters here (args.get)
+  fn_value.resid:4:29  call str_len
+  fn_value.resid:4:22  ret
+  fn_value.resid:3:1  call outside
+  fn_value.resid:3:1  lambda
+  fn_value.resid:3:1  ret
+  fn_value.resid:8:26  call __fv_outside
+  fn_value.resid:8:5  bind f
+  fn_value.resid:10:13  call f
+  fn_value.resid:10:5  bind a
+bind b @ fn_value.resid:11:5: Internal

@@ -1,0 +1,3 @@
+T same(T x) { return x; }
+Int ap(Int closure(Int) f, Int x) { return f(x); }
+Int main() { return ap(same, 1); }

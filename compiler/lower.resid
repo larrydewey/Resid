@@ -1820,6 +1820,13 @@ GT lw_mcall(LW w, Int id, List(Str) env, GT c) {
     if (m == "len") { return lw_rt1(base, "i64", "@resid_list_len(ptr " + base.val + ")", "Int"); }
     if (m == "with" && is_list_fixed(base.ty)) { return lw_fixed_with(w, id, base, env); }
     if (m == "with" && ty_is(strip_owned_cg(base.ty), "List(")) { return lw_list_with(w, id, base, env); }
+    if (m == "resid_par_pin" || m == "resid_par_done") {
+        GT ra = lw_run_int(w, lw_kid(w, id, 1), env, base);
+        if (ra.err != "") { return ra; }
+        Str own = if (lo_is(w, id, 1)) { "1" } else { "0" };
+        Str kind = if (m == "resid_par_pin") { f", i64 {lst_kind(elem_type(strip_owned_cg(base.ty)))}" } else { "" };
+        return lw_rt1(ra, "ptr", "@" + m + "(ptr " + base.val + ", i8 " + own + ", i64 " + ra.val + kind + ")", base.ty);
+    }
     if ((m == "fill" || m == "grow") && ty_is(strip_owned_cg(base.ty), "List(")) { return lw_list_run(w, id, base, m, env); }
     Bool crec = m == "concat" && lst_rec(w.fs, elem_type(strip_owned_cg(base.ty))) > 0;
     if (m == "concat" && lo_is(w, id, 1) && (lw_list_keepable(elem_type(strip_owned_cg(base.ty))) || crec)) {
@@ -6050,7 +6057,7 @@ GT lw_lambda(LW w, Int id, Str fnty, List(Str) env, GT c) {
 List(Str) lw_clo_moves(Funcs fs, List(Str) tys, Int i, List(Str) acc) {
     if (i >= tys.len()) { return acc; }
     Str t = ct_erase_f(fs, strip_owned_cg(tys[i]));
-    Bool word = cap_is_i64_int(t) || (cap_int(t) && ll_width_of(t) < 64) || t == "Bool" || t == "Float" || t == "Float(64)";
+    Bool word = cap_is_i64_int(t) || (cap_int(t) && ll_width_of(t) < 64) || cap_flt(t) || t == "Bool" || t == "Float" || t == "Float(64)";
     // A fixed value is captured as a copy of its bytes (clos_store_lines):
     // that block moves whole when nothing in it points.
     Str fx = if (is_fixed_type(t) && lr_fx_flat(t)) { f"@resid_mv_rec(ptr %V, i64 {fx_n(fixed_bytes(t))}, i8 0, ptr %C)" } else { "" };
@@ -6357,12 +6364,12 @@ ListBuf(Str) lw_cap_move_lines(LW w, List(Str) tys, List(Str) ids, Map(Str, Int)
     Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, strip_owned_cg(ty));
     Bool use = (used.get(ids[i]) else { 0 }) > 0;
     Bool fixed = is_fixed_type(ty) || is_fixed_type(bt);
-    Bool wide = !fixed && cap_int(bt) && ll_width_of(bt) > 64;
+    Bool wide = !fixed && cap_block(bt) > 0;
     // A File is a heap box (rt_fs_open's xmalloc), which no compaction
     // frees: its word is the capture, as for a scalar.
     Bool heapbox = bt == "File";
     Bool ptr = !fixed && !wide && !heapbox && ll_ty(bt) == "ptr";
-    Int nb = if (fixed && lr_fx_flat(ty)) { fx_n(fixed_bytes(ty)) } else { if (wide) { ((ll_width_of(bt) + 63) / 64) * 8 } else { 0 } };
+    Int nb = if (fixed && lr_fx_flat(ty)) { fx_n(fixed_bytes(ty)) } else { if (wide) { cap_block(bt) } else { 0 } };
     Str mvt = if (ptr && lw_fx_size(bt) == 0) { lr_ret_evac(w.fs, ty) } else { "" };
     Str g = f"%g{i}";
     Str v = f"%v{i}";
@@ -10780,7 +10787,7 @@ Bool lo_rd_kids_upto(Kg g, Int id, Int i, Int n, LV lov, LOP lop) {
 
 // A consuming update: Map/Set insert and remove, List with, concat, fill
 // and grow.
-Bool lo_step(Str m) { return m == "insert" || m == "remove" || m == "with" || m == "concat" || m == "fill" || m == "grow"; }
+Bool lo_step(Str m) { return m == "insert" || m == "remove" || m == "with" || m == "concat" || m == "fill" || m == "grow" || m == "resid_par_pin" || m == "resid_par_done"; }
 
 Bool lo_args_after(Kg g, Int c, Int i, LV lov, Bool bare, LOP lop) {
     if (i >= g.ns[c].nk) { return true; }
@@ -12326,7 +12333,7 @@ Bool lo_skip_arg(Kg g, Int c, Int i, LV lov, LOP lop) {
 // Whether any node is a `.with` or `.fill` call.
 Bool lo_uses_with(Kg g, Int i) {
     if (i >= g.ns.len()) { return false; }
-    if (g.ns[i].kind == "mcall" && (g.ns[i].text == "with" || g.ns[i].text == "fill")) { return true; }
+    if (g.ns[i].kind == "mcall" && (g.ns[i].text == "with" || g.ns[i].text == "fill" || g.ns[i].text == "resid_par_pin")) { return true; }
     return lo_uses_with(g, i + 1);
 }
 

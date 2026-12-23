@@ -1,0 +1,58 @@
+// par_rows on one Float(32) column of 100,000 rows: a light step (two
+// operations a row) and a heavy one (forty), against the same step written
+// as a plain loop over the whole column. Microseconds a turn, the middle
+// of the turns' times. RESID_PAR_THREADS sets the threads.
+import "../../lib/par.resid";
+
+List(Float(32)) light(List(Float(32)) p, Float(32) dt, Int i) {
+    if (i >= p.len()) { return p; }
+    return light(p.with(i, p[i] * dt + (Float(32))0.25), dt, i + 1);
+}
+Float(32) churn(Float(32) x, Float(32) dt, Int k) { return if (k <= 0) { x } else { churn(x * dt + (Float(32))0.25, dt, k - 1) }; }
+List(Float(32)) heavy(List(Float(32)) p, Float(32) dt, Int i) {
+    if (i >= p.len()) { return p; }
+    return heavy(p.with(i, churn(p[i], dt, 20)), dt, i + 1);
+}
+Piece(List(Float(32)), Int) lights(Float(32) dt, Int lo, List(Float(32)) p) { return Piece { .rows = light(p, dt, 0), .out = lo }; }
+Piece(List(Float(32)), Int) heavies(Float(32) dt, Int lo, List(Float(32)) p) { return Piece { .rows = heavy(p, dt, 0), .out = lo }; }
+
+List(Float(32)) fresh(Int n, Int i, ListBuf(Float(32)) acc) { return if (i >= n) { acc.finish() } else { fresh(n, i + 1, acc.push((Float(32))((Float)(i % 100)))) }; }
+List(Float(32)) column(Int n) { ListBuf(Float(32)) b = ListBuf(); return fresh(n, 0, b); }
+
+type Run = { List(Float(32)) xs; List(Int) us; };
+List(Float(32)) turn(List(Float(32)) xs, Int kind, Int size) {
+    if (kind == 0) { return light(xs, (Float(32))0.5, 0); }
+    if (kind == 1) { return heavy(xs, (Float(32))0.5, 0); }
+    if (kind == 2) {
+        Swept(List(Float(32)), Int) s = par_rows(xs, (Float(32))0.5, size, lights);
+        return s.rows;
+    }
+    Swept(List(Float(32)), Int) s = par_rows(xs, (Float(32))0.5, size, heavies);
+    return s.rows;
+}
+
+@requires(clock(readonly))
+Run turns(List(Float(32)) xs, Int kind, Int size, Int k, List(Int) us) {
+    if (k <= 0) { return Run { .xs = xs, .us = us }; }
+    Int t0 = clock.monotonic_ns();
+    List(Float(32)) ys = turn(xs, kind, size);
+    Int t1 = clock.monotonic_ns();
+    return turns(ys, kind, size, k - 1, us.concat([(t1 - t0) / 1000]));
+}
+
+@requires(clock(readonly))
+Str told(Int kind, Int size) {
+    Run r = turns(column(100000), kind, size, 300, []);
+    List(Int) s = sort(r.us);
+    return f"{s[150]} us (fastest {s[0]}, slowest tenth {s[270]}) check {r.xs[777]}";
+}
+
+@requires(clock(readonly))
+Int main() {
+    println("light loop   " + told(0, 0));
+    println("light rows   " + told(2, 4096));
+    println("heavy loop   " + told(1, 0));
+    println("heavy rows   " + told(3, 4096));
+    println("heavy rows, pieces of 1024 " + told(3, 1024));
+    return 0;
+}

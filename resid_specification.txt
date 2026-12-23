@@ -690,6 +690,12 @@ callee's needs fix it before a lambda argument is typed
 override a need: `top(xs, using = Reverse(Ord(Int)))` or
 `top(tasks, using = by_deadline)`.
 
+The name of a function with no type parameters, where a value
+is wanted and no variable has the name, is the closure that
+calls it: `Int closure(Int) f = half;`. It needs the
+function's capabilities. (Of a generic function, or one a
+sandbox block declares, the name alone is no value.)
+
 
 ==================================================
 9. RESIDUAL COMPUTATION
@@ -1447,6 +1453,39 @@ Rules:
   - A refused region whose Err nobody reads is reported
     once per process on stderr, and so is a region that
     failed and whose result nobody read.
+
+
+--------------------------------------------------
+19.1  Several threads, one column
+--------------------------------------------------
+
+The standard library's lib/par.resid applies a function to
+the pieces of a list of numbers or Bools on several threads:
+
+  Swept(C, R) s = par_rows(cols, air, size, f);
+  // f: Piece(C, R) closure(X, Int, C)
+
+  - The column is cut into pieces of `size` rows, the last
+    one shorter. f gets `air`, a piece's first row and the
+    piece, a list of its own, and returns the piece's rows
+    and one more value. The rows are written back to the
+    places they came from; the values are listed in piece
+    order.
+  - The result does not depend on the number of threads or
+    on which thread took which piece.
+  - f runs with no capability.
+  - A piece that fails, or returns another number of rows,
+    fails the call: the caller aborts with the failure of
+    the lowest piece that failed. `par_rows_try` returns it
+    as an Err.
+  - The column is written in place when nothing else holds
+    it, and otherwise copied first (§7). Its old rows are
+    never seen half written.
+  - Which rows a piece is comes from the runtime, never from
+    f, so no two threads write one row. The builtins
+    underneath (`resid_par_*`) and the instances of the
+    behavior Rows are that file's alone: E0320.
+  - A run started inside a piece uses that piece's thread.
 
 
 ==================================================

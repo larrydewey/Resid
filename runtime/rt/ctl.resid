@@ -214,7 +214,13 @@ pub Int spawn_entry(Int a) {
     Int ot = ld64(tw);
     _ = st64(tw, if (sp_lm(a)) { 1 } else { if (ld64(a + 1008) != sp_ends()) { ld64(ld64(a + 1008) + 144) } else { ot } });
     _ = st64(sp_job_catch(), 0);
+    // Whether this thread works on a piece of a parallel run (par.resid).
+    // Its second word is the newest run this thread has open.
+    Int pi = resid_raw_tls("rt_par_in", 16);
+    Int oi = ld64(pi);
+    Int on = ld64(pi + 8);
     _ = spawn_entry_in(a, j);
+    _ = st64(pi, oi) + par_drop_to(on);
     // GPU devices the job opened and did not close (gpu.resid, which sets
     // this word once a program opens one).
     Int ge = ld64(resid_raw_global("rt_gpu_job_end", 8));
@@ -223,6 +229,18 @@ pub Int spawn_entry(Int a) {
     _ = if (rt_audit_on()) { sp_rl_audit(m) } else { 0 };
     _ = file_owner_set(ow);
     return st64(j, o0) + st64(j + 8, o1) + st64(j + 16, o2);
+}
+
+// Ends the parallel runs (par.resid) this thread opened after `top`: a job
+// that aborted in one left it open. Its workers have ended: a job joins
+// what it started before it ends.
+pub Int par_drop_to(Int top) {
+    Int w = resid_raw_tls("rt_par_in", 16) + 8;
+    Int s = ld64(w);
+    if (s == top || s == 0) { return 0; }
+    _ = st64(w, ld64(s + 72)) + st64(resid_raw_global("rt_par_runs", 8192) + (ld64(s) & 1023) * 8, 0);
+    _ = c_free(s);
+    return par_drop_to(top);
 }
 
 Int spawn_entry_in(Int a, Int j) {
@@ -1079,7 +1097,12 @@ Bool sp_room_short() {
     return lim > 0 && mem_room() < max(4194304, lim / 8);
 }
 
+// Whether the next start runs on this thread: 1 asked for (par.resid,
+// resid_par_here), 2 while that start is made.
+Int sp_here() { return resid_raw_tls("rt_par_here", 8); }
+
 Int sp_start(Int worker, Int captures, Int n, Bool inl) {
+    _ = st64(sp_here(), if (ld64(sp_here()) == 1 && inl) { 2 } else { 0 });
     // Lazily loaded process state is loaded here, before any child can race.
     _ = args_load() + sp_lv_maybe();
     Int h = sp_start_h();
@@ -1107,6 +1130,7 @@ Int sp_start(Int worker, Int captures, Int n, Bool inl) {
     // nobody reads it): run here, a loop's server never let the loop go
     // on (red team T1, round 4), and a job waiting for what its spawner
     // does after the spawn (a send, a reply) waited for ever (I1, round 5).
+    _ = st64(sp_here(), 0);
     if (inl && !sp_lm(a)) { return c_free(ld64(h + 24)) * 0 + st64(h + 24, 0) * 0 + sp_snap_free(a) * 0 + spawn_entry(a) * 0 + st64(a + 32, 1) * 0 + a; }
     if (sp_thread_retry(h, a)) { return a; }
     return sp_start_undo(h) * 0 + sp_refused_for(1);
@@ -1227,6 +1251,8 @@ pub Int sp_start_in(Int h) {
     // A pooled worker starts with no frames; it runs the region under a
     // copy of this thread's, so a spawn inside a sandbox stays inside it.
     _ = st64(a + 24, sp_snapshot(h, inr && !lm, lm));
+    // A region par.resid wants run on this thread (sp_start).
+    if (ld64(sp_here()) == 2 && !lm) { return sp_list(a) * 0; }
     Int idle = pool_pop();
     Int e = sp_ends();
     if (idle != 0) {

@@ -1,0 +1,30 @@
+// A function's name as a value (spec §18): where a closure is wanted, a
+// name that is no variable and names a function stands for the closure
+// that calls it.
+Int dbl(Int x) { return x * 2; }
+Str tell(Int x, Str s) { return f"{s}{x}"; }
+Int ap(Int closure(Int) f, Int x) { return f(x); }
+List(U) over(List(T) xs, U closure(T) f, Int i, List(U) acc) { return if (i >= xs.len()) { acc } else { over(xs, f, i + 1, acc.concat([f(xs[i])])) }; }
+type Op = { Str name; Int closure(Int) run; };
+Int closure(Int) pick(Bool b) { return if (b) { dbl } else { neg }; }
+Int neg(Int x) { return -x; }
+// A variable of the name hides the function.
+Int hidden(Int dbl) { return dbl + 1; }
+Int zero() { return 7; }
+Int call0(Int closure() f) { return f(); }
+@requires(environment(readonly))
+Bool has(Str n) { return environment.get(n) != ""; }
+@requires(environment(readonly))
+Bool any(Bool closure(Str) f) { return f("RESID_NO_SUCH_VARIABLE"); }
+@requires(environment(readonly))
+Int main() {
+    Int closure(Int) g = dbl;
+    List(Int) none = [];
+    println(f"{ap(dbl, 4)} {g(5)} {over([1, 2, 3], dbl, 0, none)} {pick(true)(3)} {pick(false)(3)} {hidden(8)} {call0(zero)}");
+    Op o = Op { .name = "neg", .run = neg };
+    Int closure(Int) r = o.run;
+    println(f"{o.name} {r(9)} {any(has)}");
+    Str closure(Int, Str) s = tell;
+    println(s(3, "n"));
+    return 0;
+}

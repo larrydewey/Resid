@@ -1,0 +1,51 @@
+// 600 runs over columns of 0 to 700 rows in pieces of 1 to 90, each
+// compared with the same function over the same pieces in order; half of
+// them on a column something else still holds, which must not change.
+import "../../lib/par.resid";
+type Air = { Int seed; List(Int) all; };
+Int mix(Int x) { return (x * 1103515245 + 12345) % 2147483648; }
+List(Int) col(Int n, Int s, ListBuf(Int) acc) { return if (n <= 0) { acc.finish() } else { col(n - 1, mix(s), acc.push(s % 100000 - 50000)) }; }
+List(Int) change(List(Int) p, Air a, Int lo, Int i) {
+    if (i >= p.len()) { return p; }
+    return change(p.with(i, p[i] * 3 + a.seed + a.all[a.all.len() - 1 - lo - i]), a, lo, i + 1);
+}
+Piece(List(Int), Str) step(Air a, Int lo, List(Int) p) {
+    List(Int) q = change(p, a, lo, 0);
+    return Piece { .rows = q, .out = f"{lo}:{q[0]}" };
+}
+List(Int) serial(List(Int) xs, Air a, Int size, Int lo, List(Int) acc) {
+    if (lo >= xs.len()) { return acc; }
+    Int hi = if (xs.len() - lo < size) { xs.len() } else { lo + size };
+    return serial(xs, a, size, hi, acc.concat(step(a, lo, xs[lo..hi]).rows));
+}
+Bool same(List(Int) a, List(Int) b, Int i) { return a.len() == b.len() && (i >= a.len() || (a[i] == b[i] && same(a, b, i + 1))); }
+Bool outs(List(Str) o, List(Int) rows, Int size, Int i) { return i >= o.len() || (o[i] == f"{i * size}:{rows[i * size]}" && outs(o, rows, size, i + 1)); }
+Bool held(Int n, Int s, Int size) {
+    ListBuf(Int) b = ListBuf();
+    List(Int) xs = col(n, s, b);
+    Air a = Air { .seed = s % 1000, .all = xs };
+    Swept(List(Int), Str) r = par_rows(xs, a, size, step);
+    List(Int) want = serial(xs, a, size, 0, []);
+    ListBuf(Int) c = ListBuf();
+    List(Int) was = col(n, s, c);
+    return same(r.rows, want, 0) && same(xs, was, 0) && outs(r.outs, want, size, 0) && r.outs.len() == (n + size - 1) / size;
+}
+Bool owned(Int n, Int s, Int size) {
+    ListBuf(Int) b = ListBuf();
+    ListBuf(Int) c = ListBuf();
+    List(Int) ys = col(n, s, c);
+    Air a = Air { .seed = s % 1000, .all = ys };
+    Swept(List(Int), Str) r = par_rows(col(n, s, b), a, size, step);
+    return same(r.rows, serial(ys, a, size, 0, []), 0);
+}
+Int go(Int k, Int s, Int bad) {
+    if (k <= 0) { return bad; }
+    Int s1 = mix(s);
+    Int s2 = mix(s1);
+    Int n = s1 / 65536 % 701;
+    Int size = 1 + s2 / 65536 % 90;
+    Bool ok = if (k % 2 == 0) { held(n, s2, size) } else { owned(n, s2, size) };
+    return go(k - 1, mix(s2), if (ok) { bad } else { bad + 1 });
+}
+@requires(args)
+Int main() { println(f"{go(600, 20261223, 0)} wrong"); return 0; }

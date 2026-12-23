@@ -1,6 +1,7 @@
 # Plan: several threads work on one list
 
-**Status (2026-12-23): a design for the owner's review, nothing built.**
+**Status (2026-12-23): accepted by the owner: private copies, and `air` as a
+parameter (§9). Q1 is built (§10), with one change to how a failure is told.**
 It is N1 of Phenom's design (§21.1 there), which every parallel system needs,
 and it takes a share of N3 (cheap starts).
 
@@ -130,7 +131,34 @@ A spawn joined at once costs about 25 us here and three about 50
 Not tested before other hardware is available: ARM, whose memory order makes
 the counter and the join worth checking again there.
 
-## 9. For the owner
+## 9. Decided by the owner, 2026-12-23
 
 1. **Private copies rather than views** (§3).
 2. **`air` as a parameter**, not a lambda (§6).
+
+## 10. Q1 as built
+
+`lib/par.resid`, `runtime/rt/par.resid`, `tests/par/run.sh`, spec §19.1.
+
+**A failure is the caller's, not an `Err`.** The plan had `par_rows` return a
+Result. A list inside a Result is frozen, by a rule that keeps a sum from
+holding a list someone could still write, so the next turn of a loop copied
+the whole column before writing it. For 100,000 `Float(32)` that was about
+90 us a turn, one thread's work. So `par_rows` returns the columns bare and a
+failing piece aborts the caller with that piece's message, as the same loop
+written by hand would. `par_rows_try` is the plan's form, with the copy.
+
+100,000 rows, middle of 300 turns, the cloud container's 4 processors:
+
+| work a row | plain loop | `par_rows`, 1 thread | 2 | 4 | through a Result, 4 |
+|---|---|---|---|---|---|
+| 2 operations | 11 us | 38 us | 54 us | 58 us | 172 us |
+| 40 operations | 800 us | 800 us | 590 us | 310 us | 397 us |
+
+Left to itself it starts no thread for the light work. The light work's copies
+cost more than the work: Q3 is where that is dealt with.
+
+Two things were needed that the plan did not name. A function's name is now a
+value, because a lambda in the function that owns the columns would end the
+in-place analysis there. And a closure or spawn could not capture a
+`Float(32)`, an old gap that a system's time step would have met at once.

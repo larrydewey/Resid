@@ -22,7 +22,7 @@ type GA = { Kg g; Int unit; Str made; Bool changed; Str dv; };
 // lowering) see what they name (gk_resolve_hidden).
 pub GMO gm_run(KP p0, Str src, Str smap, Bool cols) {
     if (p0.err != "") { return GMO {.kp = p0, .c = gk_run_cols(p0, src, smap, cols), .dv = ""}; }
-    KP p = gk_resolve_hidden(p0);
+    KP p = fv_values(gk_resolve_hidden(p0));
     return gm_round(p.g, p.id, src, smap, cols, 0, ",", "", "", gk_newlines(src, 0, ListBuf()));
 }
 
@@ -635,4 +635,116 @@ GN gm_rec_fields(Kg g, GR rs, Int d, Int i, List(Str) ps, List(Str) as, ListBuf(
     KP ty = kg_add(g, "ty", ft, "", none, g.ns[tn].sp, g.ns[tn].ep);
     KP sf = kg_add(ty.g, "sfield", g.ns[f].text, "", [ty.id], g.ns[f].sp, g.ns[f].ep);
     return gm_rec_fields(sf.g, rs, d, i + 1, ps, as, acc.push(sf.id), gm_applied(ft, 0, rs, uses));
+}
+
+// ─── A function's name as a value (spec §18) ──────────────────────────
+// `apply(dbl, 4)`: where a name is no variable and names a function whose
+// types are all known, it stands for the closure that calls it. The pass
+// adds one function for each such name,
+//     Int closure(Int) __fv_dbl() { return lambda(a0) { dbl(a0) }; }
+// and puts its call where the name stood. The closure is made there, so
+// the function using the name holds no lambda and its own values are
+// analysed as if it had none (lg_lambda in lower.resid). What the function
+// needs (@requires) the added one needs too, and so does whoever uses the
+// name, as for a lambda written there.
+
+type FvS = { Kg g; Map(Str, Int) made; List(Int) decls; };
+
+pub KP fv_values(KP p) {
+    if (p.err != "") { return p; }
+    Map(Str, Int) none = {};
+    Map(Str, Int) fns = fv_fns(p.g, p.id, 0, none);
+    if (!fv_any(p.g, 0, fns)) { return p; }
+    RS rs = kg_resolve(p.g, p.id);
+    Int n = kg_count(p.g);
+    Map(Int, Int) noi = {};
+    FvS s = fv_walk(rs, fv_unless(p.g, 0, noi), fns, 0, n, FvS {.g = p.g, .made = none, .decls = []});
+    if (s.decls.len() == 0) { return p; }
+    KN u = s.g.ns[p.id];
+    // A unit of its own at the end: a node's children come before it.
+    KP r = kg_add(s.g, "unit", "", "", s.g.kids[u.a0..u.a0 + u.nk].concat(s.decls), u.sp, u.ep);
+    return KP {.g = r.g, .id = r.id, .pos = p.pos, .err = ""};
+}
+
+// The unit's functions with no type parameter, by name.
+Map(Str, Int) fv_fns(Kg g, Int unit, Int i, Map(Str, Int) acc) {
+    if (i >= g.ns[unit].nk) { return acc; }
+    Int d = kg_kid(g, unit, i);
+    // A capital could be a variant of a sum, which keeps its meaning.
+    Bool ok = g.ns[d].kind == "fn" && !fv_capital(g.ns[d].text) && !gm_has_var(fv_sig(g, d, 0, "")) && !gm_has_var(g.ns[d].aux);
+    return fv_fns(g, unit, i + 1, if (ok) { acc.insert(g.ns[d].text, d) } else { acc });
+}
+
+Bool fv_capital(Str n) { return str_len(n) > 0 && char_at(n, 0) >= 65 && char_at(n, 0) <= 90; }
+
+// The types of function d, its result's first.
+Str fv_sig(Kg g, Int d, Int i, Str acc) {
+    if (i >= g.ns[d].nk - 1) { return acc; }
+    Int c = kg_kid(g, d, i);
+    Str t = if (i == 0) { g.ns[c].text } else { g.ns[kg_kid(g, c, 0)].text };
+    return fv_sig(g, d, i + 1, acc + t + ",");
+}
+
+Bool fv_any(Kg g, Int i, Map(Str, Int) fns) {
+    if (i >= g.ns.len()) { return false; }
+    if (g.ns[i].kind == "ref" && fns.contains(g.ns[i].text)) { return true; }
+    return fv_any(g, i + 1, fns);
+}
+
+// The names after `using =`, which are behaviors' instances.
+Map(Int, Int) fv_unless(Kg g, Int i, Map(Int, Int) acc) {
+    if (i >= g.ns.len()) { return acc; }
+    Bool u = g.ns[i].kind == "named" && g.ns[i].text == "using" && g.ns[i].nk > 0;
+    return fv_unless(g, i + 1, if (u) { acc.insert(kg_kid(g, i, 0), 1) } else { acc });
+}
+
+FvS fv_walk(RS rs, Map(Int, Int) no, Map(Str, Int) fns, Int i, Int n, FvS s) {
+    if (i >= n) { return s; }
+    KN r = s.g.ns[i];
+    if (r.kind != "ref" || !fns.contains(r.text) || no.contains(i)) { return fv_walk(rs, no, fns, i + 1, n, s); }
+    Int d = kg_def(rs, i);
+    // A variable of that name hides the function.
+    if (d >= 0 && s.g.ns[d].kind != "fn") { return fv_walk(rs, no, fns, i + 1, n, s); }
+    Int f = fns.get(r.text) else { 0 };
+    FvS s1 = if (s.made.contains(r.text)) { s } else { fv_make(s, f) };
+    Str nm = "__fv_" + r.text;
+    KN c = KN {.kind = "call", .text = nm, .aux = "", .a0 = r.a0, .nk = 0, .sp = r.sp, .ep = r.ep, .kc = kg_kcx("call", nm, "")};
+    Kg g = Kg {.ns = s1.g.ns.with(i, c), .kids = s1.g.kids, .docs = s1.g.docs};
+    return fv_walk(rs, no, fns, i + 1, n, FvS {.g = g, .made = s1.made, .decls = s1.decls});
+}
+
+// The function that makes function f's closure.
+FvS fv_make(FvS s, Int f) {
+    KN d = s.g.ns[f];
+    Str ret = s.g.ns[kg_kid(s.g, f, 0)].text;
+    Int np = d.nk - 2;
+    KL ps = fv_leaves(s.g, "lparam", d, 0, np, []);
+    KL as = fv_leaves(ps.g, "ref", d, 0, np, []);
+    KP call = kg_add(as.g, "call", d.text, "", as.ids, d.sp, d.sp);
+    KP body = kg_add(call.g, "bexpr", "", "", [call.id], d.sp, d.sp);
+    KP lam = kg_add(body.g, "lambda", "", "", ps.ids.concat([body.id]), d.sp, d.sp);
+    KP rt = kg_add(lam.g, "ret", "", "", [lam.id], d.sp, d.sp);
+    KP blk = kg_add(rt.g, "block", "", "", [rt.id], d.sp, d.sp);
+    KP ty = kg_add(blk.g, "ty", ret + " closure(" + fv_params(s.g, f, 0, np, "") + ")", "", [], d.sp, d.sp);
+    KP fn = kg_add(ty.g, "fn", "__fv_" + d.text, fv_requires(d.aux), [ty.id, blk.id], d.sp, d.sp);
+    return FvS {.g = fn.g, .made = s.made.insert(d.text, fn.id), .decls = s.decls.concat([fn.id])};
+}
+
+KL fv_leaves(Kg g, Str kind, KN d, Int i, Int n, List(Int) acc) {
+    if (i >= n) { return KL {.g = g, .ids = acc, .pos = 0, .err = ""}; }
+    KP p = kg_add(g, kind, f"a{i}", "", [], d.sp, d.sp);
+    return fv_leaves(p.g, kind, d, i + 1, n, acc.concat([p.id]));
+}
+
+Str fv_params(Kg g, Int f, Int i, Int n, Str acc) {
+    if (i >= n) { return acc; }
+    Str t = g.ns[kg_kid(g, kg_kid(g, f, i + 1), 0)].text;
+    return fv_params(g, f, i + 1, n, acc + (if (i > 0) { ", " } else { "" }) + t);
+}
+
+// The `@requires(...)` of a declaration's prefix, or "".
+Str fv_requires(Str aux) {
+    Int a = str_find(aux, "@requires(");
+    if (a < 0) { return ""; }
+    return str_slice(aux, a, imp_close_paren(aux, a + 10, 0));
 }

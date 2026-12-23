@@ -1,0 +1,240 @@
+// Several threads work on one list (PLAN-parallel-lists.md; lib/par.resid
+// is the only caller, E0320). A run knows the columns being written, hands
+// out piece numbers and writes finished pieces back. The program gives a
+// piece's elements and never a place: which rows a piece is comes from the
+// run's own counter, so no row is written by two threads.
+//
+// A run is a block of this layout, named by a number that is never an
+// address and is looked up at each use:
+//    0 the number      8 rows          16 rows of a piece   24 pieces
+//   32 next piece to hand out (atomic)  40 pieces written (atomic)
+//   48 columns        64 the time it began   72 the run this thread had open
+//  128 columns, 24 bytes each: buffer, element kind
+//  par_slots_at: one 64-byte line a worker: the piece it holds plus one
+//  (0 none), and how many of its columns are written.
+
+import "abi.resid";
+import "bytelist.resid";
+import "ctl.resid";
+import "libc.resid";
+import "list.resid";
+import "map.resid";
+import "sys.resid";
+import "text.resid";
+import "time.resid";
+
+Int par_max_cols() { return 32; }
+Int par_max_threads() { return 64; }
+Int par_slots_at() { return 128 + par_max_cols() * 24; }
+Int par_bytes() { return par_slots_at() + par_max_threads() * 64; }
+
+Int par_runs() { return 1024; }
+Int par_table() { return resid_raw_global("rt_par_runs", 8192); }
+
+// The run named h.
+Int par_of(Int h) {
+    Int s = if (h > 0) { ld64(par_table() + (h & (par_runs() - 1)) * 8) } else { 0 };
+    if (s == 0 || ld64(s) != h) { return rt_abort("a parallel run that has ended"); }
+    return s;
+}
+
+// A run over `rows` rows in pieces of `size`.
+@export("resid_par_new", "i64(i64,i64)")
+pub Int rt_par_new(Int rows, Int size) {
+    if (size <= 0) { return rt_abort("par_rows needs pieces of at least one row"); }
+    Int s = xmalloc(par_bytes());
+    _ = resid_raw_fill(s, 0, par_bytes());
+    _ = st64(s + 8, rows) + st64(s + 16, size) + st64(s + 24, if (rows <= 0) { 0 } else { (rows - 1) / size + 1 });
+    Int serial = resid_raw_fetch_add(resid_raw_global("rt_par_serial", 8), 1) + 1;
+    Int h = par_enter(s, serial, 0);
+    _ = st64(s + 72, ld64(par_in() + 8)) + st64(par_in() + 8, s);
+    return st64(s + 64, rt_clock_monotonic_ns()) * 0 + h;
+}
+
+// A free place in the table, from the serial's own on.
+Int par_enter(Int s, Int serial, Int i) {
+    if (i >= par_runs()) { return c_free(s) * 0 + rt_abort("too many parallel runs at once (1024)"); }
+    Int at = (serial + i) & (par_runs() - 1);
+    Int h = serial * par_runs() + at;
+    _ = st64(s, h);
+    if (resid_raw_cas(par_table() + at * 8, 0, s)) { return h; }
+    return par_enter(s, serial, i + 1);
+}
+
+@export("resid_par_end", "i8(i64)")
+pub Int rt_par_end(Int h) {
+    Int s = par_of(h);
+    if (ld64(par_in() + 8) != s) { return rt_abort("par_rows: a run ended out of turn"); }
+    return par_drop_to(ld64(s + 72)) * 0 + 1;
+}
+
+// The failure of a piece as the caller's own: an abort with its text.
+@export("resid_par_fail", "i8(ptr)")
+pub Int rt_par_fail(Int msg) { return rt_abort_at(msg); }
+
+// xs.resid_par_pin(h): xs as run h's next column. An owned transient is
+// written where it lies; anything else is copied first, so nothing another
+// name can see is written. k is the element kind. The result has a flat
+// buffer that only its header holds.
+@export("resid_par_pin", "ptr(ptr,i8,i64,i64)")
+pub Int rt_par_pin(Int l, Int owned, Int h, Int k) {
+    Int s = par_of(h);
+    Int n = lcount(l);
+    if (n != ld64(s + 8)) { return rt_abort_at(par_text("par_rows: a column of ", n, " rows beside one of ", ld64(s + 8))); }
+    Int c = ld64(s + 48);
+    if (c >= par_max_cols()) { return rt_abort("par_rows: more than 32 columns"); }
+    if (!ult(k - 1, 7)) { return rt_abort("par_rows: a column whose elements are not plain numbers"); }
+    Bool here = owned != 0 && ltransient(l) && ltype(l) == k && lroot(l) != 0;
+    Int t = if (here) { l } else { if (pk_kind(k)) { bl_fresh(l, 0, k) } else { thaw(rt_list_rawify(l, k), 0) } };
+    _ = if (!here && owned == 0) { st32(t + 8, 0 - 1) } else { 0 };
+    Int e = s + 128 + c * 24;
+    _ = st64(e, lroot(t)) + st64(e + 8, k) + st64(s + 48, c + 1);
+    return t;
+}
+
+// "<a><n><b><m>" on this thread, for an abort's text.
+Int par_text(Str a, Int n, Str b, Int m) {
+    Int q = resid_raw_tls("par_text", 256);
+    Int p1 = cat_dec(cat_str(q, a), n);
+    _ = st8(cat_dec(cat_str(p1, b), m), 0);
+    return q;
+}
+
+Int cat_str(Int p, Str a) {
+    Int x = resid_raw_addr(a);
+    Int n = c_strlen(x);
+    return resid_raw_copy(p, x, n) * 0 + p + n;
+}
+
+Int cat_dec(Int p, Int n) {
+    if (n < 0) { return cat_dec(st8(p, 45) * 0 + p + 1, 0 - n); }
+    Int q = if (n >= 10) { cat_dec(p, n / 10) } else { p };
+    return st8(q, 48 + n % 10) * 0 + q + 1;
+}
+
+// The next piece for worker `slot`, or -1 when none is left.
+@export("resid_par_next", "i64(i64,i64)")
+pub Int rt_par_next(Int h, Int slot) {
+    Int s = par_of(h);
+    if (!ult(slot, par_max_threads())) { return rt_abort("par_rows: no such worker"); }
+    Int w = s + par_slots_at() + slot * 64;
+    if (ld64(w) != 0) { return rt_abort("par_rows: a piece was left unwritten"); }
+    _ = st64(par_in(), 1);
+    // Read first, so workers that find nothing do not push the counter on.
+    if (resid_raw_fetch_add(s + 32, 0) >= ld64(s + 24)) { return 0 - 1; }
+    Int p = resid_raw_fetch_add(s + 32, 1);
+    if (p >= ld64(s + 24)) { return 0 - 1; }
+    return st64(w + 8, 0) * 0 + st64(w, p + 1) * 0 + p;
+}
+
+// Worker `slot`'s piece, its next column: l must have the piece's rows.
+@export("resid_par_put", "i8(i64,i64,ptr)")
+pub Int rt_par_put(Int h, Int slot, Int l) {
+    Int s = par_of(h);
+    if (!ult(slot, par_max_threads())) { return rt_abort("par_rows: no such worker"); }
+    Int w = s + par_slots_at() + slot * 64;
+    Int p = ld64(w) - 1;
+    Int c = ld64(w + 8);
+    if (p < 0 || c >= ld64(s + 48)) { return rt_abort("par_rows: a column written twice"); }
+    Int size = ld64(s + 16);
+    Int lo = p * size;
+    Int n = min(size, ld64(s + 8) - lo);
+    if (lcount(l) != n) { return rt_abort_at(par_text("par_rows: a piece of ", n, " rows came back with ", lcount(l))); }
+    Int e = s + 128 + c * 24;
+    Int k = ld64(e + 8);
+    Int x = if (ltype(l) == k) { l } else { rt_list_rawify(l, k) };
+    if (ltype(x) != k) { return rt_abort("par_rows: a piece of another element type"); }
+    Int d = ld64(e) + 24;
+    _ = if (pk_kind(k)) { resid_raw_copy(d + (lo << pk_sh(k)), lroot(x) + 24, n << pk_sh(k)) } else { if (lflat(x)) { resid_raw_copy(d + lo * 8, lroot(x) + 24, n * 8) } else { par_words(d + lo * 8, x, 0, n) } };
+    _ = st64(w + 8, c + 1);
+    if (c + 1 == ld64(s + 48)) { _ = st64(w, 0) + resid_raw_fetch_add(s + 40, 1); }
+    return 1;
+}
+
+Int par_words(Int d, Int l, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st64(d + i * 8, list_at(l, i));
+    return par_words(d, l, i + 1, n);
+}
+
+// The piece worker `slot` was given and did not finish, or -1. Asked once
+// the workers are joined.
+@export("resid_par_left", "i64(i64,i64)")
+pub Int rt_par_left(Int h, Int slot) {
+    Int s = par_of(h);
+    return if (ult(slot, par_max_threads())) { ld64(s + par_slots_at() + slot * 64) - 1 } else { 0 - 1 };
+}
+
+// Whether every piece is written.
+@export("resid_par_all", "i8(i64)")
+pub Int rt_par_all(Int h) {
+    Int s = par_of(h);
+    return if (resid_raw_fetch_add(s + 40, 0) == ld64(s + 24)) { 1 } else { 0 };
+}
+
+// xs.resid_par_done(h): the finished column. xs is one run h pinned, and
+// every piece of it is written; otherwise the program ends.
+@export("resid_par_done", "ptr(ptr,i8,i64)")
+pub Int rt_par_done(Int l, Int owned, Int h) {
+    Int s = par_of(h);
+    if (rt_par_all(h) == 0 || !par_pinned(s, lroot(l), 0)) { return rt_abort("par_rows: a column that is not finished"); }
+    return if (owned == 0) { rt_list_freeze(l) } else { l };
+}
+
+Bool par_pinned(Int s, Int root, Int i) {
+    if (i >= ld64(s + 48)) { return false; }
+    return ld64(s + 128 + i * 24) == root || par_pinned(s, root, i + 1);
+}
+
+// Whether this thread is working on a piece: a run started inside one
+// takes no other threads (spawn_entry keeps the word for each job).
+// The second word is the newest run it has open (par_drop_to in ctl.resid).
+Int par_in() { return resid_raw_tls("rt_par_in", 16); }
+
+// How many more threads to wake, asked by the thread that began the run
+// after it did the first piece alone: none unless what is left is worth
+// more than waking them (about 25 us each, bench/forkjoin). Only who
+// works depends on it. RESID_PAR_THREADS=n means n threads whatever the
+// size of the work.
+@export("resid_par_helpers", "i64(i64)")
+pub Int rt_par_helpers(Int h) {
+    Int s = par_of(h);
+    Int left = ld64(s + 24) - resid_raw_fetch_add(s + 32, 0);
+    if (left <= 0) { return 0; }
+    Int want = par_threads_env();
+    if (want > 0) { return min(want - 1, left); }
+    if (ld64(par_in()) != 0) { return 0; }
+    Int ns = (rt_clock_monotonic_ns() - ld64(s + 64)) * left;
+    if (ns < 100000) { return 0; }
+    return min(min(par_cores() - 1, left), ns / 50000);
+}
+
+Int par_threads_env() {
+    Int env = c_getenv(resid_raw_addr("RESID_PAR_THREADS"));
+    if (env == 0 || ld8(env) == 0 || !is_int(env)) { return 0; }
+    Int v = rt_str_parse_int(env);
+    return if (v >= 1) { min(v, par_max_threads()) } else { 0 };
+}
+
+// The processors this program may run on, looked up once.
+Int par_cores() {
+    Int g = resid_raw_global("rt_par_cores", 8);
+    if (ld64(g) > 0) { return ld64(g); }
+    Int m = resid_raw_tls("par_cpus", 128);
+    Int r = resid_raw_syscall(204, 0, 128, m, 0, 0, 0);   // sched_getaffinity
+    Int n = if (r > 0) { par_bits(m, 0, r, 0) } else { 1 };
+    return st64(g, min(max(n, 1), par_max_threads())) * 0 + ld64(g);
+}
+
+Int par_bits(Int m, Int i, Int n, Int acc) {
+    if (i >= n) { return acc; }
+    return par_bits(m, i + 1, n, acc + par_bits8(ld8(m + i), 0));
+}
+
+Int par_bits8(Int b, Int acc) { return if (b == 0) { acc } else { par_bits8(b / 2, acc + b % 2) }; }
+
+// The next region this thread starts and reads at once runs on this
+// thread (ctl.resid, sp_start_in), so the thread that began the run works
+// too, under a region's catch and capabilities.
+@export("resid_par_here", "i8()")
+pub Int rt_par_here() { return st64(resid_raw_tls("rt_par_here", 8), 1) * 0 + 1; }

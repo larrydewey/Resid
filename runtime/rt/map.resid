@@ -2977,7 +2977,7 @@ Int freeze_seen(Int l) {
 
 // An owned update's thaw of non-transient l: a fresh transient copy with
 // room for `extra` more elements, marked thawed when l was frozen.
-Int thaw(Int l, Int extra) { return thaw_from(with_fresh(l, extra), l); }
+pub Int thaw(Int l, Int extra) { return thaw_from(with_fresh(l, extra), l); }
 
 // What with_shared copies: a flat list becomes a trie (all of it), a
 // trie copies a leaf and a node a level above it.

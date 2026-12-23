@@ -1,0 +1,5 @@
+// A function's name needs what the function needs.
+Int ap(Str closure(Str) f, Str x) { return str_len(f(x)); }
+@requires(filesystem(readonly))
+Str slurp(Str p) { return filesystem.read_all(p); }
+Int main() { return ap(slurp, "/etc/hostname"); }

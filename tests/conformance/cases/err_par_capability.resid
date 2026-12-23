@@ -1,0 +1,12 @@
+// A piece's function runs with no capability of its own: the provider it
+// uses needs the caller's grant, and main grants none.
+import "../../../lib/par.resid";
+Piece(List(Int), Bool) peek(Str path, Int lo, List(Int) p) {
+    return Piece { .rows = p, .out = filesystem.exists(path) };
+}
+Int main() {
+    List(Int) xs = [1, 2, 3];
+    Swept(List(Int), Bool) s = par_rows(xs, "/etc/passwd", 2, peek);
+    println(f"{s.outs}");
+    return 0;
+}

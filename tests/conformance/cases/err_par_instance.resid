@@ -1,0 +1,9 @@
+import "../../../lib/par.resid";
+type Two = { List(Int) a; List(Int) b; };
+Int two_count(Two t) { return t.a.len(); }
+Two two_pin(Two t, ParRun r) { return t; }
+Two two_cut(Two t, Int lo, Int hi) { return t; }
+Bool two_put(ParRun r, Int slot, Two t) { return true; }
+Two two_done(Two t, ParRun r) { return t; }
+Rows(Two) = { .rows_count = two_count, .rows_pin = two_pin, .rows_cut = two_cut, .rows_put = two_put, .rows_done = two_done };
+Int main() { return 0; }

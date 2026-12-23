@@ -85,6 +85,7 @@ network]`.
 | `E0313` | a foreign call (`resid_foreign_*`) outside the standard library's `lib/host/`, or one whose function name or C type is not a string literal the compiler can read |
 | `E0314` | a program holds a foreign call, but its entry is not in the standard library's `lib/host/` or it is not built for the hosted target |
 | `E0315` | a program for the hosted target (`--target x86_64-linux-hosted`) defines a function whose name the runtime calls in the C library, such as `fork` |
+| `E0320` | a builtin of a parallel run (`resid_par_*`), or an instance of its behavior `Rows`, outside the standard library's `lib/par.resid`; use that module's `par_rows` |
 | `E0401` | a builder is not consumed on some path |
 | `E0402` | a builder is used twice |
 | `E0403` | a builder is used inside a loop (its body or a `while` condition) or lambda it was not created in |
