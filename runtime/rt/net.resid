@@ -1330,7 +1330,7 @@ pub Int bytes_range(Int l, Int from, Int buf, Int n) {
     if (n <= 0) { return 0; }
     Bool inside = from >= 0 && from <= lcount(l) && n <= lcount(l) - from;
     if (inside && lbytes(l)) { return mcopy(buf, lroot(l) + 24 + from, n); }
-    if (inside && lflat(l) && lroot(l) != 0 && rec_words(ltype(l)) == 0) { return flat_bytes(lroot(l) + 24 + from * 8, lraw(l), buf, 0, n); }
+    if (inside && lflat(l) && lroot(l) != 0 && !lpk(l) && rec_words(ltype(l)) == 0) { return flat_bytes(lroot(l) + 24 + from * 8, lraw(l), buf, 0, n); }
     return bytes_at(l, from, buf, 0, n);
 }
 

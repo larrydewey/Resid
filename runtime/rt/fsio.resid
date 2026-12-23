@@ -154,7 +154,7 @@ Int read_piece(Int h, Int at, Int n) {
     Int pos = if (at >= 0) { at } else { sc(8, fd, 0, 1) };   // lseek(fd, 0, SEEK_CUR)
     Int want = if (sz > 0 && pos >= 0) { min(n, max(sz - pos, 0)) } else { min(n, 65536) };
     if (want <= 0) { return st64(h + 16, fd) * 0 + fio_empty(); }
-    Int f = bl_flat_new(want);
+    Int f = bl_flat_new(want, 4);
     Int r = read_upto(fd, f + 24, 0, want, at);
     Int got = if (r < 0) { 0 - r - 1 } else { r };
     // A regular file that ends before the size it had (on a file system

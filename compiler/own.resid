@@ -2146,7 +2146,9 @@ type OFn = { OX x; ORS r; OF f; OL l; };
 
 // Resolution and liveness depend on nothing the rounds change: once per
 // function.
-// has: the function binds or returns a tracked value (else nothing to do).
+// has: the function binds or returns a tracked value, or calls a function
+// with a tracked parameter: it may hand that parameter a temporary it never
+// binds (`f(g())`), a call site that can refuse ownership. Else nothing to do.
 // hzb: binders whose scalar fields lowering loads at the binding (lw_hz).
 // kix: each index expression's key id (ow_keys), interned program-wide.
 // ktx: the key texts before interning (ow_intern sets kix from them).
@@ -2166,8 +2168,9 @@ OPre ow_prep(Kg g, Funcs fs, OT ot, Int fnode) {
     Map(Int, Str) t0 = {};
     ORS r = or_params(x0, 0, ow_nosm(), ORS {.def = d0, .bty = t0});
     Map(Int, Str) ktx = ow_keys(x0, r, body, ow_nois());
+    List(Str) cals = ow_calls(g, fs, ot.inst, body, ListBuf()).finish();
     // Liveness is recomputed per evaluation (ow_fn), inside its arena.
-    return OPre {.fnode = fnode, .r = r, .l = OL {.live = ow_nols(), .after = af0}, .inl = inl, .calls = ow_calls(g, fs, ot.inst, body, ListBuf()).finish(), .t = ot, .has = ow_trk(x0, ow_base(fs, g.ns[kg_kid(g, fnode, 0)].text)) || ow_any_trk(x0, r.bty, r.bty.keys(), 0), .hzb = if (ot.strict) { ow_hzb(g, x0, r, su_dupmap(g, fnode), r.bty.keys(), 0, ow_noim()) } else { ow_noim() }, .kix = ow_noim(), .ktx = ktx};
+    return OPre {.fnode = fnode, .r = r, .l = OL {.live = ow_nols(), .after = af0}, .inl = inl, .calls = cals, .t = ot, .has = ow_trk(x0, ow_base(fs, g.ns[kg_kid(g, fnode, 0)].text)) || ow_any_trk(x0, r.bty, r.bty.keys(), 0) || ow_calls_trk(x0, cals, 0), .hzb = if (ot.strict) { ow_hzb(g, x0, r, su_dupmap(g, fnode), r.bty.keys(), 0, ow_noim()) } else { ow_noim() }, .kix = ow_noim(), .ktx = ktx};
 }
 
 // The key text of every index expression (an index's, a with's)
@@ -2230,6 +2233,20 @@ Bool ow_any_trk(OX x, Map(Int, Str) bty, List(Int) ks, Int i) {
 }
 
 Bool ow_any_trk_n(OX x, Map(Int, Str) bty, List(Int) ks, Int i) { return ow_any_trk(x, bty, ks, i + 1); }
+
+// Whether a function of `cs` has a parameter of a tracked type.
+Bool ow_calls_trk(OX x, List(Str) cs, Int i) {
+    if (i >= cs.len()) { return false; }
+    Int fi = ow_fi(x, cs[i]);
+    if (fi >= 0 && ow_types_trk(x, split_rest_depth(x.fs.pts[fi], ", "), 0)) { return true; }
+    return ow_calls_trk(x, cs, i + 1);
+}
+
+Bool ow_types_trk(OX x, List(Str) ts, Int i) {
+    if (i >= ts.len()) { return false; }
+    if (ow_trk(x, ow_base(x.fs, str_trim(ts[i])))) { return true; }
+    return ow_types_trk(x, ts, i + 1);
+}
 
 // The user functions a body calls by name.
 // A call of f may be routed to f's owned instance: it counts as a call of

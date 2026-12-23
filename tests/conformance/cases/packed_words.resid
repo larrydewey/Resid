@@ -1,0 +1,202 @@
+// List(Int(32)) and List(Float(32)) take four bytes an element
+// (PLAN-packed-words.md): every list operation on them, at sizes on both
+// sides of the ones where an 8-byte list changes its shape, with the
+// element types' extremes. The output is the same as with 8-byte slots.
+type ColI = { List(Int(32)) xs; Int n; };
+Int(32) eI(Int x) { return i32(x); }
+Int vI(Int(32) x) { return i64(x); }
+List(Int(32)) mkI(Int n, Int s) {
+    List(Int(32)) z = [];
+    return fillupI(z.grow(n, eI(s)), 0, s);
+}
+// Written in place, an element at a time.
+List(Int(32)) fillupI(List(Int(32)) p, Int i, Int s) {
+    if (i >= p.len()) { return p; }
+    return fillupI(p.with(i, eI((vI(p[i]) * 3 + i * 7919 + s) % 100003 - 50000)), i + 1, s);
+}
+Int hashI(List(Int(32)) p, Int i, Int a) {
+    if (i >= p.len()) { return a; }
+    return hashI(p, i + 1, (a * 31 + vI(p[i])) % 1000000007);
+}
+List(Int(32)) flipI(List(Int(32)) p, Int i, Int j) {
+    if (i >= j) { return p; }
+    Int(32) a = p[i];
+    Int(32) b = p[j];
+    return flipI(p.with(i, b).with(j, a), i + 1, j - 1);
+}
+ListBuf(Int(32)) buildI(ListBuf(Int(32)) b, Int i, Int n) {
+    if (i >= n) { return b; }
+    return buildI(b.push(eI(i * i % 65521 - 30000)), i + 1, n);
+}
+List(Int(32)) appI(List(Int(32)) p, Int i, Int n) {
+    if (i >= n) { return p; }
+    return appI(p.concat([eI(i - 5)]), i + 1, n);
+}
+Map(Int, List(Int(32))) groupI(Map(Int, List(Int(32))) m, Int i, Int n) {
+    if (i >= n) { return m; }
+    return groupI(m.insert(i % 3, (m.get(i % 3) else { [] }).concat([eI(i)])), i + 1, n);
+}
+List(Int(32)) jobI(List(Int(32)) p, Int d) {
+    Result(List(Int(32)), RegionError) r = spawn () { return fillupI(p, 0, d).concat([eI(d)]); };
+    List(Int(32)) z = [];
+    return r else { z };
+}
+Int lendI(List(Int(32)) p) {
+    Result(Int, RegionError) a = spawn () { return hashI(p, 0, 1); };
+    Result(Int, RegionError) b = spawn () { return hashI(p, 0, 2); };
+    return (a else { 0 }) + (b else { 0 }) + vI(p[0]);
+}
+Option(List(Int(32))) optI(Int n) { return if (n > 0) { Some(mkI(n, 1)) } else { None }; }
+ColI stepI(ColI c, Int k) {
+    if (k <= 0) { return c; }
+    return stepI(ColI {.xs = fillupI(c.xs, 0, k), .n = c.n + 1}, k - 1);
+}
+Int walkI(List(Int(32)) p, Int lo) {
+    for (Int(32) x in p[lo..lo + 3]) { println(f"  {x}"); }
+    return 0;
+}
+
+Int runI(Int n) {
+    List(Int(32)) a = mkI(n, 3);
+    println(f"{a.len()} {hashI(a, 0, 0)}");
+    // An update of a shared list leaves the original alone.
+    List(Int(32)) b = a.with(n / 2, eI(-7));
+    println(f"{hashI(a, 0, 0)} {hashI(b, 0, 0)} {b[n / 2]}");
+    List(Int(32)) c = flipI(b, 0, n - 1);
+    println(f"{hashI(b, 0, 0)} {hashI(c, 0, 0)}");
+    List(Int(32)) d = a.concat(b);
+    List(Int(32)) d2 = d.concat([eI(11)]);
+    List(Int(32)) d3 = d.concat([eI(12), eI(13)]);
+    println(f"{d.len()} {hashI(d, 0, 0)} {hashI(d2, 0, 0)} {hashI(d3, 0, 0)}");
+    List(Int(32)) s = d[n / 3..n + 2];
+    println(f"{s.len()} {hashI(s, 0, 0)} {hashI(d[-4..2], 0, 0)} {d[5..5].len()}");
+    println(f"{hashI(a.fill(1, n - 2, eI(9)), 0, 0)} {hashI(a.grow(5, eI(8)), 0, 0)} {hashI(a, 0, 0)}");
+    println(f"{hashI(sort(a), 0, 0)} {hashI(a.reverse(), 0, 0)} {a.contains(a[n - 1])} {a.contains(eI(77777))}");
+    List(Int(32)) l = buildI(ListBuf(), 0, n).finish();
+    println(f"{l.len()} {hashI(l, 0, 0)}");
+    println(f"{hashI(appI(a, 0, n), 0, 0)} {hashI(appI(l, 0, 3), 0, 0)} {hashI(l, 0, 0)}");
+    Map(Int, List(Int(32))) m = groupI({}, 0, n);
+    println(f"{hashI(m.get(0) else { [] }, 0, 0)} {hashI(m.get(2) else { [] }, 0, 0)}");
+    println(f"{hashI(jobI(a, 4), 0, 0)} {hashI(jobI(mkI(n, 5), 4), 0, 0)} {lendI(a)} {hashI(a, 0, 0)}");
+    ColI r = ColI {.xs = a, .n = 0};
+    ColI r2 = stepI(r, 3);
+    println(f"{hashI(r.xs, 0, 0)} {hashI(r2.xs, 0, 0)} {r2.n}");
+    println(f"{match (optI(n)) { Some(x) => hashI(x, 0, 0), None => 0 }}");
+    List(List(Int(32))) nn = [a, b, l];
+    List(List(Int(32))) n2 = nn.with(1, fillupI(nn[1], 0, 2));
+    println(f"{hashI(nn[1], 0, 0)} {hashI(n2[1], 0, 0)} {hashI(n2[2], 0, 0)}");
+    Int w = walkI(a, n - 3);
+    return w;
+}
+
+type ColF = { List(Float(32)) xs; Int n; };
+Float(32) eF(Int x) { return f32((Float) x); }
+Int vF(Float(32) x) { return i64(x); }
+List(Float(32)) mkF(Int n, Int s) {
+    List(Float(32)) z = [];
+    return fillupF(z.grow(n, eF(s)), 0, s);
+}
+// Written in place, an element at a time.
+List(Float(32)) fillupF(List(Float(32)) p, Int i, Int s) {
+    if (i >= p.len()) { return p; }
+    return fillupF(p.with(i, eF((vF(p[i]) * 3 + i * 7919 + s) % 100003 - 50000)), i + 1, s);
+}
+Int hashF(List(Float(32)) p, Int i, Int a) {
+    if (i >= p.len()) { return a; }
+    return hashF(p, i + 1, (a * 31 + vF(p[i])) % 1000000007);
+}
+List(Float(32)) flipF(List(Float(32)) p, Int i, Int j) {
+    if (i >= j) { return p; }
+    Float(32) a = p[i];
+    Float(32) b = p[j];
+    return flipF(p.with(i, b).with(j, a), i + 1, j - 1);
+}
+ListBuf(Float(32)) buildF(ListBuf(Float(32)) b, Int i, Int n) {
+    if (i >= n) { return b; }
+    return buildF(b.push(eF(i * i % 65521 - 30000)), i + 1, n);
+}
+List(Float(32)) appF(List(Float(32)) p, Int i, Int n) {
+    if (i >= n) { return p; }
+    return appF(p.concat([eF(i - 5)]), i + 1, n);
+}
+Map(Int, List(Float(32))) groupF(Map(Int, List(Float(32))) m, Int i, Int n) {
+    if (i >= n) { return m; }
+    return groupF(m.insert(i % 3, (m.get(i % 3) else { [] }).concat([eF(i)])), i + 1, n);
+}
+List(Float(32)) jobF(List(Float(32)) p, Int d) {
+    Result(List(Float(32)), RegionError) r = spawn () { return fillupF(p, 0, d).concat([eF(d)]); };
+    List(Float(32)) z = [];
+    return r else { z };
+}
+Int lendF(List(Float(32)) p) {
+    Result(Int, RegionError) a = spawn () { return hashF(p, 0, 1); };
+    Result(Int, RegionError) b = spawn () { return hashF(p, 0, 2); };
+    return (a else { 0 }) + (b else { 0 }) + vF(p[0]);
+}
+Option(List(Float(32))) optF(Int n) { return if (n > 0) { Some(mkF(n, 1)) } else { None }; }
+ColF stepF(ColF c, Int k) {
+    if (k <= 0) { return c; }
+    return stepF(ColF {.xs = fillupF(c.xs, 0, k), .n = c.n + 1}, k - 1);
+}
+Int walkF(List(Float(32)) p, Int lo) {
+    for (Float(32) x in p[lo..lo + 3]) { println(f"  {x}"); }
+    return 0;
+}
+
+Int runF(Int n) {
+    List(Float(32)) a = mkF(n, 3);
+    println(f"{a.len()} {hashF(a, 0, 0)}");
+    // An update of a shared list leaves the original alone.
+    List(Float(32)) b = a.with(n / 2, eF(-7));
+    println(f"{hashF(a, 0, 0)} {hashF(b, 0, 0)} {b[n / 2]}");
+    List(Float(32)) c = flipF(b, 0, n - 1);
+    println(f"{hashF(b, 0, 0)} {hashF(c, 0, 0)}");
+    List(Float(32)) d = a.concat(b);
+    List(Float(32)) d2 = d.concat([eF(11)]);
+    List(Float(32)) d3 = d.concat([eF(12), eF(13)]);
+    println(f"{d.len()} {hashF(d, 0, 0)} {hashF(d2, 0, 0)} {hashF(d3, 0, 0)}");
+    List(Float(32)) s = d[n / 3..n + 2];
+    println(f"{s.len()} {hashF(s, 0, 0)} {hashF(d[-4..2], 0, 0)} {d[5..5].len()}");
+    println(f"{hashF(a.fill(1, n - 2, eF(9)), 0, 0)} {hashF(a.grow(5, eF(8)), 0, 0)} {hashF(a, 0, 0)}");
+    println(f"{hashF(sort(a), 0, 0)} {hashF(a.reverse(), 0, 0)} {a[n - 1]}");
+    List(Float(32)) l = buildF(ListBuf(), 0, n).finish();
+    println(f"{l.len()} {hashF(l, 0, 0)}");
+    println(f"{hashF(appF(a, 0, n), 0, 0)} {hashF(appF(l, 0, 3), 0, 0)} {hashF(l, 0, 0)}");
+    Map(Int, List(Float(32))) m = groupF({}, 0, n);
+    println(f"{hashF(m.get(0) else { [] }, 0, 0)} {hashF(m.get(2) else { [] }, 0, 0)}");
+    println(f"{hashF(jobF(a, 4), 0, 0)} {hashF(jobF(mkF(n, 5), 4), 0, 0)} {lendF(a)} {hashF(a, 0, 0)}");
+    ColF r = ColF {.xs = a, .n = 0};
+    ColF r2 = stepF(r, 3);
+    println(f"{hashF(r.xs, 0, 0)} {hashF(r2.xs, 0, 0)} {r2.n}");
+    println(f"{match (optF(n)) { Some(x) => hashF(x, 0, 0), None => 0 }}");
+    List(List(Float(32))) nn = [a, b, l];
+    List(List(Float(32))) n2 = nn.with(1, fillupF(nn[1], 0, 2));
+    println(f"{hashF(nn[1], 0, 0)} {hashF(n2[1], 0, 0)} {hashF(n2[2], 0, 0)}");
+    Int w = walkF(a, n - 3);
+    return w;
+}
+
+Int main() {
+    _ = runI(4) + runI(70) + runI(5000);
+    _ = runF(4) + runF(70) + runF(5000);
+    // The extremes, shown, compared, hashed and summed.
+    List(Int(32)) x = [2147483647, i32(-2147483648), 0, i32(-1)];
+    println(f"{x} {x[1]} {sort(x)} {x.contains(i32(-2147483648))} {x.contains(5)} {x.with(2, 7)}");
+    Float(32) tiny = 0.1;
+    List(Float(32)) y = [1.5, f32(-0.0), tiny, 16777216.0, 340282346638528859811704183484516925440.0];
+    println(f"{y} {y[1]} {y[2]} {sort(y)} {y.with(0, tiny)}");
+    // A list that starts empty, and an empty one's copies.
+    List(Int(32)) none = [];
+    println(f"{none} {none.len()} {none.concat([3])} {none.concat(none).len()} {none.concat(x)} {none.grow(2, 6)}");
+    // Keys: equal lists are one key.
+    Map(List(Int(32)), Str) k = {[1, 2]: "a", [i32(-3)]: "b"};
+    println(f"{k.get([1, 2]) else { "-" }} {k.get([i32(-3)]) else { "-" }} {k.get([3]) else { "-" }} {k.insert([1, 2], "c").len()}");
+    Map(List(Float(32)), Int) kf = {[1.5, 2.5]: 1};
+    println(f"{kf.get([1.5, 2.5]) else { 0 }} {kf.get([1.5]) else { 0 }}");
+    Set(Int(32)) st = {5, i32(-5), 6};
+    List(Int(32)) sl = sort(st.to_list());
+    println(f"{sl} {sl.len()}");
+    Map(Int(32), Float(32)) mm = {4: 0.5, i32(-9): 2.5};
+    println(f"{sort(mm.keys())} {sort(mm.values())}");
+    return 0;
+}

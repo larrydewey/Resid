@@ -33,6 +33,7 @@ import "ctl.resid";
 import "dec.resid";
 import "list.resid";
 import "bytelist.resid";
+import "wordlist.resid";
 import "map.resid";
 import "alloc.resid";
 import "region.resid";

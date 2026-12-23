@@ -27,6 +27,46 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzi. A record a spawn reads a field of, rewritten under it (2026-12-23)
+
+- **A job read the next step's record** (in v0.17.0; wrong values; no freed
+  memory read under `RESID_UNMAP_FREED`). The statically-unique pass (W2,
+  `su_m`, `su_reads` in `compiler/lower.resid`) refuses a record that a
+  closure or spawn body mentions, but asked with `lo_has`, for which a field
+  read `x.xs` is no mention of `x`. So a self-calling loop doing
+  `v = f(x); spawn () { .. x.xs .. }` called `f__su`, which rewrote x in
+  place before the job read it. Now any mention counts (`lo_names`), also in
+  the check that puts a record in the frame (`ne_ok`, `ne_tail`), where no
+  failing program was found. Closures gave right values before: capturing
+  freezes the record, and only the spawn came after the write.
+- Found by `tests/own/fuzz.sh -j`: 1 of 1,800 fresh programs with threads.
+  Test: `tests/own/cases/spawn_field_capture.resid`.
+### 0zzh. Lists of Int(32) and Float(32) at four bytes an element (2026-12-22)
+
+`List(Int(32))` and `List(Float(32))` (secrets included) are stored as one
+run of little-endian 32-bit words, half the memory, and
+`resid_disp_shm_put32` copies one into shared memory in one copy: the layout
+a GPU buffer has. `PLAN-packed-words.md` has the decisions and the
+measurements. They are handed to spawn regions, lent and handed back as
+other lists of numbers are. Tests: `tests/conformance/cases/packed_words`
+(every list operation, its expected output from the compiler before the
+change), `tests/own/cases/job_handover_packed`, and `tests/own/fuzz.sh -p`.
+
+### 0zzg. A value holding one record twice, passed on unnamed (2026-12-22)
+
+- **An immutable value changed** (in v0.17.0; wrong values, no freed memory
+  read). A function that binds and returns no tracked value was left out of
+  the ownership analysis (`OPre.has`), so a call it makes with a temporary
+  (`f(g(x))`) was never counted among f's call sites. When `g` returns a
+  value that holds one record twice (`[c, d, c]`, a record with the same
+  record in two fields), that call must refuse ownership (`ow_twice`);
+  uncounted, f kept it and rewrote the record in place under its other
+  holder. Now a function that calls one with a tracked parameter is analysed
+  too (`ow_calls_trk` in `compiler/own.resid`).
+- Found by `tests/own/fuzz.sh` on fresh seeds: 28 of 300 programs disagreed
+  with a build that copies every update, 0 of the same 28 after.
+  `tests/own/cases/temp_argument.resid` is the small one.
+
 ### 0zzf. A late name that changed a list; lists handed to spawn regions (2026-12-22)
 
 Both found from outside the suite, by measuring the world tables of a game

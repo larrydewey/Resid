@@ -107,7 +107,7 @@ pub Int lty2(Int a, Int b) { return if (lcount(a) == 0 && !raw_kind(ltype(a))) {
 pub Int slot_box(Int l, Int w) {
     Int k = ltype(l);
     if (!raw_kind(k)) { return w; }
-    if (k == 2) { return c_box_f64(resid_raw_bits_f64(w)); }
+    if (k == 2 || k == 7) { return c_box_f64(resid_raw_bits_f64(w)); }
     if (k == 3 || k == 5) { return interned() + (w & 1) * 32; }
     return c_box_i64(w);
 }
@@ -120,10 +120,10 @@ pub Int slot_int(Int l, Int w) { return if (lraw(l)) { w } else { unbox_word(w) 
 @export("resid_list_rawify", "ptr(ptr,i64)")
 pub Int rt_list_rawify(Int l, Int k) {
     if (l == 0) { return l; }
-    if (k == 4) { return bl_pack(l); }
+    if (k == 4 || k == 6 || k == 7) { return bl_pack(l, k); }
     // Bool elements: their raw 0/1 slots first, then packed (kind 5).
-    if (k == 5) { return if (lbytes(l)) { l } else { bl_pack(rt_list_rawify(l, 3)) }; }
-    if (lbytes(l)) { return bl_widen(l, k); }
+    if (k == 5) { return if (lbytes(l)) { l } else { bl_pack(rt_list_rawify(l, 3), 5) }; }
+    if (lpk(l)) { return bl_widen(l, k); }
     if (lraw(l)) { return l; }
     Int n = lcount(l);
     if (n == 0) { return set_list(list_hdr(), 0, 0, 0, k); }
@@ -263,7 +263,7 @@ pub Int pvec_append_into(Int into, Int v, Int elems, Int m) {
 }
 
 Int append_core(Int into, Int v, Int elems, Int m) {
-    if (lbytes(v)) { return bl_append_core(into, v, elems, m, true, bl_kind(v)); }
+    if (lpk(v)) { return bl_append_core(into, v, elems, m, true, bl_kind(v)); }
     if (lflat(v) || lroot(v) == 0) {
         Int f = lroot(v);
         Int n = lcount(v);
@@ -434,7 +434,7 @@ pub Int rt_list_type(Int l) { return ltype(l); }
 pub Int rt_list_to_array(Int l) {
     Int n = lcount(l);
     if (n == 0) { return 0; }
-    if (lbytes(l)) { return bl_to_array(l); }
+    if (lpk(l)) { return bl_to_array(l); }
     Int out = xmalloc(n * 8);
     _ = if (lflat(l)) { mcopy(out, lroot(l) + 24, n * 8) } else { array_from_trie(l, out, 0, n) };
     return out;
@@ -449,7 +449,7 @@ Int array_from_trie(Int l, Int out, Int i, Int n) {
 // Concatenate: push every element of b onto a.
 @export("resid_list_concat", "ptr(ptr,ptr)")
 pub Int rt_list_concat(Int a, Int b0) {
-    if (lbytes(a) || lbytes(b0)) { return bl_concat(a, b0); }
+    if (lpk(a) || lpk(b0)) { return bl_concat(a, b0); }
     Int b = cat_like(a, b0);
     Int m = lcount(b);
     if (m == 0) { return a; }
@@ -471,7 +471,8 @@ pub Int rt_list_push(Int a, Int elem) { return pvec_push(a, elem); }
 // The same for raw slots of kind k: an empty list takes the kind.
 @export("resid_list_push_k", "ptr(ptr,ptr,i64)")
 pub Int rt_list_push_k(Int a, Int elem, Int k) {
-    if (k == 4 || k == 5 || lbytes(a)) { return rt_bl_push(a, elem); }
+    if (pk_kind(k)) { return bl_push(a, elem, k); }
+    if (lpk(a)) { return bl_push(a, elem, ltype(a)); }
     Int out = pvec_push(a, elem);
     return if (lcount(a) == 0) { sync_elems(st64(out + 24, k) * 0 + out) } else { out };
 }
@@ -553,7 +554,7 @@ pub Int rt_listbuf_push_rec(Int l, Int r, Int w) {
 @slowpath
 Int lb_grow_to(Int l, Int f, Int n, Int need) {
     Int cap = max(need, n * 2);
-    if (lb_extend(f, cap)) { return f; }
+    if (lb_extend(f, cap, 8)) { return f; }
     Int nf = flat_new(cap);
     _ = if (n > 0) { mcopy(nf + 24, f + 24, n * 8) } else { 0 };
     return st64(l + 16, nf) * 0 + nf;
@@ -563,13 +564,13 @@ Int lb_grow_to(Int l, Int f, Int n, Int need) {
 @slowpath
 Int lb_grow(Int l, Int f, Int n) {
     Int cap = if (n < 4) { 8 } else { n * 2 };
-    if (lb_extend(f, cap)) { return f; }
+    if (lb_extend(f, cap, 8)) { return f; }
     Int nf = flat_new(cap);
     _ = if (n > 0) { mcopy(nf + 24, f + 24, n * 8) } else { 0 };
     return st64(l + 16, nf) * 0 + nf;
 }
 
-// A transient's buffer f of `unit`-byte slots (8, or 1 for a byte list)
+// A transient's buffer f of `unit`-byte slots (8, or a packed list's 1 or 4)
 // given room for at least `need` slots, up to `want`, where it lies: a
 // large region block within the page run it was given (a run is a power
 // of two of pages and only the pages a block covers are charged, so the
@@ -588,7 +589,7 @@ Int lb_grow(Int l, Int f, Int n) {
 pub Bool buf_extend(Int f, Int unit, Int need0, Int want0) {
     if (f == 0) { return false; }
     Int cap = ld64(f + 8);
-    Int r8 = if (unit == 1) { 7 } else { 0 };
+    Int r8 = 8 / unit - 1;
     Int need = (need0 + r8) & (0 - 1 - r8);
     if (need <= cap || need > 1152921504606846972 / 8) { return false; }
     Int want = max(need, (min(want0, 1152921504606846972 / 8) + r8) & (0 - 1 - r8));
@@ -629,7 +630,7 @@ pub Int heap_regrow(Int t, Int f, Int unit, Int want0, Bool heap) {
     if (!heap || f == 0 || rg_in_range(f) || ((f - 16) & 4095) != 0) { return 0; }
     Int h = ld64(f - 16);
     if (h < 4096 || (h & 4095) != 0) { return 0; }
-    Int r8 = if (unit == 1) { 7 } else { 0 };
+    Int r8 = 8 / unit - 1;
     Int want = (want0 + r8) & (0 - 1 - r8);
     Int q = xrealloc(f, 24 + want * unit);
     _ = st64(q + 8, want);
@@ -638,22 +639,22 @@ pub Int heap_regrow(Int t, Int f, Int unit, Int want0, Bool heap) {
 
 
 // A builder's buffer that is the newest block of its region grows in
-// place to cap slots: nothing else holds it (a builder is used once), and
+// place to cap slots of `unit` bytes: nothing else holds it (a builder is used once), and
 // the bytes past it were never handed out (scope_extend). A grown builder
 // otherwise moves to a new buffer, copying what it holds.
-Bool lb_extend(Int f, Int cap) {
+pub Bool lb_extend(Int f, Int cap, Int unit) {
     if (f == 0 || cap > 1152921504606846972) { return false; }
-    Int old = (24 + ld64(f + 8) * 8 + 15) & (0 - 16);
-    Int nw = (24 + cap * 8 + 15) & (0 - 16);
+    Int old = (24 + ld64(f + 8) * unit + 15) & (0 - 16);
+    Int nw = (24 + cap * unit + 15) & (0 - 16);
     if (!scope_extend(f, old, nw - old)) { return false; }
     return st64(f + 8, cap) * 0 == 0;
 }
 
 @export("resid_listbuf_finish", "ptr(ptr,ptr)")
 pub Int rt_listbuf_finish(Int l, Int ty) {
-    if (lbytes(l)) { return l; }
-    // A byte list's builder of another kind (its words raw) is packed.
-    if (ty == 4 || ty == 5) { return bl_pack(st64(l + 24, if (ty == 5) { 3 } else { 1 }) * 0 + l); }
+    if (lpk(l)) { return l; }
+    // A packed list's builder of another kind (its words raw) is packed.
+    if (pk_kind(ty)) { return bl_pack(st64(l + 24, if (ty == 5) { 3 } else { if (ty == 7) { 2 } else { 1 } }) * 0 + l, ty); }
     _ = st64(l + 24, ty);
     _ = if (lroot(l) == 0) { st32(l + 8, 0) } else { 0 };
     return sync_elems(l);
@@ -839,7 +840,7 @@ pub Int rt_list_slice(Int l, Int lo0, Int hi0) {
     Int lo = max(lo0, 0);
     Int hi = min(hi0, lcount(l));
     Int n = if (hi > lo) { hi - lo } else { 0 };   // hi - lo may wrap for hi near Int.min
-    if (lbytes(l)) { return bl_slice(l, lo, n); }
+    if (lpk(l)) { return bl_slice(l, lo, n); }
     if (n > 0 && lflat(l)) { return rt_list_new(n, lroot(l) + 24 + lo * 8, ltype(l)); }
     Int flat = xmalloc(max(n, 1) * 8);
     _ = slice_fill(l, flat, lo, 0, n);

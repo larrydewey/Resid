@@ -1,0 +1,159 @@
+// Lists of Int(32) (type word 6) and Float(32) (7), four bytes an element
+// (PLAN-packed-words.md): the entries the compiler inlines, one set for
+// each type, since the element type is known where they are called and one
+// entry for both would test the kind at every element. bytelist.resid has
+// the layout and everything else, the slow paths of these included; a list
+// of another kind (words the runtime made) is read as it is and packed by
+// an update.
+
+// ─── Int(32) ───────────────────────────────────────────────────────────
+
+// Element i as its slot word, bounds-checked.
+@export("resid_i4_get", "ptr(ptr,i64)")
+@inline
+pub Int rt_i4_get(Int l, Int i) {
+    if (!ult(i, lcount(l))) { return rt_index_abort(i, lcount(l), 0); }
+    return if (ltype(l) == 6) { sx32(ld32(lroot(l) + 24 + i * 4)) } else { word_at(l, i, 6) };
+}
+
+// An element the compiler proved in bounds.
+@export("resid_i4_get_nc", "ptr(ptr,i64)")
+@inline
+pub Int rt_i4_get_nc(Int l, Int i) { return if (ltype(l) == 6) { sx32(ld32(lroot(l) + 24 + i * 4)) } else { word_at(l, i, 6) }; }
+
+// A loop's view (rt_bl_vlen's twin): 0 unless l holds packed elements.
+@export("resid_i4_vlen", "i64(ptr)")
+@inline
+pub Int rt_i4_vlen(Int l) { return if (ltype(l) == 6 && lroot(l) != 0) { lcount(l) } else { 0 }; }
+
+@export("resid_i4_get_v", "ptr(ptr,i64,ptr,i64)")
+@inline
+pub Int rt_i4_get_v(Int l, Int i, Int d, Int n) {
+    if (ult(i, n)) { return sx32(ld32(d + i * 4)); }
+    return rt_i4_get(l, i);
+}
+
+// xs.with(i, w).
+@export("resid_i4_set", "ptr(ptr,i8,i64,i64)")
+@inline
+pub Int rt_i4_set(Int l, Int owned, Int i, Int w) {
+    if (owned != 0 && ltransient(l) && ult(i, lcount(l)) && ltype(l) == 6) { return st32(lroot(l) + 24 + i * 4, w) * 0 + l; }
+    return bl_set_slow(l, owned, i, w, 6);
+}
+
+// xs.with(i, a).with(j, b) on an owned list.
+@export("resid_i4_set2", "ptr(ptr,i64,i64,i64,i64)")
+@inline
+pub Int rt_i4_set2(Int l, Int i, Int a, Int j, Int b) {
+    Int n = lcount(l);
+    if (ltransient(l) && ult(i, n) && ult(j, n) && ltype(l) == 6) {
+        Int r = lroot(l) + 24;
+        return st32(r + i * 4, a) * 0 + st32(r + j * 4, b) * 0 + l;
+    }
+    return bl_set_slow(bl_set_slow(l, 1, i, a, 6), 1, j, b, 6);
+}
+
+// xs.concat([w]) on an owned list.
+@export("resid_i4_push_own", "ptr(ptr,ptr)")
+@inline
+pub Int rt_i4_push_own(Int a, Int w) {
+    if (ltransient(a) && ltype(a) == 6) {
+        Int f = lroot(a);
+        Int n = lcount(a);
+        if (n > 0 && n < ld64(f + 8)) {
+            _ = st32(f + 24 + n * 4, w) + st64(f, n + 1) + st64(f + 16, n + 1);
+            return st64(a, n + 1) * 0 + a;
+        }
+    }
+    return bl_push_own_slow(a, w, 6);
+}
+
+// A builder's push.
+@export("resid_i4_buf_push", "ptr(ptr,ptr)")
+@inline
+pub Int rt_i4_buf_push(Int l, Int w) {
+    Int n = lcount(l);
+    Int f0 = lroot(l);
+    if (f0 != 0 && n < ld64(f0 + 8) && ltype(l) == 6) {
+        _ = st32(f0 + 24 + n * 4, w);
+        _ = st64(l, n + 1);
+        return st64(f0, n + 1) * 0 + l;
+    }
+    return bl_buf_push_slow(l, w, 6);
+}
+
+// ─── Float(32) ───────────────────────────────────────────────────────────
+
+// Element i as its slot word, bounds-checked.
+@export("resid_f4_get", "ptr(ptr,i64)")
+@inline
+pub Int rt_f4_get(Int l, Int i) {
+    if (!ult(i, lcount(l))) { return rt_index_abort(i, lcount(l), 0); }
+    return if (ltype(l) == 7) { resid_raw_loadf32(lroot(l) + 24 + i * 4) } else { word_at(l, i, 7) };
+}
+
+// An element the compiler proved in bounds.
+@export("resid_f4_get_nc", "ptr(ptr,i64)")
+@inline
+pub Int rt_f4_get_nc(Int l, Int i) { return if (ltype(l) == 7) { resid_raw_loadf32(lroot(l) + 24 + i * 4) } else { word_at(l, i, 7) }; }
+
+// A loop's view (rt_bl_vlen's twin): 0 unless l holds packed elements.
+@export("resid_f4_vlen", "i64(ptr)")
+@inline
+pub Int rt_f4_vlen(Int l) { return if (ltype(l) == 7 && lroot(l) != 0) { lcount(l) } else { 0 }; }
+
+@export("resid_f4_get_v", "ptr(ptr,i64,ptr,i64)")
+@inline
+pub Int rt_f4_get_v(Int l, Int i, Int d, Int n) {
+    if (ult(i, n)) { return resid_raw_loadf32(d + i * 4); }
+    return rt_f4_get(l, i);
+}
+
+// xs.with(i, w).
+@export("resid_f4_set", "ptr(ptr,i8,i64,i64)")
+@inline
+pub Int rt_f4_set(Int l, Int owned, Int i, Int w) {
+    if (owned != 0 && ltransient(l) && ult(i, lcount(l)) && ltype(l) == 7) { return resid_raw_storef32(lroot(l) + 24 + i * 4, w) * 0 + l; }
+    return bl_set_slow(l, owned, i, w, 7);
+}
+
+// xs.with(i, a).with(j, b) on an owned list.
+@export("resid_f4_set2", "ptr(ptr,i64,i64,i64,i64)")
+@inline
+pub Int rt_f4_set2(Int l, Int i, Int a, Int j, Int b) {
+    Int n = lcount(l);
+    if (ltransient(l) && ult(i, n) && ult(j, n) && ltype(l) == 7) {
+        Int r = lroot(l) + 24;
+        return resid_raw_storef32(r + i * 4, a) * 0 + resid_raw_storef32(r + j * 4, b) * 0 + l;
+    }
+    return bl_set_slow(bl_set_slow(l, 1, i, a, 7), 1, j, b, 7);
+}
+
+// xs.concat([w]) on an owned list.
+@export("resid_f4_push_own", "ptr(ptr,ptr)")
+@inline
+pub Int rt_f4_push_own(Int a, Int w) {
+    if (ltransient(a) && ltype(a) == 7) {
+        Int f = lroot(a);
+        Int n = lcount(a);
+        if (n > 0 && n < ld64(f + 8)) {
+            _ = resid_raw_storef32(f + 24 + n * 4, w) + st64(f, n + 1) + st64(f + 16, n + 1);
+            return st64(a, n + 1) * 0 + a;
+        }
+    }
+    return bl_push_own_slow(a, w, 7);
+}
+
+// A builder's push.
+@export("resid_f4_buf_push", "ptr(ptr,ptr)")
+@inline
+pub Int rt_f4_buf_push(Int l, Int w) {
+    Int n = lcount(l);
+    Int f0 = lroot(l);
+    if (f0 != 0 && n < ld64(f0 + 8) && ltype(l) == 7) {
+        _ = resid_raw_storef32(f0 + 24 + n * 4, w);
+        _ = st64(l, n + 1);
+        return st64(f0, n + 1) * 0 + l;
+    }
+    return bl_buf_push_slow(l, w, 7);
+}
