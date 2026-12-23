@@ -1,0 +1,53 @@
+// A spawn (or a closure) that only reads a field of a record (`x.xs`)
+// keeps the whole record: bbox may not rewrite it in place before the body
+// runs. (To 0.17.0 the statically-unique pass took such a body for one that
+// does not mention x at all, so the job read the next step's record.)
+type Box = { List(Int) xs; Int n; };
+List(Int) bump(List(Int) p, Int i, Int d) {
+    if (i >= p.len()) { return p; }
+    return bump(p.with(i, p[i] + d), i + 1, d);
+}
+List(Int) mk(Int n, Int s) { List(Int) z = []; return bump(z.grow(n, s), 0, s); }
+Int sum(List(Int) p, Int i, Int a) {
+    if (i >= p.len()) { return a; }
+    return sum(p, i + 1, a + p[i]);
+}
+Box bbox(Box b, Int d) { return Box {.xs = bump(b.xs, 0, d), .n = b.n + d}; }
+
+// A closure that reads a field of a record rebuilt before it is called.
+Int clo(Box x, Int k, Int t) {
+    if (k <= 0) { return t; }
+    Int closure(Int) f = lambda(i) { sum(x.xs, 0, i) + x.n };
+    Box v1 = bbox(x, 5);
+    Int w = sum(v1.xs, 0, 2) + f(1);
+    return clo(v1, k - 1, t * 31 + w);
+}
+// A spawn that reads a field, before and after the rebuild.
+Int job(Box x, Int k, Int t) {
+    if (k <= 0) { return t; }
+    Box v1 = bbox(x, 5);
+    Result(Int, RegionError) j = spawn () { return sum(x.xs, 0, 3) + x.n; };
+    Int w = sum(v1.xs, 0, 2) + (j else { 0 });
+    return job(v1, k - 1, t * 31 + w);
+}
+// A closure handed out that reads a field of a record its maker was given.
+Int closure(Int) getter(Box b) { return lambda(i) { sum(b.xs, 0, i) + b.n }; }
+Int closure(Int) keep(Int s) {
+    Box b = Box {.xs = mk(40, s), .n = s};
+    return getter(b);
+}
+Int closure(Int) keep2(Int s) {
+    Box b = Box {.xs = mk(40, s), .n = s};
+    return lambda(i) { b.n * 1000 + i };
+}
+Int deep(Int n) { return if (n <= 0) { 0 } else { 1 + deep(n - 1) }; }
+Int main() {
+    println(f"clo {clo(Box {.xs = mk(40, 4), .n = 0}, 6, 0)}");
+    println(f"job {job(Box {.xs = mk(40, 4), .n = 0}, 6, 0)}");
+    Int closure(Int) a = keep(3);
+    Int closure(Int) b = keep(5);
+    Int closure(Int) c = keep2(7);
+    Int d = deep(100);
+    println(f"{a(1)} {b(1)} {c(1)} {d}");
+    return 0;
+}

@@ -27,6 +27,21 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzh. A record a spawn reads a field of, rewritten under it (2026-12-23)
+
+- **A job read the next step's record** (in v0.17.0; wrong values; no freed
+  memory read under `RESID_UNMAP_FREED`). The statically-unique pass (W2,
+  `su_m`, `su_reads` in `compiler/lower.resid`) refuses a record that a
+  closure or spawn body mentions, but asked with `lo_has`, for which a field
+  read `x.xs` is no mention of `x`. So a self-calling loop doing
+  `v = f(x); spawn () { .. x.xs .. }` called `f__su`, which rewrote x in
+  place before the job read it. Now any mention counts (`lo_names`), also in
+  the check that puts a record in the frame (`ne_ok`, `ne_tail`), where no
+  failing program was found. Closures gave right values before: capturing
+  freezes the record, and only the spawn came after the write.
+- Found by `tests/own/fuzz.sh -j`: 1 of 1,800 fresh programs with threads.
+  Test: `tests/own/cases/spawn_field_capture.resid`.
+
 ### 0zzg. A value holding one record twice, passed on unnamed (2026-12-22)
 
 - **An immutable value changed** (in v0.17.0; wrong values, no freed memory
