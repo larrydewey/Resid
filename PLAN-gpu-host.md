@@ -4,7 +4,7 @@
 review of revision 4 (§16). S1, H1, H2, P3 and P4 are built. Gate G1a was
 run and is not passed as written: two of its four limits are missed on the
 cloud machine, where C alone misses or nearly misses them too (§11). G1b,
-on the ThinkPad, is next; nothing after it is built.**
+on the ThinkPad, is due in January 2027; nothing after it is built.**
 - Revision 1 proposed a C host. The owner rejected it as a shortcut.
 - Revision 2 made the host Resid, on a hosted target.
 - Revision 3 answered an adversarial review of revision 2 (§15).
@@ -692,8 +692,9 @@ latency p99 from GPU timestamps, and B4 against device-local memory.
 **Decision points.** Passing G1a and G1b is the go to build P5 onward. The
 final go/no-go needs G2 **and** two plans this one does not hold, both
 written before P5: **presentation** (showing a frame across processes, the
-other cost that matters at 240 Hz) and **shaders** (Resid functions to
-SPIR-V, `phenom` design §14.2).
+other cost that matters at 240 Hz; `PLAN-gpu-present.md`) and **shaders**
+(Resid functions to SPIR-V, `phenom` design §14.2; `PLAN-gpu-shaders.md`).
+Both were written on 2026-12-23 and wait for the owner's review.
 
 If G1 fails, profile first: the encoder and decoder (Resid's CPU speed,
 `PLAN-awfy-lead.md`), copies, or wake-ups (a short spin before the
