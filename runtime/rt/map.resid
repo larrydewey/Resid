@@ -372,12 +372,13 @@ Int str_or_empty(Int s) { return if (s != 0) { s } else { resid_raw_addr("") }; 
 
 // Element i of a list of scalars as a class, its value in mret(): 1 an
 // integer, 2 a Float's bits, 3 a Bool (0/1), 0 a box of a wider scalar
-// (the word itself). By the slot kind: byte lists (4 UInt(8), 5 Bool), raw
+// (the word itself). By the slot kind: packed lists (4 UInt(8), 5 Bool,
+// 6 Int(32), 7 Float(32)), raw
 // slots (1, 2, 3), else tagged words, which in a list of scalars are
 // immediates or boxes.
 Int scalar_at(Int l, Int i) {
     Int t = ltype(l);
-    if (lbytes(l)) { return ret_word(ld8(bl_data(l) + i)) * 0 + (if (t == 5) { 3 } else { 1 }); }
+    if (lpk(l)) { return ret_word(pk_at(l, i)) * 0 + (if (t == 5) { 3 } else { if (t == 7) { 2 } else { 1 } }); }
     Int w = list_at(l, i);
     if (t == 2) { return ret_word(w) * 0 + 2; }
     if (t == 3) { return ret_word(w & 1) * 0 + 3; }
@@ -1415,7 +1416,7 @@ pub Int rt_map_list_push(Int m, Int owned, Int kk, Int kb, Int elem, Int dflt) {
     // The looked-up header only seeds the new one: it does not leave.
     Int at = map_vref_raw(m, kk, kb);
     Int base = if (at != 0) { word_out(map_vk(m), 0, ld64(at)) } else { dflt };
-    Int nv = if (lbytes(base)) { rt_bl_push(base, elem) } else { if (lcount(base) == 0) { fresh_list(base, elem) } else { pvec_push(base, elem) } };
+    Int nv = if (lpk(base)) { rt_bl_push(base, elem) } else { if (lcount(base) == 0) { fresh_list(base, elem) } else { pvec_push(base, elem) } };
     Int r = rt_map_put(m, owned, kk, kb, 5, nv);
     if (owned != 0 && mtrans(r) && mown(r) != 0) {
         Int slot = map_vref_raw(r, kk, kb);
@@ -1829,10 +1830,10 @@ Int sb_elems_t(Int sb, Int ks, Int i, Int n, Int k, Int clo) {
 Int keep_elem(Int it, Int ek, Int ctx) {
     if (ek == 0) { return elem_move(it, ctx); }
     if (ek == 1) { return it; }
-    // An element list of bytes whose header and buffer both lie outside
+    // An element list that is packed, whose header and buffer both lie outside
     // the regions moving stays (what bl_move would decide, without the
     // call): most of a young list of byte lists is older byte lists.
-    if (ek == resid_raw_fn("resid_mv_list") && it != 0 && lbytes(it) && !mv_src(ctx, it) && !mv_src(ctx, lroot(it))) { return it; }
+    if (ek == resid_raw_fn("resid_mv_list") && it != 0 && lpk(it) && !mv_src(ctx, it) && !mv_src(ctx, lroot(it))) { return it; }
     return resid_raw_call2(ek, it, ctx);
 }
 
@@ -1908,7 +1909,7 @@ Int move_items(Int n, Int c, Int i, Int cap, Int level, Int ek, Int ctx) {
 // stores into it need no move (bar_keep). Other moves leave it in place.
 Int list_move(Int l, Int ek0, Int ctx) {
     if (l == 0) { return l; }
-    if (lbytes(l)) { return bl_move(l, ctx); }
+    if (lpk(l)) { return bl_move(l, ctx); }
     Int ek = if (lraw(l)) { 1 } else { ek0 };
     Int root = lroot(l);
     Int n = lcount(l);
@@ -2626,7 +2627,7 @@ Int list_set_rec_slow(Int l, Int owned, Int i, Int r, Int w) {
 
 @noinline
 Int list_set_slow(Int l, Int owned, Int i, Int w) {
-    if (lbytes(l)) { return bl_set_slow(l, owned, i, w); }
+    if (lpk(l)) { return bl_set_slow(l, owned, i, w, ltype(l)); }
     Int n = lcount(l);
     if (!ult(i, n)) { return rt_index_abort(i, n, 0); }
     if (owned != 0 && no_thaw_cost(l, path_cost(l))) { return frozen_from(with_shared(l, i, w), l, path_cost(l)); }
@@ -2641,7 +2642,7 @@ Int list_set_slow(Int l, Int owned, Int i, Int w) {
 // when the update is owned, else into a frozen copy (fill_target).
 @export("resid_list_fill_w", "ptr(ptr,i8,i64,i64,i64)")
 pub Int rt_list_fill_w(Int l, Int owned, Int from, Int n, Int w) {
-    if (lbytes(l)) { return bl_fill(l, owned, from, n, w); }
+    if (lpk(l)) { return bl_fill(l, owned, from, n, w); }
     Int t = fill_target(l, owned, from, n);
     return words_fill(lroot(t) + 24 + from * 8, n, w) * 0 + t;
 }
@@ -2686,7 +2687,9 @@ Int fill_target(Int l, Int owned, Int from, Int n) {
 // copy of its own (frozen: a grow is never owned). The result is never
 // transient, a grow of 0 elements included (frozen_or_self).
 @export("resid_list_grow_w", "ptr(ptr,i64,i64,i64)")
-pub Int rt_list_grow_w(Int l, Int n, Int w, Int k) { return if (k == 4 || k == 5 || lbytes(l)) { bl_grow_list(l, n, w) } else { list_grow(l, n, w, k) }; }
+pub Int rt_list_grow_w(Int l, Int n, Int w, Int k) {
+    return if (pk_kind(k)) { bl_grow_list(l, n, w, k) } else { if (lpk(l)) { bl_grow_list(l, n, w, ltype(l)) } else { list_grow(l, n, w, k) } };
+}
 
 @export("resid_list_grow", "ptr(ptr,i64,ptr,i64)")
 pub Int rt_list_grow(Int l, Int n, Int v, Int k) { return list_grow(l, n, v, k); }
@@ -2710,7 +2713,8 @@ pub Int rt_list_grow(Int l, Int n, Int v, Int k) { return list_grow(l, n, v, k);
 // region (bar_keep).
 @export("resid_list_grow_o_w", "ptr(ptr,i8,i64,i64,i64)")
 pub Int rt_list_grow_o_w(Int l, Int owned, Int n, Int w, Int k) {
-    if (k == 4 || k == 5 || lbytes(l)) { return bl_grow_own(l, owned, n, w); }
+    if (pk_kind(k)) { return bl_grow_own(l, owned, n, w, k); }
+    if (lpk(l)) { return bl_grow_own(l, owned, n, w, ltype(l)); }
     return list_grow_own(l, owned, n, w, k, false);
 }
 
@@ -2913,7 +2917,7 @@ pub Int mark_frozen(Int l) { return st32(l + 12, ld32(l + 12) | 2147483648) * 0 
 // paths and a thaw), against one; short ones a path an update, against a
 // copy a freeze. An inline-record
 // list keeps its element count in bits 0..30 and is always flat, and a
-// byte list's persistent copy is whole too: both always thaw, and are
+// packed list's persistent copy is whole too: both always thaw, and are
 // never marked by a thaw. A list a map stamped before it froze starts
 // with that stamp's low bits as its state, which change only how soon it
 // thaws.
@@ -2921,7 +2925,7 @@ Int cyc_max() { return 134217727; }
 Int bit_thawed() { return 1073741824; }
 Int bit_seen() { return 536870912; }
 Int long_of(Int w) { return (w >> 27) & 3; }
-Bool lst_plain(Int l) { return rec_words(ltype(l)) == 0 && !lbytes(l); }
+Bool lst_plain(Int l) { return rec_words(ltype(l)) == 0 && !lpk(l); }
 
 // This freeze cycle's path debt of frozen list l (0 when a freeze came
 // since its last persistent update).
@@ -3026,7 +3030,7 @@ Int bar_move_f(Int ro, Int v, Int ek) { return mv_done(resid_raw_call2(ek, v, mv
 // doubling its buffer when full.
 @export("resid_list_concat_own", "ptr(ptr,i8,ptr)")
 pub Int rt_list_concat_own(Int a, Int owned, Int b0) {
-    if (lbytes(a) || lbytes(b0)) { return bl_concat_own(a, owned, b0); }
+    if (lpk(a) || lpk(b0)) { return bl_concat_own(a, owned, b0); }
     Int b = cat_like(a, b0);
     Int m = lcount(b);
     if (owned != 0 && no_thaw(a) && (lflat(a) || no_thaw_cost(a, append_cost(a, m)))) { return frozen_from(rt_list_concat(a, b), a, append_cost(a, m)); }
@@ -3061,7 +3065,8 @@ pub Int rt_list_push_own(Int a, Int w, Int k) {
 
 @noinline
 Int list_push_own_slow(Int a, Int w, Int k) {
-    if (k == 4 || k == 5 || lbytes(a)) { return rt_bl_push_own(a, w); }
+    if (pk_kind(k)) { return bl_push_own_slow(a, w, k); }
+    if (lpk(a)) { return bl_push_own_slow(a, w, ltype(a)); }
     if (no_thaw(a) && (lflat(a) || no_thaw_cost(a, append_cost(a, 1)))) { return frozen_from(rt_list_push_k(a, w, k), a, append_cost(a, 1)); }
     Int n = lcount(a);
     Int t = if (ltransient(a)) { a } else { thaw(a, max(4, n)) };

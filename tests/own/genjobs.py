@@ -2,16 +2,18 @@
 """A random program that mixes spawn regions, records that share lists and
 in-place updates, for tests/own/fuzz.sh -j (-J: without spawns).
 
-Usage: genjobs.py SEED [--no-spawn]
+Usage: genjobs.py SEED [--no-spawn] [--packed]
 
 gen.py covers the ownership analysis inside ordinary functions; it never
 emits a spawn, and a function holding one takes other paths (captures,
 results that come back from a job, what the function may still update in
 place). Every value is printed or summed, so a list written while another
 name holds it changes the output. --no-spawn emits the same program with
-each region's value computed in place.
+each region's value computed in place. --packed makes every list one of
+Int(32) (an even seed) or Float(32) (an odd one), four bytes an element.
 """
 import random
+import re
 import sys
 
 PRELUDE = '''type Box = {{ List(Int) xs; Int n; }};
@@ -171,8 +173,52 @@ class Gen:
             f'    println(f"{{step(mk({n}, 2), mk({n}, 3), x, q, {r.randint(3, 9)}, 0)}}");', '    return 0;', '}', ''])
 
 
+def close(s, i):
+    """The index of the bracket that closes the one at s[i]."""
+    d = 0
+    for j in range(i, len(s)):
+        d += (s[j] in '([{') - (s[j] in ')]}')
+        if d == 0:
+            return j
+    raise ValueError(s[i:i + 40])
+
+
+def packed(src, ty):
+    """src with every List(Int) a List(ty): elements read through rd and
+    written through wr."""
+    out, i = '', 0
+    while i < len(src):
+        m = re.match(r'\.(with|grow)\(|\.concat\(\[', src[i:])
+        r = re.match(r'(?<!\w)[a-z]\w*(\.\w+)*\[', src[i:]) if i == 0 or not re.match(r'[\w.]', src[i - 1]) else None
+        if m:
+            o = i + m.end() - 1
+            e = close(src, o)
+            args = src[o + 1:e]
+            if m[1]:
+                # The first argument (an index or a count), then the element.
+                c = next(k for k in range(len(args)) if args[k] == ',' and args[:k].count('(') == args[:k].count(')'))
+                out += src[i:o + 1] + packed(args[:c], '') + ', wr(' + packed(args[c + 2:], '') + ')' + src[e]
+            else:
+                out += src[i:o + 1] + 'wr(' + packed(args, '') + ')' + src[e]
+            i = e + 1
+        elif r:
+            o = i + r.end() - 1
+            e = close(src, o)
+            out += 'rd(' + src[i:o + 1] + packed(src[o + 1:e], '') + '])'
+            i = e + 1
+        else:
+            out += src[i]
+            i += 1
+    if not ty:
+        return out
+    conv = 'i32(x)' if ty == 'Int(32)' else 'f32((Float) x)'
+    return f'{ty} wr(Int x) {{ return {conv}; }}\nInt rd({ty} x) {{ return i64(x); }}\n' + out.replace('List(Int)', f'List({ty})')
+
+
 def main():
     src = Gen(int(sys.argv[1])).program()
+    if '--packed' in sys.argv[2:]:
+        src = packed(src, 'Float(32)' if int(sys.argv[1]) % 2 else 'Int(32)')
     if '--no-spawn' in sys.argv[2:]:
         out = []
         for line in src.replace('RegionError', 'Str').split('\n'):

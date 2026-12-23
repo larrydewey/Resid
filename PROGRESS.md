@@ -27,6 +27,17 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzh. Lists of Int(32) and Float(32) at four bytes an element (2026-12-22)
+
+`List(Int(32))` and `List(Float(32))` (secrets included) are stored as one
+run of little-endian 32-bit words, half the memory, and
+`resid_disp_shm_put32` copies one into shared memory in one copy: the layout
+a GPU buffer has. `PLAN-packed-words.md` has the decisions and the
+measurements. They are handed to spawn regions, lent and handed back as
+other lists of numbers are. Tests: `tests/conformance/cases/packed_words`
+(every list operation, its expected output from the compiler before the
+change), `tests/own/cases/job_handover_packed`, and `tests/own/fuzz.sh -p`.
+
 ### 0zzf. A late name that changed a list; lists handed to spawn regions (2026-12-22)
 
 Both found from outside the suite, by measuring the world tables of a game

@@ -1,59 +1,113 @@
-// Byte lists (PLAN-packed-bytes.md): a List(UInt(8)), or a
-// List(Secret(UInt(8))), which erases to it, stored one byte per element.
-// The header is an ordinary list header whose type word is 4; its root is
-// a flat buffer {used, cap, kept, bytes[cap]} counted in bytes (0 while
-// the list is empty). A byte list is never a trie. Shift -1 / -2 mean
+// Packed lists (PLAN-packed-bytes.md, PLAN-packed-words.md): a
+// List(UInt(8)) or List(Bool) stored one byte per element, a List(Int(32))
+// or List(Float(32)) four, and a list of a Secret of one of these, which
+// erases to it. The header is an ordinary list header whose type word is
+// the packed kind; its root is a flat buffer {used, cap, kept,
+// elements[cap]} counted in elements (0 while the list is empty). A packed
+// list is never a trie. Shift -1 / -2 mean
 // frozen / transient as for other flat lists, and a shared tip takes an
 // append in place, claiming bytes by CAS on `used` (append_core's rule).
 //
 // The compiler routes index, owned update, append and builder pushes to
-// the resid_bl_* entries. Every other list entry of the runtime checks the
-// type word (lbytes) and comes here, so generic code (show, sort, concat,
-// moves) handles byte lists without the compiler's help. Each resid_bl_*
-// entry also takes a list of another kind (a list of raw words or tagged
-// words the runtime made for a byte type): it reads it as it is, and an
-// update packs it first.
+// the resid_bl_* entries (bytes) and the resid_i4_* and resid_f4_* ones
+// (wordlist.resid). Every other list entry of the runtime checks the type
+// word (lpk) and comes here, so generic code (show, sort, concat, moves)
+// handles packed lists without the compiler's help. Each of those entries
+// also takes a list of another kind (a list of raw words or tagged words
+// the runtime made for a packed type): it reads it as it is, and an update
+// packs it first.
+//
+// Everywhere but in its buffer an element is the word an 8-byte raw slot
+// would hold: a byte's or Bool's value, an Int(32) sign-extended, a
+// Float(32) as the bits of the Float it widens to (pk_ld, pk_st).
 
 // Type word 4 holds UInt(8) elements, 5 Bool elements (0 or 1): the same
 // storage, told apart only where a value is boxed or shown (slot_box).
 pub Bool lbytes(Int l) { return ult(ltype(l) - 4, 2); }
 
-// The byte kind a list packs to: 5 for Bool elements (a packed Bool list,
-// or raw Bool slots, kind 3), else 4.
+// Any packed list: a byte list, or type word 6 (Int(32) elements) or 7
+// (Float(32)). These are the kinds whose slots are not 8 bytes.
+pub Bool lpk(Int l) { return pk_kind(ltype(l)); }
+pub Bool pk_kind(Int k) { return ult(k - 4, 4); }
+
+// log2 of packed kind k's element size: 0 for bytes, 2 for 6 and 7.
+pub Int pk_sh(Int k) { return k & 2; }
+
+// The packed kind of a list: its own, or the byte kind one of raw or
+// tagged slots packs to (5 for raw Bool slots, kind 3, else 4). A list
+// that may be made of such slots and holds Int(32) or Float(32) elements
+// needs its kind from the caller: the slots do not tell.
 pub Int bl_kind(Int l) {
     Int t = ltype(l);
+    if (ult(t - 6, 2)) { return t; }
     return if (t == 5 || t == 3) { 5 } else { 4 };
 }
 
-// The kind of a list made from a and b: Bool when either holds Bools.
-pub Int bl_kind2(Int a, Int b) { return if (bl_kind(a) == 5 || bl_kind(b) == 5) { 5 } else { 4 }; }
+// The kind of a list made from a and b: a word kind when either has one,
+// else Bool when either holds Bools.
+pub Int bl_kind2(Int a, Int b) {
+    Int ka = bl_kind(a);
+    Int kb = bl_kind(b);
+    return max(ka, kb);
+}
+
+// The element at p, of packed kind k, as a slot word; and a slot word
+// stored there.
+@inline
+pub Int pk_ld(Int k, Int p) {
+    if (k == 6) { return sx32(ld32(p)); }
+    return if (k == 7) { resid_raw_loadf32(p) } else { ld8(p) };
+}
+
+@inline
+pub Int pk_st(Int k, Int p, Int w) {
+    if (k == 6) { return st32(p, w); }
+    return if (k == 7) { resid_raw_storef32(p, w) } else { st8(p, w) };
+}
+
+// Element i of packed list l as a slot word.
+pub Int pk_at(Int l, Int i) {
+    Int k = ltype(l);
+    return pk_ld(k, bl_data(l) + (i << pk_sh(k)));
+}
+
+// Element i of any list as the slot word packed kind k holds.
+@noinline
+pub Int word_at(Int l, Int i, Int k) {
+    if (lpk(l)) { return pk_at(l, i); }
+    Int w = list_at(l, i);
+    if (lraw(l)) { return w; }
+    return if (k == 7) { resid_raw_f64_bits(unbox_float(w)) } else { unbox_word(w) };
+}
 
 // The data of byte list l (its root's bytes).
 pub Int bl_data(Int l) { return lroot(l) + 24; }
 
-// A byte buffer with room for cap bytes, cap rounded up to a word.
-pub Int bl_flat_new(Int cap0) {
-    if (cap0 < 0 || cap0 > 4611686018427387904) { return rt_abort("list too large to allocate"); }
-    Int cap = (cap0 + 7) & (0 - 8);
-    Int f = ralloc(24 + cap);
+// A buffer with room for cap elements of packed kind k, cap rounded up to
+// a whole number of 8-byte words.
+pub Int bl_flat_new(Int cap0, Int k) {
+    if (cap0 < 0 || cap0 > 1152921504606846972) { return rt_abort("list too large to allocate"); }
+    Int r = 7 >> pk_sh(k);
+    Int cap = (cap0 + r) & (0 - 1 - r);
+    Int f = ralloc(24 + (cap << pk_sh(k)));
     _ = st64(f, 0);
     _ = st64(f + 8, cap);
     return st64(f + 16, 0) * 0 + f;
 }
 
-// A header for n bytes at buffer f, of byte kind k (4 or 5).
+// A header for n elements at buffer f, of packed kind k.
 pub Int bl_hdr(Int n, Int shift, Int f, Int k) { return set_list(list_hdr(), n, shift, f, k); }
 
-// Element i of any list as an integer: a byte of a byte list, else the
+// Element i of any list as an integer: a packed list's element, else the
 // slot read by its kind (a trie or tagged words included).
-pub Int list_at_k(Int l, Int i) { return if (lbytes(l)) { ld8(bl_data(l) + i) } else { slot_int(l, list_at(l, i)) }; }
+pub Int list_at_k(Int l, Int i) { return if (lpk(l)) { pk_at(l, i) } else { slot_int(l, list_at(l, i)) }; }
 
 // Element i as the slot word the runtime's generic readers expect (the
-// abi's c_list_get): a byte list's element is its value, a raw slot.
+// abi's c_list_get): a packed list's element is a raw slot's word.
 @export("resid_list_get_k", "ptr(ptr,i64)")
 pub Int rt_list_get_k(Int l, Int i) {
     if (!ult(i, lcount(l))) { return rt_index_abort(i, lcount(l), 0); }
-    return if (lbytes(l)) { ld8(bl_data(l) + i) } else { list_at(l, i) };
+    return if (lpk(l)) { pk_at(l, i) } else { list_at(l, i) };
 }
 
 // ─── Conversions ───────────────────────────────────────────────────────
@@ -62,7 +116,7 @@ pub Int rt_list_get_k(Int l, Int i) {
 @noinline
 pub Int bl_from_words(Int n, Int src) {
     if (n <= 0) { return bl_hdr(0, 0 - 1, 0, 4); }
-    Int f = bl_flat_new(n);
+    Int f = bl_flat_new(n, 4);
     _ = bl_put_words(f + 24, src, 0, n);
     _ = st64(f, n) + st64(f + 16, n);
     return bl_hdr(n, 0 - 1, f, 4);
@@ -74,46 +128,72 @@ pub Int bl_put_words(Int d, Int src, Int i, Int n) {
     return bl_put_words(d, src, i + 1, n);
 }
 
+// n slot words at src stored as elements of packed kind k at d.
+pub Int pk_put_words(Int k, Int d, Int src, Int n) {
+    if (k == 6) { return i4_put_words(d, src, 0, n); }
+    return if (k == 7) { f4_put_words(d, src, 0, n) } else { bl_put_words(d, src, 0, n) };
+}
+
+Int i4_put_words(Int d, Int src, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st32(d + i * 4, ld64(src + i * 8));
+    return i4_put_words(d, src, i + 1, n);
+}
+
+Int f4_put_words(Int d, Int src, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = resid_raw_storef32(d + i * 4, ld64(src + i * 8));
+    return f4_put_words(d, src, i + 1, n);
+}
+
 // n bytes at src as a byte list.
 @noinline
 pub Int bl_from_bytes(Int n, Int src) {
     if (n <= 0) { return bl_hdr(0, 0 - 1, 0, 4); }
-    Int f = bl_flat_new(n);
+    Int f = bl_flat_new(n, 4);
     _ = mcopy(f + 24, src, n);
     _ = st64(f, n) + st64(f + 16, n);
     return bl_hdr(n, 0 - 1, f, 4);
 }
 
-// Any list as a byte list: l itself when it is one, else a copy whose
-// bytes are its elements' low bytes.
+// Any list as a packed one of kind k: l itself when it is one, else a copy
+// of its elements.
 @noinline
-pub Int bl_pack(Int l) {
-    if (l == 0 || lbytes(l)) { return l; }
+pub Int bl_pack(Int l, Int k) {
+    if (l == 0 || ltype(l) == k) { return l; }
     Int n = lcount(l);
-    Int k = bl_kind(l);
     if (n == 0) { return bl_hdr(0, 0 - 1, 0, k); }
-    Int f = bl_flat_new(n);
-    _ = bl_pack_fill(l, f + 24, 0, n);
+    Int f = bl_flat_new(n, k);
+    _ = bl_pack_fill(l, f + 24, 0, n, k);
     _ = st64(f, n) + st64(f + 16, n);
     return bl_hdr(n, 0 - 1, f, k);
 }
 
-pub Int bl_pack_fill(Int l, Int d, Int i, Int n) {
+pub Int bl_pack_fill(Int l, Int d, Int i, Int n, Int k) {
     if (i >= n) { return 0; }
-    _ = st8(d + i, list_at_k(l, i) & 255);
-    return bl_pack_fill(l, d, i + 1, n);
+    _ = pk_st(k, d + (i << pk_sh(k)), word_at(l, i, k));
+    return bl_pack_fill(l, d, i + 1, n, k);
 }
 
-// A list that is a byte list or empty, for the update paths.
-pub Int bl_norm(Int l) { return if (lbytes(l) || lcount(l) == 0) { l } else { bl_pack(l) }; }
+// A list of packed kind k or an empty one with no buffer, for the update
+// paths: a buffer of slots of another size is never written as k's.
+pub Int bl_norm(Int l, Int k) {
+    if (ltype(l) == k || (lcount(l) == 0 && lroot(l) == 0)) { return l; }
+    return bl_pack(l, k);
+}
 
-// The bytes as raw words in a fresh malloc'd array (caller frees).
+// The elements as slot words in a fresh malloc'd array (caller frees).
 @noinline
 pub Int bl_to_array(Int l) {
     Int n = lcount(l);
     if (n == 0) { return 0; }
     Int out = xmalloc(n * 8);
-    return bl_widen_fill(bl_data(l), out, 0, n) * 0 + out;
+    return pk_widen_fill(ltype(l), bl_data(l), out, n) * 0 + out;
+}
+
+pub Int pk_widen_fill(Int k, Int s, Int out, Int n) {
+    if (k == 6) { return i4_widen_fill(s, out, 0, n); }
+    return if (k == 7) { f4_widen_fill(s, out, 0, n) } else { bl_widen_fill(s, out, 0, n) };
 }
 
 pub Int bl_widen_fill(Int s, Int out, Int i, Int n) {
@@ -122,32 +202,46 @@ pub Int bl_widen_fill(Int s, Int out, Int i, Int n) {
     return bl_widen_fill(s, out, i + 1, n);
 }
 
-// A byte list as a list of raw slots of kind k, widened straight into its
-// flat buffer (eight bytes a byte, once: no staging array to copy from).
+Int i4_widen_fill(Int s, Int out, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st64(out + i * 8, sx32(ld32(s + i * 4)));
+    return i4_widen_fill(s, out, i + 1, n);
+}
+
+Int f4_widen_fill(Int s, Int out, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st64(out + i * 8, resid_raw_loadf32(s + i * 4));
+    return f4_widen_fill(s, out, i + 1, n);
+}
+
+// A packed list as a list of raw slots of kind k, widened straight into
+// its flat buffer (once: no staging array to copy from).
 @noinline
 pub Int bl_widen(Int l, Int k) {
     Int n = lcount(l);
     if (n == 0) { return set_list(list_hdr(), 0, 0, 0, k); }
     Int f = flat_new(n);
-    _ = bl_widen_fill(bl_data(l), f + 24, 0, n) + st64(f, n);
+    _ = pk_widen_fill(ltype(l), bl_data(l), f + 24, n) + st64(f, n);
     return set_list(list_hdr(), n, 0 - 1, f, k);
 }
 
 // ─── Appends ───────────────────────────────────────────────────────────
 
-// v (a byte list or empty) with m bytes from src appended, written into
-// `into` (0 for a new header, v itself for an in-place append). wide:
-// src holds raw words, else bytes. The shared tip takes them in place; any
-// other append copies into a buffer twice the size (exact for a fresh
-// list).
+// v (of packed kind k, or empty) with m elements from src appended,
+// written into `into` (0 for a new header, v itself for an in-place
+// append). wide: src holds slot words, else packed elements. The shared
+// tip takes them in place; any other append copies into a buffer twice the
+// size (exact for a fresh list).
 @noinline
 pub Int bl_append_core(Int into, Int v, Int src, Int m, Bool wide, Int k) {
     Int f = lroot(v);
     Int n = lcount(v);
+    Int sh = pk_sh(k);
     Bool tip = f != 0 && !ltransient(v) && n + m <= ld64(f + 8) && resid_raw_cas(f, n, n + m);
-    Int dst = if (tip) { f } else { bl_flat_new(if (f != 0) { (n + m) * 2 } else { n + m }) };
-    _ = if (!tip && n > 0) { mcopy(dst + 24, f + 24, n) } else { 0 };
-    _ = if (wide) { bl_put_words(dst + 24 + n, src, 0, m) } else { mcopy(dst + 24 + n, src, m) };
+    Int dst = if (tip) { f } else { bl_flat_new(if (f != 0) { (n + m) * 2 } else { n + m }, k) };
+    _ = if (!tip && n > 0) { mcopy(dst + 24, f + 24, n << sh) } else { 0 };
+    Int at = dst + 24 + (n << sh);
+    _ = if (wide) { pk_put_words(k, at, src, m) } else { mcopy(at, src, m << sh) };
     _ = if (!tip) { st64(dst, n + m) } else { 0 };
     Int out = if (into != 0) { into } else { list_hdr() };
     return set_list(out, n + m, 0 - 1, dst, k);
@@ -155,67 +249,75 @@ pub Int bl_append_core(Int into, Int v, Int src, Int m, Bool wide, Int k) {
 
 // xs.concat([w]) on a byte list, persistent.
 @export("resid_bl_push", "ptr(ptr,ptr)")
+pub Int rt_bl_push(Int a, Int w) { return bl_push(a, w, bl_kind(a)); }
+
+// The same on a list of packed kind k.
 @noinline
-pub Int rt_bl_push(Int a, Int w) {
+pub Int bl_push(Int a, Int w, Int k) {
     Int one = resid_raw_tls("bl_one", 8);
     _ = st64(one, w);
-    return bl_append_core(0, bl_norm(a), one, 1, true, bl_kind(a));
+    return bl_append_core(0, bl_norm(a, k), one, 1, true, k);
 }
 
-// a.concat(b) where either is a byte list.
+// a.concat(b) where either is a packed list.
 @noinline
 pub Int bl_concat(Int a0, Int b0) {
-    Int a = bl_norm(a0);
-    Int b = bl_norm(b0);
+    Int k = bl_kind2(a0, b0);
+    Int a = bl_norm(a0, k);
+    Int b = bl_norm(b0, k);
     Int m = lcount(b);
-    if (m == 0) { return if (lcount(a) == 0 && lbytes(b)) { b } else { a }; }
-    return bl_append_core(0, a, bl_data(b), m, false, bl_kind2(a, b));
+    if (m == 0) { return if (lcount(a) == 0 && lpk(b)) { b } else { a }; }
+    return bl_append_core(0, a, bl_data(b), m, false, k);
 }
 
-// xs[lo..hi] of a byte list, bounds as rt_list_slice clamps them.
+// n elements from lo of a packed list (bounds as rt_list_slice clamps
+// them).
 @noinline
 pub Int bl_slice(Int l, Int lo, Int n) {
-    if (n <= 0) { return bl_hdr(0, 0 - 1, 0, bl_kind(l)); }
-    Int f = bl_flat_new(n);
-    _ = mcopy(f + 24, bl_data(l) + lo, n);
+    Int k = ltype(l);
+    if (n <= 0) { return bl_hdr(0, 0 - 1, 0, k); }
+    Int f = bl_flat_new(n, k);
+    _ = mcopy(f + 24, bl_data(l) + (lo << pk_sh(k)), n << pk_sh(k));
     _ = st64(f, n) + st64(f + 16, n);
-    return bl_hdr(n, 0 - 1, f, bl_kind(l));
+    return bl_hdr(n, 0 - 1, f, k);
 }
 
-// ─── Owned updates (map.resid's with paths, in bytes) ──────────────────
+// ─── Owned updates (map.resid's with paths, on packed elements) ────────
 
-// A fresh transient copy of l (a byte list or empty) with room for
-// `extra` more bytes.
+// A fresh transient copy of l (of packed kind k or empty) with room for
+// `extra` more elements.
 @noinline
-pub Int bl_fresh(Int l0, Int extra) {
-    Int l = bl_norm(l0);
+pub Int bl_fresh(Int l0, Int extra, Int k) {
+    Int l = bl_norm(l0, k);
     Int n = lcount(l);
-    Int f = bl_flat_new(n + extra);
-    _ = if (n > 0) { mcopy(f + 24, bl_data(l), n) } else { 0 };
+    Int f = bl_flat_new(n + extra, k);
+    _ = if (n > 0) { mcopy(f + 24, bl_data(l), n << pk_sh(k)) } else { 0 };
     _ = st64(f, n) + st64(f + 16, n);
-    return bl_hdr(n, 0 - 2, f, bl_kind(l0));
+    return bl_hdr(n, 0 - 2, f, k);
 }
 
-// A larger buffer for transient t, in t's region: f0 itself when it can
-// grow where it lies (buf_extend, list.resid), else a copy with twice the
-// room.
+// A larger buffer for packed transient t, in t's region: f0 itself when it
+// can grow where it lies (buf_extend, list.resid), else a copy with twice
+// the room.
 pub Int bl_grow(Int t, Int f0, Int n, Int need) {
+    Int k = ltype(t);
+    Int unit = 1 << pk_sh(k);
     Bool heap = n >= 4096 && no_arena();
     _ = region_use(t);
-    if (n >= 4096 && buf_extend(f0, 1, need, max(need, n * 2))) { return region_done() * 0 + f0; }
-    Int q = heap_regrow(t, f0, 1, max(need, n * 2), heap);
+    if (n >= 4096 && buf_extend(f0, unit, need, max(need, n * 2))) { return region_done() * 0 + f0; }
+    Int q = heap_regrow(t, f0, unit, max(need, n * 2), heap);
     if (q != 0) { return region_done() * 0 + q; }
-    Int f = bl_flat_new(max(need, n * 2));
+    Int f = bl_flat_new(max(need, n * 2), k);
     _ = region_done();
-    _ = if (n > 0 && f0 != 0) { mcopy(f + 24, f0 + 24, n) } else { 0 };
+    _ = if (n > 0 && f0 != 0) { mcopy(f + 24, f0 + 24, n * unit) } else { 0 };
     return st64(t + 16, f) * 0 + f;
 }
 
-// Element i of l replaced on a persistent copy (a byte list is copied
-// whole).
-pub Int bl_with_copy(Int l, Int i, Int w) {
-    Int t = bl_fresh(l, 0);
-    _ = st8(bl_data(t) + i, w);
+// Element i of l (of packed kind k) replaced on a persistent copy (a
+// packed list is copied whole).
+pub Int bl_with_copy(Int l, Int i, Int w, Int k) {
+    Int t = bl_fresh(l, 0, k);
+    _ = pk_st(k, bl_data(t) + (i << pk_sh(k)), w);
     return st32(t + 8, 0 - 1) * 0 + t;
 }
 
@@ -251,7 +353,7 @@ pub Int rt_bl_get_v(Int l, Int i, Int d, Int n) {
 @inline
 pub Int rt_bl_set(Int l, Int owned, Int i, Int w) {
     if (owned != 0 && ltransient(l) && ult(i, lcount(l)) && lbytes(l)) { return st8(lroot(l) + 24 + i, w) * 0 + l; }
-    return bl_set_slow(l, owned, i, w);
+    return bl_set_slow(l, owned, i, w, bl_kind(l));
 }
 
 // xs.with(i, a).with(j, b) on an owned byte list (rt_list_set2_w's twin).
@@ -263,19 +365,19 @@ pub Int rt_bl_set2(Int l, Int i, Int a, Int j, Int b) {
         Int r = lroot(l) + 24;
         return st8(r + i, a) * 0 + st8(r + j, b) * 0 + l;
     }
-    return rt_bl_set(bl_set_slow(l, 1, i, a), 1, j, b);
+    return rt_bl_set(bl_set_slow(l, 1, i, a, bl_kind(l)), 1, j, b);
 }
 
 @noinline
-pub Int bl_set_slow(Int l0, Int owned, Int i, Int w) {
+pub Int bl_set_slow(Int l0, Int owned, Int i, Int w, Int k) {
     Int n = lcount(l0);
     if (!ult(i, n)) { return rt_index_abort(i, n, 0); }
-    Int l = bl_norm(l0);
+    Int l = bl_norm(l0, k);
     // A copy is whole either way: thawed (no_thaw_cost), it is the last.
-    if (owned != 0 && no_thaw_cost(l, lcount(l))) { return mark_frozen(bl_with_copy(l, i, w)); }
-    if (owned == 0) { return bl_with_copy(l, i, w); }
-    Int t = if (ltransient(l)) { l } else { bl_fresh(l, 0) };
-    return st8(bl_data(t) + i, w) * 0 + t;
+    if (owned != 0 && no_thaw_cost(l, lcount(l))) { return mark_frozen(bl_with_copy(l, i, w, k)); }
+    if (owned == 0) { return bl_with_copy(l, i, w, k); }
+    Int t = if (ltransient(l)) { l } else { bl_fresh(l, 0, k) };
+    return pk_st(k, bl_data(t) + (i << pk_sh(k)), w) * 0 + t;
 }
 
 // xs.concat([w]) on an owned byte list (resid_list_push_own's twin).
@@ -290,65 +392,81 @@ pub Int rt_bl_push_own(Int a, Int w) {
             return st64(a, n + 1) * 0 + a;
         }
     }
-    return bl_push_own_slow(a, w);
+    return bl_push_own_slow(a, w, bl_kind(a));
 }
 
 @noinline
-pub Int bl_push_own_slow(Int a0, Int w) {
-    Int a = bl_norm(a0);
-    if (no_thaw(a)) { return mark_frozen(rt_bl_push(a, w)); }
+pub Int bl_push_own_slow(Int a0, Int w, Int k) {
+    Int a = bl_norm(a0, k);
+    if (no_thaw(a)) { return mark_frozen(bl_push(a, w, k)); }
     Int n = lcount(a);
-    Int t = if (ltransient(a) && lroot(a) != 0) { a } else { bl_fresh(a, max(8, n)) };
+    Int t = if (ltransient(a) && lroot(a) != 0) { a } else { bl_fresh(a, max(8, n), k) };
     Int f0 = lroot(t);
     Int f = if (n + 1 <= ld64(f0 + 8)) { f0 } else { bl_grow(t, f0, n, n + 1) };
-    _ = st8(f + 24 + n, w) + st64(f, n + 1) + st64(f + 16, n + 1);
+    _ = pk_st(k, f + 24 + (n << pk_sh(k)), w) + st64(f, n + 1) + st64(f + 16, n + 1);
     return st64(t, n + 1) * 0 + t;
 }
 
-// xs.concat(ys) on an owned list, either a byte list.
+// xs.concat(ys) on an owned list, either a packed list.
 @noinline
 pub Int bl_concat_own(Int a0, Int owned, Int b0) {
-    Int a = bl_norm(a0);
-    Int b = bl_norm(b0);
+    Int k = bl_kind2(a0, b0);
+    Int a = bl_norm(a0, k);
+    Int b = bl_norm(b0, k);
     Int m = lcount(b);
     if (owned != 0 && no_thaw(a)) { return mark_frozen(bl_concat(a, b)); }
     if (owned == 0) { return bl_concat(a, b); }
     if (m == 0) { return a; }
     Int n = lcount(a);
-    Int t = if (ltransient(a) && lroot(a) != 0) { a } else { bl_fresh(a, max(m, n)) };
+    Int t = if (ltransient(a) && lroot(a) != 0) { a } else { bl_fresh(a, max(m, n), k) };
     Int f0 = lroot(t);
     Int f = if (n + m <= ld64(f0 + 8)) { f0 } else { bl_grow(t, f0, n, n + m) };
     // b may be t itself (xs.concat(xs)): its root is read after the grow.
-    _ = mcopy(f + 24 + n, bl_data(b), m);
+    _ = mcopy(f + 24 + (n << pk_sh(k)), bl_data(b), m << pk_sh(k));
     _ = st64(f, n + m) + st64(f + 16, n + m);
     return st64(t, n + m) * 0 + t;
 }
 
-// xs.fill(from, n, w) on a byte list: range checked as fill_target.
-@noinline
-pub Int bl_fill(Int l0, Int owned, Int from, Int n, Int w) {
-    Int c = lcount(l0);
-    if (from < 0 || from > c) { return rt_index_abort(from, c, 0); }
-    if (n < 0 || n > c - from) { return rt_index_abort(from + n, c, 0); }
-    Int l = bl_norm(l0);
-    if (n == 0) { return if (owned == 0) { frozen_or_self(l) } else { l }; }
-    Int t = if (owned != 0 && ltransient(l)) { l } else { bl_fresh(l, 0) };
-    // Not owned: the copy is frozen (fill_target in map.resid).
-    _ = if (owned == 0) { st32(t + 8, 0 - 1) } else { 0 };
-    return resid_raw_fill(bl_data(t) + from, w & 255, n) * 0 + t;
+// n elements at d set to slot word w's element of packed kind k.
+Int pk_fill(Int k, Int d, Int w, Int n) {
+    if (n <= 0) { return 0; }
+    if (pk_sh(k) == 0) { return resid_raw_fill(d, w & 255, n); }
+    _ = pk_st(k, d, w);
+    return fill32(d, ld32(d), 1, n);
 }
 
-// xs.grow(n, w) on a byte list: a tip shares its buffer, anything else is
-// copied (bl_grow_tip); never transient (frozen_or_self for n == 0).
+Int fill32(Int d, Int v, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st32(d + i * 4, v);
+    return fill32(d, v, i + 1, n);
+}
+
+// xs.fill(from, n, w) on a packed list: range checked as fill_target.
 @noinline
-pub Int bl_grow_list(Int l0, Int n, Int w) {
+pub Int bl_fill(Int l, Int owned, Int from, Int n, Int w) {
+    Int k = ltype(l);
+    Int c = lcount(l);
+    if (from < 0 || from > c) { return rt_index_abort(from, c, 0); }
+    if (n < 0 || n > c - from) { return rt_index_abort(from + n, c, 0); }
+    if (n == 0) { return if (owned == 0) { frozen_or_self(l) } else { l }; }
+    Int t = if (owned != 0 && ltransient(l)) { l } else { bl_fresh(l, 0, k) };
+    // Not owned: the copy is frozen (fill_target in map.resid).
+    _ = if (owned == 0) { st32(t + 8, 0 - 1) } else { 0 };
+    return pk_fill(k, bl_data(t) + (from << pk_sh(k)), w, n) * 0 + t;
+}
+
+// xs.grow(n, w) on a list of packed kind k: a tip shares its buffer,
+// anything else is copied (bl_grow_tip); never transient (frozen_or_self
+// for n == 0).
+@noinline
+pub Int bl_grow_list(Int l0, Int n, Int w, Int k) {
     Int c = lcount(l0);
     if (n < 0) { return rt_index_abort(n, c, 0); }
-    if (n > 4611686018427387904 - c) { return rt_index_abort(n, c, 0); }
-    Int l = bl_norm(l0);
+    if (n > 1152921504606846972 - c) { return rt_index_abort(n, c, 0); }
+    Int l = bl_norm(l0, k);
     if (n == 0) { return frozen_or_self(l); }
     // A tip shares its buffer, as an append does (map.resid, list_grow).
-    return bl_grow_tip(l, c, n, w, bl_kind(l0));
+    return bl_grow_tip(l, c, n, w, k);
 }
 
 // The same, owned (map.resid, list_grow_own): bl_concat_own with n copies
@@ -356,20 +474,20 @@ pub Int bl_grow_list(Int l0, Int n, Int w) {
 // fresh transient with room for the run, written in place from then on.
 // A root's grow (owned == 2) makes a transient only of an empty receiver.
 @noinline
-pub Int bl_grow_own(Int l0, Int owned, Int n, Int w) {
+pub Int bl_grow_own(Int l0, Int owned, Int n, Int w, Int k) {
     Int c = lcount(l0);
     if (n < 0) { return rt_index_abort(n, c, 0); }
-    if (n > 4611686018427387904 - c) { return rt_index_abort(n, c, 0); }
-    if (owned == 0 || (owned == 2 && (c > 0 || n == 0))) { return bl_grow_list(l0, n, w); }
-    Int l = bl_norm(l0);
+    if (n > 1152921504606846972 - c) { return rt_index_abort(n, c, 0); }
+    if (owned == 0 || (owned == 2 && (c > 0 || n == 0))) { return bl_grow_list(l0, n, w, k); }
+    Int l = bl_norm(l0, k);
     if (n == 0) { return l; }
-    if (no_thaw(l)) { return mark_frozen(bl_grow_tip(l, c, n, w, bl_kind(l0))); }
+    if (no_thaw(l)) { return mark_frozen(bl_grow_tip(l, c, n, w, k)); }
     // A root's (2) receiver is empty here and is never written: its
     // transient is a fresh one.
-    Int t = if (owned == 1 && ltransient(l) && lroot(l) != 0) { l } else { bl_fresh(l0, n) };
+    Int t = if (owned == 1 && ltransient(l) && lroot(l) != 0) { l } else { bl_fresh(l, n, k) };
     Int f0 = lroot(t);
     Int f = if (c + n <= ld64(f0 + 8)) { f0 } else { bl_grow(t, f0, c, c + n) };
-    _ = resid_raw_fill(f + 24 + c, w & 255, n);
+    _ = pk_fill(k, f + 24 + (c << pk_sh(k)), w, n);
     _ = st64(f, c + n) + st64(f + 16, c + n);
     return st64(t, c + n) * 0 + t;
 }
@@ -377,9 +495,9 @@ pub Int bl_grow_own(Int l0, Int owned, Int n, Int w) {
 Int bl_grow_tip(Int l, Int c, Int n, Int w, Int k) {
     Int f = if (c > 0) { lroot(l) } else { 0 };
     Bool tip = f != 0 && !ltransient(l) && c + n <= ld64(f + 8) && resid_raw_cas(f, c, c + n);
-    Int dst = if (tip) { f } else { bl_flat_new(grow_cap(if (f != 0 && !ltransient(l)) { c } else { 0 }, c + n)) };
-    _ = if (!tip) { (if (c > 0) { mcopy(dst + 24, f + 24, c) } else { 0 }) + st64(dst, c + n) } else { 0 };
-    _ = resid_raw_fill(dst + 24 + c, w & 255, n);
+    Int dst = if (tip) { f } else { bl_flat_new(grow_cap(if (f != 0 && !ltransient(l)) { c } else { 0 }, c + n), k) };
+    _ = if (!tip) { (if (c > 0) { mcopy(dst + 24, f + 24, c << pk_sh(k)) } else { 0 }) + st64(dst, c + n) } else { 0 };
+    _ = pk_fill(k, dst + 24 + (c << pk_sh(k)), w, n);
     return bl_hdr(c + n, 0 - 1, dst, k);
 }
 
@@ -396,65 +514,73 @@ pub Int rt_bl_buf_push(Int l, Int w) {
         _ = st64(l, n + 1);
         return st64(f0, n + 1) * 0 + l;
     }
-    return bl_buf_push_slow(l, w);
+    return bl_buf_push_slow(l, w, bl_kind(l));
 }
 
 @noinline
-pub Int bl_buf_push_slow(Int l, Int w) {
+pub Int bl_buf_push_slow(Int l, Int w, Int k) {
     Int n = lcount(l);
     // A builder of another kind with elements keeps its words.
-    if (!lbytes(l) && n > 0) { return rt_listbuf_push(l, w); }
-    _ = st64(l + 24, bl_kind(l));
+    if (!lpk(l) && n > 0) { return rt_listbuf_push(l, w); }
+    _ = st64(l + 24, k);
     Int f0 = lroot(l);
     Int f = if (f0 == 0 || n >= ld64(f0 + 8)) { bl_buf_grow(l, f0, n, n + 1) } else { f0 };
-    _ = st8(f + 24 + n, w);
+    _ = pk_st(k, f + 24 + (n << pk_sh(k)), w);
     _ = st64(l, n + 1);
     return st64(f, n + 1) * 0 + l;
 }
 
+// Builder l's buffer f with room for `need` elements of l's packed kind:
+// a word builder's grows in place when it can (lb_extend, list.resid).
 @cold
 pub Int bl_buf_grow(Int l, Int f, Int n, Int need) {
-    Int nf = bl_flat_new(max(need, if (n < 32) { 64 } else { n * 2 }));
-    _ = if (n > 0 && f != 0) { mcopy(nf + 24, f + 24, n) } else { 0 };
+    Int k = ltype(l);
+    Int sh = pk_sh(k);
+    Int cap = max(need, if (n < 32) { 64 >> sh } else { n * 2 });
+    if (sh != 0 && lb_extend(f, (cap + 1) & (0 - 2), 4)) { return f; }
+    Int nf = bl_flat_new(cap, k);
+    _ = if (n > 0 && f != 0) { mcopy(nf + 24, f + 24, n << sh) } else { 0 };
     return st64(l + 16, nf) * 0 + nf;
 }
 
 // ─── Moves out of a region ─────────────────────────────────────────────
 
-// list_move for a byte list: the bytes are values, so only the buffer and
-// header move, and only when they lie in a region that moves.
+// list_move for a packed list: its elements are values, so only the
+// buffer and header move, and only when they lie in a region that moves.
 @noinline
 pub Int bl_move(Int l, Int ctx) {
     Int root = lroot(l);
     Int n = lcount(l);
-    // A transient byte list is not adopted (map.resid, list_move): its
+    // A transient packed list is not adopted (map.resid, list_move): its
     // buffer holds no pointers, so a store into it never needs a move,
     // and an older buffer stays where it is.
-    Int nroot = if (root != 0 && mv_src(ctx, root)) { bl_move_buf(root, n, ctx) } else { root };
+    Int nroot = if (root != 0 && mv_src(ctx, root)) { bl_move_buf(root, n, pk_sh(ltype(l)), ctx) } else { root };
     if (nroot == root && !mv_src(ctx, l)) { return l; }
     Int out = mv_alloc(ctx, 32);
     _ = mcopy(out, l, 32);
     return st64(out + 16, nroot) * 0 + out;
 }
 
-// Byte lists sharing a buffer share one copy in a loop's move, which
+// Packed lists sharing a buffer share one copy in a loop's move, which
 // holds the longest of their prefixes (flat_more in map.resid, RB-31).
-Int bl_move_buf(Int f, Int n, Int ctx) {
+// sh: log2 of the element size (pk_sh).
+Int bl_move_buf(Int f, Int n, Int sh, Int ctx) {
     Int g = fwb_get(ctx, f);
-    if (g == 0) { return fwb_put(ctx, f, bl_copy_to(f, n, ctx)); }
+    if (g == 0) { return fwb_put(ctx, f, bl_copy_to(f, n, sh, ctx)); }
     Int have = ld64(g + 16);
     if (g == f || n <= have) { return g; }
-    _ = mcopy(g + 24 + have, f + 24 + have, n - have);
+    _ = mcopy(g + 24 + (have << sh), f + 24 + (have << sh), (n - have) << sh);
     return (st64(g, n) + st64(g + 16, n)) * 0 + g;
 }
 
-// A copy of byte buffer f in the move's destination, same capacity.
-pub Int bl_copy_to(Int f, Int n, Int ctx) {
+// A copy of packed buffer f in the move's destination, same capacity.
+pub Int bl_copy_to(Int f, Int n, Int sh, Int ctx) {
     if (lg_adopt(f, ctx) != 0) { return f; }
-    Int cap = if (ld64(f + 8) > n) { ld64(f + 8) } else { (max(n, 1) + 7) & (0 - 8) };
-    Int g = mv_alloc(ctx, 24 + cap);
+    Int r = 7 >> sh;
+    Int cap = if (ld64(f + 8) > n) { ld64(f + 8) } else { (max(n, 1) + r) & (0 - 1 - r) };
+    Int g = mv_alloc(ctx, 24 + (cap << sh));
     _ = st64(g, n) + st64(g + 8, cap) + st64(g + 16, n);
-    return mcopy(g + 24, f + 24, n) * 0 + g;
+    return mcopy(g + 24, f + 24, n << sh) * 0 + g;
 }
 
 // ─── Sixteen bytes at a time (list.resid's resid_bytes_*) ─────────────
