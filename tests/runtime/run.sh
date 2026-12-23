@@ -1792,5 +1792,11 @@ if command -v qemu-aarch64 > /dev/null; then
 else
     echo "skip locks and modes on aarch64: no qemu-aarch64"
 fi
+# Locks and done words are atomics in the ARM runtime (read, not run).
+if ord="$(python3 -I "$ROOT/tests/runtime/a64_order.py" "$ROOT/build/boot/rt-aarch64.ll")"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL hand-over between threads on aarch64: $ord"
+fi
 echo "runtime: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

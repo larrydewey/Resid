@@ -41,7 +41,7 @@ Int fdq_lock() {
     return fdq_lock();
 }
 
-Int fdq_unlock() { return st64(fdq_lockw(), 0); }
+Int fdq_unlock() { return sr64(fdq_lockw(), 0); }
 
 Int fdq_push(Int fd) {
     _ = fdq_lock();
@@ -867,7 +867,7 @@ Int shm_lock() {
     return shm_lock();
 }
 
-Int shm_unlock() { return st64(shm_lockw(), 0); }
+Int shm_unlock() { return sr64(shm_lockw(), 0); }
 
 // The live slot `h` names, or 0. Called with the lock held.
 Int shm_find(Int h) {

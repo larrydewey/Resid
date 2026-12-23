@@ -17,7 +17,7 @@ Int in_lock() {
 }
 
 Int in_unlock() {
-    _ = st64(in_lk(), 0);
+    _ = sr64(in_lk(), 0);
     return resid_raw_syscall(202, in_lk(), 129, 1, 0, 0, 0) * 0;   // FUTEX_WAKE_PRIVATE one
 }
 
@@ -154,12 +154,12 @@ pub Int rt_term_raw() {
     _ = st32(w + 12, lfl - (lfl & 32779));      // ECHO ICANON IEXTEN ISIG
     _ = st8(w + 22, 0) + st8(w + 23, 1);        // VTIME 0, VMIN 1
     if (resid_raw_syscall(16, 0, 21507, w, 0, 0, 0) != 0) { return st64(t, 0) * 0; }
-    return st64(t, 1) + 1;
+    return sr64(t, 1) + 1;
 }
 
 // Another thread holds the flag: wait out its save, then raw or retry.
 Int tm_raw_wait(Int t) {
-    Int s = ld64(t);
+    Int s = la64(t);
     if (s == 2) {
         _ = resid_raw_syscall(24, 0, 0, 0, 0, 0, 0);   // sched_yield
         return tm_raw_wait(t);
@@ -171,11 +171,12 @@ Int tm_raw_wait(Int t) {
 @export("resid_term_restore", "i8()")
 pub Int rt_term_restore() {
     Int t = tm();
-    if (ld64(t) == 2) {
+    Int s = la64(t);
+    if (s == 2) {
         _ = resid_raw_syscall(24, 0, 0, 0, 0, 0, 0);   // a save in progress
         return rt_term_restore();
     }
-    if (ld64(t) == 0) { return 1; }
+    if (s == 0) { return 1; }
     if (resid_raw_syscall(16, 0, 21507, t + 8, 0, 0, 0) != 0) { return 0; }
     return st64(t, 0) + 1;
 }

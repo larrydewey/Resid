@@ -674,7 +674,7 @@ pub Int rt_fs_read_handle(Int h) {
     Int sk = sc(8, fd, 0, 0);
     Int p = if (sk >= 0 || sk == 0 - 29) { read_whole(fd, file_hint(h)) } else { 0 };
     _ = if (p == 0) { handle_fail(h) } else { 0 };
-    _ = st64(h + 16, fd);
+    _ = sr64(h + 16, fd);
     if (p == 0) { return xempty(); }
     return arena_adopt(p, whole_len());
 }
