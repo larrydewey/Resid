@@ -41,7 +41,7 @@ and fixed: output handles were first taken from buffers the caller had filled
 (a forged handle), values left behind by a failed call would have come back
 as numbers, and nothing held a mapping inside its memory.
 
-Checked: fixed point and a clean boot; foreign 26/0, the Vulkan run also under
+Checked: fixed point and a clean boot; foreign 30/0 (4 of them 800,000 damaged requests each), the Vulkan run also under
 Khronos's validation layer with synchronization checks; conformance 1017/9,
 static and hosted (8 `device_*`, IPv6 loopback: the container's); runtime
 140/0, tls 266/0, crypto 21930/0, ct 108/0, http 6/0, reduce 29/0, labels

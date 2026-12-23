@@ -21,6 +21,7 @@ map 2 [90, 90, 1, 2]
 past its end not a range of a live mapping, not a range of a live mapping
 through the getter 11 []
 unknown the library does not have this function, through a function that is no getter 0, absent 0
+a call ends no library or function: refused: a handle is not a live one of the right type; refused: a handle is not a live one of the right type
 destroy 0 []
 after: the thing refused: a handle is not a live one of the right type, its child refused: a handle is not a live one of the right type, its function refused: the library does not have this function, or what it was looked up for is gone, its map not a range of a live mapping
 a new one in its place 1 [], the old one still refused: a handle is not a live one of the right type

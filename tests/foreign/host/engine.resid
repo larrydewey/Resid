@@ -103,6 +103,8 @@ Result(Int, ForeignError) clean(Fns t) {
     Int absent = resid_foreign_sym(t.lib, "t_absent", "void()");
     println("unknown " + num(foreign_function("t_queue", resid_foreign_proc(t.get, p.id, "t_queue", "void(ptr,ptr)"))) + f", through a function that is no getter {nogetter}, absent {absent}");
 
+    println("a call ends no library or function: " + said(foreign_call("t_none", t.none, [], [], Ends(Handle {.kind = 16, .id = t.lib}), false)) + "; " + said(foreign_call("t_none", t.none, [], [], Ends(Handle {.kind = 16, .id = t.none}), false)));
+
     // The parent's end is the end of all that came from it.
     println("destroy " + said(foreign_call("t_destroy", t.destroy, [AHandle(p)], [], Ends(p), false)));
     println("after: the thing " + said(call(t.number, [AHandle(p)])) + ", its child " + said(call(t.number, [AHandle(c)])) + ", its function " + said(call(number, [ANull])) + ", its map " + num(mapping_write(map, 0, [1])));
