@@ -37,6 +37,13 @@ The plan refused every name the C library reserves (E0315); programs use names
 like `dup` and `floor` as their own, and hidden symbols make that safe, so only
 the names the hosted runtime itself calls are refused.
 
+Checked: fixed point and a clean boot; conformance built for the hosted
+target 1014 passed, 9 failed, the same as for the static one (8 `device_*`,
+IPv6 loopback: the container's); runtime 140/0, tls 266/0, crypto 21930/0,
+ct 108/0, http 6/0, reduce 29/0, labels 14/0; graph 1442/1, own 32/1 and
+pkg 130/1, with only the failures v0.17.0 has there too. Not run: attest,
+device, ml, spdm, and any real GPU driver.
+
 
 ### 0zzk. Shared memory in one file (2026-12-23)
 
