@@ -44,7 +44,19 @@ now the runtime's own). In the tests: the first false read counts were
 caught only because the same mode also repeated a completion; they now go
 through a filled ring, where the count itself is what is wrong.
 
-RESULTS
+The suites found one more: the new builtins had no integrity label, so a
+program with both a GPU and keys was refused (`ct`'s surface check). The
+labels suite now reads the table they are declared in.
+
+Checked: fixed point and a clean boot; gpu 71/0 (lavapipe), foreign 30/0,
+conformance 1022/9, ct 108/0, attest 95/0, labels 14/0, reduce 29/0, lsp
+20/0, http 6/0, ledger 27/0, graph 1453/1, pkg 130/1, own 32/1 (the nine
+conformance cases again), provenance 70/0. On the build before the label
+fix, which changed no runtime code: runtime 140/0, crypto 21930/0, tls
+266/0, ml 1949/0, regex, devgen 17/1, device 62/20 (7 skipped), and
+`tests/own/fuzz.sh` on 300 new seeds each plain, `-j` and `-J`, no
+disagreement. The failures are the ones v0.17.0 has in the same container.
+Not checked: a hardware driver, NVIDIA, a kernel with Yama, AArch64, spdm.
 
 ### 0zzn. The GPU host starts and locks itself down (2026-12-23)
 
