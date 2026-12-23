@@ -92,8 +92,8 @@ Result(Int, ForeignError) run(Str path) {
     println(match (vk_bind_buffer_memory(d, dev, img, bm, 0)) { Ok(_) => "bound", Err(e) => why(e) });
     println(one(vk_map_memory(d, dev, bm, 0, br.size + 1, 0)));
     println(one(vk_create_shader_module(d, dev, VkShaderModuleCreateInfo {.flags = 0, .code = [3, 2, 35, 7, 0]})));
-    // The smallest SPIR-V module: its header, a capability, a memory model.
-    Handle sh = vk_create_shader_module(d, dev, VkShaderModuleCreateInfo {.flags = 0, .code = [3, 2, 35, 7, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 17, 0, 2, 0, 1, 0, 0, 0, 14, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0]})?;
+    // An empty compute shader (spirv-as).
+    Handle sh = vk_create_shader_module(d, dev, VkShaderModuleCreateInfo {.flags = 0, .code = [3, 2, 35, 7, 0, 6, 1, 0, 0, 0, 7, 0, 5, 0, 0, 0, 0, 0, 0, 0, 17, 0, 2, 0, 1, 0, 0, 0, 14, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 15, 0, 5, 0, 5, 0, 0, 0, 1, 0, 0, 0, 109, 97, 105, 110, 0, 0, 0, 0, 16, 0, 6, 0, 1, 0, 0, 0, 17, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 19, 0, 2, 0, 2, 0, 0, 0, 33, 0, 3, 0, 3, 0, 0, 0, 2, 0, 0, 0, 54, 0, 5, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 248, 0, 2, 0, 4, 0, 0, 0, 253, 0, 1, 0, 56, 0, 1, 0]})?;
     _ = vk_destroy_shader_module(d, dev, sh)?;
 
     // Fill the buffer's second half; clear the image and copy it to the first.

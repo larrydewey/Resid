@@ -118,7 +118,16 @@ if selected vulkan && [ -x "$WORK/vulkan" ]; then
     "$WORK/vulkan" libvulkan.so.1 > "$WORK/vk" 2>&1
     if grep -q "cannot be opened" "$WORK/vk"; then skipped vulkan "no Vulkan loader"
     elif grep -q "INCOMPATIBLE_DRIVER" "$WORK/vk"; then skipped vulkan "no Vulkan driver"
-    else check vulkan 0 "$ROOT/tests/foreign/vulkan.out" "$WORK/vulkan" libvulkan.so.1; fi
+    else
+        check vulkan 0 "$ROOT/tests/foreign/vulkan.out" "$WORK/vulkan" libvulkan.so.1
+        # Again under Khronos's validation layer, whose messages would be
+        # lines the expected output does not have.
+        if ls /usr/share/vulkan/explicit_layer.d/*khronos_validation* > /dev/null 2>&1; then
+            printf 'khronos_validation.%s\n' "debug_action = VK_DBG_LAYER_ACTION_LOG_MSG" "log_filename = stdout" "report_flags = error,warn" "validate_sync = true" > "$WORK/layer.txt"
+            VK_LAYER_SETTINGS_PATH="$WORK/layer.txt" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+                check vulkan_validated 0 "$ROOT/tests/foreign/vulkan.out" "$WORK/vulkan" libvulkan.so.1
+        else skipped vulkan_validated "no validation layer"; fi
+    fi
 fi
 
 # ── The generator ───────────────────────────────────────────────────────
