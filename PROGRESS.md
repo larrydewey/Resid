@@ -41,13 +41,13 @@ and fixed: output handles were first taken from buffers the caller had filled
 (a forged handle), values left behind by a failed call would have come back
 as numbers, and nothing held a mapping inside its memory.
 
-Checked: fixed point and a clean boot; foreign 26/0, the Vulkan run also under
+Checked: fixed point and a clean boot; foreign 30/0 (4 of them 800,000 damaged requests each), the Vulkan run also under
 Khronos's validation layer with synchronization checks; conformance 1017/9,
 static and hosted (8 `device_*`, IPv6 loopback: the container's); runtime
 140/0, tls 266/0, crypto 21930/0, ct 108/0, http 6/0, reduce 29/0, labels
 14/0, lsp 20/0; graph 1446/1, own 32/1, pkg 130/1 and devgen 17/1, whose failures
-v0.17.0 has here too. Not run: attest, device, ml, spdm, any real GPU
-driver, any ARM.
+v0.17.0 has here too; attest 95/0, ml 1949/0, device 62/20 as on v0.17.0.
+Not run: spdm, any real GPU driver, any ARM.
 
 The driver runs in the host's own process, so a bug in it can still write
 anywhere there. Confining that process is the next phase (P3).

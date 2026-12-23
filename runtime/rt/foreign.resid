@@ -78,6 +78,13 @@ Int h_find_ty(Int h, Int ty) {
     return if (e != 0 && ld64(e + 8) == ty) { e } else { 0 };
 }
 
+// Is h a live handle of the library's own objects? Only those end by a
+// call: never the library, a function or a mapping by itself.
+Bool h_is_object(Int h) {
+    Int e = h_find(h);
+    return e != 0 && ld64(e + 8) >= 16;
+}
+
 // Slots still free, those never used included.
 Int h_room(Int s, Int n) { return if (s < 0) { n + fg_slots() - ld64(fg() + 16) } else { h_room(ld64(h_slot(s) + 48), n + 1) }; }
 Bool h_has_room(Int n) { return fg_slots() - ld64(fg() + 16) >= n || h_room(ld64(fg() + 24), 0) >= n; }
@@ -233,7 +240,7 @@ pub Int rt_foreign_call(Int fnh, Int l) {
     Int t = ld64(f + 32);
     if (na != ld64(t + 24)) { return fg_no(5); }
     Int ended = ld64(q + 40);
-    if (ended != 0 && h_find(ended) == 0) { return fg_no(6); }
+    if (ended != 0 && !h_is_object(ended)) { return fg_no(6); }
     if (!h_has_room(fg_outs_count(q + po, no, 0, 0))) { return fg_no(7); }
     // Where each buffer starts, then the argument words.
     Int at = xmalloc(max(nb * 8 + na * 8, 8));

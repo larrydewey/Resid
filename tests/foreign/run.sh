@@ -62,8 +62,8 @@ check() {
 # ── Builds, side by side ────────────────────────────────────────────────
 build() { "$COMPILER" "$HOST/$1.resid" --target x86_64-linux-hosted -o "$WORK/$2" "${@:3}" > "$WORK/$2.log" 2>&1; }
 "$CC" -shared -fPIC -O1 -o "$WORK/libt.so" "$ROOT/tests/foreign/lib.c" || { echo "cannot build lib.c"; exit 2; }
-build engine engine & build engine engine_debug --profile debug & build vulkan vulkan & wait
-for b in engine engine_debug vulkan; do
+build engine engine & build engine engine_debug --profile debug & build vulkan vulkan & build fuzz fuzz & wait
+for b in engine engine_debug vulkan fuzz; do
     [ -x "$WORK/$b" ] || no "build_$b" "$(grep -m1 -A2 error "$WORK/$b.log")"
 done
 
@@ -79,6 +79,12 @@ for b in engine engine_debug; do
     check "${b}_far" 139 /dev/null "$WORK/$b" "$WORK/libt.so" far
     echo "cannot open the library" > "$WORK/noopen"
     check "${b}_no_library" 3 "$WORK/noopen" "$WORK/$b" "$WORK/absent.so"
+done
+
+# Damaged requests, under four seeds: refused, or made safely.
+echo "both ways taken true, still answers true" > "$WORK/fuzzed"
+for s in a aa aaa aaaa; do
+    [ -x "$WORK/fuzz" ] && check "fuzz_${#s}" 0 "$WORK/fuzzed" "$WORK/fuzz" "$WORK/libt.so" "$s"
 done
 
 # ── Who may call ────────────────────────────────────────────────────────
