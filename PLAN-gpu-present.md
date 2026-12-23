@@ -1,6 +1,7 @@
 # Plan: showing a frame
 
-**Status (2026-12-23): a plan, not reviewed by the owner, nothing built.**
+**Status (2026-12-23): nothing built. The owner chose `resid-gui` as
+the owner of the window (§8).**
 It answers finding F18 of `PLAN-gpu-host.md`: no phase there shows a frame.
 It covers Linux with Wayland; Android (§8A.3 there) has the same shape and
 its own plan, and what Hafen offers a program is an open question.
@@ -104,9 +105,9 @@ direct way can be shown to work before the ThinkPad.** The facts about dma-buf
 fences and modifiers above are from the kernel's and Wayland's documents as
 remembered, and W3 starts by confirming them on that machine.
 
-## 8. For the owner
+## 8. Decided by the owner, and open
 
-1. **The copied way first, then direct** (proposed). The other order gives the
-   fast way sooner, but nothing to test in the cloud.
-2. **`resid-gui` owns the window** (proposed), so Phenom depends on it. The
-   other choice is a small window layer in Phenom, with its own input code.
+1. **`resid-gui` owns the window**, and Phenom depends on it. Decided
+   2026-12-23.
+2. **The copied way first, then direct.** Proposed, open. The other order
+   gives the fast way sooner, but nothing to test in the cloud.

@@ -694,7 +694,7 @@ final go/no-go needs G2 **and** two plans this one does not hold, both
 written before P5: **presentation** (showing a frame across processes, the
 other cost that matters at 240 Hz; `PLAN-gpu-present.md`) and **shaders**
 (Resid functions to SPIR-V, `phenom` design §14.2; `PLAN-gpu-shaders.md`).
-Both were written on 2026-12-23 and wait for the owner's review.
+Both were written on 2026-12-23. The owner decided to wait for G1b before P5.
 
 If G1 fails, profile first: the encoder and decoder (Resid's CPU speed,
 `PLAN-awfy-lead.md`), copies, or wake-ups (a short spin before the

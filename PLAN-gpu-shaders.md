@@ -1,6 +1,7 @@
 # Plan: Resid functions as shaders
 
-**Status (2026-12-23): a plan, not reviewed by the owner, nothing built.**
+**Status (2026-12-23): nothing built. The owner chose our own SPIR-V
+pass and reported faults (§7).**
 That shaders are Resid functions is settled (Phenom `DESIGN.md` §14.2). This
 says how, and where that section turns out to be wrong.
 
@@ -129,10 +130,11 @@ nothing a shader makes may go back into the simulation.
 X1's compiler half, the subset check, the pass and the CPU side, does not
 need P5. Running shaders on the GPU does.
 
-## 7. For the owner
+## 7. Decided by the owner, and open
 
-1. **Our own SPIR-V pass**, not LLVM's (proposed, on the evidence of §1).
-2. **Overflow is a reported fault** (proposed), not a silent wrap.
-3. **Compute shaders return their element** rather than write to buffers
-   (proposed). It is what makes races impossible, and it means some known
+1. **Our own SPIR-V pass**, not LLVM's. Decided 2026-12-23.
+2. **Overflow is a reported fault**, not a silent wrap; above 5% of a real
+   pass it comes back. Decided 2026-12-23.
+3. **Compute shaders return their element** rather than write to buffers.
+   Proposed, open. It is what makes races impossible, and it means some known
    algorithms have to be written differently.
