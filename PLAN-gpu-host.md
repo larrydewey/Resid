@@ -251,6 +251,31 @@ and no libffi, and LLVM applies the platform ABI.
 Structs are built in a scratch region with guard pages and canaries, and
 outputs are read back only within their declared capacity.
 
+**As built (H2, 2026-12-23).** `tools/resid-vkgen`, `lib/host/`,
+`runtime/rt/foreign.resid`, `compiler/foreign.resid`; run on lavapipe by
+`tests/foreign/run.sh`. What differs from the above:
+
+- **The host's entry lies in `lib/host/`**, not `tools/`: then one resolved
+  directory says both who may name a foreign call and which program may
+  hold one.
+- A call is described by data the generated Resid code builds, and one
+  runtime engine lays it out; the compiler's stub is only the C call.
+- A handle the library returns twice from two creates is two entries, each
+  ended by its own destroy, so no reference count is needed. What is only
+  looked up (queues, physical devices) is one entry.
+- Freeing memory ends its mapping, a mapping must lie inside its memory,
+  and memory has one at a time.
+- One thread makes all calls. The host's other threads (§8) must hand
+  their calls to it.
+- `--headers DIR` compares layouts with installed headers, in place of
+  `--matrix`: Vulkan's ABI does not vary between kernels.
+- Not done yet: automatic flush and invalidate of memory that is not
+  coherent (the commands are there; the host does it, P3-P4), and output
+  blobs with a stride (query results), which vkgen refuses. `len` takes
+  only a name and `/ 4`, all the listed commands need.
+- The bindings check types, enum values, flag bits, counts and handles.
+  The rest of Vulkan's valid usage is for the host's own checks (§7.1).
+
 ## 7. Shared memory and the rings
 
 - **The launcher creates every shared mapping**: the rings and every
@@ -542,8 +567,8 @@ host). A later plan may add one, keyed per program and verified.
 - **E0312**: a command known after reduction to be invalid (out of
   range, over a device's minimum guaranteed limits).
 - **E0313**: a foreign descriptor outside `lib/host/`.
-- **E0314**: a `foreign.*` verb outside the host's entry, or in a
-  static-target build.
+- **E0314**: a program that holds a foreign call and whose entry is not in
+  `lib/host/`, or a static-target build of one.
 - **E0315**: a hosted build defining a name its runtime calls in the C
   library, or the allocator's. Other C names (`dup`, `floor`, both used by
   programs in the conformance suite) are the program's own: hidden, so
@@ -551,7 +576,7 @@ host). A later plan may add one, keyed per program and verified.
 - E0316-E0319 are reserved for the shader plan. (Revision 4 used E0295-E0300,
   which other checks have taken since.)
 - E0313 and E0314 are checked by **resolved path against the install
-  root**, as E0260 is, so a user file named `tools/resid-gpu-host.resid`
+  root**, as E0260 is, so a user file in a directory named `lib/host/`
   does not pass.
 - `GpuError`: `Unsupported`, `HostMismatch`, `HostUnavailable`,
   `HostFailed(stage)`, `DeviceLost`, `OutOfMemory`, `InvalidHandle`,

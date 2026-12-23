@@ -1495,6 +1495,8 @@ Families:
                waiting on it; with no modes
   accessibility  the accessibility (AT-SPI) bus
                (resid_a11y_connect); with no modes
+  foreign      a call into a shared C library, the GPU host's
+               alone (§51.3); with no modes
   native_<m>   a call into native module m (§47); one
                family per module, with no modes
   declassify   publishing a secret: declassify(s, "reason")
@@ -3081,7 +3083,8 @@ replaced or appended, checked like `xs[i]`; a fill is in
 place when `with` would be.
 
 v3.14 (draft): shared memory and the hosted target (§51),
-the first parts of GPU access (§50, reserved); E0315.
+the first parts of GPU access (§50, reserved); foreign
+calls (§51.3) and the family `foreign`; E0313, E0314, E0315.
 
 
 ==================================================
@@ -4156,4 +4159,32 @@ itself calls in the C library (`fork`, `malloc`, `memcpy`,
 program's own, as in a static build.
 
 Building for this target gives a program no way to call the
-C library or any other foreign function.
+C library or any other foreign function, except as §51.3 has
+it.
+
+--------------------------------------------------
+51.3  Foreign calls
+--------------------------------------------------
+
+The GPU host calls a vendor's library. No other program calls
+one: the builtins that do (`resid_foreign_*`, family
+`foreign`, which has no modes) may be named only by the
+standard library's lib/host/ (E0313), and a program that
+holds one after reduction must have its entry there and be
+built for the hosted target (E0314). As for lib/dev/ (E0260),
+the directory is the standard library root's, by absolute
+path. A function's name and C type are string literals
+(E0313), so what a build can call is known from its source.
+
+A call is made of values. The program gives bytes, says which
+of them are pointers to other bytes and which are handles,
+and gets back the bytes of the outputs it declared. It never
+sees an address: a pointer in an output reads as zero, and a
+handle is a number for an entry of the runtime's table, of
+one type. An entry ends when the program ends it or what it
+was made from; a number that names no live entry of the right
+type is refused before the call.
+
+A library that writes outside the bytes it was given, where
+the runtime can tell, ends the process. One thread makes all
+calls, the one that opened the library.

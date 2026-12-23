@@ -27,6 +27,24 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzm. Calls into a Vulkan driver (2026-12-23)
+
+Phase H2 of `PLAN-gpu-host.md`. Resid code in `lib/host/` calls a shared
+library: a request of bytes, laid out by `runtime/rt/foreign.resid` between
+pages that fault, with handles in a table whose entries end with their
+parents, and no address ever in the program. `tools/resid-vkgen` generates
+47 commands and 45 structs from the Khronos registry (1.3.275) and refuses
+any shape it has no model for. On lavapipe a Resid program makes an instance
+and a device, fills a buffer, clears an image, waits on a timeline and reads
+the bytes back; misuse is refused before the driver sees it. Found on the way
+and fixed: output handles were first taken from buffers the caller had filled
+(a forged handle), values left behind by a failed call would have come back
+as numbers, and nothing held a mapping inside its memory.
+
+The driver runs in the host's own process, so a bug in it can still write
+anywhere there. Confining that process is the next phase (P3).
+
+
 ### 0zzl. Programs that link the system C library (2026-12-23)
 
 Phase H1 of `PLAN-gpu-host.md`: `--target x86_64-linux-hosted`, for the GPU
