@@ -27,6 +27,17 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzl. Programs that link the system C library (2026-12-23)
+
+Phase H1 of `PLAN-gpu-host.md`: `--target x86_64-linux-hosted`, for the GPU
+host, which must load a vendor's Vulkan driver. The program behaves as its
+static build does; the C library starts it and its threads, and it exports
+nothing. Its runtime is a third committed IR file, `build/boot/rt-hosted.ll`.
+The plan refused every name the C library reserves (E0315); programs use names
+like `dup` and `floor` as their own, and hidden symbols make that safe, so only
+the names the hosted runtime itself calls are refused.
+
+
 ### 0zzk. Shared memory in one file (2026-12-23)
 
 Phase S1 of `PLAN-gpu-host.md` (branch `claude/gpu-host-plan`). Memory another

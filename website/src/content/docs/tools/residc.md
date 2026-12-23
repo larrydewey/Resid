@@ -4,7 +4,7 @@ description: The compiler's commands, options, profiles, outputs and environment
 ---
 
 ```text
-residc <file.resid> [-o out] [--profile release|debug|check] [-O0|-O1|-O2|-O3|-Os|-Oz] [--target x86_64|aarch64]
+residc <file.resid> [-o out] [--profile release|debug|check] [-O0|-O1|-O2|-O3|-Os|-Oz] [--target x86_64|aarch64|x86_64-linux-hosted]
 residc test [<file.resid>] [--root DIR] [--filter REGEX] [--format pretty|tap|json]
 residc keygen [dir]
 residc verify <binary> [--pub HEX] [--anchored] [--sources DIR]
@@ -41,6 +41,13 @@ up; `RESID_AARCH64_BUILTINS` names an archive directly.
 residc app.resid --target aarch64 -o app
 adb push app /data/local/tmp/ && adb shell /data/local/tmp/app
 ```
+
+`x86_64-linux-hosted` builds a program that links the system C library, for
+a program that has to load a vendor's shared library (Phenom's GPU host). It
+behaves as the static build does and exports no symbol. It needs the C
+library at run time, so prefer the default for everything else. A program
+may not define a function the runtime calls in the C library, such as
+`fork` (E0315).
 
 On an x86-64 host with qemu-user registered in binfmt_misc the binary runs
 directly. What differs on AArch64:

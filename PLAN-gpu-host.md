@@ -1,8 +1,8 @@
 # GPU Access through a Confined Host — Implementation Plan (revision 5)
 
 **Status: revision 5 (2026-12-23). The owner accepted the answers to the
-review of revision 4 (§16), and phase S1 may start. Nothing here is
-implemented yet.**
+review of revision 4 (§16). Phase S1 is done (`runtime/rt/shm.resid`), and
+H1, the hosted target, is built; nothing after it is.**
 - Revision 1 proposed a C host. The owner rejected it as a shortcut.
 - Revision 2 made the host Resid, on a hosted target.
 - Revision 3 answered an adversarial review of revision 2 (§15).
@@ -199,15 +199,15 @@ program built for this target behaves as its static build does.
 | `_start` calls `resid_start` | No `_start`. The C library calls `main`, which calls `resid_start_hosted` (argv, envp, `getauxval`). |
 | `self_relocate` | Skipped: the loader relocates. |
 | TLS installed with `resid_raw_tp_set` | Skipped: the loader owns the thread pointer. The runtime's `thread_local(localexec)` globals live in the executable's static TLS, which is valid in a dynamically linked executable (checked by the review). |
-| Threads by raw `clone(SETTLS)` (`thread_spawn`) | `pthread_create`, so every thread has the C library's per-thread state. Guard pages and stack sizes go through `pthread_attr_*`. |
+| Threads by raw `clone(SETTLS)` (`thread_spawn`) | `pthread_create`, so every thread has the C library's per-thread state. The stack is ours (`pthread_attr_setstack`), with the guard below it and the signal stack above it where the overflow handler expects them. |
 | `memcpy`/`memmove`/`memset` emitted as naked assembly under the C names | Not emitted. The C library's are used. (`setjmp`/`longjmp` are already `resid_setjmp`/`resid_longjmp`.) |
-| External linkage under source names | **Hidden visibility** for every symbol, plus a version script that exports only `main`, so nothing in the host interposes on a symbol the C library or the driver imports. **E0315**: a hosted build that defines a name the C library reserves (`malloc`, `free`, `memcpy`, ...), as defence in depth. |
+| External linkage under source names | **Hidden visibility** for every symbol, plus a version script that exports nothing (the C library's start code finds `main` at link time), so nothing in the host interposes on a symbol the C library or the driver imports. **E0315**: a hosted build that defines a name its own runtime calls there (`fork`, `memcpy`, ...) or the allocator's. |
 | `SIGCHLD` default; a `SIGSEGV` handler that reports a stack overflow, with a guard and an alternate stack for each thread | Same for our threads, installed only if the driver has not set its own, and never on a driver's thread. |
 | Allocator over private anonymous `mmap` | Unchanged; it coexists with the C library's `malloc`, which the driver uses. |
-| `-static-pie -nostdlib` | `-pie`, linked against the system C library, with `--no-undefined`. |
+| `-static-pie -nostdlib` | `-pie`, linked against the system C library, with `--no-undefined`, full RELRO and no lazy binding. Its runtime IR is `build/boot/rt-hosted.ll` (`runtime/rt/rt_hosted.resid`), committed, checked by `boot.sh` and pinned (E0290) as `rt.ll` is. |
 
-The C library entry points the hosted runtime calls (`getauxval`,
-`pthread_*`, `dlopen`, `dlsym`, `dlclose`, `dlerror`) are declared in
+The C library entry points the hosted runtime calls (`getauxval`, `fork`,
+`pthread_*`; `dlopen` and its kin from H2) are declared in
 `runtime/rt/hosted.resid`, compiled only for hosted targets and only
 with `--runtime-internals` (E0220).
 
@@ -544,7 +544,10 @@ host). A later plan may add one, keyed per program and verified.
 - **E0313**: a foreign descriptor outside `lib/host/`.
 - **E0314**: a `foreign.*` verb outside the host's entry, or in a
   static-target build.
-- **E0315**: a hosted build defining a name the C library reserves.
+- **E0315**: a hosted build defining a name its runtime calls in the C
+  library, or the allocator's. Other C names (`dup`, `floor`, both used by
+  programs in the conformance suite) are the program's own: hidden, so
+  nothing resolves to them.
 - E0316-E0319 are reserved for the shader plan. (Revision 4 used E0295-E0300,
   which other checks have taken since.)
 - E0313 and E0314 are checked by **resolved path against the install

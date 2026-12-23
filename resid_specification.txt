@@ -3080,6 +3080,9 @@ lists of word-sized elements (§17): a run of one value
 replaced or appended, checked like `xs[i]`; a fill is in
 place when `with` would be.
 
+v3.14 (draft): shared memory and the hosted target (§51),
+the first parts of GPU access (§50, reserved); E0315.
+
 
 ==================================================
 42. NUMERIC INTEROPERABILITY SUMMARY
@@ -4106,3 +4109,51 @@ records each verb as an effect naming its descriptor.
 E0260's "lib/dev/" is the standard library root's dev/
 directory by absolute path; when the root is not absolute
 (RESID_HOME unset), no file counts as lib/dev/.
+
+
+==================================================
+50. GPU ACCESS
+==================================================
+
+Reserved. PLAN-gpu-host.md holds the design; this section is
+written when its verbs exist.
+
+
+==================================================
+51. SHARED MEMORY AND THE HOSTED TARGET (DRAFT)
+==================================================
+
+--------------------------------------------------
+51.1  Shared memory
+--------------------------------------------------
+
+Memory another process may write (a window's frame, the GPU
+host's rings) is not a value. A program holds a handle; it
+never sees an address, and a forged, stale or freed handle is
+refused. The runtime copies bytes into it and out of it. When
+the other process writes during a copy out, the program gets
+some mix of old and new bytes, and what it then holds is an
+ordinary value that no longer changes: nothing is read twice
+from shared memory. A mapping counts against the memory
+budget (§19).
+
+--------------------------------------------------
+51.2  The hosted target
+--------------------------------------------------
+
+`--target x86_64-linux-hosted` builds a program that the
+system C library loads and starts, for the one program that
+must load a vendor's library: the GPU host. Its meaning is
+that of the static build of the same source; only its edges
+differ. Its threads are the C library's, and it depends on
+the C library alone.
+
+It exports no symbol, so nothing a loaded library imports
+resolves to a function of the program. A program built for
+this target may not define a function whose name the runtime
+itself calls in the C library (`fork`, `malloc`, `memcpy`,
+`pthread_create`, ...): E0315. Any other name is the
+program's own, as in a static build.
+
+Building for this target gives a program no way to call the
+C library or any other foreign function.
