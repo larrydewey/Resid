@@ -1,0 +1,128 @@
+// The GPU host of bench/gpu-host: lib/host/serve.resid's loop with a clock
+// in it. Copied beside the real host's modules by run.sh. A submission's
+// first command says what to do with the rest (Dispatch's y; its x is 0):
+//   0 decode only
+//   1 decode and record each other command into a Vulkan command buffer
+//   2 the same, then submit it and wait for the device
+// Uploads copy from the arena into memory the device can read. The times
+// go into the arena's first 48 bytes: record in hand, decoded, recorded,
+// device done, copied, and just before the answer.
+import "foreign.resid";
+import "vk_types.resid";
+import "vk_commands.resid";
+import "boot.resid";
+import "boot_shaders.resid";
+import "gpu_decode.resid";
+import "../gpu_wire.resid";
+import "../clock.resid";
+
+type Work = { HostDevice h; Handle pipeline; Handle cb; Handle map; };
+
+@requires(foreign)
+Result(Work, ForeignError) prepare(HostDevice h) {
+    VkDeviceFns d = h.fns;
+    List(Handle) sets = [];
+    List(VkPushConstantRange) ranges = [];
+    Handle layout = vk_create_pipeline_layout(d, h.device, VkPipelineLayoutCreateInfo {.flags = 0, .set_layouts = sets, .push_constant_ranges = ranges})?;
+    Handle m = vk_create_shader_module(d, h.device, VkShaderModuleCreateInfo {.flags = 0, .code = boot_compute()})?;
+    VkPipelineShaderStageCreateInfo s = VkPipelineShaderStageCreateInfo {.flags = 0, .stage = vk_shader_stage_compute_bit(), .module = m, .name = "main", .specialization_info = None};
+    Handle p = (vk_create_compute_pipelines(d, h.device, no_handle(), [VkComputePipelineCreateInfo {.flags = 0, .stage = s, .layout = layout, .base_pipeline_handle = no_handle(), .base_pipeline_index = -1}])?)[0];
+    Handle pool = vk_create_command_pool(d, h.device, VkCommandPoolCreateInfo {.flags = 2, .queue_family_index = h.family})?;
+    Handle cb = (vk_allocate_command_buffers(d, h.device, VkCommandBufferAllocateInfo {.command_pool = pool, .level = vk_command_buffer_level_primary(), .command_buffer_count = 1})?)[0];
+    List(Int) one_family = [];
+    Handle buf = vk_create_buffer(d, h.device, VkBufferCreateInfo {.flags = 0, .size = 16777216, .usage = 1, .sharing_mode = 0, .queue_family_indices = one_family})?;
+    VkMemoryRequirements r = vk_get_buffer_memory_requirements(d, h.device, buf)?;
+    Handle mem = vk_allocate_memory(d, h.device, VkMemoryAllocateInfo {.allocation_size = r.size, .memory_type_index = visible((vk_get_physical_device_memory_properties(h.inst_fns, h.physical)?).memory_types, r.memory_type_bits, 0)})?;
+    _ = vk_bind_buffer_memory(d, h.device, buf, mem, 0)?;
+    Handle map = vk_map_memory(d, h.device, mem, 0, 16777216, 0)?;
+    return Ok(Work {.h = h, .pipeline = p, .cb = cb, .map = map});
+}
+
+// Coherent memory the CPU sees; Vulkan promises there is some.
+Int visible(List(VkMemoryType) ts, Int bits, Int i) {
+    return if (i >= ts.len() || (((bits >> i) & 1) == 1 && (ts[i].property_flags & 6) == 6)) { i } else { visible(ts, bits, i + 1) };
+}
+
+@requires(foreign)
+Result(Int, ForeignError) dispatch(Work w, GpuCmd c) {
+    return match (c) { CmdDispatch(d) => vk_cmd_dispatch(w.h.fns, w.cb, d.x, d.y, d.z), _ => Ok(0) };
+}
+
+@requires(foreign)
+Result(Int, ForeignError) dispatches(Work w, List(GpuCmd) cs, Int i) {
+    if (i >= cs.len()) { return Ok(0); }
+    _ = dispatch(w, cs[i])?;
+    return dispatches(w, cs, i + 1);
+}
+
+@requires(foreign)
+Result(Int, ForeignError) record(Work w, List(GpuCmd) cs) {
+    _ = vk_begin_command_buffer(w.h.fns, w.cb, VkCommandBufferBeginInfo {.flags = 1, .inheritance_info = None})?;
+    _ = vk_cmd_bind_pipeline(w.h.fns, w.cb, vk_pipeline_bind_point_compute(), w.pipeline)?;
+    _ = dispatches(w, cs, 1)?;
+    return vk_end_command_buffer(w.h.fns, w.cb);
+}
+
+@requires(foreign)
+Result(Int, ForeignError) run_device(Work w) {
+    List(VkSemaphoreSubmitInfo) nothing = [];
+    _ = vk_queue_submit2(w.h.fns, w.h.queue, [VkSubmitInfo2 {.flags = 0, .wait_semaphore_infos = nothing, .command_buffer_infos = [VkCommandBufferSubmitInfo {.command_buffer = w.cb, .device_mask = 0}], .signal_semaphore_infos = nothing}], no_handle())?;
+    return vk_device_wait_idle(w.h.fns, w.h.device);
+}
+
+@requires(foreign)
+Result(Int, ForeignError) copy(Work w, GpuCmd c, Int arena) {
+    return match (c) { CmdUpload(u) => mapping_upload(w.map, u.at, arena, u.from, u.bytes), _ => Ok(0) };
+}
+
+Int ok(Result(Int, ForeignError) r) { return match (r) { Ok(_) => 0, Err(_) => 1 }; }
+
+@requires(foreign, clock(readonly))
+Int one(Work w, List(UInt(8)) r, Int arena, Int t0) {
+    List(GpuCmd) none = [];
+    List(GpuCmd) cs = match (gpu_decode(r, 32)) { Ok(x) => x, Err(_) => none };
+    if (cs.len() == 0) { return 11; }
+    Int how = match (cs[0]) { CmdDispatch(d) => d.y, _ => 0 };
+    Int t1 = clock_monotonic_ns();
+    Int a = if (how > 0) { ok(record(w, cs)) } else { 0 };
+    Int t2 = clock_monotonic_ns();
+    Int b = if (how > 1) { ok(run_device(w)) } else { 0 };
+    Int t3 = clock_monotonic_ns();
+    Int c = ok(copy(w, cs[0], arena));
+    Int t4 = clock_monotonic_ns();
+    List(UInt(8)) ts = mem_join([mem_int(t0, 8), mem_int(t1, 8), mem_int(t2, 8), mem_int(t3, 8), mem_int(t4, 8), mem_int(clock_monotonic_ns(), 8)]).bytes;
+    Bool _ = arena == 0 || resid_foreign_arena_put(arena, 0, ts);
+    return if (a + b + c == 0) { 0 } else { 1 };
+}
+
+type Arenas = { List(Int) handles; Int value; };
+
+@requires(foreign, clock(readonly))
+Int serve(Work w, Arenas s) {
+    List(UInt(8)) r = resid_foreign_next(3600000);
+    Int t0 = clock_monotonic_ns();
+    if (r.len() < 32) { return serve(w, s); }
+    Int x = get_int(r, 16, 8);
+    Int kind = get_int(r, 4, 4);
+    Int v = s.value + 1;
+    if (kind == 2) {
+        Int h = resid_foreign_arena(get_int(r, 24, 8));
+        Bool _ = resid_foreign_done(get_int(r, 8, 8), if (h == 0) { 6 } else { 0 }, 0, v);
+        return serve(w, Arenas {.handles = s.handles.with(x, h), .value = v});
+    }
+    Int st = if (kind == 1 && r.len() > 32) { one(w, r, s.handles[x], t0) } else { 0 };
+    Bool _ = resid_foreign_done(get_int(r, 8, 8), st, 0, v);
+    return serve(w, Arenas {.handles = s.handles, .value = v});
+}
+
+List(Int) none_yet(Int n, ListBuf(Int) acc) { return if (n <= 0) { acc.finish() } else { none_yet(n - 1, acc.push(0)) }; }
+
+@requires(foreign, clock(readonly))
+Int main() {
+    Result(HostDevice, ForeignError) b = host_boot();
+    Result(Work, ForeignError) w = match (b) { Ok(h) => prepare(h), Err(e) => Err(e) };
+    Int st = host_report(match (w) { Ok(x) => Ok(x.h), Err(e) => Err(e) });
+    if (st != 0) { return st; }
+    if (!resid_foreign_rings()) { return 0; }
+    return match (w) { Ok(x) => serve(x, Arenas {.handles = none_yet(33, ListBuf()), .value = 0}), Err(_) => 1 };
+}

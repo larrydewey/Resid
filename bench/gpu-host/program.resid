@@ -1,0 +1,129 @@
+// The program's side of bench/gpu-host (run.sh). Prints one line a frame,
+// nanoseconds:
+//   make encode cross decode record device copy finish answer total put
+// make: the frame's commands, as a game would build them; cross: from the
+// encoded commands to the record in the host's hands, asleep before it;
+// finish: the host writing its times; answer: from there to the program
+// holding the result. gpu_submit encodes too, so encode is a second, timed
+// encoding, taken off cross and total.
+//
+//   program MODE FRAMES COMMANDS HZ IN_FLIGHT
+//   MODE: decode, record, device (what the host does), or upload (16 MiB)
+import "gpu.resid";
+import "gpu_wire.resid";
+import "clock.resid";
+
+GpuCmd first(Int how) {
+    List(Int) none = [];
+    return CmdDispatch(GpuDispatch {.kernel = gpu_kernel_saxpy(), .x = 0, .y = how, .z = 0, .bufs = none});
+}
+
+ListBuf(GpuCmd) rest(Int n, ListBuf(GpuCmd) acc) { return if (n <= 0) { acc } else { rest(n - 1, acc.push(CmdDispatch(GpuDispatch {.kernel = gpu_kernel_saxpy(), .x = 1, .y = 1, .z = 1, .bufs = [n, n + 1]}))) }; }
+
+List(GpuCmd) work(Int how, Int n, Int big) {
+    if (big > 0) { return [CmdUpload(GpuUpload {.from = 4096, .buf = 1, .at = 0, .bytes = big})]; }
+    ListBuf(GpuCmd) b = ListBuf();
+    return rest(n, b.push(first(how))).finish();
+}
+
+Int at(List(UInt(8)) b, Int i) { return le(b, i, 7, 0); }
+Int le(List(UInt(8)) b, Int i, Int k, Int acc) { return if (k < 0) { acc } else { le(b, i, k - 1, (acc << 8) | (Int) b[i + k]) }; }
+
+type Sent = { GpuTicket t; Int t0; Int t1; Int e0; Int enc; Int put; };
+type Got = { GpuArena a; Str line; };
+
+@requires(gpu, clock(readonly))
+Result(Sent, GpuError) send(Gpu g, GpuArena a, Int how, Int n, List(UInt(8)) big) {
+    Int p0 = clock_monotonic_ns();
+    GpuArena b = if (big.len() > 0) { gpu_put(a, 4096, big)? } else { a };
+    Int t0 = clock_monotonic_ns();
+    List(GpuCmd) cs = work(how, n, big.len());
+    Int e0 = clock_monotonic_ns();
+    Int n1 = match (gpu_encode(cs)) { Ok(x) => x.len(), Err(_) => 0 };
+    Int e1 = clock_monotonic_ns();
+    if (n1 == 0) { return Err(GpuOutOfRange); }
+    GpuTicket t = gpu_submit(g, Some(b), cs)?;
+    return Ok(Sent {.t = t, .t0 = t0, .t1 = e1, .e0 = e0, .enc = e1 - e0, .put = t0 - p0});
+}
+
+@requires(gpu, clock(readonly))
+Result(Got, GpuError) receive(Gpu g, Sent s) {
+    Int w = clock_monotonic_ns();
+    GpuDone d = gpu_wait(g, s.t, 10000)?;
+    Int t9 = clock_monotonic_ns();
+    if (match (d.fault) { None => false, Some(_) => true }) { return Err(GpuBadHandle); }
+    Some(c) = d.arena;
+    List(UInt(8)) h = gpu_get(c, 0, 48)?;
+    Int h0 = at(h, 0);
+    // An answer that was there before it was asked for costs the asking.
+    return Ok(Got {.a = c, .line = f"{s.e0 - s.t0} {s.enc} {h0 - s.t1 - s.enc} {at(h, 8) - h0} {at(h, 16) - at(h, 8)} {at(h, 24) - at(h, 16)} {at(h, 32) - at(h, 24)} {at(h, 40) - at(h, 32)} {t9 - max(w, at(h, 40))} {t9 - s.t0 - s.enc} {s.put}"});
+}
+
+@requires(clock)
+Int until(Int period, Int next) {
+    Int now = clock_monotonic_ns();
+    return if (period > 0 && next > now) { clock_sleep_ns(next - now) } else { 0 };
+}
+
+// One frame after another, at most HZ a second (0: no pause), each waited
+// for before the next.
+@requires(gpu, clock)
+Result(List(Str), GpuError) frames(Gpu g, GpuArena a, Int how, Int n, List(UInt(8)) big, Int left, Int period, Int next, List(Str) acc) {
+    if (left <= 0) { return Ok(acc); }
+    Int _ = until(period, next);
+    Sent s = send(g, a, how, n, big)?;
+    Got r = receive(g, s)?;
+    return frames(g, r.a, how, n, big, left - 1, period, next + period, acc.concat([r.line]));
+}
+
+// Two in flight: a frame is sent, then the one before it taken back, whose
+// arena the next one gets. `s` is the frame out, `a` the free arena.
+@requires(gpu, clock)
+Result(List(Str), GpuError) paced(Gpu g, GpuArena a, Sent s, Int how, Int n, Int left, Int period, Int next, List(Str) acc) {
+    List(UInt(8)) none = [];
+    if (left <= 0) { return Ok(acc); }
+    Int _ = until(period, next);
+    Sent s2 = send(g, a, how, n, none)?;
+    Got r = receive(g, s)?;
+    return paced(g, r.a, s2, how, n, left - 1, period, next + period, acc.concat([r.line]));
+}
+
+@requires(gpu, clock)
+Result(List(Str), GpuError) run(Gpu g, GpuArena a, Int how, Int n, List(UInt(8)) big, Int count, Int period, Bool two) {
+    List(Str) none = [];
+    List(UInt(8)) nothing = [];
+    Int now = clock_monotonic_ns();
+    if (!two) { return frames(g, a, how, n, big, count, period, now, none); }
+    GpuArena b = gpu_arena(g, 4096)?;
+    Sent s = send(g, a, how, n, nothing)?;
+    return paced(g, b, s, how, n, count, period, now + period, none);
+}
+
+Int print_all(List(Str) xs, Int i) {
+    if (i >= xs.len()) { return 0; }
+    println(xs[i]);
+    return print_all(xs, i + 1);
+}
+
+List(UInt(8)) filled(Int n) {
+    List(UInt(8)) none = [];
+    UInt(8) v = 7;
+    return none.grow(n, v);
+}
+
+@requires(gpu, clock, args)
+Result(Int, GpuError) go() {
+    Str m = args.get(1);
+    Int hz = str_parse_int(args.get(4));
+    Gpu g = gpu_open()?;
+    GpuArena a = gpu_arena(g, 16777216 + 4096)?;
+    List(UInt(8)) big = filled(if (m == "upload") { 16777216 } else { 0 });
+    Int how = if (m == "record") { 1 } else if (m == "device") { 2 } else { 0 };
+    List(Str) out = run(g, a, how, str_parse_int(args.get(3)), big, str_parse_int(args.get(2)), if (hz > 0) { 1000000000 / hz } else { 0 }, args.get(5) == "2")?;
+    Int _ = print_all(out, 0);
+    Bool _ = gpu_close(g);
+    return Ok(0);
+}
+
+@requires(gpu, clock, args)
+Int main() { return match (go()) { Ok(x) => x, Err(e) => if (eprintln(gpu_error_text(e))) { 1 } else { 1 } }; }

@@ -34,6 +34,10 @@ Int fn_entry(Int name, Int sig, Int i) {
     return if (c_strcmp(ld64(e), name) == 0 && c_strcmp(ld64(e + 8), sig) == 0) { e } else { fn_entry(name, sig, i + 1) };
 }
 
+// The thread that opened the library: a word of its own thread-local
+// memory, which starts as 0 in every thread, so asking is no system call.
+Int fg_own() { return resid_raw_tls("fg_own", 8); }
+
 // ─── State ───────────────────────────────────────────────────────────
 //   0 owner thread  8 handle table  16 slots ever used  24 first free slot
 //  32 scratch mapping  40 its usable bytes  48 the canary's 8 bytes
@@ -43,7 +47,7 @@ Int fg_slots() { return 65536; }
 Int fg_tid() { return resid_raw_syscall(186, 0, 0, 0, 0, 0, 0); }
 
 // Ready, and on the thread that owns the library.
-Bool fg_mine() { return ld64(fg() + 8) != 0 && ld64(fg()) == fg_tid(); }
+Bool fg_mine() { return ld64(fg_own()) == 1 && ld64(fg() + 8) != 0; }
 
 Bool fg_start() {
     if (ld64(fg()) != 0) { return fg_mine(); }
@@ -52,7 +56,7 @@ Bool fg_start() {
     if (resid_raw_syscall(318, fg() + 48, 8, 0, 0, 0, 0) != 8) { return false; }   // getrandom
     Int m = resid_raw_syscall(9, 0, fg_slots() * 64, 3, 34 | 16384, 0 - 1, 0);     // mmap, NORESERVE: touched as used
     if (m < 0) { return false; }
-    _ = st64(fg() + 8, m) + st64(fg() + 24, 0 - 1);
+    _ = st64(fg() + 8, m) + st64(fg() + 24, 0 - 1) + st64(fg_own(), 1);
     return true;
 }
 
@@ -265,13 +269,42 @@ pub Int rt_foreign_call(Int fnh, Int l) {
     return fg_free(at) + bl_hdr(len, 0 - 1, out, 4);
 }
 
+// The same call with nothing but numbers, handles and nulls: no buffer, no
+// output handle, nothing ended, so there is nothing to lay out or to look
+// at afterwards. The request is the argument words above and no more; the
+// reply is the status and the result. A driver records thousands of these
+// a frame.
+@export("resid_foreign_call_flat", "ptr(i64,ptr)")
+pub Int rt_foreign_call_flat(Int fnh, Int l) {
+    if (!fg_mine()) { return fg_no(1); }
+    Int f = h_find_ty(fnh, 2);
+    if (f == 0) { return fg_no(2); }
+    Int t = ld64(f + 32);
+    Int na = ld64(t + 24);
+    if (na > 32 || c_list_len(l) != na * 3) { return fg_no(5); }
+    Int q = resid_raw_tls("fg_flat", 1024);   // 32 arguments' words, then what the stub reads
+    _ = fg_words(l, q, 0, na * 3);
+    // With no buffers, an argument that names one is refused.
+    Int bad = fg_args(q, na, 0, 0, q + 768, ld64(t + 32), 0);
+    if (bad != 0) { return fg_no(bad); }
+    return fg_say(0, resid_raw_call2(ld64(t + 16), ld64(f + 16), q + 768));
+}
+
+Int fg_words(Int l, Int d, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st64(d + i * 8, slot_int(l, c_list_get(l, i)));
+    return fg_words(l, d, i + 1, n);
+}
+
 Int fg_free(Int p) { return c_free(p) * 0; }
 Int fg_done(Int at, Int why) { return fg_free(at) + fg_no(why); }
 
 // A reply that says only why there was no call.
-Int fg_no(Int why) {
+Int fg_no(Int why) { return fg_say(why, 0); }
+
+Int fg_say(Int status, Int r) {
     Int out = bl_flat_new(16, 4);
-    _ = st64(out + 24, why) + st64(out + 32, 0) + st64(out, 16) + st64(out + 16, 16);
+    _ = st64(out + 24, status) + st64(out + 32, r) + st64(out, 16) + st64(out + 16, 16);
     return bl_hdr(16, 0 - 1, out, 4);
 }
 
@@ -439,7 +472,7 @@ Int fg_overrun(Int name) {
 // A handle of type 3 is memory the library mapped, which the device may
 // write at any moment: bytes are copied, each once, never read in place.
 
-Int map_at(Int h, Int off, Int n) {
+pub Int map_at(Int h, Int off, Int n) {
     Int e = if (fg_mine()) { h_find_ty(h, 3) } else { 0 };
     if (e == 0 || off < 0 || n < 0 || off > ld64(e + 32) || n > ld64(e + 32) - off) { return 0; }
     return ld64(e + 16) + off;

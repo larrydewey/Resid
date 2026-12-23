@@ -27,6 +27,29 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzp. What the GPU host costs: gate G1a (2026-12-23)
+
+`bench/gpu-host/run.sh` measures each step of a frame between a program and
+the GPU host, against the limits of `PLAN-gpu-host.md` §11 and against C
+(`docs/gpu-host-gate.md`). On lavapipe in the cloud the wake-up and the cost
+of a command keep their limits; the 240 Hz frame and the 16 MiB upload do
+not, where C alone misses or nearly misses them too. G1b, on the ThinkPad,
+has not been run.
+
+Two costs were the host's own and are fixed: a foreign call without buffers
+went from about 1.4 us to 0.2 (`resid_foreign_call_flat`), an upload's
+second copy from about 11 ms to 2 (`resid_foreign_arena_upload`). The first
+C baseline was wrong, as clang had turned its copy into a fill.
+
+Checked: fixed point and a clean boot; gpu 72/0, foreign 30/0, conformance
+1022/9, runtime 140/0, ct 108/0, crypto 21930/0, tls 266/0, attest 95/0,
+labels 14/0, reduce 29/0, lsp 20/0, http 6/0, ledger 27/0, ml 1949/0, regex,
+provenance 70/0, graph 1453/1, pkg 130/1, own 32/1 (the nine conformance
+cases again), devgen 17/1, device 62/20 (7 skipped). The failures are the
+ones v0.17.0 has in the same container. `tests/own/fuzz.sh` was not run:
+nothing of ownership, lists or spawn changed. Not checked: a hardware
+driver, AArch64, spdm.
+
 ### 0zzo. Programs reach the GPU host (2026-12-23)
 
 Phase P4 of `PLAN-gpu-host.md`. `lib/gpu.resid` opens a device, makes arenas

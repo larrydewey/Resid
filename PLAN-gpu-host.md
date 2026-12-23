@@ -1,8 +1,10 @@
 # GPU Access through a Confined Host — Implementation Plan (revision 5)
 
 **Status: revision 5 (2026-12-23). The owner accepted the answers to the
-review of revision 4 (§16). Phase S1 is done (`runtime/rt/shm.resid`), and
-H1, the hosted target, is built; nothing after it is.**
+review of revision 4 (§16). S1, H1, H2, P3 and P4 are built. Gate G1a was
+run and is not passed as written: two of its four limits are missed on the
+cloud machine, where C alone misses or nearly misses them too (§11). G1b,
+on the ThinkPad, is next; nothing after it is built.**
 - Revision 1 proposed a C host. The owner rejected it as a shortcut.
 - Revision 2 made the host Resid, on a hosted target.
 - Revision 3 answered an adversarial review of revision 2 (§15).
@@ -696,6 +698,26 @@ SPIR-V, `phenom` design §14.2).
 If G1 fails, profile first: the encoder and decoder (Resid's CPU speed,
 `PLAN-awfy-lead.md`), copies, or wake-ups (a short spin before the
 futex). The design changes only if those cannot close the gap.
+
+**G1a, run (2026-12-23; `docs/gpu-host-gate.md`).** `bench/gpu-host/run.sh`,
+lavapipe in the cloud, four CPUs of a virtual machine, against each limit
+over the four setups:
+
+| | measured | limit | |
+|---|---|---|---|
+| B1 wake-up p99 | 33-40 us | 50 us | kept |
+| B2 median | 108-183 us, 64 us of it work | 100 us | missed; a C futex alone takes 74-119 us |
+| B2 p99 | 284-333 us | 250 us | missed; a C futex alone takes 218-224 us |
+| B3 | 0.36-0.41 us | 1 us | kept |
+| B4 both copies | 2.25-3.05 | 2.2 | missed; two C processes: 2.19-2.92 |
+| B4 slower copy | 64-87% | 80% | missed in two setups of four |
+
+Profiling came first, as above, and found two costs of the host's own, both
+fixed (calls with no buffers, uploads with no list between). What differs
+from the text above: the baseline is one file, `bench/gpu-host/baseline.c`;
+the bench has its own host, as the real one runs no commands yet; B4's
+second copy is `mapping_upload`. A spin before the futex was not tried: it
+cannot span the 4 ms between frames.
 
 ## 12. Phases
 

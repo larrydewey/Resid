@@ -340,10 +340,20 @@ List(Handle) get_handles_at(List(UInt(8)) b, Int at, Int n, Int kind, ListBuf(Ha
 /// The number an encoder made, as an argument; its refusal stops the call.
 pub Arg arg_of(Mem m) { return if (m.err != "") { AIn(m) } else { ANum(get_int(m.bytes, 0, m.bytes.len())) }; }
 
+/// `arg_of(mem_uint(v, n))`: `v` as an unsigned number of `n` bytes, 1 to 4.
+pub Arg arg_uint(Int v, Int n) { return if (v < 0 || v >= 1 << (n * 8)) { AIn(mem_uint(v, n)) } else { ANum(v) }; }
+
+/// `arg_of(mem_int(v, n))`: the low `n` bytes of `v`, which must fit them.
+pub Arg arg_int(Int v, Int n) {
+    if (n >= 8) { return ANum(v); }
+    if (v >= 1 << (n * 8) || v < 0 - (1 << (n * 8 - 1))) { return AIn(mem_int(v, n)); }
+    return ANum(v & ((1 << (n * 8)) - 1));
+}
+
 /// Handle `h` as an argument, by the rules of `mem_handle`.
 pub Arg arg_handle(Handle h, Int kind, Bool optional) {
-    Mem m = mem_handle(h, kind, optional);
-    return if (m.err != "") { AIn(m) } else { AHandle(h) };
+    if (h.id == 0) { return if (optional) { AHandle(h) } else { AIn(mem_handle(h, kind, optional)) }; }
+    return if (h.kind == kind) { AHandle(h) } else { AIn(mem_handle(h, kind, optional)) };
 }
 
 /// The pointer that `m` is (from `mem_ptr` or `mem_list`), as an argument.
@@ -374,12 +384,39 @@ type Todo = { Int dir; Mem m; Int n; };
 /// negative values are failures that write no handle.
 @requires(foreign)
 pub Result(Answer, ForeignError) foreign_call(Str what, Int f, List(Arg) args, List(OutHandle) outs, Ended ended, Bool vkresult) {
+    if (outs.len() == 0 && ends_nothing(ended) && all_flat(args, 0)) { return answered(what, resid_foreign_call_flat(f, flat_words(args, 0, ListBuf()))); }
     Req r = request(args, outs, ended, vkresult);
     if (r.err != "") { return Err(ForeignError {.what = what, .why = r.err}); }
     List(UInt(8)) a = resid_foreign_call(f, r.bytes);
     Int st = get_int(a, 0, 8);
     if (st != 0) { return Err(ForeignError {.what = what, .why = refusal(st)}); }
     return Ok(Answer {.result = get_int(a, 8, 8), .outs = split_outs(a, 16, r.sizes, 0, ListBuf())});
+}
+
+// A call of only numbers, handles and nulls needs no buffers: its words are
+// the whole request, and the runtime checks them as it does the others'.
+Bool ends_nothing(Ended e) { return match (e) { EndsNone => true, _ => false }; }
+
+Bool all_flat(List(Arg) args, Int i) {
+    if (i >= args.len()) { return true; }
+    Bool ok = match (args[i]) { ANum(_) => true, AHandle(_) => true, ANull => true, _ => false };
+    if (!ok) { return false; }
+    return all_flat(args, i + 1);
+}
+
+List(Int) flat_words(List(Arg) args, Int i, ListBuf(Int) b) {
+    if (i >= args.len()) { return b.finish(); }
+    return flat_words(args, i + 1, match (args[i]) {
+        ANum(v) => b.push(0).push(0).push(v),
+        AHandle(h) => if (h.id == 0) { b.push(3).push(0).push(0) } else { b.push(2).push(h.kind).push(h.id) },
+        _ => b.push(3).push(0).push(0)
+    });
+}
+
+Result(Answer, ForeignError) answered(Str what, List(UInt(8)) a) {
+    Int st = get_int(a, 0, 8);
+    if (st != 0) { return Err(ForeignError {.what = what, .why = refusal(st)}); }
+    return Ok(Answer {.result = get_int(a, 8, 8), .outs = []});
 }
 
 // Why the runtime made no call (its status words).
@@ -515,4 +552,12 @@ pub Result(List(UInt(8)), ForeignError) mapping_read(Handle m, Int off, Int n) {
 @requires(foreign)
 pub Result(Int, ForeignError) mapping_write(Handle m, Int off, List(UInt(8)) b) {
     return if (resid_foreign_map_put(m.id, off, b)) { Ok(b.len()) } else { Err(ForeignError {.what = "mapping_write", .why = "not a range of a live mapping"}) };
+}
+
+/// Copies `n` bytes from byte `from` of the arena `arena` (a number of
+/// `resid_foreign_arena`'s) to byte `at` of mapping `m`, with nothing in
+/// between: no memory of the host's, and one read of each byte.
+@requires(foreign)
+pub Result(Int, ForeignError) mapping_upload(Handle m, Int at, Int arena, Int from, Int n) {
+    return if (resid_foreign_arena_upload(arena, from, m.id, at, n)) { Ok(n) } else { Err(ForeignError {.what = "mapping_upload", .why = "not a range of a live arena and one of a live mapping"}) };
 }

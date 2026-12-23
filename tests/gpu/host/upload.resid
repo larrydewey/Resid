@@ -1,0 +1,82 @@
+// A GPU host for tests/gpu that carries out uploads and downloads with no
+// driver: the "device memory" is libc's, two blocks of 8192 bytes, one
+// handed out as an object and one as its mapping. An upload to buffer 1
+// goes from the arena straight to the mapping; one to buffer 2 asks for
+// every wrong copy there is, and fails if one is made.
+import "foreign.resid";
+import "boot.resid";
+import "gpu_decode.resid";
+import "../gpu_wire.resid";
+
+@requires(foreign)
+Result(Handle, ForeignError) block(Int f, Int kind, Handle parent) {
+    Answer a = foreign_call("posix_memalign", f, [AOut(8), ANum(4096), ANum(8192)], [OutHandle {.arg = 0, .at = 0, .kind = kind, .count = 1, .parent = parent, .shared = false, .size = 8192, .from = 0}], EndsNone, true)?;
+    return Ok(get_handle(a.outs[0], 0, kind));
+}
+
+@requires(foreign)
+Result(Handle, ForeignError) mapping() {
+    Int l = foreign_library("libc.so.6")?;
+    Int f = foreign_function("posix_memalign", resid_foreign_sym(l, "posix_memalign", "i32(ptr,i64,i64)"))?;
+    return block(f, mapping_kind(), block(f, 16, no_handle())?);
+}
+
+type Copy = { Int arena; Int from; Handle map; Int at; Int n; };
+
+@requires(foreign)
+Bool none_made(List(Copy) cs, Int i) {
+    if (i >= cs.len()) { return true; }
+    Copy c = cs[i];
+    Bool made = match (mapping_upload(c.map, c.at, c.arena, c.from, c.n)) { Ok(_) => true, Err(_) => false };
+    if (made) { return false; }
+    return none_made(cs, i + 1);
+}
+
+// The arena is of 8192 bytes too.
+@requires(foreign)
+Bool all_refused(Handle m, Int a) {
+    Int far = 9223372036854775807;
+    Handle stale = Handle {.kind = 3, .id = m.id + 65536};
+    Handle object = Handle {.kind = 16, .id = m.id - 1};
+    Copy ok = Copy {.arena = a, .from = 0, .map = m, .at = 0, .n = 8};
+    return none_made([Copy {.arena = 0, .from = 0, .map = m, .at = 0, .n = 8}, Copy {.arena = a + 64, .from = 0, .map = m, .at = 0, .n = 8},
+        Copy {.arena = a, .from = 0, .map = no_handle(), .at = 0, .n = 8}, Copy {.arena = a, .from = 0, .map = stale, .at = 0, .n = 8}, Copy {.arena = a, .from = 0, .map = object, .at = 0, .n = 8},
+        Copy {.arena = a, .from = -1, .map = m, .at = 0, .n = 8}, Copy {.arena = a, .from = 0, .map = m, .at = -1, .n = 8}, Copy {.arena = a, .from = 0, .map = m, .at = 0, .n = -1}, Copy {.arena = a, .from = 0, .map = m, .at = 0, .n = 0},
+        Copy {.arena = a, .from = 8185, .map = m, .at = 0, .n = 8}, Copy {.arena = a, .from = 0, .map = m, .at = 8185, .n = 8}, Copy {.arena = a, .from = 0, .map = m, .at = 0, .n = 8193},
+        Copy {.arena = a, .from = far, .map = m, .at = 0, .n = 8}, Copy {.arena = a, .from = 0, .map = m, .at = far, .n = 8}, Copy {.arena = a, .from = 8, .map = m, .at = 8, .n = far}], 0)
+        && match (mapping_upload(ok.map, ok.at, ok.arena, ok.from, ok.n)) { Ok(_) => true, Err(_) => false };
+}
+
+@requires(foreign)
+Bool carry_out(Handle m, Int arena, GpuCmd c) {
+    return match (c) {
+        CmdUpload(u) => if (u.buf == 2) { all_refused(m, arena) } else { match (mapping_upload(m, u.at, arena, u.from, u.bytes)) { Ok(_) => true, Err(_) => false } },
+        CmdDownload(d) => match (mapping_read(m, d.at, d.bytes)) { Ok(b) => resid_foreign_arena_put(arena, d.to, b), Err(_) => false },
+        _ => false
+    };
+}
+
+@requires(foreign)
+Int serve(Handle m, Int arena, Int v) {
+    List(UInt(8)) r = resid_foreign_next(3600000);
+    if (r.len() < 32) { return serve(m, arena, v + 1); }
+    Int ticket = get_int(r, 8, 8);
+    if (get_int(r, 4, 4) == 2) {
+        Int h = resid_foreign_arena(get_int(r, 24, 8));
+        Bool _ = resid_foreign_done(ticket, 0, 0, v);
+        return serve(m, h, v + 1);
+    }
+    List(GpuCmd) none = [];
+    List(GpuCmd) cs = match (gpu_decode(r, 32)) { Ok(x) => x, Err(_) => none };
+    Bool ok = cs.len() == 1 && carry_out(m, arena, cs[0]);
+    Bool _ = resid_foreign_done(ticket, if (ok) { 0 } else { 8 }, 0, v);
+    return serve(m, arena, v + 1);
+}
+
+@requires(foreign)
+Int main() {
+    Result(Handle, ForeignError) m = mapping();
+    List(UInt(8)) who = mem_int(4206592, 4).bytes.concat(mem_int(4, 4).bytes).concat(mem_int(1, 4).bytes).concat([116]);
+    if (!resid_foreign_lockdown(1) || !frame_send(frame_ready(), who) || !resid_foreign_rings()) { return 1; }
+    return match (m) { Ok(h) => serve(h, 0, 1), Err(_) => 1 };
+}
