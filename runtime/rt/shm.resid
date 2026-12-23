@@ -125,6 +125,12 @@ Int shm_make(Int bytes) {
     Int fd = resid_raw_syscall(319, resid_raw_addr("resid-shm"), 1 | 2, 0, 0, 0, 0);   // memfd_create, CLOEXEC | ALLOW_SEALING
     if (fd < 0) { return 0; }
     if (resid_raw_syscall(77, fd, bytes, 0, 0, 0, 0) != 0) { return sys_close(fd) * 0; }   // ftruncate
+    return shm_map(fd, bytes);
+}
+
+// Map a descriptor of `bytes` bytes, which is the mapping's from here on:
+// its handle, or 0 with the descriptor closed.
+Int shm_map(Int fd, Int bytes) {
     Int a = resid_raw_syscall(9, 0, bytes, 3, 1, fd, 0);                              // mmap, PROT_READ|WRITE, MAP_SHARED
     if (a < 0) { return sys_close(fd) * 0; }
     _ = shm_lock();
@@ -138,6 +144,25 @@ Int shm_make(Int bytes) {
     Int g = if (ld64(e) == 0) { 1 } else { ld64(e) };
     _ = st64(e, g) + st64(e + 8, fd) + st64(e + 16, bytes) + st64(e + 24, a) + st64(e + 32, 0) + st64(e + 40, 0);
     return shm_unlock() * 0 + g * 64 + s + 1;
+}
+
+// A mapping made by another process, the GPU host's launcher
+// (gpu_launch.resid), which passed `fd`: only a memfd sealed against
+// shrinking, growing and new seals, of exactly `bytes` bytes. Anything
+// else could be cut short under a copy (SIGBUS) or answer a load from a
+// file system. The handle, or 0; the descriptor is taken either way.
+pub Int shm_adopt(Int fd, Int bytes) {
+    Int s = if (fd >= 0) { resid_raw_syscall(72, fd, 1034, 0, 0, 0, 0) } else { 0 - 1 };   // F_GET_SEALS
+    Bool sealed = s >= 0 && (s & 7) == 7;   // SEAL | SHRINK | GROW
+    if (!sealed || bytes <= 0 || bytes > 268435456 || shm_fd_size(fd) != bytes || !mem_try_take(shm_pages(bytes))) { return if (fd >= 0) { sys_close(fd) * 0 } else { 0 }; }
+    Int h = shm_map(fd, bytes);
+    _ = if (h == 0) { mem_give(shm_pages(bytes)) } else { 0 };
+    return h;
+}
+
+Int shm_fd_size(Int fd) {
+    Int st = resid_raw_tls("rt_shm_stat", 144);
+    return if (resid_raw_syscall(5, fd, st, 0, 0, 0, 0) == 0) { ld64(st + 48) } else { 0 - 1 };   // fstat, st_size
 }
 
 // The descriptor to pass to the window server, or -1.
@@ -240,8 +265,8 @@ Int piece_list(Int dst, Int l, Int first, Int i, Int n) {
 }
 
 // ─── For the GPU host's rings (PLAN-gpu-host.md §4, §7) ──────────────
-// Not builtins: no program can name them. Phase P4 calls them; until then
-// tests/runtime/shm_*.c does.
+// Not builtins: no program can name them. gpu_ring.resid, gpu.resid and
+// gpu_host.resid call them, and tests/runtime/shm_*.c.
 
 // n elements of packed kind k (4 bytes, 6 Int(32), 7 Float(32)) at byte
 // off, as a list; an empty one when the range or the handle is wrong.
@@ -258,6 +283,24 @@ pub Int rt_shm_get(Int h, Int off, Int n, Int k) {
     if (!ok) { return bl_hdr(0, 0 - 1, 0, k); }
     _ = st64(f, n) + st64(f + 16, n);
     return bl_hdr(n, 0 - 1, f, k);
+}
+
+// Private memory from and to a mapping, for the rings (gpu_ring.resid);
+// false when the range or the handle is wrong.
+pub Bool shm_peek(Int dst, Int h, Int off, Int n) {
+    Int e = shm_pin(h);
+    if (e == 0) { return false; }
+    Bool ok = shm_in(e, off, n);
+    _ = if (ok) { shm_read(dst, e, off, n) } else { 0 };
+    return shm_unpin(e) == 0 && ok;
+}
+
+pub Bool shm_poke(Int h, Int off, Int src, Int n) {
+    Int e = shm_pin(h);
+    if (e == 0) { return false; }
+    Bool ok = shm_in(e, off, n);
+    _ = if (ok) { shm_write(e, off, src, n) } else { 0 };
+    return shm_unpin(e) == 0 && ok;
 }
 
 // The word at off: -1 with no such mapping. A word published here with

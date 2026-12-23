@@ -1,0 +1,1 @@
+error[E0310]: `resid_gpu_open` is the runtime's end of a GPU host

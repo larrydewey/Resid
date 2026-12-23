@@ -1,0 +1,80 @@
+// The GPU host's work (PLAN-gpu-host.md §7.1, §9): records from the ring,
+// one after another, each answered once. The runtime has copied a record
+// out of shared memory before this file sees it (runtime/rt/gpu_host.resid),
+// so what is checked here is what is used.
+import "foreign.resid";
+import "boot.resid";
+import "gpu_decode.resid";
+import "../gpu_wire.resid";
+
+/// The host's state between records: its arenas (their numbers, 1 to 32,
+/// to the runtime's handles and sizes) and the timeline.
+type Serving = { List(Int) handles; List(Int) sizes; Int value; };
+
+/// Serve the program until it ends: the host's exit status.
+@requires(foreign)
+pub Int host_serve() {
+    if (!resid_foreign_rings()) { return 0; }
+    return serve(Serving {.handles = none(33, ListBuf()), .sizes = none(33, ListBuf()), .value = 0});
+}
+
+List(Int) none(Int n, ListBuf(Int) acc) { return if (n <= 0) { acc.finish() } else { none(n - 1, acc.push(0)) }; }
+
+@requires(foreign)
+Int serve(Serving s) {
+    List(UInt(8)) r = resid_foreign_next(3600000);
+    if (r.len() == 0) { return serve(s); }
+    // Every record there is has two words after its header.
+    if (r.len() < 32) { return 125; }
+    Int ticket = get_int(r, 8, 8);
+    Int x = get_int(r, 16, 8);
+    Int kind = get_int(r, 4, 4);
+    if (x < 0 || x > 32) { return 125; }
+    if (kind == 1) {
+        if (x > 0 && s.handles[x] == 0) { return 125; }
+        GpuWireError e = run(r, s.sizes[x]);
+        Bool _ = resid_foreign_done(ticket, status_of(e.why), if (e.why == "") { 0 } else { e.at }, s.value + 1);
+        return serve(Serving {.handles = s.handles, .sizes = s.sizes, .value = s.value + 1});
+    }
+    if (kind == 2 && r.len() == 32 && x > 0 && s.handles[x] == 0) {
+        Int n = get_int(r, 24, 8);
+        Int h = resid_foreign_arena(n);
+        Bool _ = resid_foreign_done(ticket, if (h == 0) { 6 } else { 0 }, 0, s.value + 1);
+        return serve(Serving {.handles = s.handles.with(x, h), .sizes = s.sizes.with(x, if (h == 0) { 0 } else { n }), .value = s.value + 1});
+    }
+    if (kind == 3 && r.len() == 32 && x > 0 && s.handles[x] != 0) {
+        Bool _ = resid_foreign_arena_end(s.handles[x]);
+        Bool _ = resid_foreign_done(ticket, 0, 0, s.value + 1);
+        return serve(Serving {.handles = s.handles.with(x, 0), .sizes = s.sizes.with(x, 0), .value = s.value + 1});
+    }
+    // The program's runtime sends nothing else.
+    return 125;
+}
+
+// Carry out a submission's commands, on an arena of `size` bytes: the first
+// that could not be, with why, or why "" when all were.
+GpuWireError run(List(UInt(8)) r, Int size) {
+    return match (gpu_decode(r, 32)) {
+        Ok(cs) => each(cs, size, 0),
+        Err(e) => GpuWireError {.at = e.at, .why = "not a command"}
+    };
+}
+
+// Phase P5 replays them; until then each is checked and refused.
+GpuWireError each(List(GpuCmd) cs, Int size, Int i) {
+    if (i >= cs.len()) { return GpuWireError {.at = 0, .why = ""}; }
+    Bool fits = match (cs[i]) {
+        CmdUpload(u) => inside(u.from, u.bytes, size),
+        CmdDownload(d) => inside(d.to, d.bytes, size),
+        _ => true
+    };
+    return GpuWireError {.at = i, .why = if (fits) { "not supported yet" } else { "out of range" }};
+}
+
+// (No sum that could wrap.)
+Bool inside(Int at, Int n, Int size) { return at <= size && n <= size - at; }
+
+// gpu.resid's codes for how a submission went.
+Int status_of(Str why) {
+    return if (why == "") { 0 } else if (why == "not supported yet") { 1 } else if (why == "out of range") { 8 } else { 11 };
+}

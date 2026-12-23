@@ -4569,8 +4569,8 @@ Str gk_unknown_family(List(Str) fs, Int i) {
     if (i >= fs.len()) { return ""; }
     Str f = fs[i];
     Bool native = str_starts_with(f, "native_") && gk_module_name_ok(str_slice(f, 7, str_len(f)), 0);
-    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
-    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
+    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "gpu" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
+    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, gpu, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
     return gk_unknown_family(fs, i + 1);
 }
 
@@ -5226,7 +5226,7 @@ Str need_union(Str a, List(Str) b, Int i) {
 Str gk_direct(GKF f, Int i, Str acc) {
     if (i >= f.provs.len()) { return acc; }
     Str fam = f.provs[i];
-    Bool ro = ((is_prov_family(fam) || fam == "terminal" || fam == "network") && !gk_writes_fam(f.writes, fam, 0)) && fam != "process";
+    Bool ro = ((is_prov_family(fam) || fam == "terminal" || fam == "network" || fam == "gpu") && !gk_writes_fam(f.writes, fam, 0)) && fam != "process";
     return gk_direct(f, i + 1, need_add(acc, if (ro) { fam + ":ro" } else { fam }));
 }
 
@@ -5287,11 +5287,11 @@ Str gk_need_via(Sigs fs, List(Str) need, List(Str) decl, List(Str) cs, Int j, St
     return gk_need_via(fs, need, decl, cs, j + 1, e);
 }
 
-// A need as @requires spells it (filesystem, terminal, clock, network and
-// device grants have modes; a read of the others is the whole family).
+// A need as @requires spells it (filesystem, terminal, clock, network,
+// device and gpu grants have modes; a read of the others is the whole family).
 Str cap_show(Str e) {
     Str f = cap_family(e);
-    if (cap_readonly(e) && (f == "filesystem" || f == "terminal" || f == "clock" || f == "network" || f == "device")) { return f + "(readonly)"; }
+    if (cap_readonly(e) && (f == "filesystem" || f == "terminal" || f == "clock" || f == "network" || f == "device" || f == "gpu")) { return f + "(readonly)"; }
     return cap_family(e);
 }
 
@@ -7763,8 +7763,13 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     Bool chal = (kd == "call" || kd == "ref") && (str_starts_with(k.g.ns[id].text, "resid_chal_") || str_starts_with(k.g.ns[id].text, "resid_tr_")) && kg_def(k.rs, id) < 0 && op_chal_home(k.g.ns[id].text) != "";
     Bool prov = kd == "call" && (k.g.ns[id].text == "provisioned_key" || k.g.ns[id].text == "assumed") && kg_def(k.rs, id) < 0;
     Bool frn = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_foreign_") && kg_def(k.rs, id) < 0;
-    if (!lit && !chal && !prov && !frn) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
+    Bool gpu = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_gpu_") && kg_def(k.rs, id) < 0;
+    if (!lit && !chal && !prov && !frn && !gpu) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
     Str p = imp_normalize(gk_src_path(k, id, nls, smap));
+    if (gpu) {
+        Bool gb = if (p == root + "gpu.resid") { false } else { dv_diag("E0310", "`" + k.g.ns[id].text + "` is the runtime's end of a GPU host: only the standard library's lib/gpu.resid calls it, and a program uses that module", k.g, id, src, smap) };
+        return op_scan(k, id + 1, nls, src, smap, root, acc || gb);
+    }
     if (frn) {
         // Directly in <stdroot>/host/, as lib/dev/ for a device (E0260).
         Str hd = root + "host/";

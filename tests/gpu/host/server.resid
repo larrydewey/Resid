@@ -1,0 +1,11 @@
+// The GPU host without a driver, for tests/gpu: started, locked down and
+// served as the real one, on a device that is only a name.
+import "foreign.resid";
+import "boot.resid";
+import "serve.resid";
+
+@requires(foreign)
+Int main() {
+    List(UInt(8)) who = mem_int(4206592, 4).bytes.concat(mem_int(4, 4).bytes).concat(mem_int(1, 4).bytes).concat([116, 101, 115, 116]);
+    return if (resid_foreign_lockdown(1) && frame_send(frame_ready(), who)) { host_serve() } else { 1 };
+}

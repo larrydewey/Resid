@@ -1,0 +1,4 @@
+import "gpu.resid";
+// Work for a device needs more than the reading grant.
+@requires(gpu(readonly))
+Int main() { return match (gpu_open()) { Ok(g) => match (gpu_arena(g, 64)) { Ok(_) => 0, Err(_) => 2 }, Err(_) => 1 }; }

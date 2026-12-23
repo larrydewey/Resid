@@ -140,3 +140,37 @@ List(Str) fr_pass(List(Str) ps, Int i, ListBuf(Str) acc) {
     if (i >= ps.len()) { return acc.finish(); }
     return fr_pass(ps, i + 1, acc.push(ps[i] + f" %v{i}"));
 }
+
+// ─── A program that uses a GPU host (runtime/rt/gpu_launch.resid) ────
+
+// `ls`, its launcher first in main when the program opens a device, the
+// host's SHA-256 pinned there (`hash`, in hex, for the provenance record;
+// "" for a program that opens none) and `err` why it cannot be built.
+pub type GpuHook = { List(Str) ls; Str hash; Str err; };
+
+@requires(filesystem(readonly))
+pub GpuHook gpu_hook_main(List(Str) ls, Str home) {
+    if (!gpu_opens(ls, 0)) { return GpuHook {.ls = ls, .hash = "", .err = ""}; }
+    Str path = home + "/resid-gpu-host";
+    if (tgt_a64()) { return GpuHook {.ls = ls, .hash = "", .err = "this program uses a GPU (lib/gpu.resid), which is not there for AArch64 yet"}; }
+    if (!filesystem.exists(path)) { return GpuHook {.ls = ls, .hash = "", .err = "this program uses a GPU (lib/gpu.resid), and there is no GPU host to pin at " + path + ": tools/gpu/build-host.sh builds it"}; }
+    List(Int) h = filesystem.sha256(path);
+    if (h.len() != 32) { return GpuHook {.ls = ls, .hash = "", .err = "the GPU host " + path + " cannot be read"}; }
+    // The path is only for a program without the host beside it, so one
+    // that means something from anywhere.
+    Bool abs = str_starts_with(path, "/");
+    List(Str) decls = ["@resid.gpu.pin = private constant [32 x i8] c\"" + str_join(gpu_hex(h, 0, ListBuf()), "") + "\"", "declare void @resid_gpu_launcher(ptr, ptr)"]
+        .concat(if (abs) { [cap_str_global("@resid.gpu.path", path)] } else { [] });
+    Str call = "  call void @resid_gpu_launcher(ptr @resid.gpu.pin, ptr " + (if (abs) { "@resid.gpu.path" } else { "null" }) + ")";
+    return GpuHook {.ls = nt_hook_first(ls.concat(decls), call), .hash = hex_encode(h), .err = ""};
+}
+
+List(Str) gpu_hex(List(Int) h, Int i, ListBuf(Str) acc) {
+    if (i >= h.len()) { return acc.finish(); }
+    return gpu_hex(h, i + 1, acc.push("\\" + hex_encode([h[i]])));
+}
+
+Bool gpu_opens(List(Str) ls, Int i) {
+    if (i >= ls.len()) { return false; }
+    return (str_starts_with(ls[i], "  ") || str_starts_with(ls[i], "%") || str_starts_with(ls[i], "call")) && str_contains(ls[i], "call ptr @resid_gpu_open(") || gpu_opens(ls, i + 1);
+}

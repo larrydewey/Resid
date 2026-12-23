@@ -1,0 +1,431 @@
+// The program's side of a GPU host (PLAN-gpu-host.md §7, §10): devices,
+// their arenas and what was submitted to them. lib/gpu.resid alone calls
+// these entries (E0310), under the capability `gpu`.
+//
+// A device is a host process of its own, a socket to it and a ring in
+// shared memory. It belongs to the job that opened it, as a File does: no
+// other can use it, so nothing here but opening and closing takes a lock,
+// and it ends with that job. Nothing the host writes is believed: a
+// completion for work that is not pending, one that repeats, a status that
+// does not exist or a timeline that does not grow ends the host, and the
+// device is lost.
+import "mem.resid";
+import "libc.resid";
+import "malloc.resid";
+import "sys.resid";
+import "time.resid";
+import "alloc.resid";
+import "ctl.resid";
+import "native.resid";
+import "bytelist.resid";
+import "shm.resid";
+import "gpu_launch.resid";
+import "gpu_ring.resid";
+
+// How a call went, its first word (lib/gpu.resid's GpuError).
+Int gp_unavailable() { return 3; }     // no host: gpu_launch.resid's reason
+Int gp_failed() { return 4; }          // the host could not start the driver
+Int gp_lost() { return 5; }            // the device is gone
+Int gp_memory() { return 6; }          // no memory for it
+Int gp_handle() { return 7; }          // not one of this job's, or used up
+Int gp_range() { return 8; }           // outside the arena, or too large
+Int gp_timeout() { return 9; }         // not done yet
+Int gp_busy() { return 10; }           // as much as there can be at once
+
+// ─── Devices ─────────────────────────────────────────────────────────
+// Eight slots of 3072 bytes: 0 generation, 8 state (0 free, 1 live, 2
+// lost, 3 being opened), 16 the job it belongs to, 24 the host's number,
+// 32 its pid, 40 the socket, 48 the ring, 64 the commands' end (32
+// bytes), 96 the completions' end (32), 128 the last ticket, 136 the
+// host's timeline, 144 the length of what the host said of itself, 152
+// that text (at most gp_info_most() bytes), 504 when the last completion
+// was read, then the arenas at 512 (32 of
+// 32 bytes: generation, the mapping, its size, state: 0 free, 1 here, 2
+// with the host) and the submissions at 1536 (48 of 32: ticket or 0, its
+// arena's index plus one, when it was submitted, and how it went plus
+// one or 0, with the command at fault in the upper half).
+Int gp_dev(Int i) { return resid_raw_global("rt_gpu_devs", 24576) + i * 3072; }
+Int gp_lock() { return resid_raw_global("rt_gpu_lock", 8); }
+Int gp_info_most() { return 352; }
+Int gp_arenas() { return 32; }
+Int gp_arena(Int d, Int i) { return d + 512 + i * 32; }
+Int gp_subs() { return 48; }
+// The last is kept for what the runtime itself tells the host and waits
+// for (gp_tell_drop), so that giving an arena back always has one.
+Int gp_subs_open() { return gp_subs() - 1; }
+Int gp_sub(Int d, Int i) { return d + 1536 + i * 32; }
+
+// A host that completes nothing for this long, with work to do, has hung.
+Int gp_hang_ns() { return 10000000000; }
+Bool gp_hung(Int d, Int s, Int now) { return now - max(ld64(s + 16), ld64(d + 504)) >= gp_hang_ns(); }
+
+// A device handle is generation * 8 + slot + 1, and an arena's is its
+// generation * 256 + the device's slot * 32 + its own index + 1: a call
+// that gives an arena away, or gives it back, bumps the generation, so
+// the handle from before is refused and not a second way in.
+Int gp_find(Int h) {
+    if (h <= 0) { return 0; }
+    Int d = gp_dev((h - 1) & 7);
+    return if (ld64(d) == (h - 1) >> 3 && (ld64(d + 8) == 1 || ld64(d + 8) == 2) && ld64(d + 16) == file_owner_now()) { d } else { 0 };
+}
+
+Int gp_index(Int d) { return (d - gp_dev(0)) / 3072; }
+
+// Arena h of a device of this job, when it is here; or 0.
+Int gp_arena_find(Int h) {
+    if (h <= 0) { return 0; }
+    Int d = gp_dev(((h - 1) >> 5) & 7);
+    Int a = gp_arena(d, (h - 1) & 31);
+    return if (ld64(d + 8) == 1 && ld64(d + 16) == file_owner_now() && ld64(a) == (h - 1) >> 8 && ld64(a + 24) == 1) { a } else { 0 };
+}
+
+Int gp_arena_dev(Int h) { return gp_dev(((h - 1) >> 5) & 7); }
+Int gp_arena_at(Int d, Int a) { return (a - gp_arena(d, 0)) / 32; }
+
+// A new handle for arena a: every one from before is dead.
+Int gp_arena_new(Int d, Int a) {
+    _ = st64(a, ld64(a) + 1);
+    return ld64(a) * 256 + gp_index(d) * 32 + gp_arena_at(d, a) + 1;
+}
+
+// Answers are four words, as a list; the fourth is 1 where a ticket ended.
+Int gp_say(Int code, Int x, Int y) { return gp_say4(code, x, y, 0); }
+Int gp_say4(Int code, Int x, Int y, Int z) {
+    Int w = resid_raw_tls("gp_words", 32);
+    _ = st64(w, rt_box_i64(code)) + st64(w + 8, rt_box_i64(x)) + st64(w + 16, rt_box_i64(y)) + st64(w + 24, rt_box_i64(z));
+    return c_list_new(4, w, resid_raw_addr("List"));
+}
+
+// ─── Opening and closing ─────────────────────────────────────────────
+// [0, the device], or [why there is none, detail]. The host has `ms` to
+// start the driver.
+@export("resid_gpu_open", "ptr(i64)")
+pub Int rt_gpu_open(Int ms) {
+    // Before the first device can be left behind by an abort.
+    _ = st64(resid_raw_global("rt_gpu_job_end", 8), resid_raw_fn("rt_gpu_drop_job"));
+    Int d = gp_slot();
+    if (d == 0) { return gp_say(gp_busy(), 0, 0); }
+    _ = st64(d + 16, file_owner_now());
+    Int until = rt_clock_monotonic_ns() + clamp(ms, 0, 600000) * 1000000;
+    Int o = resid_raw_tls("gp_open", 24);
+    Int st = gl_open(o);
+    if (st != 0) { return gp_free(d) * 0 + gp_say(gp_unavailable(), st, 0); }
+    _ = st64(d + 24, ld64(o)) + st64(d + 32, ld64(o + 8)) + st64(d + 40, ld64(o + 16));
+    Int e = gp_begin(d, until);
+    if (e == 0) { return st64(d + 8, 1) * 0 + gp_say(0, ld64(d) * 8 + gp_index(d) + 1, 0); }
+    // What the host said stays for resid_gpu_info only where it is a
+    // reason, on a slot that counts as lost.
+    _ = gp_end(d);
+    if (e != gp_failed()) { return gp_free(d) * 0 + gp_say(e, 7, 0); }
+    return st64(d + 8, 2) * 0 + gp_say(e, ld64(d) * 8 + gp_index(d) + 1, 0);
+}
+
+// A free slot, taken; its state is 3 until it is live. 0 when all are.
+Int gp_slot() {
+    _ = fx_lock(gp_lock());
+    Int d = gp_slot_at(0);
+    _ = if (d != 0) {
+        resid_raw_fill(d + 16, 0, 3056) * 0 + st64(d, ld64(d) + 1) + st64(d + 8, 3)
+    } else { 0 };
+    return fx_unlock(gp_lock()) * 0 + d;
+}
+
+Int gp_slot_at(Int i) {
+    if (i >= 8) { return 0; }
+    return if (ld64(gp_dev(i) + 8) == 0) { gp_dev(i) } else { gp_slot_at(i + 1) };
+}
+
+// Arenas' generations start past any the slot gave out before: a slot's
+// generation, which grows, is their upper part.
+Int gp_arena_first(Int d, Int i) {
+    if (i >= gp_arenas()) { return 0; }
+    return st64(gp_arena(d, i), ld64(d) << 32) * 0 + gp_arena_first(d, i + 1);
+}
+
+// The challenge, what the host says of itself, and the ring: 0 or why not.
+Int gp_begin(Int d, Int until) {
+    Int fd = ld64(d + 40);
+    Int pid = ld64(d + 32);
+    _ = gp_arena_first(d, 0);
+    if (!gl_challenge(fd, pid, hs_deadline(gp_ms(until)))) { return gp_unavailable(); }
+    Int h = resid_raw_tls("gp_frame", 8);
+    if (gl_read_from(fd, pid, h, 0, 8, hs_deadline(gp_ms(until))) != 8) { return gp_unavailable(); }
+    Int n = ld32(h) & 4294967295;
+    Int k = ld32(h + 4) & 4294967295;
+    // The host's text: cut to what is kept, the rest read and dropped.
+    if (n > 65536 || (k != 1 && k != 2)) { return gp_unavailable(); }
+    Int keep = min(n, gp_info_most());
+    if (gl_read_from(fd, pid, d + 152, 0, keep, hs_deadline(gp_ms(until))) != keep || !gp_skip(fd, pid, n - keep, until)) { return gp_unavailable(); }
+    _ = st64(d + 144, keep);
+    if (k == 2) { return gp_failed(); }
+    Int m = gl_shared(gr_size());
+    if (m < 0) { return gp_memory(); }
+    Bool sent = gp_pass(fd, 2, m);
+    Int s = shm_adopt(m, gr_size());
+    if (s == 0) { return gp_memory(); }
+    _ = st64(d + 48, s) + gr_end(d + 64, s, 0) + gr_end(d + 96, s, 1);
+    return if (sent) { 0 } else { gp_lost() };
+}
+
+Bool gp_skip(Int fd, Int pid, Int n, Int until) {
+    if (n <= 0) { return true; }
+    Int t = resid_raw_tls("gp_skipped", 256);
+    Int m = min(n, 256);
+    return gl_read_from(fd, pid, t, 0, m, hs_deadline(gp_ms(until))) == m && gp_skip(fd, pid, n - m, until);
+}
+
+Int gp_ms(Int until) { return max((until - rt_clock_monotonic_ns() + 999999) / 1000000, 0); }
+
+// Pass descriptor m to the host, with an empty frame of kind k.
+Bool gp_pass(Int fd, Int k, Int m) {
+    Int h = resid_raw_tls("gp_frame", 8);
+    _ = st32(h, 0) + st32(h + 4, k);
+    return gl_send(fd, h, 8, m);
+}
+
+// What the host said of itself: three words of four bytes (Vulkan's
+// version, the kind of device, the driver's version) and the device's
+// name; for a host that failed, why.
+@export("resid_gpu_info", "ptr(i64)")
+pub Int rt_gpu_info(Int h) {
+    Int d = gp_find(h);
+    return if (d == 0) { bl_from_bytes(0, 0) } else { bl_from_bytes(ld64(d + 144), d + 152) };
+}
+
+// The host is killed, its memory given back; the slot stays, lost.
+Int gp_end(Int d) {
+    _ = if (ld64(d + 24) != 0) { rt_gpu_host_kill(ld64(d + 24)) * 0 + rt_gpu_host_close(ld64(d + 40)) * 0 } else { 0 };
+    _ = if (ld64(d + 48) != 0) { rt_disp_shm_free(ld64(d + 48)) } else { 0 };
+    return st64(d + 24, 0) + st64(d + 48, 0) + gp_end_arenas(d, 0) + st64(d + 8, 2);
+}
+
+// (Unmapped here at once: a host the kernel has not ended yet writes to
+// pages nobody else reads any more.)
+Int gp_end_arenas(Int d, Int i) {
+    if (i >= gp_arenas()) { return 0; }
+    Int a = gp_arena(d, i);
+    _ = if (ld64(a + 24) != 0) { rt_disp_shm_free(ld64(a + 8)) * 0 + st64(a + 24, 0) } else { 0 };
+    return gp_end_arenas(d, i + 1);
+}
+
+Int gp_free(Int d) {
+    _ = fx_lock(gp_lock());
+    _ = st64(d + 8, 0);
+    return fx_unlock(gp_lock());
+}
+
+// Wait for everything submitted, then end the host. True when all of it
+// was done.
+@export("resid_gpu_close", "i8(i64)")
+pub Int rt_gpu_close(Int h) {
+    Int d = gp_find(h);
+    if (d == 0) { return 0; }
+    Bool ok = ld64(d + 8) == 1 && gp_settle(d, 0);
+    _ = gp_end(d) + gp_free(d);
+    return if (ok) { 1 } else { 0 };
+}
+
+Bool gp_settle(Int d, Int i) {
+    if (i >= gp_subs()) { return true; }
+    Int s = gp_sub(d, i);
+    if (ld64(s) == 0) { return gp_settle(d, i + 1); }
+    return gp_until(d, s, gp_ever()) && gp_settle(d, i + 1);
+}
+
+// The end of job `owner`, its abort included (ctl.resid's spawn_entry):
+// what it did not close is ended without waiting for work nobody can ask
+// about any more. Allocates nothing.
+pub Int rt_gpu_drop_job(Int owner, Int unused) { return gp_drop_at(owner, 0); }
+Int gp_drop_at(Int owner, Int i) {
+    if (i >= 8) { return 0; }
+    Int d = gp_dev(i);
+    _ = if (ld64(d + 8) != 0 && ld64(d + 16) == owner) { gp_end(d) + gp_free(d) } else { 0 };
+    return gp_drop_at(owner, i + 1);
+}
+
+// ─── Arenas ──────────────────────────────────────────────────────────
+// Memory both sides see, of n bytes: [0, the arena], or [why not].
+@export("resid_gpu_arena", "ptr(i64,i64)")
+pub Int rt_gpu_arena(Int h, Int n) {
+    Int d = gp_find(h);
+    if (d == 0) { return gp_say(gp_handle(), 0, 0); }
+    if (ld64(d + 8) != 1) { return gp_say(gp_lost(), 0, 0); }
+    if (n <= 0 || n > 268435456) { return gp_say(gp_range(), 0, 0); }
+    Int a = gp_arena_free(d, 0);
+    Int s = gp_sub_free(d, 0);
+    if (a == 0 || s == 0) { return gp_say(gp_busy(), 0, 0); }
+    Int m = gl_shared(n);
+    if (m < 0) { return gp_say(gp_memory(), 0, 0); }
+    Int i = gp_arena_at(d, a) + 1;
+    Bool sent = gp_pass(ld64(d + 40), 3, m);
+    Int map = shm_adopt(m, n);
+    if (!sent) { return (if (map != 0) { rt_disp_shm_free(map) } else { 0 }) * 0 + gp_lose(d); }
+    // The host has the descriptor already, so it is told either way.
+    Int t = gp_send(d, s, gr_arena(), i, n, 0, 0, 0);
+    _ = st64(a + 8, map) + st64(a + 16, n) + st64(a + 24, if (map != 0) { 1 } else { 0 });
+    if (t <= 0 || !gp_until(d, s, gp_ever())) { return gp_lose(d); }
+    Int st = gp_done(s) & 4294967295;
+    if (map == 0) {
+        return (if (st == 0) { gp_tell_drop(d, i) } else { 0 }) * 0 + gp_say(gp_memory(), 0, 0);
+    }
+    if (st != 0) { return rt_disp_shm_free(map) * 0 + st64(a + 24, 0) * 0 + gp_say(st, 0, 0); }
+    return gp_say(0, gp_arena_new(d, a), 0);
+}
+
+Int gp_arena_free(Int d, Int i) {
+    if (i >= gp_arenas()) { return 0; }
+    return if (ld64(gp_arena(d, i) + 24) == 0) { gp_arena(d, i) } else { gp_arena_free(d, i + 1) };
+}
+
+// Write bytes into an arena at `off`: [0, the arena from here on], or
+// [why not], with the arena as it was.
+@export("resid_gpu_put", "ptr(i64,i64,ptr)")
+pub Int rt_gpu_put(Int h, Int off, Int l) {
+    Int a = gp_arena_find(h);
+    if (a == 0) { return gp_say(gp_handle(), 0, 0); }
+    if (rt_disp_shm_put(ld64(a + 8), off, l, c_list_len(l)) == 0) { return gp_say(gp_range(), 0, 0); }
+    return gp_say(0, gp_arena_new(gp_arena_dev(h), a), 0);
+}
+
+// n bytes of an arena; none when it is not here or they are not all in it.
+@export("resid_gpu_get", "ptr(i64,i64,i64)")
+pub Int rt_gpu_get(Int h, Int off, Int n) {
+    Int a = gp_arena_find(h);
+    return rt_shm_get(if (a == 0) { 0 } else { ld64(a + 8) }, off, n, 4);
+}
+
+// Give an arena back.
+@export("resid_gpu_arena_end", "i8(i64)")
+pub Int rt_gpu_arena_end(Int h) {
+    Int a = gp_arena_find(h);
+    if (a == 0) { return 0; }
+    Int d = gp_arena_dev(h);
+    _ = gp_arena_new(d, a) + rt_disp_shm_free(ld64(a + 8)) + st64(a + 24, 0);
+    return if (gp_tell_drop(d, gp_arena_at(d, a) + 1) == 1) { 1 } else { 0 };
+}
+
+// Tell the host that arena number i is gone. Waited for, so that its
+// number can be used again.
+Int gp_tell_drop(Int d, Int i) {
+    Int s = gp_sub(d, gp_subs_open());
+    Int t = gp_send(d, s, gr_drop(), i, 0, 0, 0, 0);
+    if (t <= 0 || !gp_until(d, s, gp_ever())) { return gp_lose(d) * 0; }
+    return gp_done(s) * 0 + 1;
+}
+
+// ─── Submitting and waiting ──────────────────────────────────────────
+// Encoded commands (lib/gpu_wire.resid), with the arena they read and
+// write or 0: [0, the ticket], or [why not]. The arena is the host's until
+// the ticket is waited for.
+@export("resid_gpu_submit", "ptr(i64,i64,ptr)")
+pub Int rt_gpu_submit(Int h, Int ah, Int l) {
+    Int d = gp_find(h);
+    if (d == 0) { return gp_say(gp_handle(), 0, 0); }
+    if (ld64(d + 8) != 1) { return gp_say(gp_lost(), 0, 0); }
+    Int a = if (ah == 0) { 0 } else { gp_arena_find(ah) };
+    if (ah != 0 && (a == 0 || gp_arena_dev(ah) != d)) { return gp_say(gp_handle(), 0, 0); }
+    Int n = c_list_len(l);
+    if (n + 16 > gr_most(0) || (n > 0 && !lbytes(l))) { return gp_say(gp_range(), 0, 0); }
+    Int s = gp_sub_free(d, 0);
+    if (s == 0) { return gp_say(gp_busy(), 0, 0); }
+    Int i = if (a == 0) { 0 } else { gp_arena_at(d, a) + 1 };
+    Int t = gp_send(d, s, gr_submit(), i, 0, if (n > 0) { bl_data(l) } else { 0 }, n, i);
+    if (t < 0) { return gp_lose(d); }
+    if (t == 0) { return gp_say(gp_busy(), 0, 0); }
+    _ = if (a != 0) { gp_arena_new(d, a) * 0 + st64(a + 24, 2) } else { 0 };
+    return gp_say(0, t, 0);
+}
+
+Int gp_sub_free(Int d, Int i) {
+    if (i >= gp_subs_open()) { return 0; }
+    return if (ld64(gp_sub(d, i)) == 0) { gp_sub(d, i) } else { gp_sub_free(d, i + 1) };
+}
+
+// Send one record under a ticket of its own, which slot s then waits for:
+// the ticket, 0 when the ring stays full, -1 when it is broken.
+Int gp_send(Int d, Int s, Int kind, Int x, Int y, Int p, Int n, Int arena) {
+    Int b = resid_raw_tls("gp_body", 16);
+    _ = st64(b, x) + st64(b + 8, y);
+    Int t = ld64(d + 128) + 1;
+    Int now = rt_clock_monotonic_ns();
+    Int r = gr_put(d + 64, kind, t, b, 16, p, n, now + 1000000000);
+    if (r != 1) { return r; }
+    _ = st64(d + 128, t) + st64(s, t) + st64(s + 8, arena) + st64(s + 16, now) + st64(s + 24, 0);
+    return t;
+}
+
+// Wait up to `ms` for a ticket: [how it went, its arena or 0, the command
+// at fault, 1], or [why there is no such answer], where after a timeout it
+// can be waited for again.
+@export("resid_gpu_wait", "ptr(i64,i64,i64)")
+pub Int rt_gpu_wait(Int h, Int t, Int ms) {
+    Int d = gp_find(h);
+    Int s = if (d == 0 || t <= 0) { 0 } else { gp_sub_find(d, t, 0) };
+    if (d != 0 && ld64(d + 8) != 1) { return gp_say(gp_lost(), 0, 0); }
+    if (s == 0) { return gp_say(gp_handle(), 0, 0); }
+    if (!gp_until(d, s, rt_clock_monotonic_ns() + clamp(ms, 0, 86400000) * 1000000)) {
+        return gp_say(if (ld64(d + 8) != 1) { gp_lost() } else { gp_timeout() }, 0, 0);
+    }
+    Int i = ld64(s + 8);
+    Int r = gp_done(s);
+    Int a = if (i == 0) { 0 } else { st64(gp_arena(d, i - 1) + 24, 1) * 0 + gp_arena_new(d, gp_arena(d, i - 1)) };
+    return gp_say4(r & 4294967295, a, r >> 32, 1);
+}
+
+Int gp_sub_find(Int d, Int t, Int i) {
+    if (i >= gp_subs()) { return 0; }
+    return if (ld64(gp_sub(d, i)) == t) { gp_sub(d, i) } else { gp_sub_find(d, t, i + 1) };
+}
+
+// How submission s, which is done, went; its slot is free again.
+Int gp_done(Int s) {
+    Int r = ld64(s + 24) - 1;
+    return st64(s, 0) * 0 + r;
+}
+
+// Until submission s is done: false at `until`, or when the device is
+// lost, as it is by a host that has hung.
+Int gp_ever() { return 9223372036854775807; }
+Bool gp_until(Int d, Int s, Int until) {
+    if (!gp_drain(d)) { return false; }
+    if (ld64(s + 24) != 0) { return true; }
+    Int now = rt_clock_monotonic_ns();
+    if (gp_hung(d, s, now)) { return gp_lose(d) == 0; }
+    if (now >= until) { return false; }
+    // At most 50 ms at a time: a host that dies wakes nobody.
+    Int h = resid_raw_tls("gp_head", 16);
+    Int r = gr_next(d + 96, h, min(until, now + 50000000));
+    if (r < 0 || (r == 0 && gp_gone(d))) { return gp_lose(d) == 0; }
+    return gp_until(d, s, until);
+}
+
+// Has the host closed its end of the socket (its process ended)? It never
+// writes there after its first frame, so anything to read is the end too.
+Bool gp_gone(Int d) { return hs_poll(ld64(d + 40), 1, hs_deadline(1)) != 0; }
+
+// Take every completion there is: false when one was wrong (lost).
+Bool gp_drain(Int d) {
+    Int h = resid_raw_tls("gp_head", 16);
+    Int n = gr_next(d + 96, h, 0);
+    if (n == 0) { return true; }
+    if (n < 0 || !gp_complete(d, h, n) || !gr_take(d + 96, n)) { return gp_lose(d) == 0; }
+    return gp_drain(d);
+}
+
+// One completion, believed only as far as it can be checked.
+Bool gp_complete(Int d, Int h, Int n) {
+    Int b = resid_raw_tls("gp_done", 32);
+    if (n != 48 || (ld32(h + 4) & 4294967295) != 1 || !gr_get(d + 96, 16, b, 32)) { return false; }
+    Int t = ld64(h + 8);
+    Int s = if (t <= 0) { 0 } else { gp_sub_find(d, t, 0) };
+    if (s == 0 || ld64(s + 24) != 0) { return false; }
+    Int st = ld64(b);
+    Int at = ld64(b + 8);
+    Bool known = st == 0 || st == 1 || st == 6 || st == 7 || st == 8 || st == 11;
+    if (!known || at < 0 || at > 2147483647 || (st == 0 && at != 0) || ld64(b + 16) <= ld64(d + 136) || ld64(b + 24) != 0) { return false; }
+    _ = st64(d + 136, ld64(b + 16)) + st64(d + 504, rt_clock_monotonic_ns());
+    return st64(s + 24, (at << 32) + st + 1) * 0 == 0;
+}
+
+// The device is lost: [that], with every arena and ticket gone.
+Int gp_lose(Int d) { return gp_end(d) * 0 + gp_say(gp_lost(), 0, 0); }

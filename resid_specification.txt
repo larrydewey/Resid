@@ -1493,6 +1493,8 @@ Families:
                connection to a window server, the bytes and
                descriptors on it, a shared mapping, and
                waiting on it; with no modes
+  gpu          a graphics processor, through lib/gpu.resid
+               (§50)
   accessibility  the accessibility (AT-SPI) bus
                (resid_a11y_connect); with no modes
   foreign      a call into a shared C library, the GPU host's
@@ -3083,8 +3085,10 @@ replaced or appended, checked like `xs[i]`; a fill is in
 place when `with` would be.
 
 v3.14 (draft): shared memory and the hosted target (§51),
-the first parts of GPU access (§50, reserved); foreign
-calls (§51.3) and the family `foreign`; E0313, E0314, E0315.
+the first parts of GPU access (§50); foreign
+calls (§51.3) and the family `foreign`; E0313, E0314, E0315;
+the program's side of a GPU host (§50), the family `gpu`
+and E0310.
 
 
 ==================================================
@@ -4118,8 +4122,34 @@ directory by absolute path; when the root is not absolute
 50. GPU ACCESS
 ==================================================
 
-Reserved. PLAN-gpu-host.md holds the design; this section is
-written when its verbs exist.
+(Draft: PLAN-gpu-host.md holds the design.)
+
+A program reaches a GPU through the standard library's
+lib/gpu.resid, the only file that may name the builtins
+underneath (`resid_gpu_*`, E0310, by absolute path as in
+§51.3), under the family `gpu`. gpu(readonly) covers opening a
+device, asking what it is and closing it; making or writing an
+arena, submitting and waiting need `gpu`.
+
+A device is another process, the GPU host, which a launcher
+started before main runs from a file whose SHA-256 the
+compiler took when it built the program: another file is not
+run. The hash is in the provenance record, under `native`, as
+`gpu-host`. A program that opens no device has no launcher and
+no hash, and one that does is refused by a compiler that has
+no host to pin.
+
+A device belongs to the job that opened it (§19): another job's
+use of it, or of what is its, fails, and it ends when that job
+does. An arena, the memory both processes see, is given away by
+each write and by a submission, which return a new name for it;
+an old name is refused. No use of a stale name, and nothing the
+host writes or fails to write, is undefined: the program gets an
+error value. A host that answers anything it could not have, or
+that finishes nothing for 10 seconds, is ended.
+
+A secret (§48) cannot be given to a GPU: the calls take
+List(UInt(8)), so it is a type error without declassify.
 
 
 ==================================================

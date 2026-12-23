@@ -1,0 +1,129 @@
+// The rings between a program and its GPU host (PLAN-gpu-host.md §7): one
+// shared mapping, commands one way and completions the other. Both sides
+// use this file, and neither trusts the other: an index the other side
+// writes is checked against this side's own, which stays in private memory
+// and is only ever written to the mapping, and a record is copied out once
+// and then looked at.
+import "mem.resid";
+import "libc.resid";
+import "malloc.resid";
+import "time.resid";
+import "shm.resid";
+
+// The mapping: a page of words, then the commands' bytes, then the
+// completions'.
+pub Int gr_size() { return 4096 + gr_cap(0) + gr_cap(1); }
+Int gr_cap(Int dir) { return if (dir == 0) { 1048576 } else { 65536 }; }
+Int gr_data(Int dir) { return if (dir == 0) { 4096 } else { 4096 + 1048576 }; }
+
+// The largest record's body: half a ring, so that one never needs the
+// ring to be empty.
+pub Int gr_most(Int dir) { return gr_cap(dir) / 2 - 16; }
+
+// Each direction has four words, a cache line each: how many bytes were
+// ever written, the reader's sleep flag, how many were ever read, the
+// writer's sleep flag. Counts only grow, by multiples of 16.
+Int gr_w(Int dir) { return dir * 256; }
+Int gr_w_flag(Int dir) { return dir * 256 + 64; }
+Int gr_r(Int dir) { return dir * 256 + 128; }
+Int gr_r_flag(Int dir) { return dir * 256 + 192; }
+
+// One end of one direction, in private memory (32 bytes): 0 the mapping's
+// handle, 8 the direction, 16 this side's count, 24 the other side's as
+// last seen.
+pub Int gr_end(Int e, Int h, Int dir) { return st64(e, h) + st64(e + 8, dir) + st64(e + 16, 0) + st64(e + 24, 0); }
+
+Int gr_up(Int n) { return (n + 15) & (0 - 16); }
+
+// Copy n bytes at count `at` of end e's direction, around the ring's end.
+Bool gr_in(Int e, Int at, Int dst, Int n) {
+    Int cap = gr_cap(ld64(e + 8));
+    Int o = at & (cap - 1);
+    Int a = min(n, cap - o);
+    return shm_peek(dst, ld64(e), gr_data(ld64(e + 8)) + o, a) && (a == n || shm_peek(dst + a, ld64(e), gr_data(ld64(e + 8)), n - a));
+}
+
+Bool gr_out(Int e, Int at, Int src, Int n) {
+    Int cap = gr_cap(ld64(e + 8));
+    Int o = at & (cap - 1);
+    Int a = min(n, cap - o);
+    return shm_poke(ld64(e), gr_data(ld64(e + 8)) + o, src, a) && (a == n || shm_poke(ld64(e), gr_data(ld64(e + 8)), src + a, n - a));
+}
+
+// ─── Writing ─────────────────────────────────────────────────────────
+// A record is a header of 16 bytes (u32 its length with the header, u32
+// its kind, u64 its ticket) and a body of the words at p1 (n1 bytes, a
+// multiple of 16) then the bytes at p2, padded to 16.
+//
+// 1 written, 0 no room before the monotonic time `until`, -1 the other
+// side broke the protocol (or the mapping is gone).
+pub Int gr_put(Int e, Int kind, Int ticket, Int p1, Int n1, Int p2, Int n2, Int until) {
+    Int dir = ld64(e + 8);
+    Int n = 16 + n1 + n2;
+    if (n - 16 > gr_most(dir)) { return 0 - 1; }
+    Int w = ld64(e + 16);
+    Int room = gr_room(e, w, gr_up(n), until);
+    if (room != 1) { return room; }
+    Int h = resid_raw_tls("gr_head", 16);
+    _ = st32(h, n) + st32(h + 4, kind) + st64(h + 8, ticket);
+    if (!gr_out(e, w, h, 16) || !gr_out(e, w + 16, p1, n1) || !gr_out(e, w + 16 + n1, p2, n2)) { return 0 - 1; }
+    _ = st64(e + 16, w + gr_up(n));
+    return if (rt_shm_publish(ld64(e), gr_w(dir), gr_w_flag(dir), w + gr_up(n)) == 1) { 1 } else { 0 - 1 };
+}
+
+// Room for n bytes after count w: 1, 0 or -1 as gr_put.
+Int gr_room(Int e, Int w, Int n, Int until) {
+    Int dir = ld64(e + 8);
+    Int seen = ld64(e + 24);
+    if (n <= gr_cap(dir) - (w - seen)) { return 1; }
+    Int r = rt_shm_load(ld64(e), gr_r(dir));
+    if (r < seen || r > w || (r & 15) != 0) { return 0 - 1; }
+    if (r != seen) { return st64(e + 24, r) * 0 + gr_room(e, w, n, until); }
+    Int ms = gr_left(until);
+    if (ms <= 0) { return 0; }
+    _ = rt_shm_wait(ld64(e), gr_r(dir), gr_r_flag(dir), r, ms);
+    return if (rt_shm_load(ld64(e), gr_r(dir)) == r && gr_left(until) <= 0) { 0 } else { gr_room(e, w, n, until) };
+}
+
+// Whole milliseconds until then, rounded up.
+Int gr_left(Int until) { return (until - rt_clock_monotonic_ns() + 999999) / 1000000; }
+
+// ─── Reading ─────────────────────────────────────────────────────────
+// The next record's header at h (16 bytes): its length, checked against
+// what the other side says it wrote; 0 none before `until`, -1 broken.
+pub Int gr_next(Int e, Int h, Int until) {
+    Int dir = ld64(e + 8);
+    Int r = ld64(e + 16);
+    Int w = if (ld64(e + 24) > r) { ld64(e + 24) } else { rt_shm_load(ld64(e), gr_w(dir)) };
+    if (w == r) {
+        Int ms = gr_left(until);
+        if (ms <= 0) { return 0; }
+        return if (rt_shm_wait(ld64(e), gr_w(dir), gr_w_flag(dir), r, ms) == 1) { gr_next(e, h, until) } else { 0 };
+    }
+    if (w < r || w < ld64(e + 24) || w - r > gr_cap(dir) || (w & 15) != 0) { return 0 - 1; }
+    _ = st64(e + 24, w);
+    if (!gr_in(e, r, h, 16)) { return 0 - 1; }
+    Int n = ld32(h);
+    return if (n < 16 || n - 16 > gr_most(dir) || gr_up(n) > w - r) { 0 - 1 } else { n };
+}
+
+// n bytes of the record gr_next found, from its byte `off` on.
+pub Bool gr_get(Int e, Int off, Int dst, Int n) { return gr_in(e, ld64(e + 16) + off, dst, n); }
+
+// Done with that record of n bytes: its room is the writer's again.
+pub Bool gr_take(Int e, Int n) {
+    Int dir = ld64(e + 8);
+    Int r = ld64(e + 16) + gr_up(n);
+    _ = st64(e + 16, r);
+    return rt_shm_publish(ld64(e), gr_r(dir), gr_r_flag(dir), r) == 1;
+}
+
+// ─── What the records are ────────────────────────────────────────────
+// Commands: 1 a submission (a word: its arena or 0, a word of zero, then
+// the encoded commands), 2 an arena (its number and size; its descriptor
+// comes over the socket), 3 the end of one (its number, a word of zero).
+// Each is answered by one completion, of kind 1: how it went, which
+// command was at fault, the host's timeline (one more each time), zero.
+pub Int gr_submit() { return 1; }
+pub Int gr_arena() { return 2; }
+pub Int gr_drop() { return 3; }

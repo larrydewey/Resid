@@ -112,7 +112,7 @@ requires a local machine or a GPU:
 | Law 12: explicit uncertainty | Every failure is a `GpuError`. A crashed, hung, misbehaving or stuck host is `DeviceLost`. | runtime, launcher | `gpu_host_killed`, `gpu_forged_completion`, `gpu_host_stuck_killed`, `gpu_in_spawn_err` |
 | §20, Law 14: no ambient authority | Family `gpu` (mode `readonly`), transitive (E0219). §10 states exactly what the grant covers. | checker | `err_gpu_ungranted`, `err_gpu_readonly_write`, `gpu_sandboxed_lib_refused` |
 | §21: sandboxes cannot amplify | The GPU socket and rings are **runtime-owned descriptors**. They get a family of their own (`fam_gpu`) in the table that already marks sockets by family (`rt_fd_fam`), and are never returned as an `Int`. The poll builtins filter by family too. So a sandbox holding `display` but not `gpu` cannot reach the host. | runtime `rt_fd_fam` | `gpu_socket_not_display`, `gpu_socket_not_polled`, `gpu_handle_without_grant` |
-| §48: secrets | `Secret(T)` never crosses to the GPU (E0311). | checker | `err_gpu_secret` |
+| §48: secrets | `Secret(T)` never crosses to the GPU (a type error). | checker | `err_gpu_secret` |
 | Self-hosting | Static targets' IR is unchanged. The hosted target is a new target word. New builtins and checks need a reseed, as `AGENTS.md` describes. | `boot.sh` | existing fixed point |
 
 ## 4. Prerequisite: defined access to shared memory
@@ -452,11 +452,39 @@ Linux 6.18, loader 1.3.275, Mesa 25.2.8's lavapipe).**
   exactly the C library's thread flags. `fcntl` without `F_SETOWN`.
 - The launcher has a session of its own, so a terminal's Ctrl-C does not
   take the host away from a program that wants to end in order.
-- Left for P4, where something first uses it: the compiler's hook
-  (`gpu_hook_main`) and the hash pinned at compile time. Until then only
-  the test's C harness reaches the launcher. Left for the NVIDIA phase:
+- Left for the NVIDIA phase:
   `/dev/nvidia*`. Not done, as nothing uses it: the list of descriptors the
   driver opened.
+
+**As built (P4, 2026-12-23).** Different from §7, §8.3 and §10, or not in
+them:
+
+- The surface is functions in `lib/gpu.resid` (`gpu_open`, `gpu_put`,
+  `gpu_submit`, ...) and not a provider `gpu.open(...)`: it needs no new
+  syntax and its errors are an ordinary sum. E0310 is therefore "a
+  `resid_gpu_*` builtin outside `lib/gpu.resid`".
+- **E0311 is not used.** The calls take `List(UInt(8))`, so a secret is
+  already a type error (`err_gpu_secret`).
+- No `with` scope: `with` releases only files. A device ends with the job
+  that opened it, its abort included, and `gpu_close` waits for the work.
+- No choice of device (`GpuPick`) yet: the host takes the best.
+- On loss the program unmaps its arenas at once and does not keep them "in
+  flight": a host the kernel has not ended yet then writes to pages nobody
+  reads. For the same reason a new arena never reuses an old one's memory.
+- One mapping holds both rings: a page of indices, 1 MB of commands, 64 KB
+  of completions. A record is at most half its ring. 47 submissions and 32
+  arenas a device, 8 devices.
+- "Hung" is 10 seconds with work pending and *no completion*, so a queue of
+  slow work that moves is not taken for hung.
+- The launcher makes the memory (operation 4), so a confined program needs
+  no `memfd_create`.
+- The host's hash is in the provenance record under `native`, as
+  `gpu-host`. `tools/gpu/build-host.sh` builds the host where the compiler
+  pins it; it is not committed.
+- The host decodes and checks commands and refuses each one as "not
+  supported yet"; running them is P5. A submission of none completes.
+- Consuming calls in the checker stay with P5: until then a used-up arena
+  is refused at run time.
 
 ### 8.3 One schema, two generated ends
 
@@ -601,9 +629,8 @@ host). A later plan may add one, keyed per program and verified.
 
 ### 10.3 Errors and codes
 
-- **E0310**: a `gpu` verb in `lib/dev/`, `lib/host/`, `runtime/rt/` or
-  `tools/` (other than the host).
-- **E0311**: a `Secret` reaching a `gpu` verb.
+- **E0310**: a `resid_gpu_*` builtin outside `lib/gpu.resid`.
+- **E0311**: not used (a secret is a type error there).
 - **E0312**: a command known after reduction to be invalid (out of
   range, over a device's minimum guaranteed limits).
 - **E0313**: a foreign descriptor outside `lib/host/`.

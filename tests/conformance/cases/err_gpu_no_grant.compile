@@ -1,0 +1,1 @@
+uses (through `gpu_open`) capability `gpu(readonly)` but is not granted it

@@ -1,0 +1,34 @@
+# The commands a program sends its GPU host (PLAN-gpu-host.md §8.3), read by
+# tools/resid-gpugen. An `op` is never reused. A field is u32 (0 to 2^32-1),
+# u64 (0 to 2^63-1), one of an [enum]'s names, or a list of u32 with its most:
+# "u32[8]". They show no Vulkan: a driver of our own may stand behind them one
+# day.
+
+[enum.Kernel]
+doc = "The host's own compute kernels, until shaders are written in Resid."
+values = { Saxpy = 1 }
+
+[command.MakeBuffer]
+op = 1
+doc = "Make buffer `buf`, a number the program chose, of `bytes` bytes on the GPU."
+fields = { buf = "u32", bytes = "u64" }
+
+[command.DropBuffer]
+op = 2
+doc = "Give buffer `buf` back once nothing uses it any more."
+fields = { buf = "u32" }
+
+[command.Upload]
+op = 3
+doc = "Copy `bytes` bytes at `from` in the submission's arena to `at` in buffer `buf`."
+fields = { from = "u64", buf = "u32", at = "u64", bytes = "u64" }
+
+[command.Download]
+op = 4
+doc = "Copy `bytes` bytes at `at` in buffer `buf` to `to` in the submission's arena."
+fields = { buf = "u32", at = "u64", to = "u64", bytes = "u64" }
+
+[command.Dispatch]
+op = 5
+doc = "Run `kernel` over `x` by `y` by `z` groups, on the buffers `bufs`."
+fields = { kernel = "Kernel", x = "u32", y = "u32", z = "u32", bufs = "u32[8]" }

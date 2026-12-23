@@ -1,0 +1,1 @@
+uses (through `gpu_arena`) capability `gpu` but is not granted it

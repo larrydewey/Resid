@@ -1,0 +1,4 @@
+import "gpu.resid";
+// A device is only ever what gpu_open gave.
+@requires(gpu(readonly))
+Int main() { return if (gpu_close(Gpu {.h = 1})) { 0 } else { 1 }; }

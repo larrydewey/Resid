@@ -1,0 +1,197 @@
+// --- lib/gpu.resid - work on a graphics processor (capability `gpu`) ------
+// A program never loads a graphics driver. It opens a device, which is a
+// process of its own (the GPU host, lib/host/) that the runtime starts from
+// a file whose SHA-256 the compiler pinned in the program; that process
+// loads the driver and can do little else. The two share memory, and the
+// program believes nothing it reads there: a host that hangs, crashes or
+// answers wrongly is ended, and every call on its device then says
+// `GpuDeviceLost`. Nothing it does can harm the program.
+//
+//     @requires(gpu)
+//     Result(List(UInt(8)), GpuError) round_trip(Gpu g, List(UInt(8)) input) {
+//         GpuArena a = gpu_put(gpu_arena(g, 4096)?, 0, input)?;
+//         GpuTicket t = gpu_submit(g, Some(a), cmds)?;       // a is the GPU's now
+//         GpuDone d = gpu_wait(g, t, 1000)?;                  // and comes back
+//         ...
+//
+// An arena is memory both sides see. Giving one away uses it up: `gpu_put`
+// returns it anew, `gpu_submit` keeps it until `gpu_wait` hands it back,
+// and an old name for it is `GpuBadHandle`. So nothing is ever written
+// while the GPU may read it.
+//
+// A device belongs to the job (the program, or a `spawn`) that opened it.
+// Another job's use of it is `GpuBadHandle`, and it ends with its job.
+//
+// `gpu(readonly)` covers opening a device, asking what it is and closing it.
+//
+// So far the host carries out a submission of no commands and answers any
+// command with a fault, "not supported yet" (PLAN-gpu-host.md, phase P5).
+import "gpu_wire.resid";
+
+/// A device, and the host process that works it.
+@opaque("*")
+pub type Gpu = { Int h; };
+
+/// Memory the program and the GPU host both see.
+@opaque("*")
+pub type GpuArena = { Int h; };
+
+/// Work that was submitted.
+@opaque("*")
+pub type GpuTicket = { Int t; };
+
+/// Why a call failed.
+/// `GpuNoHost` and `GpuHostFailed` say what stood in the way of a device;
+/// after `GpuDeviceLost` only closing it is left. `GpuTimeout` is no
+/// failure of the work: wait again. `GpuBusy`: as much is open or under way
+/// as there can be at once (8 devices; 32 arenas and 47 submissions each).
+pub type GpuError = GpuNoHost(Str) | GpuHostFailed(Str) | GpuDeviceLost | GpuNoMemory | GpuBadHandle | GpuOutOfRange | GpuTimeout | GpuBusy | GpuBadCommand(GpuWireError);
+
+/// Vulkan's five kinds of device; `GpuSoftware` is the processor itself.
+pub type GpuKind = GpuOther | GpuIntegrated | GpuDiscrete | GpuVirtual | GpuSoftware;
+
+/// What a device is: the version of its graphics interface and of its
+/// driver as Vulkan packs them, its kind, and its name.
+pub type GpuInfo = { Int api; Int driver; GpuKind kind; Str name; };
+
+/// Finished work: the arena it had, and what stopped it, if anything did.
+/// The commands before `fault.at` were carried out.
+pub type GpuDone = { Option(GpuArena) arena; Option(GpuWireError) fault; };
+
+/// Opens the best device there is, giving its driver up to 30 seconds.
+@requires(gpu(readonly))
+pub Result(Gpu, GpuError) gpu_open() { return gpu_open_within(30000); }
+
+/// Opens the best device there is, giving its driver `ms` milliseconds.
+@requires(gpu(readonly))
+pub Result(Gpu, GpuError) gpu_open_within(Int ms) {
+    List(Int) r = resid_gpu_open(ms);
+    if (r[0] == 0) { return Ok(Gpu {.h = r[1]}); }
+    if (r[0] == 4) {
+        Str why = utf8_text(resid_gpu_info(r[1]));
+        Bool _ = resid_gpu_close(r[1]);
+        return Err(GpuHostFailed(why));
+    }
+    return if (r[0] == 3) { Err(GpuNoHost(no_host(r[1]))) } else { Err(error_of(r[0])) };
+}
+
+Str no_host(Int why) {
+    return if (why == 2) { "in secret mode a host is started only under the kernel's Yama policy" }
+        else if (why == 3) { "the launcher is being traced" }
+        else if (why == 4) { "no host file to run (resid-gpu-host), or no way to run one from memory" }
+        else if (why == 5) { "the host file is not the one this program was built with" }
+        else if (why == 6) { "the host could not be started" }
+        else if (why == 7) { "the host did not answer" }
+        else { "no launcher" };
+}
+
+GpuError error_of(Int code) {
+    return if (code == 6) { GpuNoMemory }
+        else if (code == 7) { GpuBadHandle }
+        else if (code == 8) { GpuOutOfRange }
+        else if (code == 9) { GpuTimeout }
+        else if (code == 10) { GpuBusy }
+        else { GpuDeviceLost };
+}
+
+/// Says what a device is.
+@requires(gpu(readonly))
+pub Result(GpuInfo, GpuError) gpu_info(Gpu g) {
+    List(UInt(8)) b = resid_gpu_info(g.h);
+    if (b.len() < 12) { return Err(GpuBadHandle); }
+    GpuKind k = kind_of(w32(b, 4));
+    return Ok(GpuInfo {.api = w32(b, 0), .driver = w32(b, 8), .kind = k, .name = utf8_text(b[12..name_end(b, 12)])});
+}
+
+GpuKind kind_of(Int k) { return if (k == 1) { GpuIntegrated } else if (k == 2) { GpuDiscrete } else if (k == 3) { GpuVirtual } else if (k == 4) { GpuSoftware } else { GpuOther }; }
+
+Int w32(List(UInt(8)) b, Int i) { return (Int) b[i] | ((Int) b[i + 1] << 8) | ((Int) b[i + 2] << 16) | ((Int) b[i + 3] << 24); }
+
+Int name_end(List(UInt(8)) b, Int i) { return if (i >= b.len() || (Int) b[i] == 0) { i } else { name_end(b, i + 1) }; }
+
+// Text a host or its driver chose: printable ASCII, anything else as `?`.
+Str utf8_text(List(UInt(8)) b) { return text_at(b, 0, StrBuf()); }
+
+Str text_at(List(UInt(8)) b, Int i, StrBuf sb) {
+    if (i >= b.len()) { return sb.finish(); }
+    Int c = (Int) b[i];
+    return text_at(b, i + 1, sb.push_char(if (c >= 32 && c < 127) { c } else { 63 }));
+}
+
+/// Waits for everything submitted, then ends the device and its host.
+/// False when it was lost before all of that was done.
+@requires(gpu(readonly))
+pub Bool gpu_close(Gpu g) { return resid_gpu_close(g.h); }
+
+/// Makes an arena of `bytes` bytes (at most 256 MB), all zero.
+@requires(gpu)
+pub Result(GpuArena, GpuError) gpu_arena(Gpu g, Int bytes) { return arena_of(resid_gpu_arena(g.h, bytes)); }
+
+Result(GpuArena, GpuError) arena_of(List(Int) r) { return if (r[0] == 0) { Ok(GpuArena {.h = r[1]}) } else { Err(error_of(r[0])) }; }
+
+/// Writes bytes into an arena from byte `at` on, and returns the arena.
+/// `a` is used up, except after an error, which leaves it as it was.
+@requires(gpu)
+pub Result(GpuArena, GpuError) gpu_put(GpuArena a, Int at, List(UInt(8)) bytes) { return arena_of(resid_gpu_put(a.h, at, bytes)); }
+
+/// Reads `n` bytes of an arena from byte `at` on.
+@requires(gpu)
+pub Result(List(UInt(8)), GpuError) gpu_get(GpuArena a, Int at, Int n) {
+    if (n <= 0) { return Err(GpuOutOfRange); }
+    List(UInt(8)) b = resid_gpu_get(a.h, at, n);
+    return if (b.len() == n) { Ok(b) } else { Err(GpuOutOfRange) };
+}
+
+/// Gives an arena back. False when it was not the caller's to give.
+@requires(gpu)
+pub Bool gpu_arena_end(GpuArena a) { return resid_gpu_arena_end(a.h); }
+
+/// Submits commands, which run in order, with the arena they copy from and
+/// to. `a` is used up; `gpu_wait` gives it back. After an error nothing was
+/// submitted and the arena is as it was.
+@requires(gpu)
+pub Result(GpuTicket, GpuError) gpu_submit(Gpu g, Option(GpuArena) a, List(GpuCmd) cmds) {
+    Int ah = match (a) { Some(x) => x.h, None => 0 };
+    return match (gpu_encode(cmds)) {
+        Ok(b) => ticket_of(resid_gpu_submit(g.h, ah, b)),
+        Err(e) => Err(GpuBadCommand(e))
+    };
+}
+
+Result(GpuTicket, GpuError) ticket_of(List(Int) r) { return if (r[0] == 0) { Ok(GpuTicket {.t = r[1]}) } else { Err(error_of(r[0])) }; }
+
+/// Waits up to `ms` milliseconds for submitted work.
+/// A ticket is waited for once: after `Ok` it is used up. A host
+/// that finishes nothing for 10 seconds has hung, and its device is lost.
+@requires(gpu)
+pub Result(GpuDone, GpuError) gpu_wait(Gpu g, GpuTicket t, Int ms) {
+    List(Int) r = resid_gpu_wait(g.h, t.t, ms);
+    // A completion's own codes: 1, 11 and 6 to 8 with a ticket's end; the
+    // calls' share 6 to 8 but never with a ticket that ended (r[3]).
+    if (r[3] == 0) { return Err(error_of(r[0])); }
+    Option(GpuArena) a = if (r[1] == 0) { None } else { Some(GpuArena {.h = r[1]}) };
+    return Ok(GpuDone {.arena = a, .fault = if (r[0] == 0) { None } else { Some(GpuWireError {.at = r[2], .why = fault_of(r[0])}) }});
+}
+
+Str fault_of(Int st) {
+    return if (st == 1) { "not supported yet" }
+        else if (st == 6) { "out of memory" }
+        else if (st == 7) { "no such buffer" }
+        else if (st == 8) { "out of range" }
+        else { "not a command" };
+}
+
+/// Says an error in words.
+pub Str gpu_error_text(GpuError e) {
+    return match (e) {
+        GpuNoHost(w) => "no GPU host: " + w,
+        GpuHostFailed(w) => "the GPU host could not start: " + w,
+        GpuDeviceLost => "the GPU device is lost",
+        GpuNoMemory => "out of memory for the GPU",
+        GpuBadHandle => "not this job's GPU object, or one already given away",
+        GpuOutOfRange => "out of range",
+        GpuTimeout => "the GPU is not done yet",
+        GpuBusy => "too much open or submitted at once",
+        GpuBadCommand(b) => f"command {b.at}: {b.why}"
+    };
+}

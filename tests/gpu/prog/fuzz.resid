@@ -1,0 +1,47 @@
+// A program against a host that writes random bytes over everything they
+// share while it answers (tests/gpu/host/forger.c, mode 50): each call
+// works or says the device is lost, and what is read is only ever bytes.
+import "gpu.resid";
+import "gpu_wire.resid";
+
+type Tally = { Int good; Int lost; };
+
+@requires(gpu)
+Result(Int, GpuError) steps(Gpu g, GpuArena a, Int left) {
+    if (left <= 0) { return Ok(0); }
+    GpuArena b = gpu_put(a, left % 4000, [1, 2, 3])?;
+    GpuTicket t = gpu_submit(g, Some(b), [CmdDropBuffer(GpuDropBuffer {.buf = 50})])?;
+    GpuDone d = gpu_wait(g, t, 2000)?;
+    Some(c) = d.arena;
+    List(UInt(8)) got = gpu_get(c, 0, 4096)?;
+    return if (got.len() == 4096) { steps(g, c, left - 1) } else { Err(GpuOutOfRange) };
+}
+
+@requires(gpu)
+Result(Int, GpuError) one(Int n) {
+    Gpu g = gpu_open()?;
+    GpuArena a = gpu_arena(g, 4096)?;
+    Result(Int, GpuError) r = steps(g, a, n);
+    Bool _ = gpu_close(g);
+    return r;
+}
+
+Bool lost(GpuError e) { return match (e) { GpuDeviceLost => true, _ => false }; }
+
+@requires(gpu)
+Tally rounds(Int left, Tally t) {
+    if (left <= 0) { return t; }
+    return match (one(200)) {
+        Ok(_) => rounds(left - 1, Tally {.good = t.good + 1, .lost = t.lost}),
+        Err(e) => if (lost(e)) { rounds(left - 1, Tally {.good = t.good, .lost = t.lost + 1}) } else if (println("neither: " + gpu_error_text(e))) { t } else { t }
+    };
+}
+
+@requires(gpu, args)
+Int main() {
+    Int n = str_parse_int(args.get(1));
+    Tally t = rounds(n, Tally {.good = 0, .lost = 0});
+    println(f"all rounds: {t.good + t.lost == n}");
+    println(f"some lost: {t.lost > 0}");
+    return 0;
+}

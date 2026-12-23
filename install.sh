@@ -100,6 +100,12 @@ if [ ! -f "$TARGET/keys/resid-ed25519.key" ]; then
     (cd "$TARGET" && "$TARGET/bin/residc" keygen keys > /dev/null)
 fi
 
+# The GPU host, which a program that opens a GPU pins (lib/gpu.resid).
+if ! "$SCRIPT_DIR/tools/gpu/build-host.sh" "$TARGET" "$TARGET/bin/stage2.bin" > /dev/null 2>&1; then
+    rm -f "$TARGET/resid-gpu-host"
+    echo "  note: no GPU host (it links the system C library's development files); programs that use lib/gpu.resid do not build. tools/gpu/build-host.sh $TARGET says why" >&2
+fi
+
 # The package tools, built by the installed compiler: resid-manifest
 # (resolve, depmap, build, test), resid-pkg (pack, sign, publish, serve)
 # and resid-fetch (one artifact over https).

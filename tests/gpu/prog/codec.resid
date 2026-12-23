@@ -1,0 +1,77 @@
+// The wire between a program and its GPU host (tools/resid-gpugen): every
+// command comes back as it was sent, any bytes at all decode to a value or
+// an error, and what decodes is what the encoder writes for it.
+import "gpu_wire.resid";
+import "host/gpu_decode.resid";
+
+Int rnd(Int s) {
+    Int a = s ^ ((s & 281474976710655) << 13);
+    Int b = a ^ ((a >> 7) & 144115188075855871);
+    return (b ^ ((b & 70368744177663) << 17)) & 4611686018427387903;
+}
+
+// One that lies near a field's ends as often as not.
+Int num(Int s, Int most) { return if (s % 4 == 0) { most } else if (s % 4 == 1) { 0 } else if (most > 4294967295) { s } else { s % (most + 1) }; }
+
+Int u32m() { return 4294967295; }
+Int u64m() { return 9223372036854775807; }
+
+List(Int) nums(Int n, Int s, ListBuf(Int) acc) { return if (n <= 0) { acc.finish() } else { nums(n - 1, rnd(s), acc.push(num(s >> 8, u32m()))) }; }
+
+GpuCmd made(Int s) {
+    Int a = rnd(s); Int b = rnd(a); Int c = rnd(b); Int d = rnd(c);
+    Int k = s % 5;
+    if (k == 0) { return CmdMakeBuffer(GpuMakeBuffer {.buf = num(a, u32m()), .bytes = num(b, u64m())}); }
+    if (k == 1) { return CmdDropBuffer(GpuDropBuffer {.buf = num(a, u32m())}); }
+    if (k == 2) { return CmdUpload(GpuUpload {.from = num(a, u64m()), .buf = num(b, u32m()), .at = num(c, u64m()), .bytes = num(d, u64m())}); }
+    if (k == 3) { return CmdDownload(GpuDownload {.buf = num(a, u32m()), .at = num(b, u64m()), .to = num(c, u64m()), .bytes = num(d, u64m())}); }
+    return CmdDispatch(GpuDispatch {.kernel = gpu_kernel_saxpy(), .x = num(a, u32m()), .y = num(b, u32m()), .z = num(c, u32m()), .bufs = nums(d % 9, d, ListBuf())});
+}
+
+List(GpuCmd) many(Int n, Int s, ListBuf(GpuCmd) acc) { return if (n <= 0) { acc.finish() } else { many(n - 1, rnd(rnd(s)), acc.push(made(s))) }; }
+
+List(UInt(8)) enc(List(GpuCmd) cs) { return match (gpu_encode(cs)) { Ok(b) => b, Err(_) => [] }; }
+
+// Encoded, decoded and encoded again: the same bytes.
+Bool trips(Int left, Int s) {
+    if (left <= 0) { return true; }
+    List(GpuCmd) cs = many(1 + s % 6, s, ListBuf());
+    List(UInt(8)) b = enc(cs);
+    Bool good = match (gpu_decode(b, 0)) { Ok(ds) => ds.len() == cs.len() && f"{ds}" == f"{cs}" && same(enc(ds), b, 0), Err(_) => false };
+    if (!good) { return false; }
+    return trips(left - 1, rnd(s));
+}
+
+ListBuf(UInt(8)) noise(Int n, Int s, ListBuf(UInt(8)) acc) { return if (n <= 0) { acc } else { noise(n - 1, rnd(s), acc.push((UInt(8)) (if (s % 3 == 0) { s >> 20 } else { (s >> 20) % 9 } & 255))) }; }
+
+// Good bytes, one of them changed, or cut short; or noise.
+List(UInt(8)) bent(Int s) {
+    if (s % 5 == 0) { return noise((s >> 4) % 200, rnd(s), ListBuf()).finish(); }
+    List(UInt(8)) b = enc(many(1 + s % 3, rnd(s), ListBuf()));
+    Int at = (s >> 10) % b.len();
+    return if (s % 5 == 1) { b[0..at] } else { b.with(at, (UInt(8)) ((s >> 30) & 255)) };
+}
+
+Bool same(List(UInt(8)) a, List(UInt(8)) b, Int i) { return a.len() == b.len() && (i >= a.len() || (a[i] == b[i] && same(a, b, i + 1))); }
+
+type Seen = { Int ok; Int bad; Int wrong; };
+
+Seen fuzz(Int left, Int s, Seen t) {
+    if (left <= 0) { return t; }
+    List(UInt(8)) b = bent(s);
+    Int how = match (gpu_decode(b, 0)) { Err(_) => 0, Ok(cs) => if (same(enc(cs), b, 0)) { 1 } else { 2 } };
+    return fuzz(left - 1, rnd(s), Seen {.ok = t.ok + min(how, 1), .bad = t.bad + 1 - min(how, 1), .wrong = t.wrong + how / 2});
+}
+
+Str why(List(GpuCmd) cs) { return match (gpu_encode(cs)) { Ok(_) => "taken", Err(e) => f"{e.at}: {e.why}" }; }
+
+Int main() {
+    println(f"there and back: {trips(20000, 88172645463325252 & 4611686018427387903)}");
+    Seen t = fuzz(100000, 1181783497276652981, Seen {.ok = 0, .bad = 0, .wrong = 0});
+    println(f"any bytes: some taken {t.ok > 1000}, some refused {t.bad > 1000}, taken for others {t.wrong}");
+    println(why([made(0), CmdDropBuffer(GpuDropBuffer {.buf = -1})]));
+    println(why([CmdMakeBuffer(GpuMakeBuffer {.buf = 1, .bytes = -1})]));
+    println(why([CmdDispatch(GpuDispatch {.kernel = gpu_kernel_saxpy(), .x = 1, .y = 1, .z = 1, .bufs = [1, 2, 3, 4, 5, 6, 7, 8, 9]})]));
+    println(why([CmdDispatch(GpuDispatch {.kernel = gpu_kernel_saxpy(), .x = 1, .y = 1, .z = 1, .bufs = [1, 4294967296]})]));
+    return 0;
+}

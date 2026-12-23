@@ -1,0 +1,6 @@
+there and back: true
+any bytes: some taken true, some refused true, taken for others 0
+1: DropBuffer: buf
+0: MakeBuffer: bytes
+0: Dispatch: bufs
+0: Dispatch: bufs

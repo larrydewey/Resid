@@ -1,0 +1,21 @@
+// A program that gave up its files and network still has its GPU: only its
+// launcher starts anything.
+import "gpu.resid";
+
+@requires(gpu)
+Result(Str, GpuError) trip() {
+    Gpu g = gpu_open()?;
+    GpuArena a = gpu_put(gpu_arena(g, 4096)?, 0, [1, 2, 3])?;
+    GpuTicket t = gpu_submit(g, Some(a), [])?;
+    GpuDone d = gpu_wait(g, t, 5000)?;
+    Some(b) = d.arena;
+    return Ok(f"{gpu_get(b, 0, 3)?}, closed {gpu_close(g)}");
+}
+
+@requires(gpu, process)
+Int main() {
+    List(Str) none = [];
+    println(f"confined: {resid_sandbox_confine(none, none)}");
+    println(match (trip()) { Ok(s) => s, Err(e) => gpu_error_text(e) });
+    return 0;
+}

@@ -10,8 +10,9 @@
 // made (gpu_host.resid), and the program takes a host's bytes only from
 // the pid the launcher named, a launcher's only from the child it forked.
 //
-// Nothing reaches these entries yet but the tests' C harness: the `gpu`
-// provider and the compiler's hook are phase P4.
+// The compiler puts resid_gpu_launcher first in main of a program that
+// calls resid_gpu_open (compiler/foreign.resid, gpu_hook_main); gpu.resid
+// is the program's side of a running host.
 import "mem.resid";
 import "libc.resid";
 import "malloc.resid";
@@ -38,11 +39,11 @@ Int gl_no_answer() { return 7; }       // the host refused, or did not answer
 // ─── Messages with credentials and at most one descriptor ────────────
 // The last message read: 0 its sender's pid (-1: not one with this
 // process's uid and gid), 8 the descriptor it carried or -1.
-Int gl_got() { return resid_raw_tls("gl_got", 16); }
+pub Int gl_got() { return resid_raw_tls("gl_got", 16); }
 
 // One message of at most n bytes at p, before the deadline: its length, 0
 // at the end, -1 on an error or past the deadline.
-Int gl_recv(Int fd, Int p, Int n, Int dl) {
+pub Int gl_recv(Int fd, Int p, Int n, Int dl) {
     if (hs_poll(fd, 1, dl) == 0) { return 0 - 1; }
     Int m = resid_raw_tls("gl_msg", 160);
     _ = resid_raw_fill(m, 0, 160);
@@ -88,7 +89,7 @@ Int gl_uid() { return resid_raw_syscall(102, 0, 0, 0, 0, 0, 0); }
 Int gl_gid() { return resid_raw_syscall(104, 0, 0, 0, 0, 0, 0); }
 
 // Send the n bytes at p as one message, with descriptor `pass` unless -1.
-Bool gl_send(Int fd, Int p, Int n, Int pass) {
+pub Bool gl_send(Int fd, Int p, Int n, Int pass) {
     Int m = resid_raw_tls("gl_out", 96);
     _ = resid_raw_fill(m, 0, 96);
     _ = st64(m + 56, p) + st64(m + 64, n) + st64(m + 16, m + 56) + st64(m + 24, 1);
@@ -224,13 +225,13 @@ Int gl_loop(Int g, Int b) {
     if (((ld32(p + 12) >> 16) & 65535) != 0) { return gl_end(g); }
     _ = gl_reap(g, 0);
     if (((ld32(p + 4) >> 16) & 65535) == 0) { return gl_loop(g, b); }
-    // Requests are two words: what, and for which host.
+    // Requests are two words: what, and for which host (4: how many bytes).
     Int n = gl_recv(3, b, 64, hs_deadline(1000));
     _ = gl_drop_fd();
     if (n != 16) { return gl_end(g); }
     Int op = ld64(b);
     Int e = if (op == 1) { 0 } else { gl_find(g, ld64(b + 8), 0) };
-    Bool ok = if (op == 1) { gl_start(g, b) } else if (e == 0) { gl_answer(b, 0 - 1, 0, 0, 0 - 1) } else { gl_ask(g, b, op, e) };
+    Bool ok = if (op == 1) { gl_start(g, b) } else if (op == 4) { gl_memory(b) } else if (e == 0) { gl_answer(b, 0 - 1, 0, 0, 0 - 1) } else { gl_ask(g, b, op, e) };
     return if (ok) { gl_loop(g, b) } else { gl_end(g) };
 }
 
@@ -289,6 +290,27 @@ Bool gl_ask(Int g, Int b, Int op, Int e) {
     if (op != 2 && op != 3) { return false; }
     _ = if (op == 2) { if (gl_kill(e)) { 1 } else { 0 } } else { gl_reap1(e) };
     return gl_answer(b, if (ld64(e + 16) >= 0) { 1 } else { 0 }, ld64(e), ld64(e + 24), 0 - 1);
+}
+
+// Op 4: memory for the program and a host to share, passed with the
+// answer. The launcher makes it so that neither has to trust the other's:
+// sealed at its size, it can be neither cut short under a reader nor
+// swapped for a file (shm_adopt, on both sides).
+Bool gl_memory(Int b) {
+    Int n = ld64(b + 8);
+    Int fd = if (n <= 0 || n > 268435456) { 0 - 1 } else { gl_sealed(n) };
+    Bool ok = gl_answer(b, if (fd >= 0) { 0 } else { gl_no_start() }, n, 0, fd);
+    return (if (fd >= 0) { sys_close(fd) * 0 } else { 0 }) == 0 && ok;
+}
+
+// memfd_create(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL; without
+// the last before 6.3), its size, F_ADD_SEALS SEAL | SHRINK | GROW.
+Int gl_sealed(Int n) {
+    Int m0 = resid_raw_syscall(319, resid_raw_addr("resid-gpu"), 1 | 2 | 8, 0, 0, 0, 0);
+    Int m = if (m0 == 0 - 22) { resid_raw_syscall(319, resid_raw_addr("resid-gpu"), 1 | 2, 0, 0, 0, 0) } else { m0 };
+    if (m < 0) { return 0 - 1; }
+    Bool ok = resid_raw_syscall(77, m, n, 0, 0, 0, 0) == 0 && resid_raw_syscall(72, m, 1033, 7, 0, 0, 0) == 0;
+    return if (ok) { m } else { sys_close(m) * 0 - 1 };
 }
 
 Bool gl_answer(Int b, Int st, Int x, Int y, Int pass) {
@@ -474,7 +496,7 @@ pub Int gl_open(Int out) {
 @export("resid_gpu_host_answer", "i8(i64,i64,i64)")
 pub Int rt_gpu_host_answer(Int fd, Int pid, Int ms) { return if (gl_challenge(fd, pid, hs_deadline(ms))) { 1 } else { 0 }; }
 
-Bool gl_challenge(Int fd, Int pid, Int dl) {
+pub Bool gl_challenge(Int fd, Int pid, Int dl) {
     Int b = xmalloc(16);
     Bool ok = gl_read_from(fd, pid, b, 0, 16, dl) == 16 && hs_send_until(fd, b, 0, 16, dl);
     return c_free(b) * 0 == 0 && ok;
@@ -482,7 +504,7 @@ Bool gl_challenge(Int fd, Int pid, Int dl) {
 
 // n bytes from the host `pid`, before the deadline: the count, short at
 // the end or past the deadline. Bytes from anyone else end it, dropped.
-Int gl_read_from(Int fd, Int pid, Int p, Int i, Int n, Int dl) {
+pub Int gl_read_from(Int fd, Int pid, Int p, Int i, Int n, Int dl) {
     if (i >= n) { return i; }
     Int r = gl_recv(fd, p + i, n - i, dl);
     if (r <= 0) { return i; }
@@ -507,12 +529,19 @@ pub Int rt_gpu_host_kill(Int id) { return gl_status(2, id, 0); }
 @export("resid_gpu_host_state", "i64(i64,ptr)")
 pub Int rt_gpu_host_state(Int id, Int st) { return gl_status(3, id, st); }
 
+// (No allocation: a job that ran out of memory ends its hosts this way.)
 Int gl_status(Int op, Int id, Int st) {
-    Int b = xmalloc(24);
+    Int b = resid_raw_tls("gl_ask", 24);
     Bool ok = gl_call(op, id, b);
     Int r = if (ok) { ld64(b) } else { 0 - 1 };
     _ = if (ok && st != 0) { st64(st, ld64(b + 16)) } else { 0 };
-    return c_free(b) * 0 + r;
+    return r;
+}
+
+// `n` bytes of sealed memory from the launcher: its descriptor, or -1.
+pub Int gl_shared(Int n) {
+    Int b = resid_raw_tls("gl_ask", 24);
+    return if (gl_call(4, n, b) && ld64(b) == 0) { ld64(gl_got() + 8) } else { 0 - 1 };
 }
 
 @export("resid_gpu_host_close", "void(i64)")

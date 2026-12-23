@@ -215,6 +215,10 @@ pub Int spawn_entry(Int a) {
     _ = st64(tw, if (sp_lm(a)) { 1 } else { if (ld64(a + 1008) != sp_ends()) { ld64(ld64(a + 1008) + 144) } else { ot } });
     _ = st64(sp_job_catch(), 0);
     _ = spawn_entry_in(a, j);
+    // GPU devices the job opened and did not close (gpu.resid, which sets
+    // this word once a program opens one).
+    Int ge = ld64(resid_raw_global("rt_gpu_job_end", 8));
+    _ = if (ge != 0) { resid_raw_call2(ge, sp_job_id(a), 0) } else { 0 };
     _ = sp_rl_drop_since(m) + st64(sp_job_catch(), oc) + st64(pw, op) + st64(tw, ot);
     _ = if (rt_audit_on()) { sp_rl_audit(m) } else { 0 };
     _ = file_owner_set(ow);

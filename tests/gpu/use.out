@@ -1,0 +1,28 @@
+a name: true, Vulkan 1.3 or later: true
+used up by a put: not this job's GPU object, or one already given away
+past the end: out of range
+before the start: out of range
+read past the end: out of range
+no size: out of range
+too large: out of range
+written in flight: not this job's GPU object, or one already given away
+given away twice: not this job's GPU object, or one already given away
+ended in flight: false
+waited for twice: not this job's GPU object, or one already given away
+back with its bytes: [0, 0, 1, 2, 3]
+ended: true, again: false
+a command: 0, not supported yet
+past its arena: 0, out of range
+a number no field holds: command 1: DropBuffer: buf
+an arena of another device: not this job's GPU object, or one already given away
+closed: true
+arenas made and ended: true
+submissions at once: 47
+an arena ended meanwhile: true
+closed after them: true
+arenas at once: 32
+closed: true, again: false
+used after: not this job's GPU object, or one already given away
+from another job: not this job's GPU object, or one already given away
+devices left open by jobs that ended: 10
+still this job's: true

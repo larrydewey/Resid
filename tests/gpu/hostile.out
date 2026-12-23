@@ -1,0 +1,25 @@
+a ring without seals: exit 125
+one that can shrink: exit 125
+one too short: exit 125
+one too long: exit 125
+a device: exit 125
+nothing: exit 125
+an unknown kind: exit 125
+a length of 0: exit 125
+a length below the header: exit 125
+a header alone: exit 125
+more than was written: exit 125
+more than the ring: exit 125
+an arena it was not given: exit 125
+arena number 33: exit 125
+arena number -1: exit 125
+an arena twice: exit 125
+the end of an arena it was not given: exit 125
+an arena with no descriptor: exit 125
+the ring's descriptor for an arena: exit 125
+a count off its step: exit 125
+a count past the ring: exit 125
+a count that is negative: exit 125
+a count that goes back: exit 125
+completions read before they were written: exit 125
+an arena shorter than said: answered, status 6
