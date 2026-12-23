@@ -27,6 +27,20 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzk. Shared memory in one file (2026-12-23)
+
+Phase S1 of `PLAN-gpu-host.md` (branch `claude/gpu-host-plan`). Memory another
+process can write is reached only in `runtime/rt/shm.resid`: copies in inline
+assembly, acquire and release words, a seq_cst exchange, and a sleep/wake
+protocol on it that loses no wake. The rest of the runtime holds handles. The
+display's frame writers moved there (they used plain stores and memmove, under
+the table's lock); a copy now pins its mapping and runs outside the lock, and
+mappings count against `RESID_MEM_LIMIT`. `fam_gpu` marks the GPU host's
+sockets. Nothing of it is a builtin yet. `tools/check_shm_ops.py` holds the
+file to its operations; `tests/runtime/shm_ops.c` runs on x86-64 and under
+qemu-aarch64. Not run on ARM hardware.
+
+
 ### 0zzj. Words threads hand to each other, ordered on ARM (2026-12-23)
 
 - **Seven locks were freed by a plain store** (`chal`, `fx_unlock`, the heap's

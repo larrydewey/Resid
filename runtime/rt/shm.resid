@@ -1,0 +1,318 @@
+// Shared memory: the one file that holds addresses other processes can
+// write (PLAN-gpu-host.md §4). A window server reads frames here, and the
+// GPU host reads commands and answers through it.
+//
+// Another process may change any byte at any moment, so nothing here is
+// read or written with a plain load, store or memmove: LLVM may read the
+// source of one twice or treat a racing read as undefined. Every access
+// is one of the operations under "Access" below; tools/check_shm_ops.py
+// holds this file to that. The rest of the runtime sees handles, never an
+// address.
+//
+// A mapping is a slot of a fixed table of 64:
+//   0 generation, 8 fd, 16 bytes, 24 address (0: the slot is free),
+//   32 calls using it now, 40 freed (1: gone once nobody uses it).
+// A handle is generation * 64 + slot + 1: a free bumps the generation, so
+// a stale handle no longer matches, and one is only ever compared. The
+// table's lock is held to look a handle up and to let it go, never while
+// bytes are copied: a 16 MB upload does not hold up another mapping.
+
+Int shm_tab() { return resid_raw_global("rt_disp_shm", 3072); }
+Int shm_slot(Int i) { return shm_tab() + i * 48; }
+Int shm_lock() { return fx_lock(resid_raw_global("rt_disp_shm_lock", 8)); }
+Int shm_unlock() { return fx_unlock(resid_raw_global("rt_disp_shm_lock", 8)); }
+Int shm_pages(Int bytes) { return (bytes + 4095) & (0 - 4096); }
+
+// The live slot `h` names, or 0. Called with the lock held.
+Int shm_find(Int h) {
+    if (h <= 0) { return 0; }
+    Int e = shm_slot((h - 1) & 63);
+    Int g = (h - 1) >> 6;
+    return if (g != 0 && ld64(e) == g && ld64(e + 24) != 0 && ld64(e + 40) == 0) { e } else { 0 };
+}
+
+// The first unused slot from `i`, or -1. Called with the lock held.
+Int shm_free_slot(Int i) {
+    if (i >= 64) { return 0 - 1; }
+    return if (ld64(shm_slot(i) + 24) == 0) { i } else { shm_free_slot(i + 1) };
+}
+
+// Is `fd` a live mapping's descriptor? Called with the lock held.
+Bool shm_has_fd(Int fd, Int i) {
+    if (i >= 64) { return false; }
+    Int e = shm_slot(i);
+    if (ld64(e + 24) != 0 && ld64(e + 40) == 0 && ld64(e + 8) == fd) { return true; }
+    return shm_has_fd(fd, i + 1);
+}
+
+// A close-on-exec duplicate of a live mapping's descriptor, or -1.
+pub Int shm_dup_fd(Int fd) {
+    _ = shm_lock();
+    Int d = if (shm_has_fd(fd, 0)) { resid_raw_syscall(72, fd, 1030, 0, 0, 0, 0) } else { 0 - 1 };   // F_DUPFD_CLOEXEC
+    _ = shm_unlock();
+    return if (d >= 0) { d } else { 0 - 1 };
+}
+
+// The slot of handle h, counted as in use until shm_unpin; or 0.
+Int shm_pin(Int h) {
+    _ = shm_lock();
+    Int e = shm_find(h);
+    _ = if (e != 0) { st64(e + 32, ld64(e + 32) + 1) } else { 0 };
+    return shm_unlock() * 0 + e;
+}
+
+// The last user of a freed mapping unmaps it.
+Int shm_unpin(Int e) {
+    _ = shm_lock();
+    Int n = ld64(e + 32) - 1;
+    _ = st64(e + 32, n);
+    _ = if (n == 0 && ld64(e + 40) != 0) { shm_drop(e) } else { 0 };
+    return shm_unlock() * 0;
+}
+
+// Unmap, close and give the bytes back to the budget; the slot is free.
+// Called with the lock held, when nobody uses the mapping.
+Int shm_drop(Int e) {
+    _ = resid_raw_syscall(11, ld64(e + 24), ld64(e + 16), 0, 0, 0, 0);   // munmap
+    _ = sys_close(ld64(e + 8)) + mem_give(shm_pages(ld64(e + 16)));
+    return st64(e + 8, 0) + st64(e + 16, 0) + st64(e + 24, 0) + st64(e + 40, 0) + st64(e, ld64(e) + 1);
+}
+
+// Does [off, off + len) lie in slot e's mapping?
+Bool shm_in(Int e, Int off, Int len) {
+    if (off < 0 || len < 0) { return false; }
+    Int size = ld64(e + 16);
+    return off <= size && len <= size - off;
+}
+
+// ─── Access ──────────────────────────────────────────────────────────
+// at() makes an address another process can write. It is named only inside
+// the calls below, each of which reads or writes every byte exactly once.
+
+Int at(Int e, Int off) { return ld64(e + 24) + off; }
+
+// A racing writer leaves any mix of old and new bytes in the copy.
+Int shm_read(Int dst, Int e, Int off, Int n) { return if (n > 0) { resid_raw_copy_shared(dst, at(e, off), n) } else { 0 }; }
+Int shm_write(Int e, Int off, Int src, Int n) { return if (n > 0) { resid_raw_copy_shared(at(e, off), src, n) } else { 0 }; }
+
+// Atomic words need their own alignment: AArch64 faults on another, and
+// so a wrong offset ends the program on both.
+Int shm_word(Int e, Int off, Int w) {
+    if (off % w != 0) { return rt_abort("shared memory: an atomic word at a misaligned offset"); }
+    return if (shm_in(e, off, w)) { off } else { rt_abort("shared memory: a word outside the mapping") };
+}
+
+Int shm_load64(Int e, Int off) { return resid_raw_loada64(at(e, shm_word(e, off, 8))); }
+Int shm_store64(Int e, Int off, Int v) { return resid_raw_storer64(at(e, shm_word(e, off, 8)), v); }
+Int shm_xchg64(Int e, Int off, Int v) { return resid_raw_xchg(at(e, shm_word(e, off, 8)), v); }
+// FUTEX_WAIT and FUTEX_WAKE without the private flag: across processes.
+Int shm_futex_wait(Int e, Int off, Int v, Int ts) { return resid_raw_syscall(202, at(e, shm_word(e, off, 8)), 0, v, ts, 0, 0); }
+Int shm_futex_wake(Int e, Int off) { return resid_raw_syscall(202, at(e, shm_word(e, off, 8)), 1, 2147483647, 0, 0, 0); }
+
+// ─── Mappings ────────────────────────────────────────────────────────
+// A shared mapping of `bytes` (at most 256 MB), or 0: also when all 64
+// slots are taken, or when it does not fit the memory budget, which it
+// counts against until it is unmapped.
+@export("resid_disp_shm_new", "i64(i64)")
+pub Int rt_disp_shm_new(Int bytes) {
+    if (bytes <= 0 || bytes > 268435456 || !mem_try_take(shm_pages(bytes))) { return 0; }
+    Int h = shm_make(bytes);
+    _ = if (h == 0) { mem_give(shm_pages(bytes)) } else { 0 };
+    return h;
+}
+
+Int shm_make(Int bytes) {
+    Int fd = resid_raw_syscall(319, resid_raw_addr("resid-shm"), 1 | 2, 0, 0, 0, 0);   // memfd_create, CLOEXEC | ALLOW_SEALING
+    if (fd < 0) { return 0; }
+    if (resid_raw_syscall(77, fd, bytes, 0, 0, 0, 0) != 0) { return sys_close(fd) * 0; }   // ftruncate
+    Int a = resid_raw_syscall(9, 0, bytes, 3, 1, fd, 0);                              // mmap, PROT_READ|WRITE, MAP_SHARED
+    if (a < 0) { return sys_close(fd) * 0; }
+    _ = shm_lock();
+    Int s = shm_free_slot(0);
+    if (s < 0) {
+        _ = shm_unlock();
+        _ = resid_raw_syscall(11, a, bytes, 0, 0, 0, 0);   // munmap
+        return sys_close(fd) * 0;
+    }
+    Int e = shm_slot(s);
+    Int g = if (ld64(e) == 0) { 1 } else { ld64(e) };
+    _ = st64(e, g) + st64(e + 8, fd) + st64(e + 16, bytes) + st64(e + 24, a) + st64(e + 32, 0) + st64(e + 40, 0);
+    return shm_unlock() * 0 + g * 64 + s + 1;
+}
+
+// The descriptor to pass to the window server, or -1.
+@export("resid_disp_shm_fd", "i64(i64)")
+pub Int rt_disp_shm_fd(Int h) {
+    _ = shm_lock();
+    Int e = shm_find(h);
+    Int fd = if (e != 0) { ld64(e + 8) } else { 0 - 1 };
+    return shm_unlock() * 0 + fd;
+}
+
+// The handle is dead afterwards; using it again is refused, not undefined.
+// The mapping goes when the last call copying through it ends.
+@export("resid_disp_shm_free", "i8(i64)")
+pub Int rt_disp_shm_free(Int h) {
+    _ = shm_lock();
+    Int e = shm_find(h);
+    _ = if (e == 0) { 0 } else { if (ld64(e + 32) == 0) { shm_drop(e) } else { st64(e + 40, 1) } };
+    return shm_unlock() * 0 + (if (e != 0) { 1 } else { 0 });
+}
+
+// ─── Lists in and out ────────────────────────────────────────────────
+// `len` bytes of `px` at `off` inside the mapping. False when the handle
+// is not one of ours, or the range runs past its end: a frame is written
+// into the mapping, never outside it.
+@export("resid_disp_shm_put", "i8(i64,i64,ptr,i64)")
+pub Int rt_disp_shm_put(Int h, Int off, Int l, Int len0) {
+    Int len = clamp(len0, 0, c_list_len(l));
+    Int buf = if (lbytes(l)) { 0 } else { xmalloc(shm_piece(len)) };
+    Int e = shm_pin(h);
+    if (e == 0) { return if (buf != 0) { c_free(buf) * 0 } else { 0 }; }
+    Bool ok = shm_in(e, off, len);
+    _ = if (!ok) { 0 } else { if (buf == 0) { shm_write(e, off, bl_data(l), len) } else { put_pieces(e, off, l, 0, len, 1, buf) } };
+    _ = if (buf != 0) { c_free(buf) } else { 0 };
+    return shm_unpin(e) + (if (ok) { 1 } else { 0 });
+}
+
+// `n` pixels of `px`, from element `first` on, at byte `off` inside the
+// mapping: each element's low 32 bits, little-endian, so a List(UInt(32))
+// of ARGB words lands as the ARGB32 a window server reads, and a
+// List(Int(32)) or List(Float(32)) (packed: one copy) as the int[] or
+// float[] a GPU does. False when the handle is not one of ours, the range
+// of elements is not in the list, or the bytes would run past the
+// mapping's end.
+@export("resid_disp_shm_put32", "i8(i64,i64,ptr,i64,i64)")
+pub Int rt_disp_shm_put32(Int h, Int off, Int l, Int first, Int n) {
+    Int ln = c_list_len(l);
+    if (first < 0 || n < 0 || first > ln || n > ln - first) { return 0; }
+    Int buf = if (ult(ltype(l) - 6, 2)) { 0 } else { xmalloc(shm_piece(n * 4)) };
+    Int e = shm_pin(h);
+    if (e == 0) { return if (buf != 0) { c_free(buf) * 0 } else { 0 }; }
+    // n is at most a list's length, so n * 4 does not wrap.
+    Bool ok = shm_in(e, off, n * 4);
+    _ = if (!ok) { 0 } else { if (buf == 0) { shm_write(e, off, bl_data(l) + first * 4, n * 4) } else { put_pieces(e, off, l, first, n, 4, buf) } };
+    _ = if (buf != 0) { c_free(buf) } else { 0 };
+    return shm_unpin(e) + (if (ok) { 1 } else { 0 });
+}
+
+// A list whose elements do not lie as the mapping wants them goes in by
+// pieces of at most 64 KB, converted in private memory (buf, made before
+// the mapping is held: an allocation may abort).
+Int shm_piece(Int n) { return clamp(n, 1, 65536); }
+
+Int put_pieces(Int e, Int off, Int l, Int first, Int n, Int w, Int buf) {
+    if (n <= 0) { return 0; }
+    Int m = min(n, 65536 / w);
+    _ = if (w == 1) { piece_bytes(l, buf, first, 0, m) } else { piece_words(l, buf, first, m) };
+    _ = shm_write(e, off, buf, m * w);
+    return put_pieces(e, off + m * w, l, first + m, n - m, w, buf);
+}
+
+Int piece_bytes(Int l, Int buf, Int first, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st8(buf + i, slot_int(l, c_list_get(l, first + i)) & 255);
+    return piece_bytes(l, buf, first, i + 1, n);
+}
+
+Int piece_words(Int l, Int buf, Int first, Int n) {
+    // Float(32) elements in 8-byte slots (a list the runtime made).
+    if (ltype(l) == 2) { return piece_floats(buf, l, first, 0, n); }
+    return if (lflat(l) && lraw(l) && !lpk(l)) { piece_slots(buf, lroot(l) + 24 + first * 8, 0, n) } else { piece_list(buf, l, first, 0, n) };
+}
+
+Int piece_floats(Int dst, Int l, Int first, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = resid_raw_storef32(dst + i * 4, c_list_get(l, first + i));
+    return piece_floats(dst, l, first, i + 1, n);
+}
+
+Int piece_slots(Int dst, Int src, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st32(dst + i * 4, ld64(src + i * 8));
+    return piece_slots(dst, src, i + 1, n);
+}
+
+Int piece_list(Int dst, Int l, Int first, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st32(dst + i * 4, slot_int(l, c_list_get(l, first + i)));
+    return piece_list(dst, l, first, i + 1, n);
+}
+
+// ─── For the GPU host's rings (PLAN-gpu-host.md §4, §7) ──────────────
+// Not builtins: no program can name them. Phase P4 calls them; until then
+// tests/runtime/shm_*.c does.
+
+// n elements of packed kind k (4 bytes, 6 Int(32), 7 Float(32)) at byte
+// off, as a list; an empty one when the range or the handle is wrong.
+@export("resid_shm_get", "ptr(i64,i64,i64,i64)")
+pub Int rt_shm_get(Int h, Int off, Int n, Int k) {
+    if (n <= 0 || n > 268435456 || (k != 4 && k != 6 && k != 7)) { return bl_hdr(0, 0 - 1, 0, if (k == 6 || k == 7) { k } else { 4 }); }
+    // Made before the mapping is held: an allocation may abort.
+    Int f = bl_flat_new(n, k);
+    Int e = shm_pin(h);
+    Int b = n << pk_sh(k);
+    Bool ok = e != 0 && shm_in(e, off, b);
+    _ = if (ok) { shm_read(f + 24, e, off, b) } else { 0 };
+    _ = if (e != 0) { shm_unpin(e) } else { 0 };
+    if (!ok) { return bl_hdr(0, 0 - 1, 0, k); }
+    _ = st64(f, n) + st64(f + 16, n);
+    return bl_hdr(n, 0 - 1, f, k);
+}
+
+// The word at off: -1 with no such mapping. A word published here with
+// resid_shm_store is seen after everything written before it.
+@export("resid_shm_load", "i64(i64,i64)")
+pub Int rt_shm_load(Int h, Int off) {
+    Int e = shm_pin(h);
+    if (e == 0) { return 0 - 1; }
+    Int v = shm_load64(e, off);
+    return shm_unpin(e) + v;
+}
+
+@export("resid_shm_store", "i8(i64,i64,i64)")
+pub Int rt_shm_store(Int h, Int off, Int v) {
+    Int e = shm_pin(h);
+    if (e == 0) { return 0; }
+    _ = shm_store64(e, off, v);
+    return shm_unpin(e) + 1;
+}
+
+// Sleeping and waking. The sleeper sets the flag, looks at the index once
+// more, and sleeps while the flag is 1; the waker publishes the index,
+// takes the flag, and wakes if it was set. Both exchange the same word, so
+// one of the two comes first: a flag set first is seen by the waker, and
+// one taken first shows the sleeper the new index.
+
+// Until the word at idx is not `seen`, up to `ms`: true when it changed.
+// The other side can write anything to the flag, so a wake is only a hint;
+// the deadline holds whatever it does.
+@export("resid_shm_wait", "i8(i64,i64,i64,i64,i64)")
+pub Int rt_shm_wait(Int h, Int idx, Int flag, Int seen, Int ms) {
+    Int e = shm_pin(h);
+    if (e == 0) { return 0; }
+    Bool ok = shm_sleep(e, idx, flag, seen, rt_clock_monotonic_ns() + clamp(ms, 0, 86400000) * 1000000);
+    return shm_unpin(e) + (if (ok) { 1 } else { 0 });
+}
+
+Bool shm_sleep(Int e, Int idx, Int flag, Int seen, Int end) {
+    if (shm_load64(e, idx) != seen) { return true; }
+    Int left = end - rt_clock_monotonic_ns();
+    if (left <= 0) { return false; }
+    _ = shm_xchg64(e, flag, 1);
+    if (shm_load64(e, idx) != seen) { return shm_xchg64(e, flag, 0) * 0 == 0; }
+    Int ts = resid_raw_tls("rt_shm_ts", 16);
+    _ = st64(ts, left / 1000000000) + st64(ts + 8, left % 1000000000);
+    _ = shm_futex_wait(e, flag, 1, ts);
+    return shm_sleep(e, idx, flag, seen, end);
+}
+
+// Publish v at idx and wake whoever sleeps on flag.
+@export("resid_shm_publish", "i8(i64,i64,i64,i64)")
+pub Int rt_shm_publish(Int h, Int idx, Int flag, Int v) {
+    Int e = shm_pin(h);
+    if (e == 0) { return 0; }
+    _ = shm_store64(e, idx, v);
+    _ = if (shm_xchg64(e, flag, 0) != 0) { shm_futex_wake(e, flag) } else { 0 };
+    return shm_unpin(e) + 1;
+}

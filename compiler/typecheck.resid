@@ -2590,7 +2590,7 @@ ERes raw_sig(Str name, Str op, Str argtys, Int argc, Int pos) {
 }
 
 Str want0(Str op) {
-    Str want = if (str_starts_with(op, "load")) { "Int" } else { if (str_starts_with(op, "store") || op == "fetch_add") { "Int,Int" } else { if (op == "copy" || op == "fill" || op == "cas") { "Int,Int,Int" } else { if (op == "syscall") { "Int,Int,Int,Int,Int,Int,Int" } else { if (op == "str" || op == "bits_f64") { "Int" } else { if (op == "f64_bits") { "Float" } else { if (op == "global" || op == "tls") { "Str,Int" } else { if (op == "fn") { "Str" } else { if (op == "call2") { "Int,Int,Int" } else { if (op == "addr") { "*" } else { if (op == "table") { "List(Int)" } else { if (op == "f128_bits") { "Float(128)" } else { if (op == "bits_f128") { "Int(128)" } else { "?" } } } } } } } } } } } } };
+    Str want = if (str_starts_with(op, "load")) { "Int" } else { if (str_starts_with(op, "store") || op == "fetch_add" || op == "xchg") { "Int,Int" } else { if (op == "copy" || op == "copy_shared" || op == "fill" || op == "cas") { "Int,Int,Int" } else { if (op == "syscall") { "Int,Int,Int,Int,Int,Int,Int" } else { if (op == "str" || op == "bits_f64") { "Int" } else { if (op == "f64_bits") { "Float" } else { if (op == "global" || op == "tls") { "Str,Int" } else { if (op == "fn") { "Str" } else { if (op == "call2") { "Int,Int,Int" } else { if (op == "addr") { "*" } else { if (op == "table") { "List(Int)" } else { if (op == "f128_bits") { "Float(128)" } else { if (op == "bits_f128") { "Int(128)" } else { "?" } } } } } } } } } } } } };
     return want;
 }
 
