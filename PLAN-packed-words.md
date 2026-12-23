@@ -67,10 +67,29 @@ wipe in `device.resid`, and `rt_list_take`.
 
 ## Measurements
 
-Before (this branch's base) and after, same machine, same session: 1M
-elements built, summed, updated in place, copied to shared memory, handed
-to a region and back; peak memory; ML-DSA signing; and AWFY, which holds
-no such list and must not move.
+Before (`claude/thread-handover`, which this is built on) and after, on an
+otherwise idle 4-core cloud machine, runs interleaved, the best of nine.
+1,000,000 elements; milliseconds.
+
+| | `Int(32)` before | after | | `Float(32)` before | after | |
+|---|---:|---:|---:|---:|---:|---:|
+| build | 9.8 | 5.8 | 1.7x | 5.3 | 3.3 | 1.6x |
+| sum, 10 times | 7.0 | 6.3 | 1.1x | 23.8 | 13.6 | 1.8x |
+| update every element, 10 times | 7.2 | 2.7 | 2.7x | 7.7 | 3.2 | 2.4x |
+| the same in regions, handed over and back | 6.4 | 3.5 | 1.8x | 6.6 | 3.5 | 1.9x |
+
+- **Peak memory** of a program that builds and sums 16,000,000 `Float(32)`:
+  264 MB before, 136 MB after.
+- **Into shared memory** (`resid_disp_shm_put32`): a packed list of 1,000,000
+  in about 0.35 ms, a `List(Float)` (8-byte slots, converted) in 0.7 ms.
+- **ML-DSA-65** (its secret polynomials are such lists), best of 12: key
+  generation 1.20 to 0.94 ms, signing 2.12 to 1.96, verifying 0.63 to 0.59.
+  Medians moved less than the spread between runs.
+- **`List(Int)` and `List(Float)`** in the first table's program: from 0.91x
+  to 1.18x, in both directions, so within noise. The IR of the AWFY harness
+  is the same but for declarations.
+
+Not measured: ARM.
 
 ## Order
 

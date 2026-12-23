@@ -10542,6 +10542,15 @@ Bool lo_has_kids(Kg g, Int id, Int i, LV lov) {
     return lo_has_kids(g, id, i + 1, lov);
 }
 
+// Whether anything under id names v at all, a field read `v.f` included
+// (for lo_has that is no mention of the whole v).
+Bool lo_names(Kg g, Int id, Str v) { return lo_here(g, id, v) || lo_names_kids(g, id, 0, v); }
+
+Bool lo_names_kids(Kg g, Int id, Int i, Str v) {
+    if (i >= g.ns[id].nk) { return false; }
+    return lo_names(g, kg_kid(g, id, i), v) || lo_names_kids(g, id, i + 1, v);
+}
+
 // lo_has, but an argument lo_skip_arg drops is no mention.
 Bool lo_has_l(Kg g, Int id, LV lov, LOP lop) {
     // Only a field item can be skipped over (lo_skip_arg).
@@ -11282,6 +11291,9 @@ pub LOP lo_program(Kg g, Int unit, Funcs fs, Bool reuse) {
 // mention per path after which nothing mentions v (a `return` ends the
 // path). A mention in a closure or spawn body, a shadowing name, or a
 // consuming mention in a loop it may repeat in, ends it.
+// In a body any mention counts, a field read too (lo_names; not lo_has,
+// for which `v.f` is no mention of v): the body keeps v's record and may
+// read it after the record was handed over.
 //
 // u, b and r are greatest fixed points over the program: they start true
 // and only fall. Lowering checks again, at every call that hands a
@@ -11342,7 +11354,7 @@ Bool su_hdr(SUC c, Str ty) { return c.lop.hdr.contains(strip_owned_cg(ty)); }
 SM su_m(SUC c, Int id, Str v) {
     Kg g = c.g;
     Str k = g.ns[id].kind;
-    if (k == "lambda" || k == "spawn") { return if (lo_has(g, id, lo_var(v, ""))) { sm_bad() } else { sm_none() }; }
+    if (k == "lambda" || k == "spawn") { return if (lo_names(g, id, v)) { sm_bad() } else { sm_none() }; }
     if (k == "field" && g.ns[id].nk > 0) {
         Int b = lo_unparen(g, kg_kid(g, id, 0));
         if (g.ns[b].kind == "ref" && g.ns[b].text == v) { return sm_read(); }
@@ -11543,7 +11555,7 @@ Bool su_rets_kids(SUC c, Int id, Int i) {
 Bool su_reads(SUC c, Int id, Str v) {
     Kg g = c.g;
     Str k = g.ns[id].kind;
-    if (k == "lambda" || k == "spawn") { return !lo_has(g, id, lo_var(v, "")); }
+    if (k == "lambda" || k == "spawn") { return !lo_names(g, id, v); }
     if (k == "field" && g.ns[id].nk > 0) {
         Int b = lo_unparen(g, kg_kid(g, id, 0));
         if (g.ns[b].kind == "ref" && g.ns[b].text == v) { return true; }
@@ -11958,7 +11970,7 @@ Bool ne_ok(Kg g, Int id, Str v, Funcs fs, Map(Str, Str) m) {
     Int n = g.ns[id].nk;
     Str t = g.ns[id].text;
     if (k == "field" && n > 0 && ne_ref(g, kg_kid(g, id, 0), v)) { return true; }
-    if (k == "lambda" || k == "spawn") { return !lo_has(g, id, lo_var(v, "")); }
+    if (k == "lambda" || k == "spawn") { return !lo_names(g, id, v); }
     if (k == "ret" && n > 0 && ne_tail(g, lo_unparen(g, kg_kid(g, id, 0)), v)) { return false; }
     Bool user = (k == "call" || k == "mcall") && fn_index(fs, t) >= 0;
     if (k == "mcall" && !user && t == "with" && n == 3 && ne_ref(g, kg_kid(g, id, 2), v)) { return ne_ok(g, kg_kid(g, id, 0), v, fs, m) && ne_ok(g, kg_kid(g, id, 1), v, fs, m); }
@@ -11988,7 +12000,7 @@ Bool ne_args(Kg g, Int id, Int i, Str mask, Bool all, Str v, Funcs fs, Map(Str, 
 Bool ne_tail(Kg g, Int e, Str v) {
     Str k = g.ns[e].kind;
     if (k == "call" || k == "mcall" || k == "callv") { return ne_argref(g, e, 0, v); }
-    if (k == "ifx" || k == "match" || k == "tern" || k == "bexpr" || k == "orelse" || k == "try") { return lo_has(g, e, lo_var(v, "")); }
+    if (k == "ifx" || k == "match" || k == "tern" || k == "bexpr" || k == "orelse" || k == "try") { return lo_names(g, e, v); }
     return false;
 }
 
