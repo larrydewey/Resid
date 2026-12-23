@@ -113,6 +113,12 @@ caught:
   ret i64 1
 }
 declare double @llvm.sqrt.f64(double)
+declare i64 @resid_foreign_open(ptr)
+declare i64 @resid_foreign_sym(i64, ptr, ptr)
+declare i64 @resid_foreign_proc(i64, i64, ptr, ptr)
+declare ptr @resid_foreign_call(i64, ptr)
+declare ptr @resid_foreign_map_get(i64, i64, i64)
+declare i8 @resid_foreign_map_put(i64, i64, ptr)
 declare ptr @resid_dbg_dump(i64, i64)
 define internal i64 @c_abort(i64 %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
