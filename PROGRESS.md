@@ -27,6 +27,22 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzn. The GPU host starts and locks itself down (2026-12-23)
+
+Phase P3 of `PLAN-gpu-host.md`. A launcher forked before `main` starts the
+host from a sealed copy of a file with the pinned hash; the host loads the
+Vulkan driver under Landlock, runs a compute and a graphics pipeline, puts a
+seccomp filter on every thread and runs both again. On lavapipe all of it
+works and the filter refuses nothing the driver asks for
+(`tools/gpu/census/lavapipe.txt`). Found on the way: the first version only
+made the pipelines again after the filter, and the census showed no
+executable memory being mapped then, as lavapipe compiles a shader when it
+first runs; the host now draws and reads the pixels back. The launcher can
+make the host non-dumpable from its first instruction where the user is not
+root (the image has mode 0111), which the plan did not have.
+
+RESULTS
+
 ### 0zzm. Calls into a Vulkan driver (2026-12-23)
 
 Phase H2 of `PLAN-gpu-host.md`. Resid code in `lib/host/` calls a shared

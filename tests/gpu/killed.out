@@ -1,0 +1,31 @@
+execve: killed by signal 31
+execveat: killed by signal 31
+fork: killed by signal 31
+vfork: killed by signal 31
+clone as fork: killed by signal 31
+clone with a new user namespace: killed by signal 31
+ptrace: killed by signal 31
+process_vm_readv: killed by signal 31
+process_vm_writev: killed by signal 31
+kill: killed by signal 31
+tgkill another: killed by signal 31
+pidfd_open: killed by signal 31
+socket: killed by signal 31
+socketpair: killed by signal 31
+connect: killed by signal 31
+bind: killed by signal 31
+bpf: killed by signal 31
+perf_event_open: killed by signal 31
+userfaultfd: killed by signal 31
+io_uring_setup: killed by signal 31
+mount: killed by signal 31
+unshare: killed by signal 31
+setns: killed by signal 31
+chroot: killed by signal 31
+setxattr: killed by signal 31
+seccomp: killed by signal 31
+setuid: killed by signal 31
+capset: killed by signal 31
+prctl PR_SET_DUMPABLE: killed by signal 31
+prctl PR_SET_NO_NEW_PRIVS: killed by signal 31
+an x32 call: killed by signal 31

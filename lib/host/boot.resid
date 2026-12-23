@@ -1,0 +1,283 @@
+// The GPU host's start (PLAN-gpu-host.md §8.2): the driver loaded under
+// Landlock, a device, a pipeline of each kind so that the driver's shader
+// compilers are loaded too, then the seccomp filter on every thread. What
+// comes after it, reading commands, is gpu_host.resid's.
+//
+// Frames: both ways, a length and a kind of four bytes each, then that
+// many bytes.
+import "foreign.resid";
+import "vk_types.resid";
+import "vk_commands.resid";
+import "boot_shaders.resid";
+
+/// The device the host works on, and what it needs to call it.
+pub type HostDevice = { VkInstanceFns inst_fns; VkDeviceFns fns; Handle instance; Handle physical; Handle device; Handle queue; Int family; VkPhysicalDeviceProperties props; };
+
+/// A frame read from the program; kind -1 when there is none.
+pub type Frame = { Int kind; List(UInt(8)) body; };
+
+/// Kinds of frame the host sends: it is ready (the device's API version,
+/// type and driver version as four bytes each, then its name), or it is
+/// not (why, as text).
+pub Int frame_ready() { return 1; }
+/// See `frame_ready`.
+pub Int frame_failed() { return 2; }
+/// The program is done: the host exits.
+pub Int frame_close() { return 1; }
+
+ForeignError no(Str what, Str why) { return ForeignError {.what = what, .why = why}; }
+
+/// Send one frame; false when the program is gone.
+@requires(foreign)
+pub Bool frame_send(Int kind, List(UInt(8)) body) { return resid_foreign_send(mem_int(body.len(), 4).bytes.concat(mem_int(kind, 4).bytes).concat(body)); }
+
+/// The next frame, of at most `most` bytes.
+@requires(foreign)
+pub Frame frame_recv(Int most) {
+    List(UInt(8)) none = [];
+    List(UInt(8)) h = resid_foreign_recv(8);
+    if (h.len() != 8) { return Frame {.kind = -1, .body = none}; }
+    Int n = get_int(h, 0, 4);
+    if (n > most) { return Frame {.kind = -1, .body = none}; }
+    List(UInt(8)) b = if (n > 0) { resid_foreign_recv(n) } else { none };
+    return Frame {.kind = if (b.len() == n) { get_int(h, 4, 4) } else { -1 }, .body = b};
+}
+
+// The first call to the loader with VK_LOADER_LAYERS_DISABLE is 1.3.234's:
+// an older one would load whatever implicit layers other software
+// installed.
+Int loader_wanted() { return 4206826; }
+
+/// Start the driver and lock the process down. `software` devices (the
+/// CPU) are taken only when there is no other.
+@requires(foreign)
+pub Result(HostDevice, ForeignError) host_boot() {
+    VkGlobalFns g = vk_open("libvulkan.so.1")?;
+    Int v = vk_enumerate_instance_version(g)?;
+    if (v < loader_wanted()) { return Err(no("the Vulkan loader", f"older than 1.3.234: {version(v)}")); }
+    List(Str) none = [];
+    VkApplicationInfo app = VkApplicationInfo {.application_name = "", .application_version = 0, .engine_name = "resid", .engine_version = 1, .api_version = 4206592};
+    Handle inst = vk_create_instance(g, VkInstanceCreateInfo {.flags = 0, .application_info = Some(app), .enabled_layer_names = none, .enabled_extension_names = none})?;
+    VkInstanceFns i = vk_instance_fns(g, inst);
+    List(Handle) ps = vk_enumerate_physical_devices(i, inst)?;
+    Handle p = best(i, ps, 0, no_handle(), 0)?;
+    if (p.id == 0) { return Err(no("no device", "none here has Vulkan 1.3 and what a host needs")); }
+    VkPhysicalDeviceProperties pp = vk_get_physical_device_properties(i, p)?;
+    Int family = universal(vk_get_physical_device_queue_family_properties(i, p)?, 0);
+    Handle dev = vk_create_device(i, p, device_info(family)?)?;
+    VkDeviceFns d = vk_device_fns(i, dev);
+    Handle q = vk_get_device_queue(d, dev, family, 0)?;
+    HostDevice h = HostDevice {.inst_fns = i, .fns = d, .instance = inst, .physical = p, .device = dev, .queue = q, .family = family, .props = pp};
+    _ = host_try(h, 1.0)?;
+    if (!resid_foreign_lockdown(if (pp.device_type == vk_physical_device_type_cpu()) { 1 } else { 0 })) { return Err(no("lockdown", "refused")); }
+    // A game makes pipelines while it runs, so all of it must also be
+    // possible from here: better to find out now than in the game.
+    _ = host_try(h, 0.2)?;
+    return Ok(h);
+}
+
+Str version(Int v) { return f"{(v >> 22) & 127}.{(v >> 12) & 1023}.{v & 4095}"; }
+
+// ─── Choosing a device ───────────────────────────────────────────────
+
+// The best of `ps`: a card of its own, then one in the processor, then a
+// virtual machine's, then the processor itself; the first of equals.
+@requires(foreign)
+Result(Handle, ForeignError) best(VkInstanceFns i, List(Handle) ps, Int k, Handle found, Int rank) {
+    if (k >= ps.len()) { return Ok(found); }
+    Int r = if (suits(i, ps[k])?) { rank_of((vk_get_physical_device_properties(i, ps[k])?).device_type) } else { 0 };
+    return if (r > rank) { best(i, ps, k + 1, ps[k], r) } else { best(i, ps, k + 1, found, rank) };
+}
+
+Int rank_of(Int t) {
+    return if (t == vk_physical_device_type_discrete_gpu()) { 5 } else if (t == vk_physical_device_type_integrated_gpu()) { 4 } else if (t == vk_physical_device_type_virtual_gpu()) { 3 } else if (t == vk_physical_device_type_cpu()) { 1 } else { 2 };
+}
+
+// Vulkan 1.3, a queue for everything, and the features of §9.
+@requires(foreign)
+Result(Bool, ForeignError) suits(VkInstanceFns i, Handle p) {
+    if ((vk_get_physical_device_properties(i, p)?).api_version < 4206592) { return Ok(false); }
+    if (universal(vk_get_physical_device_queue_family_properties(i, p)?, 0) < 0) { return Ok(false); }
+    if (!has(vk_enumerate_device_extension_properties(i, p, "")?, "VK_EXT_robustness2", 0)) { return Ok(false); }
+    VkGetPhysicalDeviceFeatures2Out f = vk_get_physical_device_features2(i, p)?;
+    VkPhysicalDeviceRobustness2FeaturesEXT r = f.physical_device_robustness2_features_ext;
+    Bool bounds = r.robust_buffer_access2 && r.robust_image_access2 && r.null_descriptor && f.physical_device_features2.features.robust_buffer_access;
+    return Ok(bounds && f.physical_device_vulkan12_features.timeline_semaphore && f.physical_device_vulkan13_features.synchronization2 && f.physical_device_vulkan13_features.dynamic_rendering);
+}
+
+Bool has(List(VkExtensionProperties) xs, Str name, Int i) { return i < xs.len() && (xs[i].extension_name == name || has(xs, name, i + 1)); }
+
+// The first queue family for graphics and compute (which copy too), or -1.
+Int universal(List(VkQueueFamilyProperties) qs, Int i) {
+    if (i >= qs.len()) { return -1; }
+    Int want = vk_queue_graphics_bit() | vk_queue_compute_bit();
+    return if ((qs[i].queue_flags & want) == want) { i } else { universal(qs, i + 1) };
+}
+
+Result(VkDeviceCreateInfo, ForeignError) device_info(Int family) {
+    List(Str) none = [];
+    VkPhysicalDeviceVulkan12Features f12 = physical_device_vulkan12_features_of(["timelineSemaphore"])?;
+    VkPhysicalDeviceVulkan13Features f13 = physical_device_vulkan13_features_of(["synchronization2", "dynamicRendering"])?;
+    VkPhysicalDeviceRobustness2FeaturesEXT r2 = physical_device_robustness2_features_ext_of(["robustBufferAccess2", "robustImageAccess2", "nullDescriptor"])?;
+    VkPhysicalDeviceFeatures f = physical_device_features_of(["robustBufferAccess"])?;
+    VkDeviceQueueCreateInfo q = VkDeviceQueueCreateInfo {.flags = 0, .queue_family_index = family, .queue_priorities = [1.0]};
+    return Ok(VkDeviceCreateInfo {.next = [DeviceCreateInfoWithPhysicalDeviceVulkan12Features(f12), DeviceCreateInfoWithPhysicalDeviceVulkan13Features(f13), DeviceCreateInfoWithPhysicalDeviceRobustness2FeaturesEXT(r2)],
+        .flags = 0, .queue_create_infos = [q], .enabled_layer_names = none, .enabled_extension_names = ["VK_EXT_robustness2"], .enabled_features = Some(f)});
+}
+
+// ─── One pipeline of each kind ───────────────────────────────────────
+
+/// Make a compute and a graphics pipeline, run one and draw with the other,
+/// and look at what was drawn: a driver may compile a shader when it is
+/// made or only when it first runs. `k`, between 0 and 1, goes into the
+/// shaders, so another value is another pipeline; it is also the color.
+@requires(foreign)
+pub Result(Int, ForeignError) host_try(HostDevice h, Float(32) k) {
+    VkDeviceFns d = h.fns;
+    Handle dev = h.device;
+    List(Handle) sets = [];
+    List(VkPushConstantRange) ranges = [];
+    Handle layout = vk_create_pipeline_layout(d, dev, VkPipelineLayoutCreateInfo {.flags = 0, .set_layouts = sets, .push_constant_ranges = ranges})?;
+    Handle cs = module(h, boot_compute())?;
+    Handle vs = module(h, boot_vertex())?;
+    Handle fs = module(h, boot_fragment())?;
+    Handle c = (vk_create_compute_pipelines(d, dev, no_handle(), [VkComputePipelineCreateInfo {.flags = 0, .stage = stage(vk_shader_stage_compute_bit(), cs, k), .layout = layout, .base_pipeline_handle = no_handle(), .base_pipeline_index = -1}])?)[0];
+    Handle g = (vk_create_graphics_pipelines(d, dev, no_handle(), [graphics(layout, [stage(vk_shader_stage_vertex_bit(), vs, k), stage(vk_shader_stage_fragment_bit(), fs, k)])])?)[0];
+    List(UInt(8)) px = drawn(h, c, g)?;
+    _ = vk_destroy_pipeline(d, dev, c)?;
+    _ = vk_destroy_pipeline(d, dev, g)?;
+    _ = vk_destroy_shader_module(d, dev, cs)?;
+    _ = vk_destroy_shader_module(d, dev, vs)?;
+    _ = vk_destroy_shader_module(d, dev, fs)?;
+    _ = vk_destroy_pipeline_layout(d, dev, layout)?;
+    Int want = if (k > 0.5) { 255 } else { 51 };
+    if (px.len() != 1024 || !all_are(px, want, 0)) { return Err(no("the first frame", "the device drew something else")); }
+    return Ok(0);
+}
+
+// Every pixel is `want` in red, green and blue, and opaque.
+Bool all_are(List(UInt(8)) px, Int want, Int i) {
+    if (i >= px.len()) { return true; }
+    return (Int) px[i] == (if (i % 4 == 3) { 255 } else { want }) && all_are(px, want, i + 1);
+}
+
+// Dispatch `c` once, draw a triangle over a 16 by 16 image with `g`, and
+// read the image.
+@requires(foreign)
+Result(List(UInt(8)), ForeignError) drawn(HostDevice h, Handle c, Handle g) {
+    VkDeviceFns d = h.fns;
+    Handle dev = h.device;
+    List(Int) one_family = [];
+    List(VkMemoryType) types = (vk_get_physical_device_memory_properties(h.inst_fns, h.physical)?).memory_types;
+    Handle img = vk_create_image(d, dev, VkImageCreateInfo {.flags = 0, .image_type = vk_image_type_2d(), .format = vk_format_r8g8b8a8_unorm(), .extent = VkExtent3D {.width = 16, .height = 16, .depth = 1}, .mip_levels = 1, .array_layers = 1,
+        .samples = vk_sample_count_1_bit(), .tiling = vk_image_tiling_optimal(), .usage = vk_image_usage_color_attachment_bit() | vk_image_usage_transfer_src_bit(), .sharing_mode = vk_sharing_mode_exclusive(), .queue_family_indices = one_family, .initial_layout = vk_image_layout_undefined()})?;
+    VkMemoryRequirements ir = vk_get_image_memory_requirements(d, dev, img)?;
+    Handle im = vk_allocate_memory(d, dev, VkMemoryAllocateInfo {.allocation_size = ir.size, .memory_type_index = memory_type(types, ir.memory_type_bits, 0, 0)?})?;
+    _ = vk_bind_image_memory(d, dev, img, im, 0)?;
+    VkComponentMapping same = VkComponentMapping {.r = 0, .g = 0, .b = 0, .a = 0};
+    Handle view = vk_create_image_view(d, dev, VkImageViewCreateInfo {.flags = 0, .image = img, .view_type = vk_image_view_type_2d(), .format = vk_format_r8g8b8a8_unorm(), .components = same, .subresource_range = whole()})?;
+    Handle buf = vk_create_buffer(d, dev, VkBufferCreateInfo {.flags = 0, .size = 1024, .usage = vk_buffer_usage_transfer_dst_bit(), .sharing_mode = vk_sharing_mode_exclusive(), .queue_family_indices = one_family})?;
+    VkMemoryRequirements br = vk_get_buffer_memory_requirements(d, dev, buf)?;
+    // Vulkan promises a coherent type the CPU sees for every buffer.
+    Handle bm = vk_allocate_memory(d, dev, VkMemoryAllocateInfo {.allocation_size = br.size, .memory_type_index = memory_type(types, br.memory_type_bits, vk_memory_property_host_visible_bit() | vk_memory_property_host_coherent_bit(), 0)?})?;
+    _ = vk_bind_buffer_memory(d, dev, buf, bm, 0)?;
+
+    Handle pool = vk_create_command_pool(d, dev, VkCommandPoolCreateInfo {.flags = 0, .queue_family_index = h.family})?;
+    Handle cb = (vk_allocate_command_buffers(d, dev, VkCommandBufferAllocateInfo {.command_pool = pool, .level = vk_command_buffer_level_primary(), .command_buffer_count = 1})?)[0];
+    _ = vk_begin_command_buffer(d, cb, VkCommandBufferBeginInfo {.flags = vk_command_buffer_usage_one_time_submit_bit(), .inheritance_info = None})?;
+    _ = vk_cmd_bind_pipeline(d, cb, vk_pipeline_bind_point_compute(), c)?;
+    _ = vk_cmd_dispatch(d, cb, 1, 1, 1)?;
+    _ = vk_cmd_pipeline_barrier2(d, cb, moved(img, vk_image_layout_undefined(), vk_image_layout_color_attachment_optimal()))?;
+    VkRenderingAttachmentInfo to = VkRenderingAttachmentInfo {.image_view = view, .image_layout = vk_image_layout_color_attachment_optimal(), .resolve_mode = 0, .resolve_image_view = no_handle(), .resolve_image_layout = 0,
+        .load_op = vk_attachment_load_op_clear(), .store_op = vk_attachment_store_op_store(), .clear_value = VkClearValueColor(VkClearColorValueFloat32([0.0, 0.0, 0.0, 0.0]))};
+    _ = vk_cmd_begin_rendering(d, cb, VkRenderingInfo {.flags = 0, .render_area = area(), .layer_count = 1, .view_mask = 0, .color_attachments = [to], .depth_attachment = None, .stencil_attachment = None})?;
+    _ = vk_cmd_bind_pipeline(d, cb, vk_pipeline_bind_point_graphics(), g)?;
+    _ = vk_cmd_draw(d, cb, 3, 1, 0, 0)?;
+    _ = vk_cmd_end_rendering(d, cb)?;
+    _ = vk_cmd_pipeline_barrier2(d, cb, moved(img, vk_image_layout_color_attachment_optimal(), vk_image_layout_transfer_src_optimal()))?;
+    VkImageSubresourceLayers layer = VkImageSubresourceLayers {.aspect_mask = vk_image_aspect_color_bit(), .mip_level = 0, .base_array_layer = 0, .layer_count = 1};
+    _ = vk_cmd_copy_image_to_buffer(d, cb, img, vk_image_layout_transfer_src_optimal(), buf, [VkBufferImageCopy {.buffer_offset = 0, .buffer_row_length = 0, .buffer_image_height = 0, .image_subresource = layer, .image_offset = VkOffset3D {.x = 0, .y = 0, .z = 0}, .image_extent = VkExtent3D {.width = 16, .height = 16, .depth = 1}}])?;
+    _ = vk_cmd_pipeline_barrier2(d, cb, readable(buf))?;
+    _ = vk_end_command_buffer(d, cb)?;
+    List(VkSemaphoreSubmitInfo) nothing = [];
+    _ = vk_queue_submit2(d, h.queue, [VkSubmitInfo2 {.flags = 0, .wait_semaphore_infos = nothing, .command_buffer_infos = [VkCommandBufferSubmitInfo {.command_buffer = cb, .device_mask = 0}], .signal_semaphore_infos = nothing}], no_handle())?;
+    _ = vk_device_wait_idle(d, dev)?;
+    List(UInt(8)) px = mapping_read(vk_map_memory(d, dev, bm, 0, 1024, 0)?, 0, 1024)?;
+    _ = vk_unmap_memory(d, dev, bm)?;
+    _ = vk_destroy_command_pool(d, dev, pool)?;
+    _ = vk_destroy_buffer(d, dev, buf)?;
+    _ = vk_free_memory(d, dev, bm)?;
+    _ = vk_destroy_image_view(d, dev, view)?;
+    _ = vk_destroy_image(d, dev, img)?;
+    _ = vk_free_memory(d, dev, im)?;
+    return Ok(px);
+}
+
+// The first memory type of those in `bits` with every property in `want`.
+Result(Int, ForeignError) memory_type(List(VkMemoryType) ts, Int bits, Int want, Int i) {
+    if (i >= ts.len()) { return Err(no("no memory", "of a type a buffer needs")); }
+    return if (((bits >> i) & 1) == 1 && (ts[i].property_flags & want) == want) { Ok(i) } else { memory_type(ts, bits, want, i + 1) };
+}
+
+VkImageSubresourceRange whole() { return VkImageSubresourceRange {.aspect_mask = vk_image_aspect_color_bit(), .base_mip_level = 0, .level_count = 1, .base_array_layer = 0, .layer_count = 1}; }
+
+VkRect2D area() { return VkRect2D {.offset = VkOffset2D {.x = 0, .y = 0}, .extent = VkExtent2D {.width = 16, .height = 16}}; }
+
+// The image from one layout to another, after all that was before and
+// before all that comes after.
+VkDependencyInfo moved(Handle image, Int from, Int to) {
+    List(VkMemoryBarrier2) m = [];
+    List(VkBufferMemoryBarrier2) b = [];
+    return VkDependencyInfo {.dependency_flags = 0, .memory_barriers = m, .buffer_memory_barriers = b, .image_memory_barriers = [VkImageMemoryBarrier2 {.src_stage_mask = vk_pipeline_stage_2_all_commands_bit(), .src_access_mask = vk_access_2_memory_write_bit(), .dst_stage_mask = vk_pipeline_stage_2_all_commands_bit(),
+        .dst_access_mask = vk_access_2_memory_read_bit() | vk_access_2_memory_write_bit(), .old_layout = from, .new_layout = to, .src_queue_family_index = 4294967295, .dst_queue_family_index = 4294967295, .image = image, .subresource_range = whole()}]};
+}
+
+// What was copied into the buffer, for the CPU to read.
+VkDependencyInfo readable(Handle buf) {
+    List(VkMemoryBarrier2) m = [];
+    List(VkImageMemoryBarrier2) i = [];
+    return VkDependencyInfo {.dependency_flags = 0, .memory_barriers = m, .image_memory_barriers = i, .buffer_memory_barriers = [VkBufferMemoryBarrier2 {.src_stage_mask = vk_pipeline_stage_2_all_commands_bit(), .src_access_mask = vk_access_2_memory_write_bit(), .dst_stage_mask = vk_pipeline_stage_2_host_bit(),
+        .dst_access_mask = vk_access_2_host_read_bit(), .src_queue_family_index = 4294967295, .dst_queue_family_index = 4294967295, .buffer = buf, .offset = 0, .size = 1024}]};
+}
+
+@requires(foreign)
+Result(Handle, ForeignError) module(HostDevice h, List(UInt(8)) code) { return vk_create_shader_module(h.fns, h.device, VkShaderModuleCreateInfo {.flags = 0, .code = code}); }
+
+VkPipelineShaderStageCreateInfo stage(Int bit, Handle m, Float(32) k) {
+    VkSpecializationInfo s = VkSpecializationInfo {.map_entries = [VkSpecializationMapEntry {.constant_id = 0, .offset = 0, .size = 4}], .data = mem_float(k).bytes};
+    return VkPipelineShaderStageCreateInfo {.flags = 0, .stage = bit, .module = m, .name = "main", .specialization_info = Some(s)};
+}
+
+// A triangle into a 16 by 16 image, through dynamic rendering.
+VkGraphicsPipelineCreateInfo graphics(Handle layout, List(VkPipelineShaderStageCreateInfo) stages) {
+    List(VkVertexInputBindingDescription) no_bindings = [];
+    List(VkVertexInputAttributeDescription) no_attributes = [];
+    VkViewport port = VkViewport {.x = 0.0, .y = 0.0, .width = 16.0, .height = 16.0, .min_depth = 0.0, .max_depth = 1.0};
+    VkPipelineColorBlendAttachmentState plain = VkPipelineColorBlendAttachmentState {.blend_enable = false, .src_color_blend_factor = 0, .dst_color_blend_factor = 0, .color_blend_op = 0, .src_alpha_blend_factor = 0, .dst_alpha_blend_factor = 0, .alpha_blend_op = 0, .color_write_mask = 15};
+    return VkGraphicsPipelineCreateInfo {
+        .next = Some(VkPipelineRenderingCreateInfo {.view_mask = 0, .color_attachment_formats = [vk_format_r8g8b8a8_unorm()], .depth_attachment_format = 0, .stencil_attachment_format = 0}),
+        .flags = 0, .stage_count = stages.len(), .stages = stages,
+        .vertex_input_state = Some(VkPipelineVertexInputStateCreateInfo {.flags = 0, .vertex_binding_descriptions = no_bindings, .vertex_attribute_descriptions = no_attributes}),
+        .input_assembly_state = Some(VkPipelineInputAssemblyStateCreateInfo {.flags = 0, .topology = vk_primitive_topology_triangle_list(), .primitive_restart_enable = false}),
+        .tessellation_state = None,
+        .viewport_state = Some(VkPipelineViewportStateCreateInfo {.flags = 0, .viewport_count = 1, .viewports = [port], .scissor_count = 1, .scissors = [area()]}),
+        .rasterization_state = Some(VkPipelineRasterizationStateCreateInfo {.flags = 0, .depth_clamp_enable = false, .rasterizer_discard_enable = false, .polygon_mode = 0, .cull_mode = 0, .front_face = 0, .depth_bias_enable = false, .depth_bias_constant_factor = 0.0, .depth_bias_clamp = 0.0, .depth_bias_slope_factor = 0.0, .line_width = 1.0}),
+        .multisample_state = Some(VkPipelineMultisampleStateCreateInfo {.flags = 0, .rasterization_samples = 1, .sample_shading_enable = false, .min_sample_shading = 0.0, .alpha_to_coverage_enable = false, .alpha_to_one_enable = false}),
+        .depth_stencil_state = None,
+        .color_blend_state = Some(VkPipelineColorBlendStateCreateInfo {.flags = 0, .logic_op_enable = false, .logic_op = 0, .attachment_count = 1, .attachments = [plain], .blend_constants = [0.0, 0.0, 0.0, 0.0]}),
+        .dynamic_state = None, .layout = layout, .render_pass = no_handle(), .subpass = 0, .base_pipeline_handle = no_handle(), .base_pipeline_index = -1};
+}
+
+/// Tell the program how the start went: the exit status when it failed, 0
+/// when commands may follow.
+@requires(foreign)
+pub Int host_report(Result(HostDevice, ForeignError) r) {
+    return match (r) {
+        Ok(h) => if (frame_send(frame_ready(), ready(h.props))) { 0 } else { 1 },
+        Err(e) => if (frame_send(frame_failed(), mem_text(e.what + ": " + e.why, 0).bytes)) { 2 } else { 2 }
+    };
+}
+
+List(UInt(8)) ready(VkPhysicalDeviceProperties p) {
+    return mem_int(p.api_version, 4).bytes.concat(mem_int(p.device_type, 4).bytes).concat(mem_int(p.driver_version, 4).bytes).concat(mem_text(p.device_name, 0).bytes);
+}

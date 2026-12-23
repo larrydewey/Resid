@@ -1504,7 +1504,7 @@ Int sha_len(Int at, Int bits, Int i) {
     return sha_len(at, bits, i + 1);
 }
 
-Int sha_byte(Int s, Int i) { return (ld64(s + (i / 4) * 8) >> (24 - 8 * (i % 4))) & 255; }
+pub Int sha_byte(Int s, Int i) { return (ld64(s + (i / 4) * 8) >> (24 - 8 * (i % 4))) & 255; }
 
 // SHA-256 of a whole file as a 32-byte List(Int) ([] when unreadable).
 @export("resid_fs_sha256", "ptr(ptr)")

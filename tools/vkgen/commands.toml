@@ -4,11 +4,16 @@
 # it. A command whose shape the generator has no model for is refused; do not
 # write one by hand.
 
+# Optional pointers always sent as null: the generator has no model for them.
+# (A sample mask's length is a formula of another member.)
+null = ["VkPipelineMultisampleStateCreateInfo.pSampleMask"]
+
 # The structs a `pNext` chain may hold, by the struct it hangs from. For one
 # a command writes, all of them are chained, blank, and read back.
 [next]
 VkDeviceCreateInfo = ["VkPhysicalDeviceFeatures2", "VkPhysicalDeviceVulkan12Features", "VkPhysicalDeviceVulkan13Features", "VkPhysicalDeviceRobustness2FeaturesEXT"]
 VkPhysicalDeviceFeatures2 = ["VkPhysicalDeviceVulkan12Features", "VkPhysicalDeviceVulkan13Features", "VkPhysicalDeviceRobustness2FeaturesEXT"]
+VkGraphicsPipelineCreateInfo = ["VkPipelineRenderingCreateInfo"]
 VkSemaphoreCreateInfo = ["VkSemaphoreTypeCreateInfo"]
 
 # Every value of an enum or of flags that a command here reaches gets a named
@@ -20,7 +25,8 @@ VkFormat = ["VK_FORMAT_UNDEFINED", "VK_FORMAT_R8G8B8A8_UNORM", "VK_FORMAT_R8G8B8
 # (the first handle parameter unless named), `shared` for ones it only looks
 # up, `ends` the handle parameter it destroys, `unmaps` the one whose mapping
 # it ends, `size` the bytes of the memory or mapping it makes and `from`
-# where a mapping starts in its memory.
+# where a mapping starts in its memory, `one` a list it takes one element of
+# at a time, so that it makes either the one thing asked for or nothing.
 [commands]
 vkEnumerateInstanceVersion = {}
 vkEnumerateInstanceExtensionProperties = {}
@@ -42,6 +48,8 @@ vkDestroyBuffer = { ends = "buffer" }
 vkGetBufferMemoryRequirements = {}
 vkCreateImage = {}
 vkDestroyImage = { ends = "image" }
+vkCreateImageView = {}
+vkDestroyImageView = { ends = "imageView" }
 vkGetImageMemoryRequirements = {}
 vkAllocateMemory = { size = "pAllocateInfo.allocationSize" }
 vkFreeMemory = { ends = "memory" }
@@ -56,6 +64,9 @@ vkCreateShaderModule = {}
 vkDestroyShaderModule = { ends = "shaderModule" }
 vkCreatePipelineLayout = {}
 vkDestroyPipelineLayout = { ends = "pipelineLayout" }
+vkCreateGraphicsPipelines = { one = "pCreateInfos" }
+vkCreateComputePipelines = { one = "pCreateInfos" }
+vkDestroyPipeline = { ends = "pipeline" }
 vkCreateSemaphore = {}
 vkDestroySemaphore = { ends = "semaphore" }
 vkWaitSemaphores = {}
@@ -69,6 +80,11 @@ vkEndCommandBuffer = {}
 vkCmdFillBuffer = {}
 vkCmdCopyImageToBuffer = {}
 vkCmdClearColorImage = {}
+vkCmdBindPipeline = {}
+vkCmdDispatch = {}
+vkCmdBeginRendering = {}
+vkCmdDraw = {}
+vkCmdEndRendering = {}
 vkCmdPushConstants = {}
 vkCmdPipelineBarrier2 = {}
 vkQueueSubmit2 = {}

@@ -388,6 +388,8 @@ class Gen:
             return f"mem_floats({v})"
         if k.k == "handle":
             return f"mem_handles({v}, {self.hk(k.of)}, {'true' if m.noauto else 'false'})"
+        if k.k == "enum":
+            return f'mem_enums("{k.of}", {v}, vk_ranges_{snake(strip_vk(k.of))}())'
         if k.k in ("struct", "union"):
             self.lists_in.add(k.of)
             return f"encs_{snake(k.of)}({v})"
@@ -435,6 +437,11 @@ class Gen:
         for m in ms:
             if m.name == "pNext":
                 continue
+            if m.where in self.cfg.get("null", []):
+                if not m.optional or not m.stars:
+                    die(m.where, "null, but the registry does not let it be")
+                plan[m.name] = ("null",)
+                continue
             if m.stars and m.len and m.len != "null-terminated":
                 ln = m.len.split(",")[0]
                 blob = re.fullmatch(r"(\w+) / 4", ln)
@@ -446,7 +453,7 @@ class Gen:
                 if m.const:
                     counts.setdefault(base, []).append(m)
         for m in ms:
-            if m.name == "pNext":
+            if m.name == "pNext" or m.name in plan:
                 continue
             k = kind_of(self.reg, m.type, m.where) if m.type != "VkAllocationCallbacks" else None
             if m.name in counts:
@@ -508,6 +515,8 @@ class Gen:
             may = ", ".join("true" if l.noauto or l.optional else "false" for l in ls)
             given = x if p[2] else "-1"
             return f'mem_count("{m.name}", {given}, [{lens}], [{may}], {"true" if m.optional or m.noauto else "false"}, {k.n})'
+        if t == "null":
+            return "mem_zero(8)"
         if t == "value":
             return self.enc(p[1], x, m)
         if t == "array":
@@ -746,7 +755,7 @@ class Gen:
     def commands(self):
         out = []
         for c, o in self.cfg["commands"].items():
-            unknown = set(o) - {"parent", "shared", "ends", "unmaps", "size", "from"}
+            unknown = set(o) - {"parent", "shared", "ends", "unmaps", "size", "from", "one"}
             if unknown:
                 die(c, f"unknown keys {sorted(unknown)}")
             out.append(self.command(c, o))
@@ -865,7 +874,12 @@ class Gen:
         elif re.match(r"vk(Destroy|Free|Unmap|Reset)", c):
             die(c, "it ends handles: say which (`ends`)")
         more = [x for x in succ if x not in ("VK_SUCCESS", "VK_INCOMPLETE")]
-        if more and ret:
+        one = o.get("one")
+        if one:
+            if one not in names or plan[one][0] != "list" or not ret or not vkr:
+                die(c, f"`one` names no list it makes handles from: {one}")
+            pre.append(f"    if ({field(one)}.len() != 1) {{ return Err(ForeignError {{.what = \"{c}\", .why = \"one at a time\"}}); }}")
+        if more and ret and not one:
             die(c, f"no model for an output beside {more}")
         call = lambda: (f'foreign_call("{c}", t.{fn[3:]}, [{", ".join(args)}], [{", ".join(outs)}], {ends or "EndsNone"}, {"true" if vkr else "false"})')
         check = f'    Int r = vk_check("{c}", a.result)?;\n' if vkr else ""
@@ -894,7 +908,11 @@ class Gen:
             decl, ty, val = "", ret[0][0], ret[0][1]
         else:
             decl, ty, val = "", "Int", "r" if vkr else "0"
-        note = f"; its result, {' or '.join(str(self.reg.values['VkResult'][x]) + ' (' + x + ')' for x in succ)}" if more else ""
+        note = f"; its result, {' or '.join(str(self.reg.values['VkResult'][x]) + ' (' + x + ')' for x in succ)}" if more and not one else ""
+        if more and one:
+            # Codes for a flag nobody passed: nothing was made.
+            check += f'    if (r != 0) {{ return Err(ForeignError {{.what = "{c}", .why = f"made nothing: {{r}}"}}); }}\n'
+            note = ""
         cs = check if ret else check.replace("    Int r = ", "    Int r = ")
         return (f"{decl}{what}{note}.\n@requires(foreign)\npub Result({ty}, ForeignError) {fn}({params}) {{\n" + "".join(x + "\n" for x in pre) +
                 f"    Answer a = {call()}?;\n{cs}    return Ok({val});\n}}\n")

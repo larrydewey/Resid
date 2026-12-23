@@ -1,0 +1,265 @@
+// The GPU host's confinement (PLAN-gpu-host.md §8.2), hosted target only.
+//
+// The host runs the graphics driver: megabytes of C and C++ that parse
+// commands a game made. So the driver starts under Landlock (phase A) and
+// no command is read before a seccomp filter holds every thread it made
+// (phase B). What the policy allows comes from a census
+// (tools/gpu/census/), not from a guess.
+import "mem.resid";
+import "libc.resid";
+import "malloc.resid";
+import "sys.resid";
+import "proc.resid";
+import "native.resid";
+import "bytelist.resid";
+import "gpu_launch.resid";
+
+// ─── Phase A: before the driver is loaded ────────────────────────────
+// First in main of a program that calls resid_foreign_lockdown
+// (compiler/foreign.resid), on the process's first thread: main's own
+// thread does not exist yet, and every thread made from here on inherits
+// the Landlock domain. A host started by hand or by anything but the
+// launcher exits here (124).
+@export("resid_foreign_enter", "void()")
+pub Int rt_foreign_enter() {
+    _ = at_secure() + hs_nodump();
+    Int argv = ld64(argv_w() + 8);
+    Bool shape = ld64(argv_w()) == 1 && argv != 0 && c_strcmp(ld64(argv), resid_raw_addr("resid-gpu-host")) == 0 && gl_env_is(envp(), 0);
+    if (!shape || !native_fd3_socket()) { return native_child_exit(124); }
+    if (!hs_settle()) { return native_child_exit(126); }
+    if (!hs_untraced()) { return native_child_exit(124); }
+    Int ppid = resid_raw_syscall(110, 0, 0, 0, 0, 0, 0);
+    // hs_auth's checks, with three parties: this process's parent, the
+    // launcher, made the socket and holds no less privilege; whoever has
+    // the other end answers the challenge and is not the launcher.
+    Bool from = at_secure() == 0 && ppid > 1 && hs_caps_within(ppid) && hs_peer_is(ppid) && gh_challenge(ppid);
+    if (!from || resid_raw_syscall(110, 0, 0, 0, 0, 0, 0) != ppid) { return native_child_exit(124); }
+    _ = native_oom_first();
+    return if (gh_landlock()) { 0 } else { native_child_exit(126) };
+}
+
+Bool gh_challenge(Int ppid) {
+    Int b = xmalloc(32);
+    Bool sent = resid_raw_syscall(318, b, 16, 0, 0, 0, 0) == 16 && native_write(b, 0, 16);   // getrandom
+    Int who = if (sent) { gh_recv(b + 16, 0, 16) } else { 0 - 1 };
+    Bool ok = who > 0 && who != ppid && c_memcmp(b, b + 16, 16) == 0;
+    return c_free(b) * 0 == 0 && ok;
+}
+
+// Exactly n bytes from fd 3 into p + i, every read from one sender with
+// this process's uid and gid: its pid, or -1.
+Int gh_recv(Int p, Int i, Int n) { return gh_recv1(p, i, n, 0); }
+Int gh_recv1(Int p, Int i, Int n, Int who) {
+    if (i >= n) { return who; }
+    Int m = resid_raw_tls("gh_msg", 128);
+    _ = resid_raw_fill(m, 0, 128);
+    // struct msghdr (56 bytes), its iovec at 56, the control buffer at 72.
+    _ = st64(m + 56, p + i) + st64(m + 64, n - i);
+    _ = st64(m + 16, m + 56) + st64(m + 24, 1) + st64(m + 32, m + 72) + st64(m + 40, 48);
+    Int r = resid_raw_syscall(47, 3, m, 1073741824, 0, 0, 0);   // recvmsg, MSG_CMSG_CLOEXEC
+    if (r == 0 - 4) { return gh_recv1(p, i, n, who); }
+    if (r <= 0) { return 0 - 1; }
+    Int from = hs_cred_pid(m);
+    if (from <= 0 || (who != 0 && from != who)) { return 0 - 1; }
+    return gh_recv1(p, i + r, n, from);
+}
+
+// Landlock over files, TCP, abstract sockets and signals. Reading: the
+// directories libraries, drivers and their manifests are installed in, and
+// what a driver asks the kernel about the machine. Reading and writing:
+// the render nodes, never a `card` node, which could change what the
+// screen shows. Nothing may be executed, made or removed anywhere. A
+// kernel without Landlock has no GPU host.
+Bool gh_landlock() {
+    Int abi = resid_raw_syscall(444, 0, 0, 1, 0, 0, 0);   // LANDLOCK_CREATE_RULESET_VERSION
+    if (abi < 1) { return false; }
+    Int fs = 8191 | (if (abi >= 2) { 8192 } else { 0 }) | (if (abi >= 3) { 16384 } else { 0 }) | (if (abi >= 5) { 32768 } else { 0 });
+    Int at = xmalloc(24);
+    // handled_access_fs, handled_access_net (ABI 4: bind, connect), scoped
+    // (ABI 6: abstract sockets, signals).
+    _ = st64(at, fs) + st64(at + 8, if (abi >= 4) { 3 } else { 0 }) + st64(at + 16, if (abi >= 6) { 3 } else { 0 });
+    Int rs = resid_raw_syscall(444, at, if (abi >= 6) { 24 } else if (abi >= 4) { 16 } else { 8 }, 0, 0, 0, 0);
+    if (rs < 0) { return false; }
+    Bool ok = gh_rule(rs, resid_raw_addr("/usr/lib"), 12) && gh_rule(rs, resid_raw_addr("/usr/lib64"), 12)
+        && gh_rule(rs, resid_raw_addr("/lib"), 12) && gh_rule(rs, resid_raw_addr("/lib64"), 12) && gh_rule(rs, resid_raw_addr("/usr/local/lib"), 12)
+        && gh_rule(rs, resid_raw_addr("/etc/ld.so.cache"), 4)
+        && gh_rule(rs, resid_raw_addr("/etc/vulkan"), 12) && gh_rule(rs, resid_raw_addr("/usr/share/vulkan"), 12) && gh_rule(rs, resid_raw_addr("/usr/local/share/vulkan"), 12)
+        && gh_rule(rs, resid_raw_addr("/usr/share/drirc.d"), 12) && gh_rule(rs, resid_raw_addr("/usr/share/libdrm"), 12)
+        && gh_rule(rs, resid_raw_addr("/sys/devices"), 12) && gh_rule(rs, resid_raw_addr("/sys/class/drm"), 12) && gh_rule(rs, resid_raw_addr("/sys/dev/char"), 12)
+        && gh_rule(rs, resid_raw_addr("/dev/dri"), 8) && gh_rule(rs, resid_raw_addr("/dev/null"), 6) && gh_rule(rs, resid_raw_addr("/dev/urandom"), 4)
+        && gh_render(rs, fs & (4 | 2 | 32768), 128)
+        && resid_raw_syscall(157, 38, 1, 0, 0, 0, 0) == 0         // PR_SET_NO_NEW_PRIVS
+        && resid_raw_syscall(446, rs, 0, 0, 0, 0, 0) == 0;        // landlock_restrict_self
+    return sys_close(rs) * 0 + c_free(at) * 0 == 0 && ok;
+}
+
+// Access (READ_FILE 4, READ_DIR 8, WRITE_FILE 2, IOCTL_DEV 32768) beneath
+// path; one that is not there gets no rule.
+Bool gh_rule(Int rs, Int path, Int access) {
+    Int fd = sys_open(path, 2097152 | 524288, 0);   // O_PATH | O_CLOEXEC
+    if (fd < 0) { return true; }
+    Int pb = xmalloc(16);
+    _ = st64(pb, access) + st32(pb + 8, fd);
+    Int r = resid_raw_syscall(445, rs, 1, pb, 0, 0, 0);   // landlock_add_rule(PATH_BENEATH)
+    return sys_close(fd) * 0 + c_free(pb) * 0 == 0 && r == 0;
+}
+
+// /dev/dri/renderD128 to renderD191: every render node there can be.
+Bool gh_render(Int rs, Int access, Int i) {
+    if (i >= 192) { return true; }
+    Int b = xmalloc(32);
+    _ = mcopy(b, resid_raw_addr("/dev/dri/renderD"), 16);
+    _ = st8(b + 16, 48 + i / 100) + st8(b + 17, 48 + (i / 10) % 10) + st8(b + 18, 48 + i % 10) + st8(b + 19, 0);
+    Bool ok = gh_rule(rs, b, access);
+    return c_free(b) * 0 == 0 && ok && gh_render(rs, access, i + 1);
+}
+
+// ─── Phase B: before the first command is read ───────────────────────
+// The filter on every thread of the process (TSYNC): 1, or the process
+// ends (126), as a host half confined must not go on. `software`: the
+// device is the CPU, whose driver compiles shaders to machine code and so
+// needs executable memory; a hardware driver gets none, and only it gets
+// ioctls.
+@export("resid_foreign_lockdown", "i8(i64)")
+pub Int rt_foreign_lockdown(Int software) {
+    Int p = xmalloc(4096);
+    Int n = gh_filter(p, software != 0);
+    Int f = xmalloc(16);
+    _ = st64(f, n) + st64(f + 8, p);
+    // Zero: the kernel refuses TSYNC with the positive id of a thread it
+    // could not confine.
+    if (resid_raw_syscall(317, 1, 1, f, 0, 0, 0) != 0) { return native_child_exit(126); }   // seccomp(SET_MODE_FILTER, TSYNC)
+    return c_free(p) * 0 + c_free(f) * 0 + 1;
+}
+
+Int gh_allow() { return 2147418112; }
+Int gh_kill() { return 2147483648; }       // SECCOMP_RET_KILL_PROCESS
+Int gh_errno(Int e) { return 327680 | e; }
+
+// One rule after another, each complete in itself: a rule that applies
+// returns, one that does not is jumped over with the call's number still
+// loaded. Each returns where the next goes. What no rule names is refused
+// with EPERM, so that a path of a driver the census did not see fails as
+// a value and does not end a game.
+Int gh_filter(Int p, Bool software) {
+    _ = bpf(p, 0, 32, 0, 0, 4) + bpf(p, 1, 21, 1, 0, if (on_a64()) { 3221225655 } else { 3221225534 }) + bpf(p, 2, 6, 0, 0, gh_kill());
+    _ = bpf(p, 3, 32, 0, 0, 0) + bpf(p, 4, 53, 0, 1, 1073741824) + bpf(p, 5, 6, 0, 0, gh_kill());   // x32
+    Int a = gh_each(p, 6, gh_always(), 0, 39, gh_allow());
+    // read, write, recvmsg, sendmsg, recvfrom, sendto: the socket only.
+    Int b = gh_on3(p, a, resid_raw_table([0, 1, 47, 46, 45, 44]), 0, 6);
+    // clone with exactly the C library's flags for a thread; clone3, whose
+    // flags a filter cannot see, does not exist, so that it uses clone.
+    Int c = gh_arg(p, b, 56, 0, resid_raw_table([4001536]), 1, gh_kill());
+    Int d = gh_one(p, c, 435, gh_errno(38));
+    // A descriptor's flags and copies; not F_SETOWN, F_SETSIG or F_NOTIFY.
+    Int e = gh_arg(p, d, 72, 1, resid_raw_table([0, 1, 2, 3, 1030, 1034]), 6, gh_errno(1));
+    // prctl: the queries, and a thread's name. PR_SET_VMA only names
+    // memory; refusing it costs nothing.
+    Int f = gh_arg(p, e, 157, 0, resid_raw_table([2, 3, 15, 16, 21, 25, 30, 39, 42]), 9, 0);
+    // tgkill to this process: abort() ends it.
+    Int g = gh_arg(p, f, 234, 0, gh_self(), 1, gh_kill());
+    Int h = gh_exec(p, gh_exec(p, g, 9, software), 10, software);
+    Int i = if (software) { h } else { gh_ioctl(p, h) };
+    Int j = gh_each(p, i, gh_never(), 0, 69, gh_kill());
+    return bpf(p, j, 6, 0, 0, gh_errno(1)) * 0 + j + 1;
+}
+
+// Whatever their arguments: threads, time, this process's memory and
+// descriptors it holds. ftruncate: a software driver grows its memory's
+// file with it, and no file outside can be open for writing.
+Int gh_always() {
+    return resid_raw_table([202, 24, 28, 11, 12, 25, 3, 186, 39, 14, 15, 13, 131, 273, 334, 35, 230, 228, 96, 7, 271, 60, 231, 77, 5, 8, 204, 309, 219, 99, 318, 324, 449, 290, 26, 102, 104, 107, 108]);
+}
+
+// What no driver needs and an attacker would: other programs, other
+// processes, sockets, file systems, new privileges, other kernels'
+// entrances (bpf, perf, userfaultfd, io_uring, modules, keys).
+Int gh_never() {
+    return resid_raw_table([59, 322, 57, 58, 101, 310, 311, 62, 200, 129, 297, 424, 434, 438, 440, 448, 41, 53, 42, 49, 50, 43, 288, 321, 298, 323, 425, 426, 427, 165, 166, 155, 161, 272, 308,
+        428, 429, 430, 431, 432, 433, 442, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 317, 126, 105, 106, 113, 114, 117, 119, 175, 313, 176, 246, 248, 249, 250]);
+}
+
+Int gh_self() {
+    Int t = xmalloc(8);
+    return st64(t, resid_raw_syscall(39, 0, 0, 0, 0, 0, 0)) * 0 + t;
+}
+
+// Call nr on this machine; one it does not have matches nothing.
+Int gh_nr(Int nr) {
+    Int k = resid_raw_nr(nr);
+    return if (k < 0) { 4294967295 } else { k };
+}
+
+Int gh_one(Int p, Int i, Int nr, Int act) { return bpf(p, i, 21, 0, 1, gh_nr(nr)) * 0 + bpf(p, i + 1, 6, 0, 0, act) * 0 + i + 2; }
+
+Int gh_each(Int p, Int i, Int nrs, Int k, Int n, Int act) {
+    if (k >= n) { return i; }
+    return gh_each(p, gh_one(p, i, ld64(nrs + k * 8), act), nrs, k + 1, n, act);
+}
+
+Int gh_on3(Int p, Int i, Int nrs, Int k, Int n) {
+    if (k >= n) { return i; }
+    return gh_on3(p, gh_arg(p, i, ld64(nrs + k * 8), 0, resid_raw_table([3]), 1, gh_errno(1)), nrs, k + 1, n);
+}
+
+// Call nr allowed when argument `arg` is one of the n values (its upper
+// half is not looked at: the kernel takes each of these as 32 bits, but
+// for clone's flags, whose upper half clone ignores); `act` otherwise, 0
+// for prctl: refused for PR_SET_VMA, else the end.
+Int gh_arg(Int p, Int i, Int nr, Int arg, Int vals, Int n, Int act) {
+    Int tail = if (act == 0) { 4 } else { 2 };
+    _ = bpf(p, i, 21, 0, n + tail + 1, gh_nr(nr)) + bpf(p, i + 1, 32, 0, 0, 16 + arg * 8) + gh_vals(p, i + 2, vals, 0, n, tail);
+    Int at = i + 2 + n;
+    _ = if (act == 0) {
+        bpf(p, at, 21, 0, 1, 1398164801) + bpf(p, at + 1, 6, 0, 0, gh_errno(1)) + bpf(p, at + 2, 6, 0, 0, gh_kill())
+    } else { bpf(p, at, 6, 0, 0, act) };
+    return bpf(p, at + tail - 1, 6, 0, 0, gh_allow()) * 0 + at + tail;
+}
+
+// A match jumps to the allow, `tail - 1` past the last comparison.
+Int gh_vals(Int p, Int at, Int vals, Int k, Int n, Int tail) {
+    if (k >= n) { return 0; }
+    return bpf(p, at + k, 21, n - k - 1 + tail - 1, 0, ld64(vals + k * 8) & 4294967295) + gh_vals(p, at, vals, k + 1, n, tail);
+}
+
+// mmap or mprotect (args[2] the protection): PROT_EXEC refused unless the
+// driver is software.
+Int gh_exec(Int p, Int i, Int nr, Bool software) {
+    if (software) { return gh_one(p, i, nr, gh_allow()); }
+    _ = bpf(p, i, 21, 0, 4, gh_nr(nr)) + bpf(p, i + 1, 32, 0, 0, 32) + bpf(p, i + 2, 69, 0, 1, 4);   // BPF_JMP|BPF_JSET|BPF_K
+    return bpf(p, i + 3, 6, 0, 0, gh_errno(1)) * 0 + bpf(p, i + 4, 6, 0, 0, gh_allow()) * 0 + i + 5;
+}
+
+// ioctl by the request's type (bits 8 to 15 of args[1]): DRM 'd', dma-buf
+// 'b', sync_file '>'. So never a terminal's 'T'.
+Int gh_ioctl(Int p, Int i) {
+    _ = bpf(p, i, 21, 0, 7, gh_nr(16)) + bpf(p, i + 1, 32, 0, 0, 24) + bpf(p, i + 2, 84, 0, 0, 65280);   // BPF_ALU|BPF_AND|BPF_K
+    _ = bpf(p, i + 3, 21, 3, 0, 25600) + bpf(p, i + 4, 21, 2, 0, 25088) + bpf(p, i + 5, 21, 1, 0, 15872);
+    return bpf(p, i + 6, 6, 0, 0, gh_errno(1)) * 0 + bpf(p, i + 7, 6, 0, 0, gh_allow()) * 0 + i + 8;
+}
+
+// ─── The socket ──────────────────────────────────────────────────────
+// Exactly n bytes from the program, or none: its end closed, a sender with
+// another uid, or n out of range (64 MB).
+@export("resid_foreign_recv", "ptr(i64)")
+pub Int rt_foreign_recv(Int n) {
+    if (n <= 0 || n > 67108864) { return bl_hdr(0, 0 - 1, 0, 4); }
+    Int f = bl_flat_new(n, 4);
+    if (gh_recv(f + 24, 0, n) <= 0) { return bl_hdr(0, 0 - 1, 0, 4); }
+    _ = st64(f, n) + st64(f + 16, n);
+    return bl_hdr(n, 0 - 1, f, 4);
+}
+
+@export("resid_foreign_send", "i8(ptr)")
+pub Int rt_foreign_send(Int l) {
+    Int n = lcount(l);
+    if (n > 0 && !lbytes(l)) { return 0; }
+    return if (n == 0 || gh_send(bl_data(l), 0, n)) { 1 } else { 0 };
+}
+
+Bool gh_send(Int p, Int i, Int n) {
+    if (i >= n) { return true; }
+    Int r = resid_raw_syscall(44, 3, p + i, n - i, 16384, 0, 0);   // sendto, MSG_NOSIGNAL
+    if (r == 0 - 4) { return gh_send(p, i, n); }
+    return r > 0 && gh_send(p, i + r, n);
+}

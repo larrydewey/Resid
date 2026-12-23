@@ -1,0 +1,7 @@
+// The real host's start without its confinement, for the Khronos
+// validation layer, which needs files the confinement refuses: run.sh
+// compiles this beside a copy of boot.resid with the lockdown cut out.
+import "boot_plain.resid";
+
+@requires(foreign)
+Int main() { return match (host_boot()) { Ok(_) => if (println("started")) { 0 } else { 1 }, Err(e) => if (println(e.what + ": " + e.why)) { 1 } else { 1 } }; }

@@ -1,0 +1,519 @@
+// The GPU host's launcher (PLAN-gpu-host.md §8.1): a small process forked
+// from the program's first thread before main runs, which starts GPU hosts
+// when the program asks and kills them when it asks or ends. The program
+// itself then needs neither fork nor exec, also after it confined itself.
+//
+// Three parties. The program and the launcher share a socket pair made
+// before the fork; the launcher makes another pair for each host and
+// passes the program one end. Nobody is known by a pid the program chose:
+// a host serves whoever holds the other end of a socket its own parent
+// made (gpu_host.resid), and the program takes a host's bytes only from
+// the pid the launcher named, a launcher's only from the child it forked.
+//
+// Nothing reaches these entries yet but the tests' C harness: the `gpu`
+// provider and the compiler's hook are phase P4.
+import "mem.resid";
+import "libc.resid";
+import "malloc.resid";
+import "sys.resid";
+import "time.resid";
+import "proc.resid";
+import "ctl.resid";
+import "unix.resid";
+import "native.resid";
+
+// The program's record: 0 the socket to the launcher plus one (0: none), 8 the
+// launcher's pid, 16 a lock (one request at a time), 24 why there is none.
+Int gl_w() { return resid_raw_global("rt_gpu_launch", 32); }
+
+// Why there is no host (resid_gpu_host_open, resid_gpu_launcher).
+Int gl_no_launcher() { return 1; }     // never started, or gone
+Int gl_no_yama() { return 2; }         // secret mode without the Yama policy
+Int gl_traced() { return 3; }          // the launcher refused: traced
+Int gl_no_image() { return 4; }        // no host file, or no executable memfd
+Int gl_wrong_image() { return 5; }     // its SHA-256 is not the pinned one
+Int gl_no_start() { return 6; }        // no room, or it could not be executed
+Int gl_no_answer() { return 7; }       // the host refused, or did not answer
+
+// ─── Messages with credentials and at most one descriptor ────────────
+// The last message read: 0 its sender's pid (-1: not one with this
+// process's uid and gid), 8 the descriptor it carried or -1.
+Int gl_got() { return resid_raw_tls("gl_got", 16); }
+
+// One message of at most n bytes at p, before the deadline: its length, 0
+// at the end, -1 on an error or past the deadline.
+Int gl_recv(Int fd, Int p, Int n, Int dl) {
+    if (hs_poll(fd, 1, dl) == 0) { return 0 - 1; }
+    Int m = resid_raw_tls("gl_msg", 160);
+    _ = resid_raw_fill(m, 0, 160);
+    // struct msghdr (56 bytes), its iovec at 56, the control buffer at 72.
+    _ = st64(m + 56, p) + st64(m + 64, n) + st64(m + 16, m + 56) + st64(m + 24, 1) + st64(m + 32, m + 72) + st64(m + 40, 88);
+    Int r = resid_raw_syscall(47, fd, m, 64 | 1073741824, 0, 0, 0);   // recvmsg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC
+    if (r == 0 - 4 || r == 0 - 11) { return gl_recv(fd, p, n, dl); }
+    _ = st64(gl_got(), 0 - 1) + st64(gl_got() + 8, 0 - 1);
+    if (r < 0) { return 0 - 1; }
+    _ = gl_ctl(m + 72, 0, min(ld64(m + 40), 88));
+    if ((ld32(m + 48) & 8) != 0) {   // MSG_CTRUNC: something was cut off
+        _ = gl_drop_fd() + st64(gl_got(), 0 - 1);
+    }
+    return r;
+}
+
+// The control messages in [i, n): SCM_CREDENTIALS and one descriptor.
+Int gl_ctl(Int c, Int i, Int n) {
+    if (n - i < 16) { return 0; }
+    Int len = ld64(c + i);
+    if (len < 16 || len > n - i) { return 0; }
+    Int d = c + i + 16;
+    Bool sock = ld32(c + i + 8) == 1;
+    _ = if (sock && ld32(c + i + 12) == 2 && len == 28 && ld32(d + 4) == gl_uid() && ld32(d + 8) == gl_gid()) { st64(gl_got(), ld32(d)) } else { 0 };
+    _ = if (sock && ld32(c + i + 12) == 1) { gl_fds(d, 0, (len - 16) / 4) } else { 0 };
+    return gl_ctl(c, i + ((len + 7) & (0 - 8)), n);
+}
+
+// Keep the first descriptor passed; close any other.
+Int gl_fds(Int d, Int i, Int n) {
+    if (i >= n) { return 0; }
+    Int fd = ld32(d + i * 4);
+    _ = if (ld64(gl_got() + 8) < 0) { st64(gl_got() + 8, fd) } else { sys_close(fd) };
+    return gl_fds(d, i + 1, n);
+}
+
+Int gl_drop_fd() {
+    Int fd = ld64(gl_got() + 8);
+    return if (fd >= 0) { sys_close(fd) + st64(gl_got() + 8, 0 - 1) } else { 0 };
+}
+
+Int gl_uid() { return resid_raw_syscall(102, 0, 0, 0, 0, 0, 0); }
+Int gl_gid() { return resid_raw_syscall(104, 0, 0, 0, 0, 0, 0); }
+
+// Send the n bytes at p as one message, with descriptor `pass` unless -1.
+Bool gl_send(Int fd, Int p, Int n, Int pass) {
+    Int m = resid_raw_tls("gl_out", 96);
+    _ = resid_raw_fill(m, 0, 96);
+    _ = st64(m + 56, p) + st64(m + 64, n) + st64(m + 16, m + 56) + st64(m + 24, 1);
+    _ = if (pass >= 0) {
+        st64(m + 32, m + 72) + st64(m + 40, 24) + st64(m + 72, 20) + st32(m + 80, 1) + st32(m + 84, 1) + st32(m + 88, pass)   // SOL_SOCKET, SCM_RIGHTS
+    } else { 0 };
+    Int r = resid_raw_syscall(46, fd, m, 16384, 0, 0, 0);   // sendmsg, MSG_NOSIGNAL
+    if (r == 0 - 4) { return gl_send(fd, p, n, pass); }
+    return r == n;
+}
+
+// A socket pair of type `kind`, both ends reading credentials, its two
+// descriptors at out and out + 8.
+Bool gl_pair(Int kind, Int out) {
+    Int sv = resid_raw_tls("gl_sv", 16);
+    if (resid_raw_syscall(53, 1, kind | 524288, 0, sv, 0, 0) != 0) { return false; }   // socketpair(AF_UNIX, SOCK_CLOEXEC)
+    _ = st64(out, ld32(sv)) + st64(out + 8, ld32(sv + 4)) + st32(sv + 8, 1);
+    Bool a = resid_raw_syscall(54, ld64(out), 1, 16, sv + 8, 4, 0) == 0;       // SO_PASSCRED
+    Bool b = resid_raw_syscall(54, ld64(out + 8), 1, 16, sv + 8, 4, 0) == 0;
+    if (a && b) { return true; }
+    return sys_close(ld64(out)) * 0 + sys_close(ld64(out + 8)) * 0 != 0;
+}
+
+// ─── Starting the launcher (program) ─────────────────────────────────
+// First in main, on the process's first thread and before any other
+// exists. `pin`: the host file's SHA-256 (32 bytes); `path`: where an
+// install put it, tried after the program's own directory. The program goes on
+// once the launcher says it is ready, or without one.
+@export("resid_gpu_launcher", "void(ptr,ptr)")
+pub Int rt_gpu_launcher(Int pin, Int path) { return gl_launch(pin, path, 0); }
+
+// `mode`, from a C harness only: 1 the launcher is traced, 2 a host's
+// parent is not the maker of its socket, 3 a host gets another socket.
+@export("resid_gpu_launcher_test", "void(ptr,ptr,i64)")
+pub Int rt_gpu_launcher_test(Int pin, Int path, Int mode) { return gl_launch(pin, path, mode); }
+
+Int gl_launch(Int pin, Int path, Int mode) {
+    if (ld64(gl_w()) != 0) { return 0; }
+    if (!hs_yama_ok()) { return st64(gl_w() + 24, gl_no_yama()); }
+    _ = st64(gl_w() + 24, gl_no_launcher());
+    Int sv = xmalloc(24);
+    if (!gl_pair(5, sv)) { return c_free(sv); }   // SOCK_SEQPACKET
+    Int a = ld64(sv);
+    Int b = ld64(sv + 8);
+    Int me = resid_raw_syscall(39, 0, 0, 0, 0, 0, 0);
+    // clone(CLONE_UNTRACED) and no exit signal: a plain fork that the
+    // program's SIGCHLD handling and waits do not see.
+    Int pid = resid_raw_syscall(56, 8388608, 0, 0, 0, 0, 0);
+    if (pid == 0) {
+        _ = sys_close(a);
+        return gl_main(b, me, pin, path, mode);
+    }
+    _ = sys_close(b);
+    if (pid < 0) { return sys_close(a) * 0 + c_free(sv); }
+    Int n = gl_recv(a, sv, 8, hs_deadline(10000));
+    Int st = if (n == 8 && ld64(gl_got()) == pid) { ld64(sv) } else { gl_no_launcher() };
+    _ = c_free(sv);
+    if (st != 0) {
+        _ = sys_close(a) + sc4(61, pid, 0, 1073741824, 0);   // wait4(__WALL)
+        return st64(gl_w() + 24, st);
+    }
+    _ = fam_mark(a, fam_gpu());
+    return st64(gl_w() + 8, pid) + st64(gl_w() + 24, 0) + st64(gl_w(), a + 1);
+}
+
+// ─── The launcher ────────────────────────────────────────────────────
+// Its state: 0 the socket to the program, 8 the program's pidfd, 16 the
+// pinned hash, 24 the install path, 32 the test mode, 40 the image's memfd
+// plus one, 48 the host's argv (2 words), 64 its environment (gl_env_n
+// words and a null), then 128 on: gl_hosts() records of 32 bytes, 0 its
+// number (0: never used), 8 pid, 16 pidfd (-1: it has ended), 24 its wait
+// status.
+Int gl_hosts() { return 8; }
+Int gl_host(Int g, Int i) { return g + 128 + i * 32; }
+
+// What a host's environment is, always: nothing of the program's, so no
+// variable picks a driver, a layer or a library, and no home directory.
+// Implicit layers are code that other software installs into every Vulkan
+// program; Mesa's shader cache would be a file the host writes.
+Int gl_env_n() { return 3; }
+Int gl_env(Int i) {
+    if (i == 0) { return resid_raw_addr("VK_LOADER_LAYERS_DISABLE=~implicit~"); }
+    if (i == 1) { return resid_raw_addr("MESA_SHADER_CACHE_DISABLE=true"); }
+    return resid_raw_addr("LC_ALL=C");
+}
+Int gl_env_fill(Int at, Int i) { return if (i >= gl_env_n()) { st64(at + i * 8, 0) } else { st64(at + i * 8, gl_env(i)) + gl_env_fill(at, i + 1) }; }
+
+// This process has exactly that environment (gpu_host.resid).
+pub Bool gl_env_is(Int env, Int i) {
+    if (i >= gl_env_n()) { return ld64(env + i * 8) == 0; }
+    Int e = ld64(env + i * 8);
+    return e != 0 && c_strcmp(e, gl_env(i)) == 0 && gl_env_is(env, i + 1);
+}
+
+// The launcher's whole life. Non-dumpable before anything else: nobody of
+// the same user can trace it, read its memory or its /proc from then on.
+// A session of its own, so a terminal's Ctrl-C reaches the program, which
+// may want to end in its own way, and not the hosts.
+Int gl_main(Int fd0, Int program, Int pin, Int path, Int mode) {
+    _ = hs_nodump();
+    _ = if (mode == 1) { resid_raw_syscall(101, 0, 0, 0, 0, 0, 0) } else { 0 };   // PTRACE_TRACEME
+    // Only the socket stays, as fd 3, with /dev/null on 0, 1 and 2.
+    if (fd0 != 3 && resid_raw_syscall(292, fd0, 3, 524288, 0, 0, 0) != 3) { return native_child_exit(126); }   // dup3(O_CLOEXEC)
+    if (!hs_settle()) { return native_child_exit(126); }
+    Int g = xmalloc(gl_host(0, gl_hosts()));
+    _ = resid_raw_fill(g, 0, gl_host(0, gl_hosts()));
+    if (!hs_untraced()) { return gl_say(gl_traced()) * 0 + native_child_exit(124); }
+    Int pfd = resid_raw_syscall(434, program, 0, 0, 0, 0, 0);   // pidfd_open
+    if (pfd < 0 || resid_raw_syscall(110, 0, 0, 0, 0, 0, 0) != program) { return gl_say(gl_no_launcher()) * 0 + native_child_exit(125); }
+    // The program's directory while it is still known, then to /.
+    _ = st64(g, 3) + st64(g + 8, pfd) + st64(g + 16, pin) + st64(g + 24, path) + st64(g + 32, mode);
+    _ = st64(g + 48, resid_raw_addr("resid-gpu-host")) + gl_env_fill(g + 64, 0);
+    Bool own = resid_raw_syscall(112, 0, 0, 0, 0, 0, 0) >= 0 && resid_raw_syscall(80, resid_raw_addr("/"), 0, 0, 0, 0, 0) == 0;   // setsid, chdir
+    if (!own || gl_say(0) == 0) { return native_child_exit(125); }
+    return gl_loop(g, xmalloc(64));
+}
+
+// The first message: ready (0), or why not. 1 when sent.
+Int gl_say(Int code) {
+    Int b = xmalloc(8);
+    _ = st64(b, code);
+    return if (gl_send(3, b, 8, 0 - 1)) { 1 } else { 0 };
+}
+
+// Wait for a request, the program's end or a host's; ends with the program,
+// or when nobody holds its end of the socket any more.
+Int gl_loop(Int g, Int b) {
+    Int p = resid_raw_tls("gl_poll", 128);
+    _ = st32(p, 3) + st32(p + 4, 1) + st32(p + 8, ld64(g + 8)) + st32(p + 12, 1) + gl_poll_hosts(g, p, 0);
+    Int r = resid_raw_syscall(271, p, 2 + gl_hosts(), 0, 0, 8, 0);   // ppoll, no limit
+    if (r < 0 && r != 0 - 4) { return gl_end(g); }
+    if (r < 0) { return gl_loop(g, b); }
+    if (((ld32(p + 12) >> 16) & 65535) != 0) { return gl_end(g); }
+    _ = gl_reap(g, 0);
+    if (((ld32(p + 4) >> 16) & 65535) == 0) { return gl_loop(g, b); }
+    // Requests are two words: what, and for which host.
+    Int n = gl_recv(3, b, 64, hs_deadline(1000));
+    _ = gl_drop_fd();
+    if (n != 16) { return gl_end(g); }
+    Int op = ld64(b);
+    Int e = if (op == 1) { 0 } else { gl_find(g, ld64(b + 8), 0) };
+    Bool ok = if (op == 1) { gl_start(g, b) } else if (e == 0) { gl_answer(b, 0 - 1, 0, 0, 0 - 1) } else { gl_ask(g, b, op, e) };
+    return if (ok) { gl_loop(g, b) } else { gl_end(g) };
+}
+
+Int gl_poll_hosts(Int g, Int p, Int i) {
+    if (i >= gl_hosts()) { return 0; }
+    Int e = gl_host(g, i);
+    _ = st32(p + 16 + i * 8, if (ld64(e) == 0) { 0 - 1 } else { ld64(e + 16) }) + st32(p + 20 + i * 8, 1);
+    return gl_poll_hosts(g, p, i + 1);
+}
+
+// Every host is killed and waited for, then the launcher ends. (Each also
+// dies with the launcher, PR_SET_PDEATHSIG, should that be killed.)
+Int gl_end(Int g) { return gl_end_each(g, 0) * 0 + native_child_exit(0); }
+Int gl_end_each(Int g, Int i) {
+    if (i >= gl_hosts()) { return 0; }
+    _ = gl_kill(gl_host(g, i));
+    return gl_end_each(g, i + 1);
+}
+
+Int gl_find(Int g, Int id, Int i) {
+    if (i >= gl_hosts() || id <= 0) { return 0; }
+    return if (ld64(gl_host(g, i)) == id) { gl_host(g, i) } else { gl_find(g, id, i + 1) };
+}
+
+// Note the hosts that have ended.
+Int gl_reap(Int g, Int i) {
+    if (i >= gl_hosts()) { return 0; }
+    _ = gl_reap1(gl_host(g, i));
+    return gl_reap(g, i + 1);
+}
+
+Int gl_reap1(Int e) {
+    if (ld64(e) == 0 || ld64(e + 16) < 0) { return 0; }
+    Int st = hs_wait_nohang(ld64(e + 8));
+    if (st == 0 - 1) { return 0; }
+    return sys_close(ld64(e + 16)) * 0 + st64(e + 16, 0 - 1) + st64(e + 24, max(st, 0));
+}
+
+// SIGKILL, then at most 2 s for the kernel to end it: true once it has.
+Bool gl_kill(Int e) {
+    if (ld64(e) == 0) { return true; }
+    _ = if (ld64(e + 16) >= 0) { resid_raw_syscall(424, ld64(e + 16), 9, 0, 0, 0, 0) } else { 0 };   // pidfd_send_signal
+    return gl_gone(e, hs_deadline(2000));
+}
+
+Bool gl_gone(Int e, Int dl) {
+    _ = gl_reap1(e);
+    if (ld64(e + 16) < 0) { return true; }
+    if (hs_poll(ld64(e + 16), 1, dl) == 0) { return false; }
+    return gl_gone(e, dl);
+}
+
+// Op 2 kills host e, op 3 asks: answered with 1 while it runs, else 0 and
+// its wait status.
+Bool gl_ask(Int g, Int b, Int op, Int e) {
+    if (op != 2 && op != 3) { return false; }
+    _ = if (op == 2) { if (gl_kill(e)) { 1 } else { 0 } } else { gl_reap1(e) };
+    return gl_answer(b, if (ld64(e + 16) >= 0) { 1 } else { 0 }, ld64(e), ld64(e + 24), 0 - 1);
+}
+
+Bool gl_answer(Int b, Int st, Int x, Int y, Int pass) {
+    _ = st64(b, st) + st64(b + 8, x) + st64(b + 16, y);
+    return gl_send(3, b, 24, pass);
+}
+
+// ─── The host's image ────────────────────────────────────────────────
+// The file is read once, hashed, and put in a memfd sealed against every
+// change: the bytes that run are the bytes that were hashed, whatever
+// happens to the file. Mode 0111, so the kernel makes the host
+// non-dumpable from its first instruction where the user is not root (it
+// cannot read its own executable), and not only from its first act.
+Int gl_image(Int g) {
+    if (ld64(g + 40) != 0) { return 0; }
+    Int b = xmalloc(4096);
+    Int n = resid_raw_syscall(267, 0 - 100, resid_raw_addr("/proc/self/exe"), b, 4000, 0, 0);   // readlinkat
+    Int cut = if (n > 0 && n < 4000) { gl_slash(b, n) } else { 0 };
+    _ = mcopy(b + cut, resid_raw_addr("/resid-gpu-host"), 16);
+    Int fd1 = if (cut > 0) { sys_open(b, 524288, 0) } else { 0 - 1 };   // O_RDONLY | O_CLOEXEC
+    Int fd = if (fd1 >= 0 || ld64(g + 24) == 0) { fd1 } else { sys_open(ld64(g + 24), 524288, 0) };
+    _ = c_free(b);
+    if (fd < 0) { return gl_no_image(); }
+    Int st = gl_image_of(g, fd);
+    return sys_close(fd) * 0 + st;
+}
+
+// The last slash of the first n bytes, or 0.
+Int gl_slash(Int p, Int n) { return if (n <= 0) { 0 } else if (ld8(p + n - 1) == 47) { n - 1 } else { gl_slash(p, n - 1) }; }
+
+Int gl_image_of(Int g, Int fd) {
+    Int cap = 67108864;
+    Int p = sys_mmap(cap);
+    if (p == 0) { return gl_no_image(); }
+    Int n = gl_read(fd, p, 0, cap);
+    Int st = if (n <= 0 || n >= cap) { gl_no_image() } else if (!gl_pinned(p, n, ld64(g + 16))) { gl_wrong_image() } else { gl_seal(g, p, n) };
+    return sys_munmap(p, cap) * 0 + st;
+}
+
+Int gl_read(Int fd, Int p, Int i, Int n) {
+    if (i >= n) { return i; }
+    Int r = sc(0, fd, p + i, n - i);
+    if (r == 0 - 4) { return gl_read(fd, p, i, n); }
+    if (r < 0) { return r; }
+    return if (r == 0) { i } else { gl_read(fd, p, i + r, n) };
+}
+
+Bool gl_pinned(Int p, Int n, Int pin) {
+    Int s = sha_new();
+    Int full = sha_bytes(s, p, n);
+    _ = sha_finish(s, p + full, n - full, n);
+    Bool ok = gl_same(s, pin, 0);
+    return c_free(s) * 0 == 0 && ok;
+}
+
+Bool gl_same(Int s, Int pin, Int i) { return i >= 32 || (sha_byte(s, i) == ld8(pin + i) && gl_same(s, pin, i + 1)); }
+
+// memfd_create(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC); a kernel before
+// 6.3 has no MFD_EXEC and makes every memfd executable. Where executable
+// memfds are forbidden (vm.memfd_noexec 2) there is no host.
+Int gl_seal(Int g, Int p, Int n) {
+    Int m0 = resid_raw_syscall(319, resid_raw_addr("resid-gpu-host"), 1 | 2 | 16, 0, 0, 0, 0);
+    Int m = if (m0 == 0 - 22) { resid_raw_syscall(319, resid_raw_addr("resid-gpu-host"), 1 | 2, 0, 0, 0, 0) } else { m0 };
+    if (m < 0) { return gl_no_image(); }
+    Bool put = gl_write(m, p, 0, n) && resid_raw_syscall(91, m, 73, 0, 0, 0, 0) == 0;   // fchmod(0111)
+    // F_ADD_SEALS: SEAL | SHRINK | GROW | WRITE, and EXEC (its mode; 6.3).
+    Bool sealed = put && (resid_raw_syscall(72, m, 1033, 47, 0, 0, 0) == 0 || resid_raw_syscall(72, m, 1033, 15, 0, 0, 0) == 0);
+    if (!sealed) { return sys_close(m) * 0 + gl_no_image(); }
+    return st64(g + 40, m + 1);
+}
+
+Bool gl_write(Int fd, Int p, Int i, Int n) {
+    if (i >= n) { return true; }
+    Int r = sc(1, fd, p + i, n - i);
+    return r > 0 && gl_write(fd, p, i + r, n);
+}
+
+// ─── Starting a host (launcher) ──────────────────────────────────────
+// Answers with 0, its number and its pid, and the program's end of its
+// socket beside them; or with why there is none.
+Bool gl_start(Int g, Int b) {
+    Int slot = gl_free(g, 0);
+    Int st = if (slot < 0) { gl_no_start() } else { gl_image(g) };
+    if (st != 0) { return gl_answer(b, st, 0, 0, 0 - 1); }
+    Int sv = b + 32;
+    if (!gl_pair(1, sv)) { return gl_answer(b, gl_no_start(), 0, 0, 0 - 1); }   // SOCK_STREAM
+    Int mine = ld64(sv);
+    Int its = ld64(sv + 8);
+    Int me = resid_raw_syscall(39, 0, 0, 0, 0, 0, 0);
+    Int pid = resid_raw_syscall(56, 8388608 | 17, 0, 0, 0, 0, 0);   // clone(CLONE_UNTRACED | SIGCHLD): fork
+    if (pid == 0) { return gl_exec(g, its, me) == 1; }
+    _ = sys_close(its);
+    Int pfd = if (pid > 0) { resid_raw_syscall(434, pid, 0, 0, 0, 0, 0) } else { 0 - 1 };
+    if (pfd < 0) {
+        // A child not yet waited for: its pid is still its own.
+        _ = if (pid > 0) { resid_raw_syscall(62, pid, 9, 0, 0, 0, 0) + sc4(61, pid, 0, 0, 0) } else { 0 };
+        return sys_close(mine) * 0 == 0 && gl_answer(b, gl_no_start(), 0, 0, 0 - 1);
+    }
+    Int e = gl_host(g, slot);
+    _ = st64(e, ld64(e) + (if (ld64(e) == 0) { slot + 1 } else { gl_hosts() })) + st64(e + 8, pid) + st64(e + 16, pfd) + st64(e + 24, 0);
+    Bool ok = gl_answer(b, 0, ld64(e), pid, mine);
+    return sys_close(mine) * 0 == 0 && ok;
+}
+
+Int gl_free(Int g, Int i) {
+    if (i >= gl_hosts()) { return 0 - 1; }
+    Int e = gl_host(g, i);
+    return if (ld64(e) == 0 || ld64(e + 16) < 0) { i } else { gl_free(g, i + 1) };
+}
+
+// The child up to execveat: the host's socket as fd 3, the image as fd 4
+// (closed by the exec), nothing else but /dev/null on 0, 1 and 2; no core
+// file; it dies with the launcher.
+Int gl_exec(Int g, Int its, Int parent) {
+    Int mode = ld64(g + 32);
+    // Test mode 2: the host is a grandchild, so its parent made no socket.
+    if (mode == 2) {
+        Int pid = resid_raw_syscall(56, 17, 0, 0, 0, 0, 0);
+        if (pid != 0) { return sc4(61, pid, 0, 0, 0) * 0 + native_child_exit(124); }
+    }
+    Int from = if (mode == 3) { gl_other(g) } else { its };
+    Int img = ld64(g + 40) - 1;
+    // Above 4 first, so that neither dup3 closes the other.
+    Int s = resid_raw_syscall(72, from, 1030, 16, 0, 0, 0);   // F_DUPFD_CLOEXEC
+    Int m = resid_raw_syscall(72, img, 1030, 16, 0, 0, 0);
+    if (s < 0 || m < 0) { return native_child_exit(127); }
+    if (resid_raw_syscall(292, s, 3, 0, 0, 0, 0) != 3 || resid_raw_syscall(292, m, 4, 524288, 0, 0, 0) != 4) { return native_child_exit(127); }
+    if (resid_raw_syscall(436, 5, 4294967295, 0, 0, 0, 0) != 0) { return native_child_exit(127); }   // close_range
+    Int none = xmalloc(16);
+    _ = st64(none, 0) + st64(none + 8, 0);
+    if (resid_raw_syscall(160, 4, none, 0, 0, 0, 0) != 0) { return native_child_exit(127); }   // RLIMIT_CORE = 0
+    _ = resid_raw_syscall(157, 1, 9, 0, 0, 0, 0);   // PR_SET_PDEATHSIG, SIGKILL
+    if (mode != 2 && resid_raw_syscall(110, 0, 0, 0, 0, 0, 0) != parent) { return native_child_exit(127); }
+    _ = resid_raw_syscall(322, 4, resid_raw_addr(""), g + 48, g + 64, 4096, 0);   // execveat(AT_EMPTY_PATH)
+    return native_child_exit(127);
+}
+
+// Test mode 3: a socket this child made itself, not the launcher.
+Int gl_other(Int g) {
+    Int sv = xmalloc(16);
+    return if (gl_pair(1, sv)) { ld64(sv) } else { 0 - 1 };
+}
+
+// ─── The program's side ──────────────────────────────────────────────
+// One request to the launcher and its answer, three words at b.
+Bool gl_call(Int op, Int x, Int b) {
+    Int w = gl_w();
+    _ = fx_lock(w + 16);
+    Int fd = ld64(w) - 1;
+    _ = st64(b, op) + st64(b + 8, x);
+    Bool ok = fd >= 0 && gl_send(fd, b, 16, 0 - 1) && gl_recv(fd, b, 24, hs_deadline(20000)) == 24 && ld64(gl_got()) == ld64(w + 8);
+    // An answer that is late or not the launcher's: no request can be
+    // matched to its answer from here on, so there is no launcher.
+    _ = if (!ok && fd >= 0) { gl_drop_fd() + fd_fam_clear(fd) + sys_close(fd) + st64(w, 0) + st64(w + 24, gl_no_launcher()) } else { 0 };
+    return fx_unlock(w + 16) * 0 == 0 && ok;
+}
+
+// Start a host: 0, with at out its number, its pid and the socket to it
+// (three words); else why there is none.
+@export("resid_gpu_host_open", "i64(ptr,i64)")
+pub Int rt_gpu_host_open(Int out, Int ms) {
+    Int st = gl_open(out);
+    if (st != 0) { return st; }
+    if (gl_challenge(ld64(out + 16), ld64(out + 8), hs_deadline(ms))) { return 0; }
+    _ = rt_gpu_host_kill(ld64(out)) + rt_gpu_host_close(ld64(out + 16));
+    return gl_no_answer();
+}
+
+// The start alone, before the host's challenge is answered: the census
+// attaches its tracer there (tools/gpu/census.sh).
+@export("resid_gpu_host_start", "i64(ptr)")
+pub Int gl_open(Int out) {
+    Int b = xmalloc(24);
+    Bool ok = gl_call(1, 0, b);
+    Int st = if (ok) { ld64(b) } else { max(ld64(gl_w() + 24), 1) };
+    Int fd = if (ok) { ld64(gl_got() + 8) } else { 0 - 1 };
+    _ = if (st == 0) { st64(out, ld64(b + 8)) + st64(out + 8, ld64(b + 16)) + st64(out + 16, fam_mark(fd, fam_gpu())) } else { 0 };
+    return c_free(b) * 0 + (if (st == 0 && fd < 0) { gl_no_start() } else { st });
+}
+
+// The host's 16 random bytes, sent back: it then knows that whoever holds
+// this end is there and reading, and not a socket stuffed with commands.
+@export("resid_gpu_host_answer", "i8(i64,i64,i64)")
+pub Int rt_gpu_host_answer(Int fd, Int pid, Int ms) { return if (gl_challenge(fd, pid, hs_deadline(ms))) { 1 } else { 0 }; }
+
+Bool gl_challenge(Int fd, Int pid, Int dl) {
+    Int b = xmalloc(16);
+    Bool ok = gl_read_from(fd, pid, b, 0, 16, dl) == 16 && hs_send_until(fd, b, 0, 16, dl);
+    return c_free(b) * 0 == 0 && ok;
+}
+
+// n bytes from the host `pid`, before the deadline: the count, short at
+// the end or past the deadline. Bytes from anyone else end it, dropped.
+Int gl_read_from(Int fd, Int pid, Int p, Int i, Int n, Int dl) {
+    if (i >= n) { return i; }
+    Int r = gl_recv(fd, p + i, n - i, dl);
+    if (r <= 0) { return i; }
+    _ = gl_drop_fd();
+    if (ld64(gl_got()) != pid) { return resid_raw_fill(p + i, 0, r) * 0 + i; }
+    return gl_read_from(fd, pid, p, i + r, n, dl);
+}
+
+@export("resid_gpu_host_recv", "i64(i64,i64,ptr,i64,i64)")
+pub Int rt_gpu_host_recv(Int fd, Int pid, Int p, Int n, Int ms) { return gl_read_from(fd, pid, p, 0, n, hs_deadline(ms)); }
+
+@export("resid_gpu_host_send", "i8(i64,ptr,i64,i64)")
+pub Int rt_gpu_host_send(Int fd, Int p, Int n, Int ms) { return if (hs_send_until(fd, p, 0, n, hs_deadline(ms))) { 1 } else { 0 }; }
+
+// Kill host `id`: 0 once it has ended, 1 when the kernel has not ended it
+// yet (its memory may still be written to), -1 when there is no such host.
+@export("resid_gpu_host_kill", "i64(i64)")
+pub Int rt_gpu_host_kill(Int id) { return gl_status(2, id, 0); }
+
+// 1 while host `id` runs, 0 with its wait status at `st` once it has ended,
+// -1 when there is no such host.
+@export("resid_gpu_host_state", "i64(i64,ptr)")
+pub Int rt_gpu_host_state(Int id, Int st) { return gl_status(3, id, st); }
+
+Int gl_status(Int op, Int id, Int st) {
+    Int b = xmalloc(24);
+    Bool ok = gl_call(op, id, b);
+    Int r = if (ok) { ld64(b) } else { 0 - 1 };
+    _ = if (ok && st != 0) { st64(st, ld64(b + 16)) } else { 0 };
+    return c_free(b) * 0 + r;
+}
+
+@export("resid_gpu_host_close", "void(i64)")
+pub Int rt_gpu_host_close(Int fd) { return if (fd >= 0) { fd_fam_clear(fd) + sys_close(fd) } else { 0 }; }

@@ -1,0 +1,41 @@
+before the filter
+open /etc/ld.so.cache: done
+open it for writing: refused
+open /etc/passwd: refused
+open /proc/self/environ: refused
+list /: refused
+create a file in /tmp: refused
+create one in /dev/shm: refused
+run a program: refused
+threads: more than one yes, all confined yes
+after it, for a software device
+open /etc/ld.so.cache: refused
+open /dev/null: refused
+memfd_create: refused
+clone3: refused
+write to fd 1: refused
+read fd 0: refused
+ioctl TIOCSTI: refused
+fcntl F_SETOWN: refused
+setsockopt: refused
+getdents64: refused
+epoll_create1: refused
+prctl PR_SET_VMA: refused
+personality: refused
+getpid: done
+mmap: done
+prctl PR_GET_DUMPABLE: done
+fcntl F_GETFD: done
+write nothing to fd 3: done
+sched_yield: done
+mmap PROT_EXEC: done
+closed: exit 0
+for a hardware one
+mmap PROT_EXEC: refused
+getpid: done
+mmap: done
+prctl PR_GET_DUMPABLE: done
+fcntl F_GETFD: done
+write nothing to fd 3: done
+sched_yield: done
+closed: exit 0

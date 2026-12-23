@@ -1,0 +1,37 @@
+; A triangle over the whole image: vertex 1 is far right, 2 far down.
+; %k, a specialization constant, is every vertex's w, which moves nothing.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %main "main" %pos %index
+OpDecorate %k SpecId 0
+OpDecorate %pos BuiltIn Position
+OpDecorate %index BuiltIn VertexIndex
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%bool = OpTypeBool
+%int = OpTypeInt 32 1
+%float = OpTypeFloat 32
+%v4 = OpTypeVector %float 4
+%k = OpSpecConstant %float 1
+%one = OpConstant %int 1
+%two = OpConstant %int 2
+%zero = OpConstant %float 0
+%near = OpConstant %float -1
+%far = OpConstant %float 3
+%pin = OpTypePointer Input %int
+%pout = OpTypePointer Output %v4
+%index = OpVariable %pin Input
+%pos = OpVariable %pout Output
+%main = OpFunction %void None %fn
+%l = OpLabel
+%i = OpLoad %int %index
+%right = OpIEqual %bool %i %one
+%down = OpIEqual %bool %i %two
+%x = OpSelect %float %right %far %near
+%y = OpSelect %float %down %far %near
+%xk = OpFMul %float %x %k
+%yk = OpFMul %float %y %k
+%p = OpCompositeConstruct %v4 %xk %yk %zero %k
+OpStore %pos %p
+OpReturn
+OpFunctionEnd

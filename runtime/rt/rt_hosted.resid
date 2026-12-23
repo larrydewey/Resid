@@ -5,3 +5,4 @@
 import "rt_all.resid";
 import "hosted.resid";
 import "foreign.resid";
+import "gpu_host.resid";

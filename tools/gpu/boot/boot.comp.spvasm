@@ -1,0 +1,20 @@
+; The compute pipeline the host makes at start: %k is a specialization
+; constant, so that the second one is not the first over again.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %k SpecId 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%float = OpTypeFloat 32
+%k = OpSpecConstant %float 1
+%two = OpConstant %float 2
+%ptr = OpTypePointer Workgroup %float
+%v = OpVariable %ptr Workgroup
+%main = OpFunction %void None %fn
+%l = OpLabel
+%x = OpFMul %float %k %two
+OpStore %v %x
+OpReturn
+OpFunctionEnd

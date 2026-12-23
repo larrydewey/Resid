@@ -436,6 +436,28 @@ Linux 6.18, loader 1.3.275, Mesa 25.2.8's lavapipe).**
 - This is not the census: that is taken of the host itself, split at phase
   B, with the pipelines of §8.2.
 
+**As built (P3, 2026-12-23).** Different from the text above, or not in it:
+
+- `tools/gpu/census/lavapipe.txt`. The loader opens every installed
+  driver's library and reads the layer manifests; the host allows both
+  directories. A refusal of `/dev/dri` or `/sys/class/drm` is taken well.
+- **Making a pipeline after phase B is not enough**: lavapipe compiles when
+  a shader first runs. The host runs both pipelines and checks the pixels,
+  before the filter and after it, on every start, so a driver that cannot
+  work confined fails at `open` and not in a game.
+- The image has mode 0111, so a host of an ordinary user is non-dumpable
+  from its first instruction. Yama is still required in secret mode.
+- `prctl` allows `PR_SET_NAME` (drivers name their threads) and refuses
+  `PR_SET_VMA` as a value; the other setters kill. `clone` is allowed with
+  exactly the C library's thread flags. `fcntl` without `F_SETOWN`.
+- The launcher has a session of its own, so a terminal's Ctrl-C does not
+  take the host away from a program that wants to end in order.
+- Left for P4, where something first uses it: the compiler's hook
+  (`gpu_hook_main`) and the hash pinned at compile time. Until then only
+  the test's C harness reaches the launcher. Left for the NVIDIA phase:
+  `/dev/nvidia*`. Not done, as nothing uses it: the list of descriptors the
+  driver opened.
+
 ### 8.3 One schema, two generated ends
 
 `tools/resid-gpugen` generates both ends of the wire from

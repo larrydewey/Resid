@@ -41,12 +41,12 @@ pub VkInstanceFns vk_instance_fns(VkGlobalFns g, Handle instance) {
 /// A device's functions, gone when it is destroyed.
 ///
 /// Each is its number in the runtime, 0 for one the driver lacks.
-pub type VkDeviceFns = { Int destroy_device; Int get_device_queue; Int device_wait_idle; Int create_buffer; Int destroy_buffer; Int get_buffer_memory_requirements; Int create_image; Int destroy_image; Int get_image_memory_requirements; Int allocate_memory; Int free_memory; Int bind_buffer_memory; Int bind_image_memory; Int map_memory; Int unmap_memory; Int flush_mapped_memory_ranges; Int invalidate_mapped_memory_ranges; Int create_shader_module; Int destroy_shader_module; Int create_pipeline_layout; Int destroy_pipeline_layout; Int create_semaphore; Int destroy_semaphore; Int wait_semaphores; Int get_semaphore_counter_value; Int create_command_pool; Int destroy_command_pool; Int allocate_command_buffers; Int begin_command_buffer; Int end_command_buffer; Int cmd_fill_buffer; Int cmd_copy_image_to_buffer; Int cmd_clear_color_image; Int cmd_push_constants; Int cmd_pipeline_barrier2; Int queue_submit2; };
+pub type VkDeviceFns = { Int destroy_device; Int get_device_queue; Int device_wait_idle; Int create_buffer; Int destroy_buffer; Int get_buffer_memory_requirements; Int create_image; Int destroy_image; Int create_image_view; Int destroy_image_view; Int get_image_memory_requirements; Int allocate_memory; Int free_memory; Int bind_buffer_memory; Int bind_image_memory; Int map_memory; Int unmap_memory; Int flush_mapped_memory_ranges; Int invalidate_mapped_memory_ranges; Int create_shader_module; Int destroy_shader_module; Int create_pipeline_layout; Int destroy_pipeline_layout; Int create_graphics_pipelines; Int create_compute_pipelines; Int destroy_pipeline; Int create_semaphore; Int destroy_semaphore; Int wait_semaphores; Int get_semaphore_counter_value; Int create_command_pool; Int destroy_command_pool; Int allocate_command_buffers; Int begin_command_buffer; Int end_command_buffer; Int cmd_fill_buffer; Int cmd_copy_image_to_buffer; Int cmd_clear_color_image; Int cmd_bind_pipeline; Int cmd_dispatch; Int cmd_begin_rendering; Int cmd_draw; Int cmd_end_rendering; Int cmd_push_constants; Int cmd_pipeline_barrier2; Int queue_submit2; };
 
 /// The functions of device `dev`.
 @requires(foreign)
 pub VkDeviceFns vk_device_fns(VkInstanceFns i, Handle dev) {
-    return VkDeviceFns {.destroy_device = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyDevice", "void(ptr,ptr)"), .get_device_queue = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetDeviceQueue", "void(ptr,i32,i32,ptr)"), .device_wait_idle = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDeviceWaitIdle", "i32(ptr)"), .create_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateBuffer", "i32(ptr,ptr,ptr,ptr)"), .destroy_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyBuffer", "void(ptr,i64,ptr)"), .get_buffer_memory_requirements = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetBufferMemoryRequirements", "void(ptr,i64,ptr)"), .create_image = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateImage", "i32(ptr,ptr,ptr,ptr)"), .destroy_image = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyImage", "void(ptr,i64,ptr)"), .get_image_memory_requirements = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetImageMemoryRequirements", "void(ptr,i64,ptr)"), .allocate_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkAllocateMemory", "i32(ptr,ptr,ptr,ptr)"), .free_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkFreeMemory", "void(ptr,i64,ptr)"), .bind_buffer_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkBindBufferMemory", "i32(ptr,i64,i64,i64)"), .bind_image_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkBindImageMemory", "i32(ptr,i64,i64,i64)"), .map_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkMapMemory", "i32(ptr,i64,i64,i64,i32,ptr)"), .unmap_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkUnmapMemory", "void(ptr,i64)"), .flush_mapped_memory_ranges = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkFlushMappedMemoryRanges", "i32(ptr,i32,ptr)"), .invalidate_mapped_memory_ranges = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkInvalidateMappedMemoryRanges", "i32(ptr,i32,ptr)"), .create_shader_module = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateShaderModule", "i32(ptr,ptr,ptr,ptr)"), .destroy_shader_module = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyShaderModule", "void(ptr,i64,ptr)"), .create_pipeline_layout = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreatePipelineLayout", "i32(ptr,ptr,ptr,ptr)"), .destroy_pipeline_layout = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyPipelineLayout", "void(ptr,i64,ptr)"), .create_semaphore = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateSemaphore", "i32(ptr,ptr,ptr,ptr)"), .destroy_semaphore = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroySemaphore", "void(ptr,i64,ptr)"), .wait_semaphores = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkWaitSemaphores", "i32(ptr,ptr,i64)"), .get_semaphore_counter_value = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetSemaphoreCounterValue", "i32(ptr,i64,ptr)"), .create_command_pool = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateCommandPool", "i32(ptr,ptr,ptr,ptr)"), .destroy_command_pool = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyCommandPool", "void(ptr,i64,ptr)"), .allocate_command_buffers = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkAllocateCommandBuffers", "i32(ptr,ptr,ptr)"), .begin_command_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkBeginCommandBuffer", "i32(ptr,ptr)"), .end_command_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkEndCommandBuffer", "i32(ptr)"), .cmd_fill_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdFillBuffer", "void(ptr,i64,i64,i64,i32)"), .cmd_copy_image_to_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdCopyImageToBuffer", "void(ptr,i64,i32,i64,i32,ptr)"), .cmd_clear_color_image = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdClearColorImage", "void(ptr,i64,i32,ptr,i32,ptr)"), .cmd_push_constants = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdPushConstants", "void(ptr,i64,i32,i32,i32,ptr)"), .cmd_pipeline_barrier2 = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdPipelineBarrier2", "void(ptr,ptr)"), .queue_submit2 = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkQueueSubmit2", "i32(ptr,i32,ptr,i64)")};
+    return VkDeviceFns {.destroy_device = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyDevice", "void(ptr,ptr)"), .get_device_queue = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetDeviceQueue", "void(ptr,i32,i32,ptr)"), .device_wait_idle = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDeviceWaitIdle", "i32(ptr)"), .create_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateBuffer", "i32(ptr,ptr,ptr,ptr)"), .destroy_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyBuffer", "void(ptr,i64,ptr)"), .get_buffer_memory_requirements = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetBufferMemoryRequirements", "void(ptr,i64,ptr)"), .create_image = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateImage", "i32(ptr,ptr,ptr,ptr)"), .destroy_image = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyImage", "void(ptr,i64,ptr)"), .create_image_view = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateImageView", "i32(ptr,ptr,ptr,ptr)"), .destroy_image_view = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyImageView", "void(ptr,i64,ptr)"), .get_image_memory_requirements = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetImageMemoryRequirements", "void(ptr,i64,ptr)"), .allocate_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkAllocateMemory", "i32(ptr,ptr,ptr,ptr)"), .free_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkFreeMemory", "void(ptr,i64,ptr)"), .bind_buffer_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkBindBufferMemory", "i32(ptr,i64,i64,i64)"), .bind_image_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkBindImageMemory", "i32(ptr,i64,i64,i64)"), .map_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkMapMemory", "i32(ptr,i64,i64,i64,i32,ptr)"), .unmap_memory = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkUnmapMemory", "void(ptr,i64)"), .flush_mapped_memory_ranges = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkFlushMappedMemoryRanges", "i32(ptr,i32,ptr)"), .invalidate_mapped_memory_ranges = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkInvalidateMappedMemoryRanges", "i32(ptr,i32,ptr)"), .create_shader_module = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateShaderModule", "i32(ptr,ptr,ptr,ptr)"), .destroy_shader_module = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyShaderModule", "void(ptr,i64,ptr)"), .create_pipeline_layout = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreatePipelineLayout", "i32(ptr,ptr,ptr,ptr)"), .destroy_pipeline_layout = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyPipelineLayout", "void(ptr,i64,ptr)"), .create_graphics_pipelines = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateGraphicsPipelines", "i32(ptr,i64,i32,ptr,ptr,ptr)"), .create_compute_pipelines = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateComputePipelines", "i32(ptr,i64,i32,ptr,ptr,ptr)"), .destroy_pipeline = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyPipeline", "void(ptr,i64,ptr)"), .create_semaphore = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateSemaphore", "i32(ptr,ptr,ptr,ptr)"), .destroy_semaphore = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroySemaphore", "void(ptr,i64,ptr)"), .wait_semaphores = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkWaitSemaphores", "i32(ptr,ptr,i64)"), .get_semaphore_counter_value = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkGetSemaphoreCounterValue", "i32(ptr,i64,ptr)"), .create_command_pool = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCreateCommandPool", "i32(ptr,ptr,ptr,ptr)"), .destroy_command_pool = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkDestroyCommandPool", "void(ptr,i64,ptr)"), .allocate_command_buffers = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkAllocateCommandBuffers", "i32(ptr,ptr,ptr)"), .begin_command_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkBeginCommandBuffer", "i32(ptr,ptr)"), .end_command_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkEndCommandBuffer", "i32(ptr)"), .cmd_fill_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdFillBuffer", "void(ptr,i64,i64,i64,i32)"), .cmd_copy_image_to_buffer = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdCopyImageToBuffer", "void(ptr,i64,i32,i64,i32,ptr)"), .cmd_clear_color_image = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdClearColorImage", "void(ptr,i64,i32,ptr,i32,ptr)"), .cmd_bind_pipeline = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdBindPipeline", "void(ptr,i32,i64)"), .cmd_dispatch = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdDispatch", "void(ptr,i32,i32,i32)"), .cmd_begin_rendering = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdBeginRendering", "void(ptr,ptr)"), .cmd_draw = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdDraw", "void(ptr,i32,i32,i32,i32)"), .cmd_end_rendering = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdEndRendering", "void(ptr)"), .cmd_push_constants = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdPushConstants", "void(ptr,i64,i32,i32,i32,ptr)"), .cmd_pipeline_barrier2 = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkCmdPipelineBarrier2", "void(ptr,ptr)"), .queue_submit2 = resid_foreign_proc(i.get_device_proc_addr, dev.id, "vkQueueSubmit2", "i32(ptr,i32,ptr,i64)")};
 }
 
 // A negative VkResult as an error.
@@ -233,6 +233,21 @@ pub Result(Int, ForeignError) vk_destroy_image(VkDeviceFns t, Handle device_, Ha
     return Ok(0);
 }
 
+/// `vkCreateImageView`.
+@requires(foreign)
+pub Result(Handle, ForeignError) vk_create_image_view(VkDeviceFns t, Handle device_, VkImageViewCreateInfo create_info) {
+    Answer a = foreign_call("vkCreateImageView", t.create_image_view, [arg_handle(device_, vk_kind_device(), false), arg_ptr(mem_ptr(enc_vk_image_view_create_info(create_info))), ANull, AOut(8)], [OutHandle {.arg = 3, .at = 0, .kind = vk_kind_image_view(), .count = 1, .parent = device_, .shared = false, .size = 0, .from = 0}], EndsNone, true)?;
+    Int r = vk_check("vkCreateImageView", a.result)?;
+    return Ok(get_handle(a.outs[0], 0, vk_kind_image_view()));
+}
+
+/// `vkDestroyImageView`.
+@requires(foreign)
+pub Result(Int, ForeignError) vk_destroy_image_view(VkDeviceFns t, Handle device_, Handle image_view) {
+    Answer a = foreign_call("vkDestroyImageView", t.destroy_image_view, [arg_handle(device_, vk_kind_device(), false), arg_handle(image_view, vk_kind_image_view(), true), ANull], [], Ends(image_view), false)?;
+    return Ok(0);
+}
+
 /// `vkGetImageMemoryRequirements`.
 @requires(foreign)
 pub Result(VkMemoryRequirements, ForeignError) vk_get_image_memory_requirements(VkDeviceFns t, Handle device_, Handle image) {
@@ -332,6 +347,35 @@ pub Result(Int, ForeignError) vk_destroy_pipeline_layout(VkDeviceFns t, Handle d
     return Ok(0);
 }
 
+/// `vkCreateGraphicsPipelines`.
+@requires(foreign)
+pub Result(List(Handle), ForeignError) vk_create_graphics_pipelines(VkDeviceFns t, Handle device_, Handle pipeline_cache, List(VkGraphicsPipelineCreateInfo) create_infos) {
+    if (create_infos.len() < 0 || create_infos.len() > 65536) { return Err(ForeignError {.what = "vkCreateGraphicsPipelines", .why = "a count out of range"}); }
+    if (create_infos.len() != 1) { return Err(ForeignError {.what = "vkCreateGraphicsPipelines", .why = "one at a time"}); }
+    Answer a = foreign_call("vkCreateGraphicsPipelines", t.create_graphics_pipelines, [arg_handle(device_, vk_kind_device(), false), arg_handle(pipeline_cache, vk_kind_pipeline_cache(), true), arg_of(mem_count("createInfoCount", -1, [create_infos.len()], [false], false, 4)), arg_ptr(mem_list(encs_vk_graphics_pipeline_create_info(create_infos))), ANull, AOut(create_infos.len() * 8)], [OutHandle {.arg = 5, .at = 0, .kind = vk_kind_pipeline(), .count = create_infos.len(), .parent = device_, .shared = false, .size = 0, .from = 0}], EndsNone, true)?;
+    Int r = vk_check("vkCreateGraphicsPipelines", a.result)?;
+    if (r != 0) { return Err(ForeignError {.what = "vkCreateGraphicsPipelines", .why = f"made nothing: {r}"}); }
+    return Ok(get_handles(a.outs[0], 0, create_infos.len(), vk_kind_pipeline()));
+}
+
+/// `vkCreateComputePipelines`.
+@requires(foreign)
+pub Result(List(Handle), ForeignError) vk_create_compute_pipelines(VkDeviceFns t, Handle device_, Handle pipeline_cache, List(VkComputePipelineCreateInfo) create_infos) {
+    if (create_infos.len() < 0 || create_infos.len() > 65536) { return Err(ForeignError {.what = "vkCreateComputePipelines", .why = "a count out of range"}); }
+    if (create_infos.len() != 1) { return Err(ForeignError {.what = "vkCreateComputePipelines", .why = "one at a time"}); }
+    Answer a = foreign_call("vkCreateComputePipelines", t.create_compute_pipelines, [arg_handle(device_, vk_kind_device(), false), arg_handle(pipeline_cache, vk_kind_pipeline_cache(), true), arg_of(mem_count("createInfoCount", -1, [create_infos.len()], [false], false, 4)), arg_ptr(mem_list(encs_vk_compute_pipeline_create_info(create_infos))), ANull, AOut(create_infos.len() * 8)], [OutHandle {.arg = 5, .at = 0, .kind = vk_kind_pipeline(), .count = create_infos.len(), .parent = device_, .shared = false, .size = 0, .from = 0}], EndsNone, true)?;
+    Int r = vk_check("vkCreateComputePipelines", a.result)?;
+    if (r != 0) { return Err(ForeignError {.what = "vkCreateComputePipelines", .why = f"made nothing: {r}"}); }
+    return Ok(get_handles(a.outs[0], 0, create_infos.len(), vk_kind_pipeline()));
+}
+
+/// `vkDestroyPipeline`.
+@requires(foreign)
+pub Result(Int, ForeignError) vk_destroy_pipeline(VkDeviceFns t, Handle device_, Handle pipeline) {
+    Answer a = foreign_call("vkDestroyPipeline", t.destroy_pipeline, [arg_handle(device_, vk_kind_device(), false), arg_handle(pipeline, vk_kind_pipeline(), true), ANull], [], Ends(pipeline), false)?;
+    return Ok(0);
+}
+
 /// `vkCreateSemaphore`.
 @requires(foreign)
 pub Result(Handle, ForeignError) vk_create_semaphore(VkDeviceFns t, Handle device_, VkSemaphoreCreateInfo create_info) {
@@ -421,6 +465,41 @@ pub Result(Int, ForeignError) vk_cmd_copy_image_to_buffer(VkDeviceFns t, Handle 
 @requires(foreign)
 pub Result(Int, ForeignError) vk_cmd_clear_color_image(VkDeviceFns t, Handle command_buffer, Handle image, Int image_layout, VkClearColorValue color, List(VkImageSubresourceRange) ranges) {
     Answer a = foreign_call("vkCmdClearColorImage", t.cmd_clear_color_image, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_handle(image, vk_kind_image(), false), arg_of(mem_enum("VkImageLayout", image_layout, vk_ranges_image_layout(), 4)), arg_ptr(mem_ptr(enc_vk_clear_color_value(color))), arg_of(mem_count("rangeCount", -1, [ranges.len()], [false], false, 4)), arg_ptr(mem_list(encs_vk_image_subresource_range(ranges)))], [], EndsNone, false)?;
+    return Ok(0);
+}
+
+/// `vkCmdBindPipeline`.
+@requires(foreign)
+pub Result(Int, ForeignError) vk_cmd_bind_pipeline(VkDeviceFns t, Handle command_buffer, Int pipeline_bind_point, Handle pipeline) {
+    Answer a = foreign_call("vkCmdBindPipeline", t.cmd_bind_pipeline, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_of(mem_enum("VkPipelineBindPoint", pipeline_bind_point, vk_ranges_pipeline_bind_point(), 4)), arg_handle(pipeline, vk_kind_pipeline(), false)], [], EndsNone, false)?;
+    return Ok(0);
+}
+
+/// `vkCmdDispatch`.
+@requires(foreign)
+pub Result(Int, ForeignError) vk_cmd_dispatch(VkDeviceFns t, Handle command_buffer, Int group_count_x, Int group_count_y, Int group_count_z) {
+    Answer a = foreign_call("vkCmdDispatch", t.cmd_dispatch, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_of(mem_uint(group_count_x, 4)), arg_of(mem_uint(group_count_y, 4)), arg_of(mem_uint(group_count_z, 4))], [], EndsNone, false)?;
+    return Ok(0);
+}
+
+/// `vkCmdBeginRendering`.
+@requires(foreign)
+pub Result(Int, ForeignError) vk_cmd_begin_rendering(VkDeviceFns t, Handle command_buffer, VkRenderingInfo rendering_info) {
+    Answer a = foreign_call("vkCmdBeginRendering", t.cmd_begin_rendering, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_ptr(mem_ptr(enc_vk_rendering_info(rendering_info)))], [], EndsNone, false)?;
+    return Ok(0);
+}
+
+/// `vkCmdDraw`.
+@requires(foreign)
+pub Result(Int, ForeignError) vk_cmd_draw(VkDeviceFns t, Handle command_buffer, Int vertex_count, Int instance_count, Int first_vertex, Int first_instance) {
+    Answer a = foreign_call("vkCmdDraw", t.cmd_draw, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_of(mem_uint(vertex_count, 4)), arg_of(mem_uint(instance_count, 4)), arg_of(mem_uint(first_vertex, 4)), arg_of(mem_uint(first_instance, 4))], [], EndsNone, false)?;
+    return Ok(0);
+}
+
+/// `vkCmdEndRendering`.
+@requires(foreign)
+pub Result(Int, ForeignError) vk_cmd_end_rendering(VkDeviceFns t, Handle command_buffer) {
+    Answer a = foreign_call("vkCmdEndRendering", t.cmd_end_rendering, [arg_handle(command_buffer, vk_kind_command_buffer(), false)], [], EndsNone, false)?;
     return Ok(0);
 }
 

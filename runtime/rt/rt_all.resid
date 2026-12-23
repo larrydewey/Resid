@@ -39,3 +39,4 @@ import "device.resid";
 import "unix.resid";
 import "shm.resid";
 import "fsio.resid";
+import "gpu_launch.resid";

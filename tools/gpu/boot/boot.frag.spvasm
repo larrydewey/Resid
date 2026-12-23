@@ -1,0 +1,22 @@
+; One color, from a specialization constant.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %out
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %k SpecId 0
+OpDecorate %out Location 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%float = OpTypeFloat 32
+%v4 = OpTypeVector %float 4
+%k = OpSpecConstant %float 1
+%one = OpConstant %float 1
+%ptr = OpTypePointer Output %v4
+%out = OpVariable %ptr Output
+%main = OpFunction %void None %fn
+%l = OpLabel
+%x = OpFMul %float %k %one
+%c = OpCompositeConstruct %v4 %x %x %x %one
+OpStore %out %c
+OpReturn
+OpFunctionEnd

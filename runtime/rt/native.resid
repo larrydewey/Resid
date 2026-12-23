@@ -206,7 +206,7 @@ pub Int hs_timeout_w() { return resid_raw_tls("hs_timeout", 8); }
 
 // poll(2) on fd for `events` until the deadline: its revents, 0 when the
 // deadline passed (and the timeout flag set), POLLERR when poll failed.
-Int hs_poll(Int fd, Int events, Int dl) {
+pub Int hs_poll(Int fd, Int events, Int dl) {
     Int left = dl - rt_clock_monotonic_ns();
     if (left <= 0) { return st64(hs_timeout_w(), 1) * 0; }
     Int p = resid_raw_tls("hs_pfd", 8);
@@ -282,7 +282,7 @@ pub Int hs_wait_until(Int pid, Int pfd, Int dl) {
 }
 
 // wait4(pid, WNOHANG): the status, -1 still running, -2 no such child.
-Int hs_wait_nohang(Int pid) {
+pub Int hs_wait_nohang(Int pid) {
     Int stp = resid_raw_tls("hs_wstatus", 8);
     _ = st64(stp, 0);
     Int r = sc4(61, pid, stp, 1, 0);
@@ -464,7 +464,7 @@ Int hs_num(Int p, Int i, Int e, Int acc) {
 // capability here that ppid lacks (both 32-bit words). capget on another
 // process needs no ptrace access, so it works on a non-dumpable parent (an
 // LSM may still refuse it; then the host refuses to run).
-Bool hs_caps_within(Int ppid) {
+pub Bool hs_caps_within(Int ppid) {
     Int h = xmalloc(8);
     Int me = xmalloc(24);
     Int pa = xmalloc(24);
@@ -484,7 +484,7 @@ Bool hs_cap_word(Int me, Int pa, Int o) {
 }
 
 // fd 3's peer is ppid, with this process's uid and gid.
-Bool hs_peer_is(Int ppid) {
+pub Bool hs_peer_is(Int ppid) {
     Int c = xmalloc(16);
     Int lp = xmalloc(8);
     _ = st64(lp, 12);
@@ -748,7 +748,7 @@ pub Bool hs_filter_install(Int prog, Int len) {
 }
 
 // Under memory pressure the kernel kills the host, not the program.
-Int native_oom_first() {
+pub Int native_oom_first() {
     Int fd = sys_open(resid_raw_addr("/proc/self/oom_score_adj"), 524288 | 1, 0);
     if (fd < 0) { return 0; }
     _ = sc(1, fd, resid_raw_addr("1000"), 4);
