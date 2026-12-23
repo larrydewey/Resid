@@ -945,7 +945,7 @@ Int orphan_lock() {
     return orphan_lock();
 }
 
-Int orphan_unlock() { return st64(orphans(), 0); }
+Int orphan_unlock() { return sr64(orphans(), 0); }
 
 // At thread exit (after its last allocation).
 pub Int heap_retire() {

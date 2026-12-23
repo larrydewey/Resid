@@ -22,7 +22,7 @@ Int tr_lock() {
     return tr_lock();
 }
 
-Int tr_unlock(Int v) { return st64(tr_meta(), 0) * 0 + v; }
+Int tr_unlock(Int v) { return sr64(tr_meta(), 0) * 0 + v; }
 
 @export("resid_tr_enable", "void()")
 pub Int rt_tr_enable() { return st64(tr_meta() + 8, 1); }

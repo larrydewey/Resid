@@ -351,7 +351,7 @@ pub Int thread_join(Int rec) {
 }
 
 Int futex_wait_zero(Int addr) {
-    Int v = ld32(addr);
+    Int v = la32(addr);
     if (v == 0) { return 0; }
     _ = resid_raw_syscall(202, addr, 0, v, 0, 0, 0);   // FUTEX_WAIT
     return futex_wait_zero(addr);

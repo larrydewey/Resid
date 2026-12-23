@@ -6,6 +6,15 @@ pub Int ld64(Int a) { return resid_raw_load64(a); }
 pub Int st8(Int a, Int v) { return resid_raw_store8(a, v); }
 pub Int st32(Int a, Int v) { return resid_raw_store32(a, v); }
 pub Int st64(Int a, Int v) { return resid_raw_store64(a, v); }
+
+// Words one thread hands to another. la* (acquire) reads a word that says
+// something is ready or free, sr64 (release) writes one: whoever sees the
+// value sees everything written before it. A plain ld64 / st64 orders
+// nothing on AArch64 (x86-64 keeps the order by itself). A cas or a
+// fetch_add does both.
+pub Int la32(Int a) { return resid_raw_loada32(a); }
+pub Int la64(Int a) { return resid_raw_loada64(a); }
+pub Int sr64(Int a, Int v) { return resid_raw_storer64(a, v); }
 pub Int mcopy(Int d, Int s, Int n) { return resid_raw_copy(d, s, n); }
 
 // A heap block that must not fail.

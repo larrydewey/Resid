@@ -35,7 +35,7 @@ Int ch_lock() {
     return ch_lock();
 }
 
-Int ch_unlock(Int v) { return st64(ch_meta(), 0) * 0 + v; }
+Int ch_unlock(Int v) { return sr64(ch_meta(), 0) * 0 + v; }
 
 Int ch_slot(Int h) { return ch_tab() + (h % ch_cap()) * ch_esz(); }
 

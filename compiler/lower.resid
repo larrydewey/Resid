@@ -3556,6 +3556,20 @@ GT lw_raw(LW w, Int id, Str n, List(Str) env, GT c) {
     if (op == "storef32") {
         return lw_step(g, r, "Int", g.lines.concat([p + " = inttoptr i64 " + v[0] + " to ptr", r + "d = bitcast i64 " + v[1] + " to double", r + "w = fptrunc double " + r + "d to float", "store float " + r + "w, ptr " + p + ", align 4", r + " = add i64 0, 0"]), t);
     }
+    // loadaN / storerN (32 and 64 bits, at an aligned address): an acquire
+    // load and a release store. What one thread wrote before its storer is
+    // there for a thread whose loada saw it: plain moves on x86-64, ldar
+    // and stlr on AArch64, where a plain load or store orders nothing.
+    if (str_starts_with(op, "loada")) {
+        Int wa = lw_raw_width(op);
+        Str ext = if (wa == 64) { r + " = add i64 " + r + "w, 0" } else { r + " = zext i32 " + r + "w to i64" };
+        return lw_step(g, r, "Int", g.lines.concat([p + " = inttoptr i64 " + v[0] + " to ptr", r + f"w = load atomic i{wa}, ptr " + p + f" acquire, align {wa / 8}", ext]), t);
+    }
+    if (str_starts_with(op, "storer")) {
+        Int wa = lw_raw_width(op);
+        Str tr = if (wa == 64) { r + "w = add i64 " + v[1] + ", 0" } else { r + "w = trunc i64 " + v[1] + " to i32" };
+        return lw_step(g, r, "Int", g.lines.concat([p + " = inttoptr i64 " + v[0] + " to ptr", tr, f"store atomic i{wa} " + r + "w, ptr " + p + f" release, align {wa / 8}", r + " = add i64 0, 0"]), t);
+    }
     if (str_starts_with(op, "load")) {
         Int wd = lw_raw_width(op);
         Str it = f"i{wd}";
