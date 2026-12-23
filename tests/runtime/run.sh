@@ -1792,6 +1792,34 @@ if command -v qemu-aarch64 > /dev/null; then
 else
     echo "skip locks and modes on aarch64: no qemu-aarch64"
 fi
+# Shared memory is reached only through shm.resid's access operations, and
+# the check notices a plain load.
+if shmc="$(python3 -I "$ROOT/tools/check_shm_ops.py")"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL shared memory operations: $shmc"
+fi
+mkdir -p "$W/shmbad"; cp "$ROOT"/runtime/rt/*.resid "$W/shmbad/"
+sed -i 's/^Int shm_load64(.*/Int shm_load64(Int e, Int off) { return ld64(at(e, off)); }/' "$W/shmbad/shm.resid"
+if python3 -I "$ROOT/tools/check_shm_ops.py" "$W/shmbad" > /dev/null; then
+    fail=$((fail + 1)); echo "FAIL a plain load of shared memory went unnoticed"
+else
+    pass=$((pass + 1))
+fi
+# shm_ops on AArch64 (its copy loop and atomics are other instructions),
+# under qemu-user with a cross libc.
+A64GCC="$(ls -d /usr/lib/gcc-cross/aarch64-linux-gnu/* 2>/dev/null | sort -V | tail -1)"
+if command -v qemu-aarch64 > /dev/null && [ -n "$A64GCC" ] && [ -f /usr/aarch64-linux-gnu/lib/libc.a ]; then
+    if clang --target=aarch64-linux-gnu -fuse-ld=lld -static -O2 -w -Wno-override-module shm_ops.c "$ROOT/build/boot/rt-aarch64.ll" \
+        -B"$A64GCC" -L"$A64GCC" -L/usr/aarch64-linux-gnu/lib -o "$W/shm_ops-a64" -lm -lpthread 2> "$W/shm_ops-a64.log" \
+        && timeout 120 qemu-aarch64 "$W/shm_ops-a64" > "$W/shm_ops-a64.out" 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL shm_ops on aarch64: $(tail -2 "$W/shm_ops-a64.log" "$W/shm_ops-a64.out" 2>/dev/null | tr '\n' ' ')"
+    fi
+else
+    echo "skip shm_ops on aarch64: no qemu-aarch64 or cross libc"
+fi
 # Locks and done words are atomics in the ARM runtime (read, not run).
 if ord="$(python3 -I "$ROOT/tests/runtime/a64_order.py" "$ROOT/build/boot/rt-aarch64.ll")"; then
     pass=$((pass + 1))

@@ -3590,6 +3590,19 @@ GT lw_raw(LW w, Int id, Str n, List(Str) env, GT c) {
         Str call = if (op == "copy") { "call void @llvm.memmove.p0.p0.i64(ptr " + p + ", ptr " + q + ", i64 " + v[2] + ", i1 false)" } else { "call void @llvm.memset.p0.i64(ptr " + p + ", i8 " + q + ", i64 " + v[2] + ", i1 false)" };
         return lw_step(g, r, "Int", g.lines.concat([p + " = inttoptr i64 " + v[0] + " to ptr", src, call, r + " = add i64 0, 0"]), t);
     }
+    if (op == "xchg") {
+        return lw_step(g, r, "Int", g.lines.concat([p + " = inttoptr i64 " + v[0] + " to ptr", r + " = atomicrmw xchg ptr " + p + ", i64 " + v[1] + " seq_cst"]), t);
+    }
+    // copy_shared(dst, src, n), n >= 0, the two apart: a copy from or to
+    // memory another process may write. Assembly, so that LLVM cannot read
+    // the source twice, split the copy or call a racing read undefined.
+    if (op == "copy_shared") {
+        Str asm = if (tgt_a64()) {
+            "cmp $2, #16\\0Ab.lo 2f\\0A1:\\0Aldp x9, x10, [$1], #16\\0Astp x9, x10, [$0], #16\\0Asub $2, $2, #16\\0Acmp $2, #16\\0Ab.hs 1b\\0A2:\\0Acbz $2, 4f\\0A3:\\0Aldrb w9, [$1], #1\\0Astrb w9, [$0], #1\\0Asubs $2, $2, #1\\0Ab.ne 3b\\0A4:"
+        } else { "rep movsb" };
+        Str cons = if (tgt_a64()) { "=&r,=&r,=&r,0,1,2,~{x9},~{x10},~{cc},~{memory}" } else { "={di},={si},={cx},0,1,2,~{memory},~{dirflag},~{fpsr},~{flags}" };
+        return lw_step(g, r, "Int", g.lines.concat([r + "c = call { i64, i64, i64 } asm sideeffect \"" + asm + "\", \"" + cons + "\"(i64 " + v[0] + ", i64 " + v[1] + ", i64 " + v[2] + ")", r + " = add i64 0, 0"]), t);
+    }
     if (op == "cas") {
         return lw_step(g, r, "Bool", g.lines.concat([p + " = inttoptr i64 " + v[0] + " to ptr", r + "x = cmpxchg ptr " + p + ", i64 " + v[1] + ", i64 " + v[2] + " seq_cst seq_cst", r + " = extractvalue {i64, i1} " + r + "x, 1"]), t);
     }
