@@ -27,6 +27,15 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzq. Three plans while the ThinkPad waits (2026-12-23)
+
+G1b waits for January, and P5 waits for G1b (the owner's choice). Written
+meanwhile, nothing built: `PLAN-gpu-present.md` (showing a frame),
+`PLAN-gpu-shaders.md` (our own SPIR-V pass, since LLVM 22's aborts on record
+values and checked addition) and `PLAN-parallel-lists.md` (Phenom's N1).
+`bench/forkjoin/` times a spawn (25 us, three 50) and, in C, what a private
+copy of each piece costs against writing in place.
+
 ### 0zzp. What the GPU host costs: gate G1a (2026-12-23)
 
 `bench/gpu-host/run.sh` measures each step of a frame between a program and
