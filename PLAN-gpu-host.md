@@ -418,6 +418,24 @@ completion).
   the selected device's type (`VK_PHYSICAL_DEVICE_TYPE_CPU`) and reported
   in `g.info()`.
 
+**First measurements (2026-12-23; H2's Vulkan test under strace, unconfined:
+Linux 6.18, loader 1.3.275, Mesa 25.2.8's lavapipe).**
+
+- Landlock (ABI 7), `TSYNC`, a sealed executable memfd run by `execveat`,
+  and pidfds all work in the cloud container. It has no Yama, so a host of
+  a program in secret mode cannot start there; that part needs another
+  machine.
+- lavapipe started 11 threads, all through `clone3`.
+- It opened Mesa's shader cache for writing under the home directory. The
+  host's fixed environment has no `HOME`; it should also set
+  `MESA_SHADER_CACHE_DISABLE=true`, as the driver can find the home by user
+  id.
+- The loader reads implicit and explicit layer manifests even with the
+  implicit ones disabled, so phase A must allow those directories or show
+  that the loader takes a refusal well.
+- This is not the census: that is taken of the host itself, split at phase
+  B, with the pipelines of §8.2.
+
 ### 8.3 One schema, two generated ends
 
 `tools/resid-gpugen` generates both ends of the wire from
