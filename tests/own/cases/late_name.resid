@@ -1,0 +1,31 @@
+// A call result held by a local that nothing updates (v9), whose list a
+// second local takes and then passes on beside another holder of it: the
+// bind that freezes the list was dropped from the chain's flags (lo_local),
+// so step's `a` and `x.xs` were one transient list with two names. The
+// third build (--no-reuse, every update a copy) is the reference: both
+// others were wrong. Right: b=20, 31, 21, 32, 22.
+type Box = { List(Int) xs; };
+
+List(Int) inc(List(Int) p, Int i) {
+    if (i >= p.len()) { return p; }
+    return inc(p.with(i, p[i] + 1), i + 1);
+}
+
+Box bbox(Box b) { return Box {.xs = inc(b.xs, 0)}; }
+
+Int step(List(Int) a, List(Int) b, Box x, Int k) {
+    if (k <= 0) { return 0; }
+    Box v1 = Box {.xs = b};
+    List(Int) v3 = inc(a, 0);
+    Int s7 = v3[0] + 1;
+    Box v9 = bbox(x);
+    Box v11 = bbox(x);
+    List(Int) v12 = v9.xs;
+    println(f"b={b[0]} s7={s7}");
+    return step(b, v12, v1, k - 1);
+}
+
+Int main() {
+    List(Int) z = [];
+    return step(z.grow(3, 10), z.grow(3, 20), Box {.xs = z.grow(3, 30)}, 5);
+}

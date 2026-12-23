@@ -27,6 +27,34 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzf. A late name that changed a list; lists handed to spawn regions (2026-12-22)
+
+Both found from outside the suite, by measuring the world tables of a game
+engine (Phenom).
+
+- **An immutable value changed** (since v0.15.0, 0e3c9e95). A call result
+  bound to a linear local that nothing updates, whose list a second,
+  non-linear local then took, was left transient with two names: `lo_local`
+  dropped the chain's flags, and with them the bind that freezes the list
+  (`tests/own/cases/late_name.resid`). The linear reuse is on in both builds
+  `tests/own` compared, so neither showed it; the suite now also compares
+  with a build that copies every update (`--no-ownership --no-reuse`).
+- **Lists handed to spawn regions** (AGENTS.md, Jobs in lo). Any function
+  holding a spawn was left out of the linear analysis, and a spawn froze
+  every variable in scope, named or not. So one unrelated spawn made each
+  owned update of a 100,000-element list a copy. Now a region shares only
+  what it names, and a list can be handed over, lent and handed back.
+
+100,000 Floats, 200 steps, two cores (a shared cloud machine; the best of
+seven runs, before and after in the same session):
+
+| Program | Before | After |
+|---|---:|---:|
+| in-place update beside an unrelated spawn | 70 ms | 7.6 ms |
+| the same with no spawn, for scale | 5 ms | 6 ms |
+| list handed to a region, written there, handed back | 160 ms | 15 ms |
+| three columns, two of them moved by regions (1,000 steps) | 3.8 s | 1.1 s |
+
 ### 0zze. Scoped scalar calls, per-test scopes, scalar aliases (RB-46, 2026-11-29)
 
 A call returning a scalar inside an expression or an expression statement
