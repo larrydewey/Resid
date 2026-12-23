@@ -27,6 +27,35 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzk. Shared memory in one file (2026-12-23)
+
+Phase S1 of `PLAN-gpu-host.md` (branch `claude/gpu-host-plan`). Memory another
+process can write is reached only in `runtime/rt/shm.resid`: copies in inline
+assembly, acquire and release words, a seq_cst exchange, and a sleep/wake
+protocol on it that loses no wake. The rest of the runtime holds handles. The
+display's frame writers moved there (they used plain stores and memmove, under
+the table's lock); a copy now pins its mapping and runs outside the lock, and
+mappings count against `RESID_MEM_LIMIT`. `fam_gpu` marks the GPU host's
+sockets. Nothing of it is a builtin yet. `tools/check_shm_ops.py` holds the
+file to its operations; `tests/runtime/shm_ops.c` runs on x86-64 and under
+qemu-aarch64. Not run on ARM hardware.
+
+
+### 0zzj. Words threads hand to each other, ordered on ARM (2026-12-23)
+
+- **Seven locks were freed by a plain store** (`chal`, `fx_unlock`, the heap's
+  orphans, standard input, the transcript, the descriptor queue, shared
+  mappings), as was a `File` given back after a call, and a job's done word was
+  read by a plain load before its result. x86-64 orders these by itself;
+  AArch64 does not, so another thread could take the lock, or join the job,
+  before it saw what was written under it. In v0.17.0; found by reading, never
+  seen to fail. Now `sr64` (release) and `la32`/`la64` (acquire) in
+  `runtime/rt/mem.resid`, over the new `resid_raw_loadaN`/`storerN`. The
+  x86-64 machine code of both is a plain move.
+- `tests/runtime/a64_order.py` reads the committed AArch64 runtime for the
+  atomics, since no x86-64 run can show their absence. Not run on ARM hardware.
+
+
 ### 0zzi. A record a spawn reads a field of, rewritten under it (2026-12-23)
 
 - **A job read the next step's record** (in v0.17.0; wrong values; no freed
