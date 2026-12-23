@@ -82,8 +82,8 @@ for d in real serve forged; do
     ln -s "$WORK/home/lib" "$WORK/$d/lib"
     for f in "$RT"/rt*.ll; do ln -s "$f" "$WORK/$d/"; done
 done
-prog use real & prog use serve & prog confined serve & prog codec serve & prog forged forged & prog fuzz forged & wait
-[ -x "$WORK/real/use" ] && [ -x "$WORK/serve/use" ] && [ -x "$WORK/serve/confined" ] && [ -x "$WORK/serve/codec" ] && [ -x "$WORK/forged/forged" ] && [ -x "$WORK/forged/fuzz" ] || no build_programs "see above"
+prog use real & prog use serve & prog confined serve & prog jobs serve & prog codec serve & prog forged forged & prog fuzz forged & wait
+[ -x "$WORK/real/use" ] && [ -x "$WORK/serve/use" ] && [ -x "$WORK/serve/confined" ] && [ -x "$WORK/serve/jobs" ] && [ -x "$WORK/serve/codec" ] && [ -x "$WORK/forged/forged" ] && [ -x "$WORK/forged/fuzz" ] || no build_programs "see above"
 sha() { sha256sum "$1" | cut -c1-64; }
 REAL="$(sha "$WORK/real/resid-gpu-host")"; SELF="$(sha "$WORK/self/resid-gpu-host")"; SERVE="$(sha "$WORK/serve/resid-gpu-host")"
 
@@ -133,6 +133,7 @@ done
 
 # ── Programs (lib/gpu.resid) ────────────────────────────────────────────
 check use "$HERE/use.out" "$WORK/serve/use"
+check jobs "$(says 40)" "$WORK/serve/jobs" 500 10
 check program_confined_uses "$(says 'confined: 1' '[1, 2, 3], closed true')" "$WORK/serve/confined"
 if selected pinned; then
     # Another host in the pinned one's place is not run, and a program

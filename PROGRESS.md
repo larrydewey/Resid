@@ -27,6 +27,25 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzo. Programs reach the GPU host (2026-12-23)
+
+Phase P4 of `PLAN-gpu-host.md`. `lib/gpu.resid` opens a device, makes arenas
+and submits commands; the compiler starts the launcher first in `main` and
+pins the host's SHA-256. The two processes share a ring in sealed memory and
+neither believes the other. Commands are encoded and decoded by generated
+code (`tools/resid-gpugen`); the host checks each and answers "not supported
+yet", as running them is phase P5, after the phase P6 gate measures the wire.
+
+Found on the way, by reading before testing: "hung" was first 10 seconds
+from a submission, which would have ended a host with a long queue it was
+working through (now: with work pending and nothing completed), and giving
+back an arena with every submission slot taken lost the device (one slot is
+now the runtime's own). In the tests: the first false read counts were
+caught only because the same mode also repeated a completion; they now go
+through a filled ring, where the count itself is what is wrong.
+
+RESULTS
+
 ### 0zzn. The GPU host starts and locks itself down (2026-12-23)
 
 Phase P3 of `PLAN-gpu-host.md`. A launcher forked before `main` starts the
