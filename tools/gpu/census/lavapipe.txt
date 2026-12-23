@@ -1,0 +1,169 @@
+# What the driver of `llvmpipe (LLVM 20.1.2, 256 bits)` asks of the kernel inside the
+# GPU host. Linux 6.18.44. Written by tools/gpu/census.sh; the numbers vary from run to run.
+
+## Phase A: under Landlock, until the filter
+
+access                  31
+brk                     2
+clone3                  10
+close                   112
+fstat                   80
+ftruncate               3
+futex                   355
+getdents64              26
+getegid                 2
+geteuid                 2
+getgid                  3
+getpid                  3
+getppid                 1
+getrandom               13
+gettid                  123
+getuid                  3
+landlock_add_rule       14
+landlock_create_ruleset 2
+landlock_restrict_self  1
+lseek                   27
+madvise                 3
+memfd_create            1
+mmap                    230
+mprotect                1589
+munmap                  20
+newfstatat              4
+openat                  202
+prctl                   5
+read                    217
+readlink                2
+recvmsg                 1
+rseq                    10
+rt_sigaction            3
+rt_sigprocmask          47
+sched_getaffinity       1
+seccomp                 1
+set_robust_list         10
+sigaltstack             1
+sysinfo                 3
+write                   1
+
+executable mappings      50
+
+## Phase B: under the filter (both pipelines again, a dispatch, a draw, one frame each way, the end)
+
+exit                    1
+exit_group              1
+futex                   81
+getgid                  1
+getpid                  1
+gettid                  47
+getuid                  1
+mmap                    10
+mprotect                49
+munmap                  10
+recvmsg                 1
+rt_sigprocmask          1
+sendto                  1
+sysinfo                 1
+
+executable mappings      3
+
+## Refused in phase B, by the policy
+
+nothing
+
+## Files opened in phase A (`no`: absent, or refused by Landlock)
+
+no  /dev/dri
+no  /dev/dri/renderDN
+no  /dev/udmabuf
+no  /etc/drirc
+no  /etc/xdg/vulkan/explicit_layer.d
+no  /etc/xdg/vulkan/icd.d
+no  /etc/xdg/vulkan/implicit_layer.d
+no  /lib/x86_64-linux-gnu/../lib/glibc-hwcaps/x86-64-v2/libedit.so
+no  /lib/x86_64-linux-gnu/../lib/glibc-hwcaps/x86-64-v3/libedit.so
+no  /lib/x86_64-linux-gnu/../lib/glibc-hwcaps/x86-64-v4/libedit.so
+no  /lib/x86_64-linux-gnu/../lib/libedit.so
+no  /sys/class/drm
+no  /usr/local/share/vulkan
+no  /usr/local/share/vulkan/explicit_layer.d
+no  /usr/local/share/vulkan/icd.d
+no  /usr/local/share/vulkan/implicit_layer.d
+yes /dev/null
+yes /dev/urandom
+yes /etc/ld.so.cache
+yes /etc/vulkan
+yes /etc/vulkan/explicit_layer.d
+yes /etc/vulkan/icd.d
+yes /etc/vulkan/implicit_layer.d
+yes /lib
+yes /lib/x86_64-linux-gnu/libLLVM.so
+yes /lib/x86_64-linux-gnu/libX11-xcb.so
+yes /lib/x86_64-linux-gnu/libXau.so
+yes /lib/x86_64-linux-gnu/libXdmcp.so
+yes /lib/x86_64-linux-gnu/libbsd.so
+yes /lib/x86_64-linux-gnu/libdrm.so
+yes /lib/x86_64-linux-gnu/libdrm_amdgpu.so
+yes /lib/x86_64-linux-gnu/libedit.so
+yes /lib/x86_64-linux-gnu/libelf.so
+yes /lib/x86_64-linux-gnu/libexpat.so
+yes /lib/x86_64-linux-gnu/libffi.so
+yes /lib/x86_64-linux-gnu/libgcc_s.so
+yes /lib/x86_64-linux-gnu/libicudata.so
+yes /lib/x86_64-linux-gnu/libicuuc.so
+yes /lib/x86_64-linux-gnu/liblzma.so
+yes /lib/x86_64-linux-gnu/libm.so
+yes /lib/x86_64-linux-gnu/libmd.so
+yes /lib/x86_64-linux-gnu/libstdc++.so
+yes /lib/x86_64-linux-gnu/libtinfo.so
+yes /lib/x86_64-linux-gnu/libvulkan.so
+yes /lib/x86_64-linux-gnu/libvulkan_asahi.so
+yes /lib/x86_64-linux-gnu/libvulkan_gfxstream.so
+yes /lib/x86_64-linux-gnu/libvulkan_intel.so
+yes /lib/x86_64-linux-gnu/libvulkan_intel_hasvk.so
+yes /lib/x86_64-linux-gnu/libvulkan_lvp.so
+yes /lib/x86_64-linux-gnu/libvulkan_nouveau.so
+yes /lib/x86_64-linux-gnu/libvulkan_radeon.so
+yes /lib/x86_64-linux-gnu/libvulkan_virtio.so
+yes /lib/x86_64-linux-gnu/libwayland-client.so
+yes /lib/x86_64-linux-gnu/libxcb-dri3.so
+yes /lib/x86_64-linux-gnu/libxcb-present.so
+yes /lib/x86_64-linux-gnu/libxcb-randr.so
+yes /lib/x86_64-linux-gnu/libxcb-shm.so
+yes /lib/x86_64-linux-gnu/libxcb-sync.so
+yes /lib/x86_64-linux-gnu/libxcb-xfixes.so
+yes /lib/x86_64-linux-gnu/libxcb.so
+yes /lib/x86_64-linux-gnu/libxml2.so
+yes /lib/x86_64-linux-gnu/libxshmfence.so
+yes /lib/x86_64-linux-gnu/libz.so
+yes /lib/x86_64-linux-gnu/libzstd.so
+yes /lib64
+yes /proc/self/oom_score_adj
+yes /sys/dev/char
+yes /sys/devices
+yes /sys/devices/system/cpu/cpuN/cpu_capacity
+yes /sys/devices/system/cpu/online
+yes /sys/devices/system/cpu/possible
+yes /usr/lib
+yes /usr/lib64
+yes /usr/local/lib
+yes /usr/share/drirc.d
+yes /usr/share/drirc.d/00-mesa-defaults.conf
+yes /usr/share/drirc.d/00-radv-defaults.conf
+yes /usr/share/libdrm
+yes /usr/share/vulkan
+yes /usr/share/vulkan/explicit_layer.d
+yes /usr/share/vulkan/explicit_layer.d/VkLayer_INTEL_nullhw.json
+yes /usr/share/vulkan/explicit_layer.d/VkLayer_MESA_overlay.json
+yes /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json
+yes /usr/share/vulkan/icd.d
+yes /usr/share/vulkan/icd.d/asahi_icd.json
+yes /usr/share/vulkan/icd.d/gfxstream_vk_icd.json
+yes /usr/share/vulkan/icd.d/intel_hasvk_icd.json
+yes /usr/share/vulkan/icd.d/intel_icd.json
+yes /usr/share/vulkan/icd.d/lvp_icd.json
+yes /usr/share/vulkan/icd.d/nouveau_icd.json
+yes /usr/share/vulkan/icd.d/radeon_icd.json
+yes /usr/share/vulkan/icd.d/virtio_icd.json
+yes /usr/share/vulkan/implicit_layer.d
+yes /usr/share/vulkan/implicit_layer.d/VkLayer_MESA_device_select.json
+
+# The run: closed: exit 0

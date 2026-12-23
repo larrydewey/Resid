@@ -418,6 +418,46 @@ completion).
   the selected device's type (`VK_PHYSICAL_DEVICE_TYPE_CPU`) and reported
   in `g.info()`.
 
+**First measurements (2026-12-23; H2's Vulkan test under strace, unconfined:
+Linux 6.18, loader 1.3.275, Mesa 25.2.8's lavapipe).**
+
+- Landlock (ABI 7), `TSYNC`, a sealed executable memfd run by `execveat`,
+  and pidfds all work in the cloud container. It has no Yama, so a host of
+  a program in secret mode cannot start there; that part needs another
+  machine.
+- lavapipe started 11 threads, all through `clone3`.
+- It opened Mesa's shader cache for writing under the home directory. The
+  host's fixed environment has no `HOME`; it should also set
+  `MESA_SHADER_CACHE_DISABLE=true`, as the driver can find the home by user
+  id.
+- The loader reads implicit and explicit layer manifests even with the
+  implicit ones disabled, so phase A must allow those directories or show
+  that the loader takes a refusal well.
+- This is not the census: that is taken of the host itself, split at phase
+  B, with the pipelines of §8.2.
+
+**As built (P3, 2026-12-23).** Different from the text above, or not in it:
+
+- `tools/gpu/census/lavapipe.txt`. The loader opens every installed
+  driver's library and reads the layer manifests; the host allows both
+  directories. A refusal of `/dev/dri` or `/sys/class/drm` is taken well.
+- **Making a pipeline after phase B is not enough**: lavapipe compiles when
+  a shader first runs. The host runs both pipelines and checks the pixels,
+  before the filter and after it, on every start, so a driver that cannot
+  work confined fails at `open` and not in a game.
+- The image has mode 0111, so a host of an ordinary user is non-dumpable
+  from its first instruction. Yama is still required in secret mode.
+- `prctl` allows `PR_SET_NAME` (drivers name their threads) and refuses
+  `PR_SET_VMA` as a value; the other setters kill. `clone` is allowed with
+  exactly the C library's thread flags. `fcntl` without `F_SETOWN`.
+- The launcher has a session of its own, so a terminal's Ctrl-C does not
+  take the host away from a program that wants to end in order.
+- Left for P4, where something first uses it: the compiler's hook
+  (`gpu_hook_main`) and the hash pinned at compile time. Until then only
+  the test's C harness reaches the launcher. Left for the NVIDIA phase:
+  `/dev/nvidia*`. Not done, as nothing uses it: the list of descriptors the
+  driver opened.
+
 ### 8.3 One schema, two generated ends
 
 `tools/resid-gpugen` generates both ends of the wire from

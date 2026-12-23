@@ -39,26 +39,35 @@ pub Int vk_kind_framebuffer() { return 23; }
 /// The kind of a `VkImage`.
 pub Int vk_kind_image() { return 24; }
 
+/// The kind of a `VkImageView`.
+pub Int vk_kind_image_view() { return 25; }
+
 /// The kind of a `VkInstance`.
-pub Int vk_kind_instance() { return 25; }
+pub Int vk_kind_instance() { return 26; }
 
 /// The kind of a `VkPhysicalDevice`.
-pub Int vk_kind_physical_device() { return 26; }
+pub Int vk_kind_physical_device() { return 27; }
+
+/// The kind of a `VkPipeline`.
+pub Int vk_kind_pipeline() { return 28; }
+
+/// The kind of a `VkPipelineCache`.
+pub Int vk_kind_pipeline_cache() { return 29; }
 
 /// The kind of a `VkPipelineLayout`.
-pub Int vk_kind_pipeline_layout() { return 27; }
+pub Int vk_kind_pipeline_layout() { return 30; }
 
 /// The kind of a `VkQueue`.
-pub Int vk_kind_queue() { return 28; }
+pub Int vk_kind_queue() { return 31; }
 
 /// The kind of a `VkRenderPass`.
-pub Int vk_kind_render_pass() { return 29; }
+pub Int vk_kind_render_pass() { return 32; }
 
 /// The kind of a `VkSemaphore`.
-pub Int vk_kind_semaphore() { return 30; }
+pub Int vk_kind_semaphore() { return 33; }
 
 /// The kind of a `VkShaderModule`.
-pub Int vk_kind_shader_module() { return 31; }
+pub Int vk_kind_shader_module() { return 34; }
 
 // ─── Enums and flags ─────────────────────────────────────────────────
 
@@ -296,6 +305,15 @@ pub Int vk_structure_type_semaphore_submit_info() { return 1000314005; }
 
 /// `VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO` of `VkStructureType`.
 pub Int vk_structure_type_command_buffer_submit_info() { return 1000314006; }
+
+/// `VK_STRUCTURE_TYPE_RENDERING_INFO` of `VkStructureType`.
+pub Int vk_structure_type_rendering_info() { return 1000044000; }
+
+/// `VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO` of `VkStructureType`.
+pub Int vk_structure_type_rendering_attachment_info() { return 1000044001; }
+
+/// `VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO` of `VkStructureType`.
+pub Int vk_structure_type_pipeline_rendering_create_info() { return 1000044002; }
 
 /// `VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT` of `VkStructureType`.
 pub Int vk_structure_type_physical_device_robustness_2_features_ext() { return 1000286000; }
@@ -768,8 +786,104 @@ pub Int vk_image_layout_video_encode_dpb_khr() { return 1000299002; }
 /// `VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT` of `VkImageLayout`.
 pub Int vk_image_layout_attachment_feedback_loop_optimal_ext() { return 1000339000; }
 
+/// `VK_IMAGE_VIEW_CREATE_FRAGMENT_DENSITY_MAP_DYNAMIC_BIT_EXT` of `VkImageViewCreateFlagBits`.
+pub Int vk_image_view_create_fragment_density_map_dynamic_bit_ext() { return 1; }
+
+/// `VK_IMAGE_VIEW_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT` of `VkImageViewCreateFlagBits`.
+pub Int vk_image_view_create_descriptor_buffer_capture_replay_bit_ext() { return 4; }
+
+/// `VK_IMAGE_VIEW_CREATE_FRAGMENT_DENSITY_MAP_DEFERRED_BIT_EXT` of `VkImageViewCreateFlagBits`.
+pub Int vk_image_view_create_fragment_density_map_deferred_bit_ext() { return 2; }
+
+/// The values of `VkImageViewType`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_image_view_type() { return [0, 6]; }
+
+/// `VK_IMAGE_VIEW_TYPE_1D` of `VkImageViewType`.
+pub Int vk_image_view_type_1d() { return 0; }
+
+/// `VK_IMAGE_VIEW_TYPE_2D` of `VkImageViewType`.
+pub Int vk_image_view_type_2d() { return 1; }
+
+/// `VK_IMAGE_VIEW_TYPE_3D` of `VkImageViewType`.
+pub Int vk_image_view_type_3d() { return 2; }
+
+/// `VK_IMAGE_VIEW_TYPE_CUBE` of `VkImageViewType`.
+pub Int vk_image_view_type_cube() { return 3; }
+
+/// `VK_IMAGE_VIEW_TYPE_1D_ARRAY` of `VkImageViewType`.
+pub Int vk_image_view_type_1d_array() { return 4; }
+
+/// `VK_IMAGE_VIEW_TYPE_2D_ARRAY` of `VkImageViewType`.
+pub Int vk_image_view_type_2d_array() { return 5; }
+
+/// `VK_IMAGE_VIEW_TYPE_CUBE_ARRAY` of `VkImageViewType`.
+pub Int vk_image_view_type_cube_array() { return 6; }
+
+/// The values of `VkComponentSwizzle`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_component_swizzle() { return [0, 6]; }
+
+/// `VK_COMPONENT_SWIZZLE_IDENTITY` of `VkComponentSwizzle`.
+pub Int vk_component_swizzle_identity() { return 0; }
+
+/// `VK_COMPONENT_SWIZZLE_ZERO` of `VkComponentSwizzle`.
+pub Int vk_component_swizzle_zero() { return 1; }
+
+/// `VK_COMPONENT_SWIZZLE_ONE` of `VkComponentSwizzle`.
+pub Int vk_component_swizzle_one() { return 2; }
+
+/// `VK_COMPONENT_SWIZZLE_R` of `VkComponentSwizzle`.
+pub Int vk_component_swizzle_r() { return 3; }
+
+/// `VK_COMPONENT_SWIZZLE_G` of `VkComponentSwizzle`.
+pub Int vk_component_swizzle_g() { return 4; }
+
+/// `VK_COMPONENT_SWIZZLE_B` of `VkComponentSwizzle`.
+pub Int vk_component_swizzle_b() { return 5; }
+
+/// `VK_COMPONENT_SWIZZLE_A` of `VkComponentSwizzle`.
+pub Int vk_component_swizzle_a() { return 6; }
+
+/// `VK_IMAGE_ASPECT_COLOR_BIT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_color_bit() { return 1; }
+
+/// `VK_IMAGE_ASPECT_DEPTH_BIT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_depth_bit() { return 2; }
+
+/// `VK_IMAGE_ASPECT_STENCIL_BIT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_stencil_bit() { return 4; }
+
+/// `VK_IMAGE_ASPECT_METADATA_BIT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_metadata_bit() { return 8; }
+
+/// `VK_IMAGE_ASPECT_PLANE_0_BIT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_plane_0_bit() { return 16; }
+
+/// `VK_IMAGE_ASPECT_PLANE_1_BIT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_plane_1_bit() { return 32; }
+
+/// `VK_IMAGE_ASPECT_PLANE_2_BIT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_plane_2_bit() { return 64; }
+
+/// `VK_IMAGE_ASPECT_NONE` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_none() { return 0; }
+
+/// `VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_memory_plane_0_bit_ext() { return 128; }
+
+/// `VK_IMAGE_ASPECT_MEMORY_PLANE_1_BIT_EXT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_memory_plane_1_bit_ext() { return 256; }
+
+/// `VK_IMAGE_ASPECT_MEMORY_PLANE_2_BIT_EXT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_memory_plane_2_bit_ext() { return 512; }
+
+/// `VK_IMAGE_ASPECT_MEMORY_PLANE_3_BIT_EXT` of `VkImageAspectFlagBits`.
+pub Int vk_image_aspect_memory_plane_3_bit_ext() { return 1024; }
+
 /// `VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT` of `VkPipelineLayoutCreateFlagBits`.
 pub Int vk_pipeline_layout_create_independent_sets_bit_ext() { return 2; }
+
+/// The values of `VkShaderStageFlagBits`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_shader_stage_flag_bits() { return [1, 2, 4, 4, 8, 8, 16, 16, 31, 32, 64, 64, 128, 128, 256, 256, 512, 512, 1024, 1024, 2048, 2048, 4096, 4096, 8192, 8192, 16384, 16384, 524288, 524288, 2147483647, 2147483647]; }
 
 /// `VK_SHADER_STAGE_VERTEX_BIT` of `VkShaderStageFlagBits`.
 pub Int vk_shader_stage_vertex_bit() { return 1; }
@@ -824,6 +938,747 @@ pub Int vk_shader_stage_subpass_shading_bit_huawei() { return 16384; }
 
 /// `VK_SHADER_STAGE_CLUSTER_CULLING_BIT_HUAWEI` of `VkShaderStageFlagBits`.
 pub Int vk_shader_stage_cluster_culling_bit_huawei() { return 524288; }
+
+/// `VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_disable_optimization_bit() { return 1; }
+
+/// `VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_allow_derivatives_bit() { return 2; }
+
+/// `VK_PIPELINE_CREATE_DERIVATIVE_BIT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_derivative_bit() { return 4; }
+
+/// `VK_PIPELINE_CREATE_VIEW_INDEX_FROM_DEVICE_INDEX_BIT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_view_index_from_device_index_bit() { return 8; }
+
+/// `VK_PIPELINE_CREATE_DISPATCH_BASE_BIT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_dispatch_base_bit() { return 16; }
+
+/// `VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_fail_on_pipeline_compile_required_bit() { return 256; }
+
+/// `VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_early_return_on_failure_bit() { return 512; }
+
+/// `VK_PIPELINE_CREATE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_rendering_fragment_shading_rate_attachment_bit_khr() { return 2097152; }
+
+/// `VK_PIPELINE_CREATE_RENDERING_FRAGMENT_DENSITY_MAP_ATTACHMENT_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_rendering_fragment_density_map_attachment_bit_ext() { return 4194304; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_ANY_HIT_SHADERS_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_no_null_any_hit_shaders_bit_khr() { return 16384; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_CLOSEST_HIT_SHADERS_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_no_null_closest_hit_shaders_bit_khr() { return 32768; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_MISS_SHADERS_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_no_null_miss_shaders_bit_khr() { return 65536; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_INTERSECTION_SHADERS_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_no_null_intersection_shaders_bit_khr() { return 131072; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_SKIP_TRIANGLES_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_skip_triangles_bit_khr() { return 4096; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_SKIP_AABBS_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_skip_aabbs_bit_khr() { return 8192; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_shader_group_handle_capture_replay_bit_khr() { return 524288; }
+
+/// `VK_PIPELINE_CREATE_DEFER_COMPILE_BIT_NV` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_defer_compile_bit_nv() { return 32; }
+
+/// `VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_capture_statistics_bit_khr() { return 64; }
+
+/// `VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_capture_internal_representations_bit_khr() { return 128; }
+
+/// `VK_PIPELINE_CREATE_INDIRECT_BINDABLE_BIT_NV` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_indirect_bindable_bit_nv() { return 262144; }
+
+/// `VK_PIPELINE_CREATE_LIBRARY_BIT_KHR` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_library_bit_khr() { return 2048; }
+
+/// `VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_descriptor_buffer_bit_ext() { return 536870912; }
+
+/// `VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_retain_link_time_optimization_info_bit_ext() { return 8388608; }
+
+/// `VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_link_time_optimization_bit_ext() { return 1024; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_ALLOW_MOTION_BIT_NV` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_allow_motion_bit_nv() { return 1048576; }
+
+/// `VK_PIPELINE_CREATE_COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_color_attachment_feedback_loop_bit_ext() { return 33554432; }
+
+/// `VK_PIPELINE_CREATE_DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_depth_stencil_attachment_feedback_loop_bit_ext() { return 67108864; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_OPACITY_MICROMAP_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_opacity_micromap_bit_ext() { return 16777216; }
+
+/// `VK_PIPELINE_CREATE_RAY_TRACING_DISPLACEMENT_MICROMAP_BIT_NV` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_ray_tracing_displacement_micromap_bit_nv() { return 268435456; }
+
+/// `VK_PIPELINE_CREATE_NO_PROTECTED_ACCESS_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_no_protected_access_bit_ext() { return 134217728; }
+
+/// `VK_PIPELINE_CREATE_PROTECTED_ACCESS_ONLY_BIT_EXT` of `VkPipelineCreateFlagBits`.
+pub Int vk_pipeline_create_protected_access_only_bit_ext() { return 1073741824; }
+
+/// `VK_PIPELINE_SHADER_STAGE_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT` of `VkPipelineShaderStageCreateFlagBits`.
+pub Int vk_pipeline_shader_stage_create_allow_varying_subgroup_size_bit() { return 1; }
+
+/// `VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT` of `VkPipelineShaderStageCreateFlagBits`.
+pub Int vk_pipeline_shader_stage_create_require_full_subgroups_bit() { return 2; }
+
+/// The values of `VkVertexInputRate`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_vertex_input_rate() { return [0, 1]; }
+
+/// `VK_VERTEX_INPUT_RATE_VERTEX` of `VkVertexInputRate`.
+pub Int vk_vertex_input_rate_vertex() { return 0; }
+
+/// `VK_VERTEX_INPUT_RATE_INSTANCE` of `VkVertexInputRate`.
+pub Int vk_vertex_input_rate_instance() { return 1; }
+
+/// The values of `VkPrimitiveTopology`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_primitive_topology() { return [0, 10]; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_POINT_LIST` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_point_list() { return 0; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_LINE_LIST` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_line_list() { return 1; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_LINE_STRIP` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_line_strip() { return 2; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_triangle_list() { return 3; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_triangle_strip() { return 4; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_triangle_fan() { return 5; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_line_list_with_adjacency() { return 6; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_line_strip_with_adjacency() { return 7; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_triangle_list_with_adjacency() { return 8; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP_WITH_ADJACENCY` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_triangle_strip_with_adjacency() { return 9; }
+
+/// `VK_PRIMITIVE_TOPOLOGY_PATCH_LIST` of `VkPrimitiveTopology`.
+pub Int vk_primitive_topology_patch_list() { return 10; }
+
+/// The values of `VkPolygonMode`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_polygon_mode() { return [0, 2, 1000153000, 1000153000]; }
+
+/// `VK_POLYGON_MODE_FILL` of `VkPolygonMode`.
+pub Int vk_polygon_mode_fill() { return 0; }
+
+/// `VK_POLYGON_MODE_LINE` of `VkPolygonMode`.
+pub Int vk_polygon_mode_line() { return 1; }
+
+/// `VK_POLYGON_MODE_POINT` of `VkPolygonMode`.
+pub Int vk_polygon_mode_point() { return 2; }
+
+/// `VK_POLYGON_MODE_FILL_RECTANGLE_NV` of `VkPolygonMode`.
+pub Int vk_polygon_mode_fill_rectangle_nv() { return 1000153000; }
+
+/// `VK_CULL_MODE_NONE` of `VkCullModeFlagBits`.
+pub Int vk_cull_mode_none() { return 0; }
+
+/// `VK_CULL_MODE_FRONT_BIT` of `VkCullModeFlagBits`.
+pub Int vk_cull_mode_front_bit() { return 1; }
+
+/// `VK_CULL_MODE_BACK_BIT` of `VkCullModeFlagBits`.
+pub Int vk_cull_mode_back_bit() { return 2; }
+
+/// `VK_CULL_MODE_FRONT_AND_BACK` of `VkCullModeFlagBits`.
+pub Int vk_cull_mode_front_and_back() { return 3; }
+
+/// The values of `VkFrontFace`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_front_face() { return [0, 1]; }
+
+/// `VK_FRONT_FACE_COUNTER_CLOCKWISE` of `VkFrontFace`.
+pub Int vk_front_face_counter_clockwise() { return 0; }
+
+/// `VK_FRONT_FACE_CLOCKWISE` of `VkFrontFace`.
+pub Int vk_front_face_clockwise() { return 1; }
+
+/// `VK_PIPELINE_DEPTH_STENCIL_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_DEPTH_ACCESS_BIT_EXT` of `VkPipelineDepthStencilStateCreateFlagBits`.
+pub Int vk_pipeline_depth_stencil_state_create_rasterization_order_attachment_depth_access_bit_ext() { return 1; }
+
+/// `VK_PIPELINE_DEPTH_STENCIL_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_STENCIL_ACCESS_BIT_EXT` of `VkPipelineDepthStencilStateCreateFlagBits`.
+pub Int vk_pipeline_depth_stencil_state_create_rasterization_order_attachment_stencil_access_bit_ext() { return 2; }
+
+/// The values of `VkCompareOp`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_compare_op() { return [0, 7]; }
+
+/// `VK_COMPARE_OP_NEVER` of `VkCompareOp`.
+pub Int vk_compare_op_never() { return 0; }
+
+/// `VK_COMPARE_OP_LESS` of `VkCompareOp`.
+pub Int vk_compare_op_less() { return 1; }
+
+/// `VK_COMPARE_OP_EQUAL` of `VkCompareOp`.
+pub Int vk_compare_op_equal() { return 2; }
+
+/// `VK_COMPARE_OP_LESS_OR_EQUAL` of `VkCompareOp`.
+pub Int vk_compare_op_less_or_equal() { return 3; }
+
+/// `VK_COMPARE_OP_GREATER` of `VkCompareOp`.
+pub Int vk_compare_op_greater() { return 4; }
+
+/// `VK_COMPARE_OP_NOT_EQUAL` of `VkCompareOp`.
+pub Int vk_compare_op_not_equal() { return 5; }
+
+/// `VK_COMPARE_OP_GREATER_OR_EQUAL` of `VkCompareOp`.
+pub Int vk_compare_op_greater_or_equal() { return 6; }
+
+/// `VK_COMPARE_OP_ALWAYS` of `VkCompareOp`.
+pub Int vk_compare_op_always() { return 7; }
+
+/// The values of `VkStencilOp`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_stencil_op() { return [0, 7]; }
+
+/// `VK_STENCIL_OP_KEEP` of `VkStencilOp`.
+pub Int vk_stencil_op_keep() { return 0; }
+
+/// `VK_STENCIL_OP_ZERO` of `VkStencilOp`.
+pub Int vk_stencil_op_zero() { return 1; }
+
+/// `VK_STENCIL_OP_REPLACE` of `VkStencilOp`.
+pub Int vk_stencil_op_replace() { return 2; }
+
+/// `VK_STENCIL_OP_INCREMENT_AND_CLAMP` of `VkStencilOp`.
+pub Int vk_stencil_op_increment_and_clamp() { return 3; }
+
+/// `VK_STENCIL_OP_DECREMENT_AND_CLAMP` of `VkStencilOp`.
+pub Int vk_stencil_op_decrement_and_clamp() { return 4; }
+
+/// `VK_STENCIL_OP_INVERT` of `VkStencilOp`.
+pub Int vk_stencil_op_invert() { return 5; }
+
+/// `VK_STENCIL_OP_INCREMENT_AND_WRAP` of `VkStencilOp`.
+pub Int vk_stencil_op_increment_and_wrap() { return 6; }
+
+/// `VK_STENCIL_OP_DECREMENT_AND_WRAP` of `VkStencilOp`.
+pub Int vk_stencil_op_decrement_and_wrap() { return 7; }
+
+/// `VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT` of `VkPipelineColorBlendStateCreateFlagBits`.
+pub Int vk_pipeline_color_blend_state_create_rasterization_order_attachment_access_bit_ext() { return 1; }
+
+/// The values of `VkLogicOp`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_logic_op() { return [0, 15]; }
+
+/// `VK_LOGIC_OP_CLEAR` of `VkLogicOp`.
+pub Int vk_logic_op_clear() { return 0; }
+
+/// `VK_LOGIC_OP_AND` of `VkLogicOp`.
+pub Int vk_logic_op_and() { return 1; }
+
+/// `VK_LOGIC_OP_AND_REVERSE` of `VkLogicOp`.
+pub Int vk_logic_op_and_reverse() { return 2; }
+
+/// `VK_LOGIC_OP_COPY` of `VkLogicOp`.
+pub Int vk_logic_op_copy() { return 3; }
+
+/// `VK_LOGIC_OP_AND_INVERTED` of `VkLogicOp`.
+pub Int vk_logic_op_and_inverted() { return 4; }
+
+/// `VK_LOGIC_OP_NO_OP` of `VkLogicOp`.
+pub Int vk_logic_op_no_op() { return 5; }
+
+/// `VK_LOGIC_OP_XOR` of `VkLogicOp`.
+pub Int vk_logic_op_xor() { return 6; }
+
+/// `VK_LOGIC_OP_OR` of `VkLogicOp`.
+pub Int vk_logic_op_or() { return 7; }
+
+/// `VK_LOGIC_OP_NOR` of `VkLogicOp`.
+pub Int vk_logic_op_nor() { return 8; }
+
+/// `VK_LOGIC_OP_EQUIVALENT` of `VkLogicOp`.
+pub Int vk_logic_op_equivalent() { return 9; }
+
+/// `VK_LOGIC_OP_INVERT` of `VkLogicOp`.
+pub Int vk_logic_op_invert() { return 10; }
+
+/// `VK_LOGIC_OP_OR_REVERSE` of `VkLogicOp`.
+pub Int vk_logic_op_or_reverse() { return 11; }
+
+/// `VK_LOGIC_OP_COPY_INVERTED` of `VkLogicOp`.
+pub Int vk_logic_op_copy_inverted() { return 12; }
+
+/// `VK_LOGIC_OP_OR_INVERTED` of `VkLogicOp`.
+pub Int vk_logic_op_or_inverted() { return 13; }
+
+/// `VK_LOGIC_OP_NAND` of `VkLogicOp`.
+pub Int vk_logic_op_nand() { return 14; }
+
+/// `VK_LOGIC_OP_SET` of `VkLogicOp`.
+pub Int vk_logic_op_set() { return 15; }
+
+/// The values of `VkBlendFactor`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_blend_factor() { return [0, 18]; }
+
+/// `VK_BLEND_FACTOR_ZERO` of `VkBlendFactor`.
+pub Int vk_blend_factor_zero() { return 0; }
+
+/// `VK_BLEND_FACTOR_ONE` of `VkBlendFactor`.
+pub Int vk_blend_factor_one() { return 1; }
+
+/// `VK_BLEND_FACTOR_SRC_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_src_color() { return 2; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_src_color() { return 3; }
+
+/// `VK_BLEND_FACTOR_DST_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_dst_color() { return 4; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_dst_color() { return 5; }
+
+/// `VK_BLEND_FACTOR_SRC_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_src_alpha() { return 6; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_src_alpha() { return 7; }
+
+/// `VK_BLEND_FACTOR_DST_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_dst_alpha() { return 8; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_dst_alpha() { return 9; }
+
+/// `VK_BLEND_FACTOR_CONSTANT_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_constant_color() { return 10; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_constant_color() { return 11; }
+
+/// `VK_BLEND_FACTOR_CONSTANT_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_constant_alpha() { return 12; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_constant_alpha() { return 13; }
+
+/// `VK_BLEND_FACTOR_SRC_ALPHA_SATURATE` of `VkBlendFactor`.
+pub Int vk_blend_factor_src_alpha_saturate() { return 14; }
+
+/// `VK_BLEND_FACTOR_SRC1_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_src1_color() { return 15; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_src1_color() { return 16; }
+
+/// `VK_BLEND_FACTOR_SRC1_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_src1_alpha() { return 17; }
+
+/// `VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA` of `VkBlendFactor`.
+pub Int vk_blend_factor_one_minus_src1_alpha() { return 18; }
+
+/// The values of `VkBlendOp`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_blend_op() { return [0, 4, 1000148000, 1000148045]; }
+
+/// `VK_BLEND_OP_ADD` of `VkBlendOp`.
+pub Int vk_blend_op_add() { return 0; }
+
+/// `VK_BLEND_OP_SUBTRACT` of `VkBlendOp`.
+pub Int vk_blend_op_subtract() { return 1; }
+
+/// `VK_BLEND_OP_REVERSE_SUBTRACT` of `VkBlendOp`.
+pub Int vk_blend_op_reverse_subtract() { return 2; }
+
+/// `VK_BLEND_OP_MIN` of `VkBlendOp`.
+pub Int vk_blend_op_min() { return 3; }
+
+/// `VK_BLEND_OP_MAX` of `VkBlendOp`.
+pub Int vk_blend_op_max() { return 4; }
+
+/// `VK_BLEND_OP_ZERO_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_zero_ext() { return 1000148000; }
+
+/// `VK_BLEND_OP_SRC_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_src_ext() { return 1000148001; }
+
+/// `VK_BLEND_OP_DST_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_dst_ext() { return 1000148002; }
+
+/// `VK_BLEND_OP_SRC_OVER_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_src_over_ext() { return 1000148003; }
+
+/// `VK_BLEND_OP_DST_OVER_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_dst_over_ext() { return 1000148004; }
+
+/// `VK_BLEND_OP_SRC_IN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_src_in_ext() { return 1000148005; }
+
+/// `VK_BLEND_OP_DST_IN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_dst_in_ext() { return 1000148006; }
+
+/// `VK_BLEND_OP_SRC_OUT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_src_out_ext() { return 1000148007; }
+
+/// `VK_BLEND_OP_DST_OUT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_dst_out_ext() { return 1000148008; }
+
+/// `VK_BLEND_OP_SRC_ATOP_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_src_atop_ext() { return 1000148009; }
+
+/// `VK_BLEND_OP_DST_ATOP_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_dst_atop_ext() { return 1000148010; }
+
+/// `VK_BLEND_OP_XOR_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_xor_ext() { return 1000148011; }
+
+/// `VK_BLEND_OP_MULTIPLY_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_multiply_ext() { return 1000148012; }
+
+/// `VK_BLEND_OP_SCREEN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_screen_ext() { return 1000148013; }
+
+/// `VK_BLEND_OP_OVERLAY_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_overlay_ext() { return 1000148014; }
+
+/// `VK_BLEND_OP_DARKEN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_darken_ext() { return 1000148015; }
+
+/// `VK_BLEND_OP_LIGHTEN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_lighten_ext() { return 1000148016; }
+
+/// `VK_BLEND_OP_COLORDODGE_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_colordodge_ext() { return 1000148017; }
+
+/// `VK_BLEND_OP_COLORBURN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_colorburn_ext() { return 1000148018; }
+
+/// `VK_BLEND_OP_HARDLIGHT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_hardlight_ext() { return 1000148019; }
+
+/// `VK_BLEND_OP_SOFTLIGHT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_softlight_ext() { return 1000148020; }
+
+/// `VK_BLEND_OP_DIFFERENCE_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_difference_ext() { return 1000148021; }
+
+/// `VK_BLEND_OP_EXCLUSION_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_exclusion_ext() { return 1000148022; }
+
+/// `VK_BLEND_OP_INVERT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_invert_ext() { return 1000148023; }
+
+/// `VK_BLEND_OP_INVERT_RGB_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_invert_rgb_ext() { return 1000148024; }
+
+/// `VK_BLEND_OP_LINEARDODGE_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_lineardodge_ext() { return 1000148025; }
+
+/// `VK_BLEND_OP_LINEARBURN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_linearburn_ext() { return 1000148026; }
+
+/// `VK_BLEND_OP_VIVIDLIGHT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_vividlight_ext() { return 1000148027; }
+
+/// `VK_BLEND_OP_LINEARLIGHT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_linearlight_ext() { return 1000148028; }
+
+/// `VK_BLEND_OP_PINLIGHT_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_pinlight_ext() { return 1000148029; }
+
+/// `VK_BLEND_OP_HARDMIX_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_hardmix_ext() { return 1000148030; }
+
+/// `VK_BLEND_OP_HSL_HUE_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_hsl_hue_ext() { return 1000148031; }
+
+/// `VK_BLEND_OP_HSL_SATURATION_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_hsl_saturation_ext() { return 1000148032; }
+
+/// `VK_BLEND_OP_HSL_COLOR_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_hsl_color_ext() { return 1000148033; }
+
+/// `VK_BLEND_OP_HSL_LUMINOSITY_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_hsl_luminosity_ext() { return 1000148034; }
+
+/// `VK_BLEND_OP_PLUS_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_plus_ext() { return 1000148035; }
+
+/// `VK_BLEND_OP_PLUS_CLAMPED_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_plus_clamped_ext() { return 1000148036; }
+
+/// `VK_BLEND_OP_PLUS_CLAMPED_ALPHA_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_plus_clamped_alpha_ext() { return 1000148037; }
+
+/// `VK_BLEND_OP_PLUS_DARKER_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_plus_darker_ext() { return 1000148038; }
+
+/// `VK_BLEND_OP_MINUS_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_minus_ext() { return 1000148039; }
+
+/// `VK_BLEND_OP_MINUS_CLAMPED_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_minus_clamped_ext() { return 1000148040; }
+
+/// `VK_BLEND_OP_CONTRAST_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_contrast_ext() { return 1000148041; }
+
+/// `VK_BLEND_OP_INVERT_OVG_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_invert_ovg_ext() { return 1000148042; }
+
+/// `VK_BLEND_OP_RED_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_red_ext() { return 1000148043; }
+
+/// `VK_BLEND_OP_GREEN_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_green_ext() { return 1000148044; }
+
+/// `VK_BLEND_OP_BLUE_EXT` of `VkBlendOp`.
+pub Int vk_blend_op_blue_ext() { return 1000148045; }
+
+/// `VK_COLOR_COMPONENT_R_BIT` of `VkColorComponentFlagBits`.
+pub Int vk_color_component_r_bit() { return 1; }
+
+/// `VK_COLOR_COMPONENT_G_BIT` of `VkColorComponentFlagBits`.
+pub Int vk_color_component_g_bit() { return 2; }
+
+/// `VK_COLOR_COMPONENT_B_BIT` of `VkColorComponentFlagBits`.
+pub Int vk_color_component_b_bit() { return 4; }
+
+/// `VK_COLOR_COMPONENT_A_BIT` of `VkColorComponentFlagBits`.
+pub Int vk_color_component_a_bit() { return 8; }
+
+/// The values of `VkDynamicState`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_dynamic_state() { return [0, 8, 1000087000, 1000087000, 1000099000, 1000099002, 1000143000, 1000143000, 1000164004, 1000164004, 1000164006, 1000164006, 1000205000, 1000205001, 1000226000, 1000226000, 1000259000, 1000259000, 1000267000, 1000267011, 1000347000, 1000347000, 1000352000, 1000352000, 1000377000, 1000377004, 1000381000, 1000381000, 1000455002, 1000455032, 1000524000, 1000524000]; }
+
+/// `VK_DYNAMIC_STATE_VIEWPORT` of `VkDynamicState`.
+pub Int vk_dynamic_state_viewport() { return 0; }
+
+/// `VK_DYNAMIC_STATE_SCISSOR` of `VkDynamicState`.
+pub Int vk_dynamic_state_scissor() { return 1; }
+
+/// `VK_DYNAMIC_STATE_LINE_WIDTH` of `VkDynamicState`.
+pub Int vk_dynamic_state_line_width() { return 2; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_BIAS` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_bias() { return 3; }
+
+/// `VK_DYNAMIC_STATE_BLEND_CONSTANTS` of `VkDynamicState`.
+pub Int vk_dynamic_state_blend_constants() { return 4; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_BOUNDS` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_bounds() { return 5; }
+
+/// `VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK` of `VkDynamicState`.
+pub Int vk_dynamic_state_stencil_compare_mask() { return 6; }
+
+/// `VK_DYNAMIC_STATE_STENCIL_WRITE_MASK` of `VkDynamicState`.
+pub Int vk_dynamic_state_stencil_write_mask() { return 7; }
+
+/// `VK_DYNAMIC_STATE_STENCIL_REFERENCE` of `VkDynamicState`.
+pub Int vk_dynamic_state_stencil_reference() { return 8; }
+
+/// `VK_DYNAMIC_STATE_CULL_MODE` of `VkDynamicState`.
+pub Int vk_dynamic_state_cull_mode() { return 1000267000; }
+
+/// `VK_DYNAMIC_STATE_FRONT_FACE` of `VkDynamicState`.
+pub Int vk_dynamic_state_front_face() { return 1000267001; }
+
+/// `VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY` of `VkDynamicState`.
+pub Int vk_dynamic_state_primitive_topology() { return 1000267002; }
+
+/// `VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT` of `VkDynamicState`.
+pub Int vk_dynamic_state_viewport_with_count() { return 1000267003; }
+
+/// `VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT` of `VkDynamicState`.
+pub Int vk_dynamic_state_scissor_with_count() { return 1000267004; }
+
+/// `VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE` of `VkDynamicState`.
+pub Int vk_dynamic_state_vertex_input_binding_stride() { return 1000267005; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_test_enable() { return 1000267006; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_write_enable() { return 1000267007; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_COMPARE_OP` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_compare_op() { return 1000267008; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_bounds_test_enable() { return 1000267009; }
+
+/// `VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE` of `VkDynamicState`.
+pub Int vk_dynamic_state_stencil_test_enable() { return 1000267010; }
+
+/// `VK_DYNAMIC_STATE_STENCIL_OP` of `VkDynamicState`.
+pub Int vk_dynamic_state_stencil_op() { return 1000267011; }
+
+/// `VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE` of `VkDynamicState`.
+pub Int vk_dynamic_state_rasterizer_discard_enable() { return 1000377001; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_bias_enable() { return 1000377002; }
+
+/// `VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE` of `VkDynamicState`.
+pub Int vk_dynamic_state_primitive_restart_enable() { return 1000377004; }
+
+/// `VK_DYNAMIC_STATE_VIEWPORT_W_SCALING_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_viewport_w_scaling_nv() { return 1000087000; }
+
+/// `VK_DYNAMIC_STATE_DISCARD_RECTANGLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_discard_rectangle_ext() { return 1000099000; }
+
+/// `VK_DYNAMIC_STATE_DISCARD_RECTANGLE_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_discard_rectangle_enable_ext() { return 1000099001; }
+
+/// `VK_DYNAMIC_STATE_DISCARD_RECTANGLE_MODE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_discard_rectangle_mode_ext() { return 1000099002; }
+
+/// `VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_sample_locations_ext() { return 1000143000; }
+
+/// `VK_DYNAMIC_STATE_RAY_TRACING_PIPELINE_STACK_SIZE_KHR` of `VkDynamicState`.
+pub Int vk_dynamic_state_ray_tracing_pipeline_stack_size_khr() { return 1000347000; }
+
+/// `VK_DYNAMIC_STATE_VIEWPORT_SHADING_RATE_PALETTE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_viewport_shading_rate_palette_nv() { return 1000164004; }
+
+/// `VK_DYNAMIC_STATE_VIEWPORT_COARSE_SAMPLE_ORDER_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_viewport_coarse_sample_order_nv() { return 1000164006; }
+
+/// `VK_DYNAMIC_STATE_EXCLUSIVE_SCISSOR_ENABLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_exclusive_scissor_enable_nv() { return 1000205000; }
+
+/// `VK_DYNAMIC_STATE_EXCLUSIVE_SCISSOR_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_exclusive_scissor_nv() { return 1000205001; }
+
+/// `VK_DYNAMIC_STATE_FRAGMENT_SHADING_RATE_KHR` of `VkDynamicState`.
+pub Int vk_dynamic_state_fragment_shading_rate_khr() { return 1000226000; }
+
+/// `VK_DYNAMIC_STATE_LINE_STIPPLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_line_stipple_ext() { return 1000259000; }
+
+/// `VK_DYNAMIC_STATE_VERTEX_INPUT_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_vertex_input_ext() { return 1000352000; }
+
+/// `VK_DYNAMIC_STATE_PATCH_CONTROL_POINTS_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_patch_control_points_ext() { return 1000377000; }
+
+/// `VK_DYNAMIC_STATE_LOGIC_OP_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_logic_op_ext() { return 1000377003; }
+
+/// `VK_DYNAMIC_STATE_COLOR_WRITE_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_color_write_enable_ext() { return 1000381000; }
+
+/// `VK_DYNAMIC_STATE_TESSELLATION_DOMAIN_ORIGIN_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_tessellation_domain_origin_ext() { return 1000455002; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_clamp_enable_ext() { return 1000455003; }
+
+/// `VK_DYNAMIC_STATE_POLYGON_MODE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_polygon_mode_ext() { return 1000455004; }
+
+/// `VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_rasterization_samples_ext() { return 1000455005; }
+
+/// `VK_DYNAMIC_STATE_SAMPLE_MASK_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_sample_mask_ext() { return 1000455006; }
+
+/// `VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_alpha_to_coverage_enable_ext() { return 1000455007; }
+
+/// `VK_DYNAMIC_STATE_ALPHA_TO_ONE_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_alpha_to_one_enable_ext() { return 1000455008; }
+
+/// `VK_DYNAMIC_STATE_LOGIC_OP_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_logic_op_enable_ext() { return 1000455009; }
+
+/// `VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_color_blend_enable_ext() { return 1000455010; }
+
+/// `VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_color_blend_equation_ext() { return 1000455011; }
+
+/// `VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_color_write_mask_ext() { return 1000455012; }
+
+/// `VK_DYNAMIC_STATE_RASTERIZATION_STREAM_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_rasterization_stream_ext() { return 1000455013; }
+
+/// `VK_DYNAMIC_STATE_CONSERVATIVE_RASTERIZATION_MODE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_conservative_rasterization_mode_ext() { return 1000455014; }
+
+/// `VK_DYNAMIC_STATE_EXTRA_PRIMITIVE_OVERESTIMATION_SIZE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_extra_primitive_overestimation_size_ext() { return 1000455015; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_CLIP_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_clip_enable_ext() { return 1000455016; }
+
+/// `VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_sample_locations_enable_ext() { return 1000455017; }
+
+/// `VK_DYNAMIC_STATE_COLOR_BLEND_ADVANCED_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_color_blend_advanced_ext() { return 1000455018; }
+
+/// `VK_DYNAMIC_STATE_PROVOKING_VERTEX_MODE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_provoking_vertex_mode_ext() { return 1000455019; }
+
+/// `VK_DYNAMIC_STATE_LINE_RASTERIZATION_MODE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_line_rasterization_mode_ext() { return 1000455020; }
+
+/// `VK_DYNAMIC_STATE_LINE_STIPPLE_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_line_stipple_enable_ext() { return 1000455021; }
+
+/// `VK_DYNAMIC_STATE_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_depth_clip_negative_one_to_one_ext() { return 1000455022; }
+
+/// `VK_DYNAMIC_STATE_VIEWPORT_W_SCALING_ENABLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_viewport_w_scaling_enable_nv() { return 1000455023; }
+
+/// `VK_DYNAMIC_STATE_VIEWPORT_SWIZZLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_viewport_swizzle_nv() { return 1000455024; }
+
+/// `VK_DYNAMIC_STATE_COVERAGE_TO_COLOR_ENABLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_coverage_to_color_enable_nv() { return 1000455025; }
+
+/// `VK_DYNAMIC_STATE_COVERAGE_TO_COLOR_LOCATION_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_coverage_to_color_location_nv() { return 1000455026; }
+
+/// `VK_DYNAMIC_STATE_COVERAGE_MODULATION_MODE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_coverage_modulation_mode_nv() { return 1000455027; }
+
+/// `VK_DYNAMIC_STATE_COVERAGE_MODULATION_TABLE_ENABLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_coverage_modulation_table_enable_nv() { return 1000455028; }
+
+/// `VK_DYNAMIC_STATE_COVERAGE_MODULATION_TABLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_coverage_modulation_table_nv() { return 1000455029; }
+
+/// `VK_DYNAMIC_STATE_SHADING_RATE_IMAGE_ENABLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_shading_rate_image_enable_nv() { return 1000455030; }
+
+/// `VK_DYNAMIC_STATE_REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_representative_fragment_test_enable_nv() { return 1000455031; }
+
+/// `VK_DYNAMIC_STATE_COVERAGE_REDUCTION_MODE_NV` of `VkDynamicState`.
+pub Int vk_dynamic_state_coverage_reduction_mode_nv() { return 1000455032; }
+
+/// `VK_DYNAMIC_STATE_ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT` of `VkDynamicState`.
+pub Int vk_dynamic_state_attachment_feedback_loop_enable_ext() { return 1000524000; }
 
 /// The values of `VkSemaphoreType`, as pairs of a first and a last one.
 pub List(Int) vk_ranges_semaphore_type() { return [0, 1]; }
@@ -909,41 +1764,83 @@ pub Int vk_query_pipeline_statistic_mesh_shader_invocations_bit_ext() { return 4
 /// `VK_QUERY_PIPELINE_STATISTIC_CLUSTER_CULLING_SHADER_INVOCATIONS_BIT_HUAWEI` of `VkQueryPipelineStatisticFlagBits`.
 pub Int vk_query_pipeline_statistic_cluster_culling_shader_invocations_bit_huawei() { return 8192; }
 
-/// `VK_IMAGE_ASPECT_COLOR_BIT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_color_bit() { return 1; }
+/// The values of `VkPipelineBindPoint`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_pipeline_bind_point() { return [0, 1, 1000134000, 1000134000, 1000165000, 1000165000, 1000369003, 1000369003]; }
 
-/// `VK_IMAGE_ASPECT_DEPTH_BIT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_depth_bit() { return 2; }
+/// `VK_PIPELINE_BIND_POINT_GRAPHICS` of `VkPipelineBindPoint`.
+pub Int vk_pipeline_bind_point_graphics() { return 0; }
 
-/// `VK_IMAGE_ASPECT_STENCIL_BIT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_stencil_bit() { return 4; }
+/// `VK_PIPELINE_BIND_POINT_COMPUTE` of `VkPipelineBindPoint`.
+pub Int vk_pipeline_bind_point_compute() { return 1; }
 
-/// `VK_IMAGE_ASPECT_METADATA_BIT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_metadata_bit() { return 8; }
+/// `VK_PIPELINE_BIND_POINT_EXECUTION_GRAPH_AMDX` of `VkPipelineBindPoint`.
+pub Int vk_pipeline_bind_point_execution_graph_amdx() { return 1000134000; }
 
-/// `VK_IMAGE_ASPECT_PLANE_0_BIT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_plane_0_bit() { return 16; }
+/// `VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR` of `VkPipelineBindPoint`.
+pub Int vk_pipeline_bind_point_ray_tracing_khr() { return 1000165000; }
 
-/// `VK_IMAGE_ASPECT_PLANE_1_BIT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_plane_1_bit() { return 32; }
+/// `VK_PIPELINE_BIND_POINT_SUBPASS_SHADING_HUAWEI` of `VkPipelineBindPoint`.
+pub Int vk_pipeline_bind_point_subpass_shading_huawei() { return 1000369003; }
 
-/// `VK_IMAGE_ASPECT_PLANE_2_BIT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_plane_2_bit() { return 64; }
+/// `VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT` of `VkRenderingFlagBits`.
+pub Int vk_rendering_contents_secondary_command_buffers_bit() { return 1; }
 
-/// `VK_IMAGE_ASPECT_NONE` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_none() { return 0; }
+/// `VK_RENDERING_SUSPENDING_BIT` of `VkRenderingFlagBits`.
+pub Int vk_rendering_suspending_bit() { return 2; }
 
-/// `VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_memory_plane_0_bit_ext() { return 128; }
+/// `VK_RENDERING_RESUMING_BIT` of `VkRenderingFlagBits`.
+pub Int vk_rendering_resuming_bit() { return 4; }
 
-/// `VK_IMAGE_ASPECT_MEMORY_PLANE_1_BIT_EXT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_memory_plane_1_bit_ext() { return 256; }
+/// `VK_RENDERING_CONTENTS_INLINE_BIT_EXT` of `VkRenderingFlagBits`.
+pub Int vk_rendering_contents_inline_bit_ext() { return 16; }
 
-/// `VK_IMAGE_ASPECT_MEMORY_PLANE_2_BIT_EXT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_memory_plane_2_bit_ext() { return 512; }
+/// `VK_RENDERING_ENABLE_LEGACY_DITHERING_BIT_EXT` of `VkRenderingFlagBits`.
+pub Int vk_rendering_enable_legacy_dithering_bit_ext() { return 8; }
 
-/// `VK_IMAGE_ASPECT_MEMORY_PLANE_3_BIT_EXT` of `VkImageAspectFlagBits`.
-pub Int vk_image_aspect_memory_plane_3_bit_ext() { return 1024; }
+/// `VK_RESOLVE_MODE_NONE` of `VkResolveModeFlagBits`.
+pub Int vk_resolve_mode_none() { return 0; }
+
+/// `VK_RESOLVE_MODE_SAMPLE_ZERO_BIT` of `VkResolveModeFlagBits`.
+pub Int vk_resolve_mode_sample_zero_bit() { return 1; }
+
+/// `VK_RESOLVE_MODE_AVERAGE_BIT` of `VkResolveModeFlagBits`.
+pub Int vk_resolve_mode_average_bit() { return 2; }
+
+/// `VK_RESOLVE_MODE_MIN_BIT` of `VkResolveModeFlagBits`.
+pub Int vk_resolve_mode_min_bit() { return 4; }
+
+/// `VK_RESOLVE_MODE_MAX_BIT` of `VkResolveModeFlagBits`.
+pub Int vk_resolve_mode_max_bit() { return 8; }
+
+/// `VK_RESOLVE_MODE_EXTERNAL_FORMAT_DOWNSAMPLE_ANDROID` of `VkResolveModeFlagBits`.
+pub Int vk_resolve_mode_external_format_downsample_android() { return 16; }
+
+/// The values of `VkAttachmentLoadOp`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_attachment_load_op() { return [0, 2, 1000400000, 1000400000]; }
+
+/// `VK_ATTACHMENT_LOAD_OP_LOAD` of `VkAttachmentLoadOp`.
+pub Int vk_attachment_load_op_load() { return 0; }
+
+/// `VK_ATTACHMENT_LOAD_OP_CLEAR` of `VkAttachmentLoadOp`.
+pub Int vk_attachment_load_op_clear() { return 1; }
+
+/// `VK_ATTACHMENT_LOAD_OP_DONT_CARE` of `VkAttachmentLoadOp`.
+pub Int vk_attachment_load_op_dont_care() { return 2; }
+
+/// `VK_ATTACHMENT_LOAD_OP_NONE_EXT` of `VkAttachmentLoadOp`.
+pub Int vk_attachment_load_op_none_ext() { return 1000400000; }
+
+/// The values of `VkAttachmentStoreOp`, as pairs of a first and a last one.
+pub List(Int) vk_ranges_attachment_store_op() { return [0, 1, 1000301000, 1000301000]; }
+
+/// `VK_ATTACHMENT_STORE_OP_STORE` of `VkAttachmentStoreOp`.
+pub Int vk_attachment_store_op_store() { return 0; }
+
+/// `VK_ATTACHMENT_STORE_OP_DONT_CARE` of `VkAttachmentStoreOp`.
+pub Int vk_attachment_store_op_dont_care() { return 1; }
+
+/// `VK_ATTACHMENT_STORE_OP_NONE` of `VkAttachmentStoreOp`.
+pub Int vk_attachment_store_op_none() { return 1000301000; }
 
 /// `VK_DEPENDENCY_BY_REGION_BIT` of `VkDependencyFlagBits`.
 pub Int vk_dependency_by_region_bit() { return 1; }
@@ -1489,6 +2386,33 @@ pub Mem enc_vk_image_create_info(VkImageCreateInfo s) { return at_vk_image_creat
 // `next` is what its pNext holds.
 Mem at_vk_image_create_info(VkImageCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(14, 4), mem_zero(4), next, mem_flags("VkImageCreateFlags", s.flags, 1572863, 4), mem_enum("VkImageType", s.image_type, vk_ranges_image_type(), 4), mem_enum("VkFormat", s.format, vk_ranges_format(), 4), enc_vk_extent3_d(s.extent), mem_uint(s.mip_levels, 4), mem_uint(s.array_layers, 4), mem_enum("VkSampleCountFlagBits", s.samples, vk_ranges_sample_count_flag_bits(), 4), mem_enum("VkImageTiling", s.tiling, vk_ranges_image_tiling(), 4), mem_flags("VkImageUsageFlags", s.usage, 8191999, 4), mem_enum("VkSharingMode", s.sharing_mode, vk_ranges_sharing_mode(), 4), mem_count("queueFamilyIndexCount", -1, [s.queue_family_indices.len()], [true], true, 4), mem_zero(4), mem_list(mem_ints(s.queue_family_indices, 4, false)), mem_enum("VkImageLayout", s.initial_layout, vk_ranges_image_layout(), 4), mem_zero(4)]), 88); }
 
+/// `VkComponentMapping`, 16 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkComponentMapping = { Int r; Int g; Int b; Int a; };
+
+/// The bytes of a `VkComponentMapping`.
+pub Mem enc_vk_component_mapping(VkComponentMapping s) { return mem_exact(mem_join([mem_enum("VkComponentSwizzle", s.r, vk_ranges_component_swizzle(), 4), mem_enum("VkComponentSwizzle", s.g, vk_ranges_component_swizzle(), 4), mem_enum("VkComponentSwizzle", s.b, vk_ranges_component_swizzle(), 4), mem_enum("VkComponentSwizzle", s.a, vk_ranges_component_swizzle(), 4)]), 16); }
+
+/// `VkImageSubresourceRange`, 20 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkImageSubresourceRange = { Int aspect_mask; Int base_mip_level; Int level_count; Int base_array_layer; Int layer_count; };
+
+/// The bytes of a `VkImageSubresourceRange`.
+pub Mem enc_vk_image_subresource_range(VkImageSubresourceRange s) { return mem_exact(mem_join([mem_flags("VkImageAspectFlags", s.aspect_mask, 2047, 4), mem_uint(s.base_mip_level, 4), mem_uint(s.level_count, 4), mem_uint(s.base_array_layer, 4), mem_uint(s.layer_count, 4)]), 20); }
+
+/// `VkImageViewCreateInfo` (sType 15), 80 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkImageViewCreateInfo = { Int flags; Handle image; Int view_type; Int format; VkComponentMapping components; VkImageSubresourceRange subresource_range; };
+
+/// The bytes of a `VkImageViewCreateInfo`.
+pub Mem enc_vk_image_view_create_info(VkImageViewCreateInfo s) { return at_vk_image_view_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_image_view_create_info(VkImageViewCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(15, 4), mem_zero(4), next, mem_flags("VkImageViewCreateFlags", s.flags, 7, 4), mem_zero(4), mem_handle(s.image, vk_kind_image(), false), mem_enum("VkImageViewType", s.view_type, vk_ranges_image_view_type(), 4), mem_enum("VkFormat", s.format, vk_ranges_format(), 4), enc_vk_component_mapping(s.components), enc_vk_image_subresource_range(s.subresource_range), mem_zero(4)]), 80); }
+
 /// `VkMemoryAllocateInfo` (sType 5), 32 bytes.
 ///
 /// Its counts are its lists' lengths.
@@ -1540,6 +2464,229 @@ pub Mem enc_vk_pipeline_layout_create_info(VkPipelineLayoutCreateInfo s) { retur
 
 // `next` is what its pNext holds.
 Mem at_vk_pipeline_layout_create_info(VkPipelineLayoutCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(30, 4), mem_zero(4), next, mem_flags("VkPipelineLayoutCreateFlags", s.flags, 2, 4), mem_count("setLayoutCount", -1, [s.set_layouts.len()], [false], true, 4), mem_list(mem_handles(s.set_layouts, vk_kind_descriptor_set_layout(), false)), mem_count("pushConstantRangeCount", -1, [s.push_constant_ranges.len()], [false], true, 4), mem_zero(4), mem_list(encs_vk_push_constant_range(s.push_constant_ranges))]), 48); }
+
+/// `VkSpecializationMapEntry`, 16 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkSpecializationMapEntry = { Int constant_id; Int offset; Int size; };
+
+/// The bytes of a `VkSpecializationMapEntry`.
+pub Mem enc_vk_specialization_map_entry(VkSpecializationMapEntry s) { return mem_exact(mem_join([mem_uint(s.constant_id, 4), mem_uint(s.offset, 4), mem_int(s.size, 8)]), 16); }
+
+/// `VkSpecializationInfo`, 32 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkSpecializationInfo = { List(VkSpecializationMapEntry) map_entries; List(UInt(8)) data; };
+
+/// The bytes of a `VkSpecializationInfo`.
+pub Mem enc_vk_specialization_info(VkSpecializationInfo s) { return mem_exact(mem_join([mem_count("mapEntryCount", -1, [s.map_entries.len()], [false], true, 4), mem_zero(4), mem_list(encs_vk_specialization_map_entry(s.map_entries)), mem_count("dataSize", -1, [s.data.len()], [false], true, 8), mem_list(mem_blob(s.data, 1))]), 32); }
+
+/// `VkPipelineShaderStageCreateInfo` (sType 18), 48 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineShaderStageCreateInfo = { Int flags; Int stage; Handle module; Str name; Option(VkSpecializationInfo) specialization_info; };
+
+/// The bytes of a `VkPipelineShaderStageCreateInfo`.
+pub Mem enc_vk_pipeline_shader_stage_create_info(VkPipelineShaderStageCreateInfo s) { return at_vk_pipeline_shader_stage_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_shader_stage_create_info(VkPipelineShaderStageCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(18, 4), mem_zero(4), next, mem_flags("VkPipelineShaderStageCreateFlags", s.flags, 3, 4), mem_enum("VkShaderStageFlagBits", s.stage, vk_ranges_shader_stage_flag_bits(), 4), mem_handle(s.module, vk_kind_shader_module(), true), mem_ptr(mem_text(s.name, 0)), (match (s.specialization_info) { Some(o) => mem_ptr(enc_vk_specialization_info(o)), None => mem_zero(8) })]), 48); }
+
+/// `VkVertexInputBindingDescription`, 12 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkVertexInputBindingDescription = { Int binding; Int stride; Int input_rate; };
+
+/// The bytes of a `VkVertexInputBindingDescription`.
+pub Mem enc_vk_vertex_input_binding_description(VkVertexInputBindingDescription s) { return mem_exact(mem_join([mem_uint(s.binding, 4), mem_uint(s.stride, 4), mem_enum("VkVertexInputRate", s.input_rate, vk_ranges_vertex_input_rate(), 4)]), 12); }
+
+/// `VkVertexInputAttributeDescription`, 16 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkVertexInputAttributeDescription = { Int location; Int binding; Int format; Int offset; };
+
+/// The bytes of a `VkVertexInputAttributeDescription`.
+pub Mem enc_vk_vertex_input_attribute_description(VkVertexInputAttributeDescription s) { return mem_exact(mem_join([mem_uint(s.location, 4), mem_uint(s.binding, 4), mem_enum("VkFormat", s.format, vk_ranges_format(), 4), mem_uint(s.offset, 4)]), 16); }
+
+/// `VkPipelineVertexInputStateCreateInfo` (sType 19), 48 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineVertexInputStateCreateInfo = { Int flags; List(VkVertexInputBindingDescription) vertex_binding_descriptions; List(VkVertexInputAttributeDescription) vertex_attribute_descriptions; };
+
+/// The bytes of a `VkPipelineVertexInputStateCreateInfo`.
+pub Mem enc_vk_pipeline_vertex_input_state_create_info(VkPipelineVertexInputStateCreateInfo s) { return at_vk_pipeline_vertex_input_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_vertex_input_state_create_info(VkPipelineVertexInputStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(19, 4), mem_zero(4), next, mem_flags("VkPipelineVertexInputStateCreateFlags", s.flags, 0, 4), mem_count("vertexBindingDescriptionCount", -1, [s.vertex_binding_descriptions.len()], [false], true, 4), mem_list(encs_vk_vertex_input_binding_description(s.vertex_binding_descriptions)), mem_count("vertexAttributeDescriptionCount", -1, [s.vertex_attribute_descriptions.len()], [false], true, 4), mem_zero(4), mem_list(encs_vk_vertex_input_attribute_description(s.vertex_attribute_descriptions))]), 48); }
+
+/// `VkPipelineInputAssemblyStateCreateInfo` (sType 20), 32 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineInputAssemblyStateCreateInfo = { Int flags; Int topology; Bool primitive_restart_enable; };
+
+/// The bytes of a `VkPipelineInputAssemblyStateCreateInfo`.
+pub Mem enc_vk_pipeline_input_assembly_state_create_info(VkPipelineInputAssemblyStateCreateInfo s) { return at_vk_pipeline_input_assembly_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_input_assembly_state_create_info(VkPipelineInputAssemblyStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(20, 4), mem_zero(4), next, mem_flags("VkPipelineInputAssemblyStateCreateFlags", s.flags, 0, 4), mem_enum("VkPrimitiveTopology", s.topology, vk_ranges_primitive_topology(), 4), mem_uint(if (s.primitive_restart_enable) { 1 } else { 0 }, 4), mem_zero(4)]), 32); }
+
+/// `VkPipelineTessellationStateCreateInfo` (sType 21), 24 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineTessellationStateCreateInfo = { Int flags; Int patch_control_points; };
+
+/// The bytes of a `VkPipelineTessellationStateCreateInfo`.
+pub Mem enc_vk_pipeline_tessellation_state_create_info(VkPipelineTessellationStateCreateInfo s) { return at_vk_pipeline_tessellation_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_tessellation_state_create_info(VkPipelineTessellationStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(21, 4), mem_zero(4), next, mem_flags("VkPipelineTessellationStateCreateFlags", s.flags, 0, 4), mem_uint(s.patch_control_points, 4)]), 24); }
+
+/// `VkViewport`, 24 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkViewport = { Float(32) x; Float(32) y; Float(32) width; Float(32) height; Float(32) min_depth; Float(32) max_depth; };
+
+/// The bytes of a `VkViewport`.
+pub Mem enc_vk_viewport(VkViewport s) { return mem_exact(mem_join([mem_float(s.x), mem_float(s.y), mem_float(s.width), mem_float(s.height), mem_float(s.min_depth), mem_float(s.max_depth)]), 24); }
+
+/// `VkOffset2D`, 8 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkOffset2D = { Int x; Int y; };
+
+/// The bytes of a `VkOffset2D`.
+pub Mem enc_vk_offset2_d(VkOffset2D s) { return mem_exact(mem_join([mem_int(s.x, 4), mem_int(s.y, 4)]), 8); }
+
+/// `VkExtent2D`, 8 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkExtent2D = { Int width; Int height; };
+
+/// The bytes of a `VkExtent2D`.
+pub Mem enc_vk_extent2_d(VkExtent2D s) { return mem_exact(mem_join([mem_uint(s.width, 4), mem_uint(s.height, 4)]), 8); }
+
+/// `VkRect2D`, 16 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkRect2D = { VkOffset2D offset; VkExtent2D extent; };
+
+/// The bytes of a `VkRect2D`.
+pub Mem enc_vk_rect2_d(VkRect2D s) { return mem_exact(mem_join([enc_vk_offset2_d(s.offset), enc_vk_extent2_d(s.extent)]), 16); }
+
+/// `VkPipelineViewportStateCreateInfo` (sType 22), 48 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineViewportStateCreateInfo = { Int flags; Int viewport_count; List(VkViewport) viewports; Int scissor_count; List(VkRect2D) scissors; };
+
+/// The bytes of a `VkPipelineViewportStateCreateInfo`.
+pub Mem enc_vk_pipeline_viewport_state_create_info(VkPipelineViewportStateCreateInfo s) { return at_vk_pipeline_viewport_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_viewport_state_create_info(VkPipelineViewportStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(22, 4), mem_zero(4), next, mem_flags("VkPipelineViewportStateCreateFlags", s.flags, 0, 4), mem_count("viewportCount", s.viewport_count, [s.viewports.len()], [true], true, 4), mem_list(encs_vk_viewport(s.viewports)), mem_count("scissorCount", s.scissor_count, [s.scissors.len()], [true], true, 4), mem_zero(4), mem_list(encs_vk_rect2_d(s.scissors))]), 48); }
+
+/// `VkPipelineRasterizationStateCreateInfo` (sType 23), 64 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineRasterizationStateCreateInfo = { Int flags; Bool depth_clamp_enable; Bool rasterizer_discard_enable; Int polygon_mode; Int cull_mode; Int front_face; Bool depth_bias_enable; Float(32) depth_bias_constant_factor; Float(32) depth_bias_clamp; Float(32) depth_bias_slope_factor; Float(32) line_width; };
+
+/// The bytes of a `VkPipelineRasterizationStateCreateInfo`.
+pub Mem enc_vk_pipeline_rasterization_state_create_info(VkPipelineRasterizationStateCreateInfo s) { return at_vk_pipeline_rasterization_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_rasterization_state_create_info(VkPipelineRasterizationStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(23, 4), mem_zero(4), next, mem_flags("VkPipelineRasterizationStateCreateFlags", s.flags, 0, 4), mem_uint(if (s.depth_clamp_enable) { 1 } else { 0 }, 4), mem_uint(if (s.rasterizer_discard_enable) { 1 } else { 0 }, 4), mem_enum("VkPolygonMode", s.polygon_mode, vk_ranges_polygon_mode(), 4), mem_flags("VkCullModeFlags", s.cull_mode, 3, 4), mem_enum("VkFrontFace", s.front_face, vk_ranges_front_face(), 4), mem_uint(if (s.depth_bias_enable) { 1 } else { 0 }, 4), mem_float(s.depth_bias_constant_factor), mem_float(s.depth_bias_clamp), mem_float(s.depth_bias_slope_factor), mem_float(s.line_width), mem_zero(4)]), 64); }
+
+/// `VkPipelineMultisampleStateCreateInfo` (sType 24), 48 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineMultisampleStateCreateInfo = { Int flags; Int rasterization_samples; Bool sample_shading_enable; Float(32) min_sample_shading; Bool alpha_to_coverage_enable; Bool alpha_to_one_enable; };
+
+/// The bytes of a `VkPipelineMultisampleStateCreateInfo`.
+pub Mem enc_vk_pipeline_multisample_state_create_info(VkPipelineMultisampleStateCreateInfo s) { return at_vk_pipeline_multisample_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_multisample_state_create_info(VkPipelineMultisampleStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(24, 4), mem_zero(4), next, mem_flags("VkPipelineMultisampleStateCreateFlags", s.flags, 0, 4), mem_enum("VkSampleCountFlagBits", s.rasterization_samples, vk_ranges_sample_count_flag_bits(), 4), mem_uint(if (s.sample_shading_enable) { 1 } else { 0 }, 4), mem_float(s.min_sample_shading), mem_zero(8), mem_uint(if (s.alpha_to_coverage_enable) { 1 } else { 0 }, 4), mem_uint(if (s.alpha_to_one_enable) { 1 } else { 0 }, 4)]), 48); }
+
+/// `VkStencilOpState`, 28 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkStencilOpState = { Int fail_op; Int pass_op; Int depth_fail_op; Int compare_op; Int compare_mask; Int write_mask; Int reference; };
+
+/// The bytes of a `VkStencilOpState`.
+pub Mem enc_vk_stencil_op_state(VkStencilOpState s) { return mem_exact(mem_join([mem_enum("VkStencilOp", s.fail_op, vk_ranges_stencil_op(), 4), mem_enum("VkStencilOp", s.pass_op, vk_ranges_stencil_op(), 4), mem_enum("VkStencilOp", s.depth_fail_op, vk_ranges_stencil_op(), 4), mem_enum("VkCompareOp", s.compare_op, vk_ranges_compare_op(), 4), mem_uint(s.compare_mask, 4), mem_uint(s.write_mask, 4), mem_uint(s.reference, 4)]), 28); }
+
+/// `VkPipelineDepthStencilStateCreateInfo` (sType 25), 104 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineDepthStencilStateCreateInfo = { Int flags; Bool depth_test_enable; Bool depth_write_enable; Int depth_compare_op; Bool depth_bounds_test_enable; Bool stencil_test_enable; VkStencilOpState front; VkStencilOpState back; Float(32) min_depth_bounds; Float(32) max_depth_bounds; };
+
+/// The bytes of a `VkPipelineDepthStencilStateCreateInfo`.
+pub Mem enc_vk_pipeline_depth_stencil_state_create_info(VkPipelineDepthStencilStateCreateInfo s) { return at_vk_pipeline_depth_stencil_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_depth_stencil_state_create_info(VkPipelineDepthStencilStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(25, 4), mem_zero(4), next, mem_flags("VkPipelineDepthStencilStateCreateFlags", s.flags, 3, 4), mem_uint(if (s.depth_test_enable) { 1 } else { 0 }, 4), mem_uint(if (s.depth_write_enable) { 1 } else { 0 }, 4), mem_enum("VkCompareOp", s.depth_compare_op, vk_ranges_compare_op(), 4), mem_uint(if (s.depth_bounds_test_enable) { 1 } else { 0 }, 4), mem_uint(if (s.stencil_test_enable) { 1 } else { 0 }, 4), enc_vk_stencil_op_state(s.front), enc_vk_stencil_op_state(s.back), mem_float(s.min_depth_bounds), mem_float(s.max_depth_bounds)]), 104); }
+
+/// `VkPipelineColorBlendAttachmentState`, 32 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineColorBlendAttachmentState = { Bool blend_enable; Int src_color_blend_factor; Int dst_color_blend_factor; Int color_blend_op; Int src_alpha_blend_factor; Int dst_alpha_blend_factor; Int alpha_blend_op; Int color_write_mask; };
+
+/// The bytes of a `VkPipelineColorBlendAttachmentState`.
+pub Mem enc_vk_pipeline_color_blend_attachment_state(VkPipelineColorBlendAttachmentState s) { return mem_exact(mem_join([mem_uint(if (s.blend_enable) { 1 } else { 0 }, 4), mem_enum("VkBlendFactor", s.src_color_blend_factor, vk_ranges_blend_factor(), 4), mem_enum("VkBlendFactor", s.dst_color_blend_factor, vk_ranges_blend_factor(), 4), mem_enum("VkBlendOp", s.color_blend_op, vk_ranges_blend_op(), 4), mem_enum("VkBlendFactor", s.src_alpha_blend_factor, vk_ranges_blend_factor(), 4), mem_enum("VkBlendFactor", s.dst_alpha_blend_factor, vk_ranges_blend_factor(), 4), mem_enum("VkBlendOp", s.alpha_blend_op, vk_ranges_blend_op(), 4), mem_flags("VkColorComponentFlags", s.color_write_mask, 15, 4)]), 32); }
+
+/// `VkPipelineColorBlendStateCreateInfo` (sType 26), 56 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineColorBlendStateCreateInfo = { Int flags; Bool logic_op_enable; Int logic_op; Int attachment_count; List(VkPipelineColorBlendAttachmentState) attachments; List(Float(32)) blend_constants; };
+
+/// The bytes of a `VkPipelineColorBlendStateCreateInfo`.
+pub Mem enc_vk_pipeline_color_blend_state_create_info(VkPipelineColorBlendStateCreateInfo s) { return at_vk_pipeline_color_blend_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_color_blend_state_create_info(VkPipelineColorBlendStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(26, 4), mem_zero(4), next, mem_flags("VkPipelineColorBlendStateCreateFlags", s.flags, 1, 4), mem_uint(if (s.logic_op_enable) { 1 } else { 0 }, 4), mem_enum("VkLogicOp", s.logic_op, vk_ranges_logic_op(), 4), mem_count("attachmentCount", s.attachment_count, [s.attachments.len()], [true], true, 4), mem_list(encs_vk_pipeline_color_blend_attachment_state(s.attachments)), mem_exact(mem_floats(s.blend_constants), 16)]), 56); }
+
+/// `VkPipelineDynamicStateCreateInfo` (sType 27), 32 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineDynamicStateCreateInfo = { Int flags; List(Int) dynamic_states; };
+
+/// The bytes of a `VkPipelineDynamicStateCreateInfo`.
+pub Mem enc_vk_pipeline_dynamic_state_create_info(VkPipelineDynamicStateCreateInfo s) { return at_vk_pipeline_dynamic_state_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_dynamic_state_create_info(VkPipelineDynamicStateCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(27, 4), mem_zero(4), next, mem_flags("VkPipelineDynamicStateCreateFlags", s.flags, 0, 4), mem_count("dynamicStateCount", -1, [s.dynamic_states.len()], [false], true, 4), mem_list(mem_enums("VkDynamicState", s.dynamic_states, vk_ranges_dynamic_state()))]), 32); }
+
+/// `VkPipelineRenderingCreateInfo` (sType 1000044002), 40 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkPipelineRenderingCreateInfo = { Int view_mask; List(Int) color_attachment_formats; Int depth_attachment_format; Int stencil_attachment_format; };
+
+/// The bytes of a `VkPipelineRenderingCreateInfo`.
+pub Mem enc_vk_pipeline_rendering_create_info(VkPipelineRenderingCreateInfo s) { return at_vk_pipeline_rendering_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_pipeline_rendering_create_info(VkPipelineRenderingCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(1000044002, 4), mem_zero(4), next, mem_uint(s.view_mask, 4), mem_count("colorAttachmentCount", -1, [s.color_attachment_formats.len()], [true], true, 4), mem_list(mem_enums("VkFormat", s.color_attachment_formats, vk_ranges_format())), mem_enum("VkFormat", s.depth_attachment_format, vk_ranges_format(), 4), mem_enum("VkFormat", s.stencil_attachment_format, vk_ranges_format(), 4)]), 40); }
+
+/// `VkGraphicsPipelineCreateInfo` (sType 28), 144 bytes.
+///
+/// Its counts are its lists' lengths, and `next` its pNext chain.
+pub type VkGraphicsPipelineCreateInfo = { Option(VkPipelineRenderingCreateInfo) next; Int flags; Int stage_count; List(VkPipelineShaderStageCreateInfo) stages; Option(VkPipelineVertexInputStateCreateInfo) vertex_input_state; Option(VkPipelineInputAssemblyStateCreateInfo) input_assembly_state; Option(VkPipelineTessellationStateCreateInfo) tessellation_state; Option(VkPipelineViewportStateCreateInfo) viewport_state; Option(VkPipelineRasterizationStateCreateInfo) rasterization_state; Option(VkPipelineMultisampleStateCreateInfo) multisample_state; Option(VkPipelineDepthStencilStateCreateInfo) depth_stencil_state; Option(VkPipelineColorBlendStateCreateInfo) color_blend_state; Option(VkPipelineDynamicStateCreateInfo) dynamic_state; Handle layout; Handle render_pass; Int subpass; Handle base_pipeline_handle; Int base_pipeline_index; };
+
+/// The bytes of a `VkGraphicsPipelineCreateInfo`, its chain hanging from it.
+pub Mem enc_vk_graphics_pipeline_create_info(VkGraphicsPipelineCreateInfo s) { return at_vk_graphics_pipeline_create_info(s, match (s.next) { Some(x) => mem_ptr(at_vk_pipeline_rendering_create_info(x, mem_zero(8))), None => mem_zero(8) }); }
+
+// `next` is what its pNext holds.
+Mem at_vk_graphics_pipeline_create_info(VkGraphicsPipelineCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(28, 4), mem_zero(4), next, mem_flags("VkPipelineCreateFlags", s.flags, 2147483647, 4), mem_count("stageCount", s.stage_count, [s.stages.len()], [true], true, 4), mem_list(encs_vk_pipeline_shader_stage_create_info(s.stages)), (match (s.vertex_input_state) { Some(o) => mem_ptr(enc_vk_pipeline_vertex_input_state_create_info(o)), None => mem_zero(8) }), (match (s.input_assembly_state) { Some(o) => mem_ptr(enc_vk_pipeline_input_assembly_state_create_info(o)), None => mem_zero(8) }), (match (s.tessellation_state) { Some(o) => mem_ptr(enc_vk_pipeline_tessellation_state_create_info(o)), None => mem_zero(8) }), (match (s.viewport_state) { Some(o) => mem_ptr(enc_vk_pipeline_viewport_state_create_info(o)), None => mem_zero(8) }), (match (s.rasterization_state) { Some(o) => mem_ptr(enc_vk_pipeline_rasterization_state_create_info(o)), None => mem_zero(8) }), (match (s.multisample_state) { Some(o) => mem_ptr(enc_vk_pipeline_multisample_state_create_info(o)), None => mem_zero(8) }), (match (s.depth_stencil_state) { Some(o) => mem_ptr(enc_vk_pipeline_depth_stencil_state_create_info(o)), None => mem_zero(8) }), (match (s.color_blend_state) { Some(o) => mem_ptr(enc_vk_pipeline_color_blend_state_create_info(o)), None => mem_zero(8) }), (match (s.dynamic_state) { Some(o) => mem_ptr(enc_vk_pipeline_dynamic_state_create_info(o)), None => mem_zero(8) }), mem_handle(s.layout, vk_kind_pipeline_layout(), true), mem_handle(s.render_pass, vk_kind_render_pass(), true), mem_uint(s.subpass, 4), mem_zero(4), mem_handle(s.base_pipeline_handle, vk_kind_pipeline(), true), mem_int(s.base_pipeline_index, 4), mem_zero(4)]), 144); }
+
+/// `VkComputePipelineCreateInfo` (sType 29), 96 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkComputePipelineCreateInfo = { Int flags; VkPipelineShaderStageCreateInfo stage; Handle layout; Handle base_pipeline_handle; Int base_pipeline_index; };
+
+/// The bytes of a `VkComputePipelineCreateInfo`.
+pub Mem enc_vk_compute_pipeline_create_info(VkComputePipelineCreateInfo s) { return at_vk_compute_pipeline_create_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_compute_pipeline_create_info(VkComputePipelineCreateInfo s, Mem next) { return mem_exact(mem_join([mem_uint(29, 4), mem_zero(4), next, mem_flags("VkPipelineCreateFlags", s.flags, 2147483647, 4), mem_zero(4), enc_vk_pipeline_shader_stage_create_info(s.stage), mem_handle(s.layout, vk_kind_pipeline_layout(), false), mem_handle(s.base_pipeline_handle, vk_kind_pipeline(), true), mem_int(s.base_pipeline_index, 4), mem_zero(4)]), 96); }
 
 /// `VkSemaphoreTypeCreateInfo` (sType 1000207002), 32 bytes.
 ///
@@ -1648,13 +2795,41 @@ pub type VkClearColorValue = VkClearColorValueFloat32(List(Float(32))) | VkClear
 /// The bytes of a `VkClearColorValue`; those its member leaves are zero.
 pub Mem enc_vk_clear_color_value(VkClearColorValue u) { return mem_fit(match (u) { VkClearColorValueFloat32(x) => mem_exact(mem_floats(x), 16), VkClearColorValueInt32(x) => mem_exact(mem_ints(x, 4, true), 16), VkClearColorValueUint32(x) => mem_exact(mem_ints(x, 4, false), 16) }, 16); }
 
-/// `VkImageSubresourceRange`, 20 bytes.
+/// `VkClearDepthStencilValue`, 8 bytes.
 ///
 /// Its counts are its lists' lengths.
-pub type VkImageSubresourceRange = { Int aspect_mask; Int base_mip_level; Int level_count; Int base_array_layer; Int layer_count; };
+pub type VkClearDepthStencilValue = { Float(32) depth; Int stencil; };
 
-/// The bytes of a `VkImageSubresourceRange`.
-pub Mem enc_vk_image_subresource_range(VkImageSubresourceRange s) { return mem_exact(mem_join([mem_flags("VkImageAspectFlags", s.aspect_mask, 2047, 4), mem_uint(s.base_mip_level, 4), mem_uint(s.level_count, 4), mem_uint(s.base_array_layer, 4), mem_uint(s.layer_count, 4)]), 20); }
+/// The bytes of a `VkClearDepthStencilValue`.
+pub Mem enc_vk_clear_depth_stencil_value(VkClearDepthStencilValue s) { return mem_exact(mem_join([mem_float(s.depth), mem_uint(s.stencil, 4)]), 8); }
+
+/// The union `VkClearValue`: which member is set, and its value.
+pub type VkClearValue = VkClearValueColor(VkClearColorValue) | VkClearValueDepthStencil(VkClearDepthStencilValue);
+
+/// The bytes of a `VkClearValue`; those its member leaves are zero.
+pub Mem enc_vk_clear_value(VkClearValue u) { return mem_fit(match (u) { VkClearValueColor(x) => enc_vk_clear_color_value(x), VkClearValueDepthStencil(x) => enc_vk_clear_depth_stencil_value(x) }, 16); }
+
+/// `VkRenderingAttachmentInfo` (sType 1000044001), 72 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkRenderingAttachmentInfo = { Handle image_view; Int image_layout; Int resolve_mode; Handle resolve_image_view; Int resolve_image_layout; Int load_op; Int store_op; VkClearValue clear_value; };
+
+/// The bytes of a `VkRenderingAttachmentInfo`.
+pub Mem enc_vk_rendering_attachment_info(VkRenderingAttachmentInfo s) { return at_vk_rendering_attachment_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_rendering_attachment_info(VkRenderingAttachmentInfo s, Mem next) { return mem_exact(mem_join([mem_uint(1000044001, 4), mem_zero(4), next, mem_handle(s.image_view, vk_kind_image_view(), true), mem_enum("VkImageLayout", s.image_layout, vk_ranges_image_layout(), 4), mem_flags("VkResolveModeFlagBits", s.resolve_mode, 31, 4), mem_handle(s.resolve_image_view, vk_kind_image_view(), true), mem_enum("VkImageLayout", s.resolve_image_layout, vk_ranges_image_layout(), 4), mem_enum("VkAttachmentLoadOp", s.load_op, vk_ranges_attachment_load_op(), 4), mem_enum("VkAttachmentStoreOp", s.store_op, vk_ranges_attachment_store_op(), 4), enc_vk_clear_value(s.clear_value), mem_zero(4)]), 72); }
+
+/// `VkRenderingInfo` (sType 1000044000), 72 bytes.
+///
+/// Its counts are its lists' lengths.
+pub type VkRenderingInfo = { Int flags; VkRect2D render_area; Int layer_count; Int view_mask; List(VkRenderingAttachmentInfo) color_attachments; Option(VkRenderingAttachmentInfo) depth_attachment; Option(VkRenderingAttachmentInfo) stencil_attachment; };
+
+/// The bytes of a `VkRenderingInfo`.
+pub Mem enc_vk_rendering_info(VkRenderingInfo s) { return at_vk_rendering_info(s, mem_zero(8)); }
+
+// `next` is what its pNext holds.
+Mem at_vk_rendering_info(VkRenderingInfo s, Mem next) { return mem_exact(mem_join([mem_uint(1000044000, 4), mem_zero(4), next, mem_flags("VkRenderingFlags", s.flags, 31, 4), enc_vk_rect2_d(s.render_area), mem_uint(s.layer_count, 4), mem_uint(s.view_mask, 4), mem_count("colorAttachmentCount", -1, [s.color_attachments.len()], [false], true, 4), mem_list(encs_vk_rendering_attachment_info(s.color_attachments)), (match (s.depth_attachment) { Some(o) => mem_ptr(enc_vk_rendering_attachment_info(o)), None => mem_zero(8) }), (match (s.stencil_attachment) { Some(o) => mem_ptr(enc_vk_rendering_attachment_info(o)), None => mem_zero(8) })]), 72); }
 
 /// `VkMemoryBarrier2` (sType 1000314000), 48 bytes.
 ///
@@ -1757,12 +2932,28 @@ Mem encs_vk_command_buffer_submit_info_at(List(VkCommandBufferSubmitInfo) xs, In
     return encs_vk_command_buffer_submit_info_at(xs, i + 1, acc.push(enc_vk_command_buffer_submit_info(xs[i])));
 }
 
+/// The bytes of each `VkComputePipelineCreateInfo` in a row.
+pub Mem encs_vk_compute_pipeline_create_info(List(VkComputePipelineCreateInfo) xs) { return encs_vk_compute_pipeline_create_info_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_compute_pipeline_create_info_at(List(VkComputePipelineCreateInfo) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_compute_pipeline_create_info_at(xs, i + 1, acc.push(enc_vk_compute_pipeline_create_info(xs[i])));
+}
+
 /// The bytes of each `VkDeviceQueueCreateInfo` in a row.
 pub Mem encs_vk_device_queue_create_info(List(VkDeviceQueueCreateInfo) xs) { return encs_vk_device_queue_create_info_at(xs, 0, ListBuf()); }
 
 Mem encs_vk_device_queue_create_info_at(List(VkDeviceQueueCreateInfo) xs, Int i, ListBuf(Mem) acc) {
     if (i >= xs.len()) { return mem_join(acc.finish()); }
     return encs_vk_device_queue_create_info_at(xs, i + 1, acc.push(enc_vk_device_queue_create_info(xs[i])));
+}
+
+/// The bytes of each `VkGraphicsPipelineCreateInfo` in a row.
+pub Mem encs_vk_graphics_pipeline_create_info(List(VkGraphicsPipelineCreateInfo) xs) { return encs_vk_graphics_pipeline_create_info_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_graphics_pipeline_create_info_at(List(VkGraphicsPipelineCreateInfo) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_graphics_pipeline_create_info_at(xs, i + 1, acc.push(enc_vk_graphics_pipeline_create_info(xs[i])));
 }
 
 /// The bytes of each `VkImageMemoryBarrier2` in a row.
@@ -1797,12 +2988,44 @@ Mem encs_vk_memory_barrier2_at(List(VkMemoryBarrier2) xs, Int i, ListBuf(Mem) ac
     return encs_vk_memory_barrier2_at(xs, i + 1, acc.push(enc_vk_memory_barrier2(xs[i])));
 }
 
+/// The bytes of each `VkPipelineColorBlendAttachmentState` in a row.
+pub Mem encs_vk_pipeline_color_blend_attachment_state(List(VkPipelineColorBlendAttachmentState) xs) { return encs_vk_pipeline_color_blend_attachment_state_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_pipeline_color_blend_attachment_state_at(List(VkPipelineColorBlendAttachmentState) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_pipeline_color_blend_attachment_state_at(xs, i + 1, acc.push(enc_vk_pipeline_color_blend_attachment_state(xs[i])));
+}
+
+/// The bytes of each `VkPipelineShaderStageCreateInfo` in a row.
+pub Mem encs_vk_pipeline_shader_stage_create_info(List(VkPipelineShaderStageCreateInfo) xs) { return encs_vk_pipeline_shader_stage_create_info_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_pipeline_shader_stage_create_info_at(List(VkPipelineShaderStageCreateInfo) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_pipeline_shader_stage_create_info_at(xs, i + 1, acc.push(enc_vk_pipeline_shader_stage_create_info(xs[i])));
+}
+
 /// The bytes of each `VkPushConstantRange` in a row.
 pub Mem encs_vk_push_constant_range(List(VkPushConstantRange) xs) { return encs_vk_push_constant_range_at(xs, 0, ListBuf()); }
 
 Mem encs_vk_push_constant_range_at(List(VkPushConstantRange) xs, Int i, ListBuf(Mem) acc) {
     if (i >= xs.len()) { return mem_join(acc.finish()); }
     return encs_vk_push_constant_range_at(xs, i + 1, acc.push(enc_vk_push_constant_range(xs[i])));
+}
+
+/// The bytes of each `VkRect2D` in a row.
+pub Mem encs_vk_rect2_d(List(VkRect2D) xs) { return encs_vk_rect2_d_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_rect2_d_at(List(VkRect2D) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_rect2_d_at(xs, i + 1, acc.push(enc_vk_rect2_d(xs[i])));
+}
+
+/// The bytes of each `VkRenderingAttachmentInfo` in a row.
+pub Mem encs_vk_rendering_attachment_info(List(VkRenderingAttachmentInfo) xs) { return encs_vk_rendering_attachment_info_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_rendering_attachment_info_at(List(VkRenderingAttachmentInfo) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_rendering_attachment_info_at(xs, i + 1, acc.push(enc_vk_rendering_attachment_info(xs[i])));
 }
 
 /// The bytes of each `VkSemaphoreSubmitInfo` in a row.
@@ -1813,12 +3036,44 @@ Mem encs_vk_semaphore_submit_info_at(List(VkSemaphoreSubmitInfo) xs, Int i, List
     return encs_vk_semaphore_submit_info_at(xs, i + 1, acc.push(enc_vk_semaphore_submit_info(xs[i])));
 }
 
+/// The bytes of each `VkSpecializationMapEntry` in a row.
+pub Mem encs_vk_specialization_map_entry(List(VkSpecializationMapEntry) xs) { return encs_vk_specialization_map_entry_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_specialization_map_entry_at(List(VkSpecializationMapEntry) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_specialization_map_entry_at(xs, i + 1, acc.push(enc_vk_specialization_map_entry(xs[i])));
+}
+
 /// The bytes of each `VkSubmitInfo2` in a row.
 pub Mem encs_vk_submit_info2(List(VkSubmitInfo2) xs) { return encs_vk_submit_info2_at(xs, 0, ListBuf()); }
 
 Mem encs_vk_submit_info2_at(List(VkSubmitInfo2) xs, Int i, ListBuf(Mem) acc) {
     if (i >= xs.len()) { return mem_join(acc.finish()); }
     return encs_vk_submit_info2_at(xs, i + 1, acc.push(enc_vk_submit_info2(xs[i])));
+}
+
+/// The bytes of each `VkVertexInputAttributeDescription` in a row.
+pub Mem encs_vk_vertex_input_attribute_description(List(VkVertexInputAttributeDescription) xs) { return encs_vk_vertex_input_attribute_description_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_vertex_input_attribute_description_at(List(VkVertexInputAttributeDescription) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_vertex_input_attribute_description_at(xs, i + 1, acc.push(enc_vk_vertex_input_attribute_description(xs[i])));
+}
+
+/// The bytes of each `VkVertexInputBindingDescription` in a row.
+pub Mem encs_vk_vertex_input_binding_description(List(VkVertexInputBindingDescription) xs) { return encs_vk_vertex_input_binding_description_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_vertex_input_binding_description_at(List(VkVertexInputBindingDescription) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_vertex_input_binding_description_at(xs, i + 1, acc.push(enc_vk_vertex_input_binding_description(xs[i])));
+}
+
+/// The bytes of each `VkViewport` in a row.
+pub Mem encs_vk_viewport(List(VkViewport) xs) { return encs_vk_viewport_at(xs, 0, ListBuf()); }
+
+Mem encs_vk_viewport_at(List(VkViewport) xs, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return encs_vk_viewport_at(xs, i + 1, acc.push(enc_vk_viewport(xs[i])));
 }
 
 /// The `n` structs `VkExtensionProperties` in a row at `at`.

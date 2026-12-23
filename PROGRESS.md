@@ -27,6 +27,29 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzn. The GPU host starts and locks itself down (2026-12-23)
+
+Phase P3 of `PLAN-gpu-host.md`. A launcher forked before `main` starts the
+host from a sealed copy of a file with the pinned hash; the host loads the
+Vulkan driver under Landlock, runs a compute and a graphics pipeline, puts a
+seccomp filter on every thread and runs both again. On lavapipe all of it
+works and the filter refuses nothing the driver asks for
+(`tools/gpu/census/lavapipe.txt`). Found on the way: the first version only
+made the pipelines again after the filter, and the census showed no
+executable memory being mapped then, as lavapipe compiles a shader when it
+first runs; the host now draws and reads the pixels back. The launcher can
+make the host non-dumpable from its first instruction where the user is not
+root (the image has mode 0111), which the plan did not have.
+
+Checked: fixed point and a clean boot; gpu 21/0, foreign 30/0, conformance
+1017/9 for the static target and the hosted one, runtime 140/0, crypto
+21930/0, tls 266/0, ct 108/0, attest 95/0, ml 1949/0, http 6/0, lsp 20/0,
+labels 14/0, reduce 29/0, graph 1446/1, pkg 130/1, devgen 17/1, device
+62/20 (7 skipped), own 32/1 (its one failure is the nine conformance cases
+again). The failures of conformance, graph, pkg, devgen and device are the
+ones v0.17.0 has in the same container. Not checked: a hardware driver, a
+kernel with Yama (its file was played by the test), a run on AArch64, spdm.
+
 ### 0zzm. Calls into a Vulkan driver (2026-12-23)
 
 Phase H2 of `PLAN-gpu-host.md`. Resid code in `lib/host/` calls a shared

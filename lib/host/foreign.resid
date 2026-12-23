@@ -118,6 +118,14 @@ pub Mem mem_enum(Str name, Int v, List(Int) ranges, Int n) {
 
 Bool in_ranges(Int v, List(Int) rs, Int i) { return i + 1 < rs.len() && ((v >= rs[i] && v <= rs[i + 1]) || in_ranges(v, rs, i + 2)); }
 
+/// Enum values in a row, each checked as `mem_enum` does.
+pub Mem mem_enums(Str name, List(Int) xs, List(Int) ranges) { return enums_at(name, xs, ranges, 0, ListBuf()); }
+
+Mem enums_at(Str name, List(Int) xs, List(Int) ranges, Int i, ListBuf(Mem) acc) {
+    if (i >= xs.len()) { return mem_join(acc.finish()); }
+    return enums_at(name, xs, ranges, i + 1, acc.push(mem_enum(name, xs[i], ranges, 4)));
+}
+
 /// Flags `v` of type `name`, which must all be in `known`.
 pub Mem mem_flags(Str name, Int v, Int known, Int n) {
     return if ((v & known) == v) { mem_int(v, n) } else { mem_bad(f"{v} has bits that are no " + name) };

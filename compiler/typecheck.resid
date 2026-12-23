@@ -3377,6 +3377,18 @@ ERes check_builtin(Str name, Str rawtys, Int argc, Int pos, Str exp, List(Str) p
         if (builtin_args(argtys, "Int,Int,List(UInt(8))")) { return ERes {.pos = pos, .ty = "Bool", .err = ""}; }
         return ERes {.pos = pos, .ty = "", .err = "resid_foreign_map_put expects (Int, Int, List(UInt(8))), got (" + argtys + ")"};
     }
+    if (name == "resid_foreign_lockdown") {
+        if (builtin_args(argtys, "Int")) { return ERes {.pos = pos, .ty = "Bool", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_lockdown expects (Int), got (" + argtys + ")"};
+    }
+    if (name == "resid_foreign_send") {
+        if (builtin_args(argtys, "List(UInt(8))")) { return ERes {.pos = pos, .ty = "Bool", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_send expects (List(UInt(8))), got (" + argtys + ")"};
+    }
+    if (name == "resid_foreign_recv") {
+        if (builtin_args(argtys, "Int")) { return ERes {.pos = pos, .ty = "List(UInt(8))", .err = ""}; }
+        return ERes {.pos = pos, .ty = "", .err = "resid_foreign_recv expects (Int), got (" + argtys + ")"};
+    }
     if (name == "resid_disp_shm_put") {
         if (builtin_args(argtys, "Int,Int,List(Int),Int")) { return ERes {.pos = pos, .ty = "Bool", .err = ""}; }
         return ERes {.pos = pos, .ty = "", .err = "resid_disp_shm_put expects (Int, Int, List(Int), Int), got (" + argtys + ")"};

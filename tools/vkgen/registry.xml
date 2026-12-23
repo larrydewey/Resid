@@ -3,6 +3,7 @@
 <!-- Cut from vk.xml by tools/resid-vkgen (see registry.toml). Copyright 2015-2024 The Khronos Group Inc. SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <types>
 <type name="vk_platform" category="include">#include "vk_platform.h"</type>
+<type category="basetype">typedef <type>uint32_t</type> <name>VkSampleMask</name>;</type>
 <type category="basetype">typedef <type>uint32_t</type> <name>VkBool32</name>;</type>
 <type category="basetype">typedef <type>uint32_t</type> <name>VkFlags</name>;</type>
 <type category="basetype">typedef <type>uint64_t</type> <name>VkFlags64</name>;</type>
@@ -16,6 +17,16 @@
 <type requires="vk_platform" name="int32_t" />
 <type requires="vk_platform" name="size_t" />
 <type requires="VkPipelineLayoutCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineLayoutCreateFlags</name>;</type>
+<type api="vulkan" requires="VkPipelineDepthStencilStateCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineDepthStencilStateCreateFlags</name>;</type>
+<type category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineDynamicStateCreateFlags</name>;</type>
+<type api="vulkan" requires="VkPipelineColorBlendStateCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineColorBlendStateCreateFlags</name>;</type>
+<type category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineMultisampleStateCreateFlags</name>;</type>
+<type category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineRasterizationStateCreateFlags</name>;</type>
+<type category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineViewportStateCreateFlags</name>;</type>
+<type category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineTessellationStateCreateFlags</name>;</type>
+<type category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineInputAssemblyStateCreateFlags</name>;</type>
+<type category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineVertexInputStateCreateFlags</name>;</type>
+<type requires="VkPipelineShaderStageCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineShaderStageCreateFlags</name>;</type>
 <type requires="VkInstanceCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkInstanceCreateFlags</name>;</type>
 <type category="bitmask">typedef <type>VkFlags</type> <name>VkDeviceCreateFlags</name>;</type>
 <type requires="VkDeviceQueueCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkDeviceQueueCreateFlags</name>;</type>
@@ -27,6 +38,9 @@
 <type requires="VkShaderStageFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkShaderStageFlags</name>;</type>
 <type requires="VkImageUsageFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkImageUsageFlags</name>;</type>
 <type requires="VkImageCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkImageCreateFlags</name>;</type>
+<type requires="VkImageViewCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkImageViewCreateFlags</name>;</type>
+<type requires="VkPipelineCreateFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkPipelineCreateFlags</name>;</type>
+<type requires="VkColorComponentFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkColorComponentFlags</name>;</type>
 <type category="bitmask">typedef <type>VkFlags</type> <name>VkSemaphoreCreateFlags</name>;</type>
 <type requires="VkQueryControlFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkQueryControlFlags</name>;</type>
 <type category="bitmask">typedef <type>VkFlags</type> <name>VkShaderModuleCreateFlags</name>;</type>
@@ -36,10 +50,12 @@
 <type category="bitmask">typedef <type>VkFlags</type> <name>VkMemoryMapFlags</name>;</type>
 <type requires="VkImageAspectFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkImageAspectFlags</name>;</type>
 <type requires="VkSampleCountFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkSampleCountFlags</name>;</type>
+<type requires="VkCullModeFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkCullModeFlags</name>;</type>
 <type requires="VkDependencyFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkDependencyFlags</name>;</type>
 <type requires="VkSemaphoreWaitFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkSemaphoreWaitFlags</name>;</type>
 <type bitvalues="VkAccessFlagBits2" category="bitmask">typedef <type>VkFlags64</type> <name>VkAccessFlags2</name>;</type>
 <type bitvalues="VkPipelineStageFlagBits2" category="bitmask">typedef <type>VkFlags64</type> <name>VkPipelineStageFlags2</name>;</type>
+<type requires="VkRenderingFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkRenderingFlags</name>;</type>
 <type requires="VkSubmitFlagBits" category="bitmask">typedef <type>VkFlags</type> <name>VkSubmitFlags</name>;</type>
 <type category="handle" objtypeenum="VK_OBJECT_TYPE_INSTANCE"><type>VK_DEFINE_HANDLE</type>(<name>VkInstance</name>)</type>
 <type category="handle" parent="VkInstance" objtypeenum="VK_OBJECT_TYPE_PHYSICAL_DEVICE"><type>VK_DEFINE_HANDLE</type>(<name>VkPhysicalDevice</name>)</type>
@@ -50,54 +66,107 @@
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_COMMAND_POOL"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkCommandPool</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_BUFFER"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkBuffer</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_IMAGE"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkImage</name>)</type>
+<type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_IMAGE_VIEW"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkImageView</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_SHADER_MODULE"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkShaderModule</name>)</type>
+<type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_PIPELINE"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkPipeline</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_PIPELINE_LAYOUT"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkPipelineLayout</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkDescriptorSetLayout</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_FENCE"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkFence</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_SEMAPHORE"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkSemaphore</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_FRAMEBUFFER"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkFramebuffer</name>)</type>
 <type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_RENDER_PASS"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkRenderPass</name>)</type>
+<type category="handle" parent="VkDevice" objtypeenum="VK_OBJECT_TYPE_PIPELINE_CACHE"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkPipelineCache</name>)</type>
+<type name="VkAttachmentLoadOp" category="enum" />
+<type name="VkAttachmentStoreOp" category="enum" />
+<type name="VkBlendFactor" category="enum" />
+<type name="VkBlendOp" category="enum" />
+<type name="VkPipelineShaderStageCreateFlagBits" category="enum" />
 <type name="VkInstanceCreateFlagBits" category="enum" />
 <type name="VkDeviceQueueCreateFlagBits" category="enum" />
 <type name="VkBufferCreateFlagBits" category="enum" />
 <type name="VkBufferUsageFlagBits" category="enum" />
+<type name="VkColorComponentFlagBits" category="enum" />
+<type name="VkComponentSwizzle" category="enum" />
 <type name="VkCommandPoolCreateFlagBits" category="enum" />
 <type name="VkCommandBufferLevel" category="enum" />
 <type name="VkCommandBufferUsageFlagBits" category="enum" />
+<type name="VkCompareOp" category="enum" />
+<type name="VkCullModeFlagBits" category="enum" />
+<type name="VkDynamicState" category="enum" />
+<type name="VkPolygonMode" category="enum" />
 <type name="VkFormat" category="enum" />
+<type name="VkFrontFace" category="enum" />
 <type name="VkImageAspectFlagBits" category="enum" />
 <type name="VkImageCreateFlagBits" category="enum" />
 <type name="VkImageLayout" category="enum" />
 <type name="VkImageTiling" category="enum" />
 <type name="VkImageType" category="enum" />
 <type name="VkImageUsageFlagBits" category="enum" />
+<type name="VkImageViewCreateFlagBits" category="enum" />
+<type name="VkImageViewType" category="enum" />
 <type name="VkSharingMode" category="enum" />
+<type name="VkLogicOp" category="enum" />
 <type name="VkMemoryHeapFlagBits" category="enum" />
 <type name="VkMemoryPropertyFlagBits" category="enum" />
 <type name="VkPhysicalDeviceType" category="enum" />
+<type name="VkPipelineBindPoint" category="enum" />
+<type name="VkPipelineCreateFlagBits" category="enum" />
+<type name="VkPrimitiveTopology" category="enum" />
 <type name="VkQueryControlFlagBits" category="enum" />
 <type name="VkQueryPipelineStatisticFlagBits" category="enum" />
 <type name="VkQueueFlagBits" category="enum" />
 <type name="VkResult" category="enum" />
 <type name="VkShaderStageFlagBits" category="enum" />
+<type name="VkStencilOp" category="enum" />
 <type name="VkStructureType" category="enum" />
+<type name="VkVertexInputRate" category="enum" />
 <type name="VkSampleCountFlagBits" category="enum" />
 <type name="VkDependencyFlagBits" category="enum" />
 <type name="VkPipelineLayoutCreateFlagBits" category="enum" />
+<type name="VkResolveModeFlagBits" category="enum" />
 <type name="VkSemaphoreType" category="enum" />
 <type name="VkSemaphoreWaitFlagBits" category="enum" />
 <type name="VkAccessFlagBits2" category="enum" />
 <type name="VkPipelineStageFlagBits2" category="enum" />
+<type name="VkRenderingFlagBits" category="enum" />
+<type name="VkPipelineDepthStencilStateCreateFlagBits" category="enum" />
+<type name="VkPipelineColorBlendStateCreateFlagBits" category="enum" />
 <type name="VkSubmitFlagBits" category="enum" />
+<type category="struct" name="VkOffset2D">
+<member><type>int32_t</type>        <name>x</name></member>
+<member><type>int32_t</type>        <name>y</name></member>
+</type>
 <type category="struct" name="VkOffset3D">
 <member><type>int32_t</type>        <name>x</name></member>
 <member><type>int32_t</type>        <name>y</name></member>
 <member><type>int32_t</type>        <name>z</name></member>
 </type>
+<type category="struct" name="VkExtent2D">
+<member><type>uint32_t</type>        <name>width</name></member>
+<member><type>uint32_t</type>        <name>height</name></member>
+</type>
 <type category="struct" name="VkExtent3D">
 <member><type>uint32_t</type>        <name>width</name></member>
 <member><type>uint32_t</type>        <name>height</name></member>
 <member><type>uint32_t</type>        <name>depth</name></member>
+</type>
+<type category="struct" name="VkViewport">
+<member noautovalidity="true"><type>float</type> <name>x</name></member>
+<member noautovalidity="true"><type>float</type> <name>y</name></member>
+<member noautovalidity="true"><type>float</type> <name>width</name></member>
+<member noautovalidity="true"><type>float</type> <name>height</name></member>
+<member><type>float</type>                       <name>minDepth</name></member>
+<member><type>float</type>                       <name>maxDepth</name></member>
+</type>
+<type category="struct" name="VkRect2D">
+<member><type>VkOffset2D</type>     <name>offset</name></member>
+<member><type>VkExtent2D</type>     <name>extent</name></member>
+</type>
+<type category="struct" name="VkComponentMapping">
+<member><type>VkComponentSwizzle</type> <name>r</name></member>
+<member><type>VkComponentSwizzle</type> <name>g</name></member>
+<member><type>VkComponentSwizzle</type> <name>b</name></member>
+<member><type>VkComponentSwizzle</type> <name>a</name></member>
 </type>
 <type category="struct" name="VkPhysicalDeviceProperties" returnedonly="true">
 <member limittype="noauto"><type>uint32_t</type>       <name>apiVersion</name></member>
@@ -239,6 +308,16 @@
 <member noautovalidity="true" len="queueFamilyIndexCount">const <type>uint32_t</type>*        <name>pQueueFamilyIndices</name></member>
 <member><type>VkImageLayout</type>          <name>initialLayout</name></member>
 </type>
+<type category="struct" name="VkImageViewCreateInfo">
+<member values="VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkImageViewCreateFlags</type> <name>flags</name></member>
+<member><type>VkImage</type>                <name>image</name></member>
+<member><type>VkImageViewType</type>        <name>viewType</name></member>
+<member><type>VkFormat</type>               <name>format</name></member>
+<member><type>VkComponentMapping</type>     <name>components</name></member>
+<member><type>VkImageSubresourceRange</type> <name>subresourceRange</name></member>
+</type>
 <type category="struct" name="VkBufferImageCopy">
 <member><type>VkDeviceSize</type>           <name>bufferOffset</name></member>
 <member><type>uint32_t</type>               <name>bufferRowLength</name></member>
@@ -253,6 +332,176 @@
 <member optional="true"><type>VkShaderModuleCreateFlags</type> <name>flags</name></member>
 <member><type>size_t</type>                 <name>codeSize</name></member>
 <member len="latexmath:[\textrm{codeSize} \over 4]" altlen="codeSize / 4">const <type>uint32_t</type>*            <name>pCode</name></member>
+</type>
+<type category="struct" name="VkSpecializationMapEntry">
+<member><type>uint32_t</type>                     <name>constantID</name></member>
+<member><type>uint32_t</type>                     <name>offset</name></member>
+<member noautovalidity="true"><type>size_t</type> <name>size</name></member>
+</type>
+<type category="struct" name="VkSpecializationInfo">
+<member optional="true"><type>uint32_t</type>               <name>mapEntryCount</name></member>
+<member len="mapEntryCount">const <type>VkSpecializationMapEntry</type>* <name>pMapEntries</name></member>
+<member optional="true"><type>size_t</type>                 <name>dataSize</name></member>
+<member len="dataSize">const <type>void</type>*            <name>pData</name></member>
+</type>
+<type category="struct" name="VkPipelineShaderStageCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineShaderStageCreateFlags</type>    <name>flags</name></member>
+<member><type>VkShaderStageFlagBits</type>  <name>stage</name></member>
+<member optional="true"><type>VkShaderModule</type> <name>module</name></member>
+<member api="vulkan" len="null-terminated">const <type>char</type>* <name>pName</name></member>
+<member api="vulkansc" optional="true" len="null-terminated">const <type>char</type>* <name>pName</name></member>
+<member optional="true">const <type>VkSpecializationInfo</type>* <name>pSpecializationInfo</name></member>
+</type>
+<type category="struct" name="VkComputePipelineCreateInfo">
+<member values="VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member noautovalidity="true" optional="true"><type>VkPipelineCreateFlags</type>  <name>flags</name></member>
+<member><type>VkPipelineShaderStageCreateInfo</type> <name>stage</name></member>
+<member><type>VkPipelineLayout</type>       <name>layout</name></member>
+<member noautovalidity="true" optional="true"><type>VkPipeline</type>      <name>basePipelineHandle</name></member>
+<member><type>int32_t</type>                <name>basePipelineIndex</name></member>
+</type>
+<type category="struct" name="VkVertexInputBindingDescription">
+<member><type>uint32_t</type>               <name>binding</name></member>
+<member><type>uint32_t</type>               <name>stride</name></member>
+<member><type>VkVertexInputRate</type>      <name>inputRate</name></member>
+</type>
+<type category="struct" name="VkVertexInputAttributeDescription">
+<member><type>uint32_t</type>               <name>location</name></member>
+<member><type>uint32_t</type>               <name>binding</name></member>
+<member><type>VkFormat</type>               <name>format</name></member>
+<member><type>uint32_t</type>               <name>offset</name></member>
+</type>
+<type category="struct" name="VkPipelineVertexInputStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineVertexInputStateCreateFlags</type>    <name>flags</name></member>
+<member optional="true"><type>uint32_t</type>               <name>vertexBindingDescriptionCount</name></member>
+<member len="vertexBindingDescriptionCount">const <type>VkVertexInputBindingDescription</type>* <name>pVertexBindingDescriptions</name></member>
+<member optional="true"><type>uint32_t</type>               <name>vertexAttributeDescriptionCount</name></member>
+<member len="vertexAttributeDescriptionCount">const <type>VkVertexInputAttributeDescription</type>* <name>pVertexAttributeDescriptions</name></member>
+</type>
+<type category="struct" name="VkPipelineInputAssemblyStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineInputAssemblyStateCreateFlags</type>    <name>flags</name></member>
+<member><type>VkPrimitiveTopology</type>    <name>topology</name></member>
+<member><type>VkBool32</type>               <name>primitiveRestartEnable</name></member>
+</type>
+<type category="struct" name="VkPipelineTessellationStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineTessellationStateCreateFlags</type>    <name>flags</name></member>
+<member><type>uint32_t</type>               <name>patchControlPoints</name></member>
+</type>
+<type category="struct" name="VkPipelineViewportStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineViewportStateCreateFlags</type>    <name>flags</name></member>
+<member optional="true"><type>uint32_t</type>               <name>viewportCount</name></member>
+<member noautovalidity="true" optional="true" len="viewportCount">const <type>VkViewport</type>*      <name>pViewports</name></member>
+<member optional="true"><type>uint32_t</type>               <name>scissorCount</name></member>
+<member noautovalidity="true" optional="true" len="scissorCount">const <type>VkRect2D</type>*        <name>pScissors</name></member>
+</type>
+<type category="struct" name="VkPipelineRasterizationStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>* <name>pNext</name></member>
+<member optional="true"><type>VkPipelineRasterizationStateCreateFlags</type>    <name>flags</name></member>
+<member><type>VkBool32</type>               <name>depthClampEnable</name></member>
+<member><type>VkBool32</type>               <name>rasterizerDiscardEnable</name></member>
+<member><type>VkPolygonMode</type>          <name>polygonMode</name></member>
+<member optional="true"><type>VkCullModeFlags</type>        <name>cullMode</name></member>
+<member><type>VkFrontFace</type>            <name>frontFace</name></member>
+<member><type>VkBool32</type>               <name>depthBiasEnable</name></member>
+<member><type>float</type>                  <name>depthBiasConstantFactor</name></member>
+<member><type>float</type>                  <name>depthBiasClamp</name></member>
+<member><type>float</type>                  <name>depthBiasSlopeFactor</name></member>
+<member><type>float</type>                  <name>lineWidth</name></member>
+</type>
+<type category="struct" name="VkPipelineMultisampleStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineMultisampleStateCreateFlags</type>    <name>flags</name></member>
+<member><type>VkSampleCountFlagBits</type>  <name>rasterizationSamples</name></member>
+<member><type>VkBool32</type>               <name>sampleShadingEnable</name></member>
+<member><type>float</type>                  <name>minSampleShading</name></member>
+<member optional="true" len="latexmath:[\lceil{\mathit{rasterizationSamples} \over 32}\rceil]" altlen="(rasterizationSamples + 31) / 32">const <type>VkSampleMask</type>*    <name>pSampleMask</name></member>
+<member><type>VkBool32</type>               <name>alphaToCoverageEnable</name></member>
+<member><type>VkBool32</type>               <name>alphaToOneEnable</name></member>
+</type>
+<type category="struct" name="VkPipelineColorBlendAttachmentState">
+<member><type>VkBool32</type>               <name>blendEnable</name></member>
+<member><type>VkBlendFactor</type>          <name>srcColorBlendFactor</name></member>
+<member><type>VkBlendFactor</type>          <name>dstColorBlendFactor</name></member>
+<member><type>VkBlendOp</type>              <name>colorBlendOp</name></member>
+<member><type>VkBlendFactor</type>          <name>srcAlphaBlendFactor</name></member>
+<member><type>VkBlendFactor</type>          <name>dstAlphaBlendFactor</name></member>
+<member><type>VkBlendOp</type>              <name>alphaBlendOp</name></member>
+<member optional="true"><type>VkColorComponentFlags</type>  <name>colorWriteMask</name></member>
+</type>
+<type category="struct" name="VkPipelineColorBlendStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineColorBlendStateCreateFlags</type>    <name>flags</name></member>
+<member><type>VkBool32</type>               <name>logicOpEnable</name></member>
+<member noautovalidity="true"><type>VkLogicOp</type>              <name>logicOp</name></member>
+<member optional="true"><type>uint32_t</type>               <name>attachmentCount</name></member>
+<member optional="true" len="attachmentCount">const <type>VkPipelineColorBlendAttachmentState</type>* <name>pAttachments</name></member>
+<member><type>float</type>                  <name>blendConstants</name>[4]</member>
+</type>
+<type category="struct" name="VkPipelineDynamicStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineDynamicStateCreateFlags</type>    <name>flags</name></member>
+<member optional="true"><type>uint32_t</type>               <name>dynamicStateCount</name></member>
+<member len="dynamicStateCount">const <type>VkDynamicState</type>*  <name>pDynamicStates</name></member>
+</type>
+<type category="struct" name="VkStencilOpState">
+<member><type>VkStencilOp</type>            <name>failOp</name></member>
+<member><type>VkStencilOp</type>            <name>passOp</name></member>
+<member><type>VkStencilOp</type>            <name>depthFailOp</name></member>
+<member><type>VkCompareOp</type>            <name>compareOp</name></member>
+<member><type>uint32_t</type>               <name>compareMask</name></member>
+<member><type>uint32_t</type>               <name>writeMask</name></member>
+<member><type>uint32_t</type>               <name>reference</name></member>
+</type>
+<type category="struct" name="VkPipelineDepthStencilStateCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member optional="true"><type>VkPipelineDepthStencilStateCreateFlags</type>    <name>flags</name></member>
+<member><type>VkBool32</type>               <name>depthTestEnable</name></member>
+<member><type>VkBool32</type>               <name>depthWriteEnable</name></member>
+<member><type>VkCompareOp</type>            <name>depthCompareOp</name></member>
+<member><type>VkBool32</type>               <name>depthBoundsTestEnable</name></member>
+<member><type>VkBool32</type>               <name>stencilTestEnable</name></member>
+<member><type>VkStencilOpState</type>       <name>front</name></member>
+<member><type>VkStencilOpState</type>       <name>back</name></member>
+<member><type>float</type>                  <name>minDepthBounds</name></member>
+<member><type>float</type>                  <name>maxDepthBounds</name></member>
+</type>
+<type category="struct" name="VkGraphicsPipelineCreateInfo">
+<member values="VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*            <name>pNext</name></member>
+<member noautovalidity="true" optional="true"><type>VkPipelineCreateFlags</type>  <name>flags</name></member>
+<member noautovalidity="true" optional="true"><type>uint32_t</type> <name>stageCount</name></member>
+<member api="vulkan" noautovalidity="true" len="stageCount" optional="true">const <type>VkPipelineShaderStageCreateInfo</type>* <name>pStages</name></member>
+<member api="vulkansc" noautovalidity="true" len="stageCount">const <type>VkPipelineShaderStageCreateInfo</type>* <name>pStages</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineVertexInputStateCreateInfo</type>* <name>pVertexInputState</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineInputAssemblyStateCreateInfo</type>* <name>pInputAssemblyState</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineTessellationStateCreateInfo</type>* <name>pTessellationState</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineViewportStateCreateInfo</type>* <name>pViewportState</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineRasterizationStateCreateInfo</type>* <name>pRasterizationState</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineMultisampleStateCreateInfo</type>* <name>pMultisampleState</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineDepthStencilStateCreateInfo</type>* <name>pDepthStencilState</name></member>
+<member noautovalidity="true" optional="true">const <type>VkPipelineColorBlendStateCreateInfo</type>* <name>pColorBlendState</name></member>
+<member optional="true">const <type>VkPipelineDynamicStateCreateInfo</type>* <name>pDynamicState</name></member>
+<member noautovalidity="true" optional="true"><type>VkPipelineLayout</type>       <name>layout</name></member>
+<member noautovalidity="true" optional="true"><type>VkRenderPass</type>           <name>renderPass</name></member>
+<member noautovalidity="true"><type>uint32_t</type>               <name>subpass</name></member>
+<member noautovalidity="true" optional="true"><type>VkPipeline</type>      <name>basePipelineHandle</name></member>
+<member><type>int32_t</type>                <name>basePipelineIndex</name></member>
 </type>
 <type category="struct" name="VkPushConstantRange">
 <member><type>VkShaderStageFlags</type>     <name>stageFlags</name></member>
@@ -301,6 +550,14 @@
 <member><type>float</type>                  <name>float32</name>[4]</member>
 <member><type>int32_t</type>                <name>int32</name>[4]</member>
 <member><type>uint32_t</type>               <name>uint32</name>[4]</member>
+</type>
+<type category="struct" name="VkClearDepthStencilValue">
+<member><type>float</type>                  <name>depth</name></member>
+<member><type>uint32_t</type>               <name>stencil</name></member>
+</type>
+<type category="union" name="VkClearValue">
+<member noautovalidity="true"><type>VkClearColorValue</type>      <name>color</name></member>
+<member><type>VkClearDepthStencilValue</type> <name>depthStencil</name></member>
 </type>
 <type category="struct" name="VkPhysicalDeviceFeatures">
 <member><type>VkBool32</type>               <name>robustBufferAccess</name></member>
@@ -646,6 +903,39 @@
 <member optional="true"><type>uint32_t</type>                                                   <name>signalSemaphoreInfoCount</name></member>
 <member len="signalSemaphoreInfoCount">const <type>VkSemaphoreSubmitInfo</type>*                <name>pSignalSemaphoreInfos</name></member>
 </type>
+<type category="struct" name="VkPipelineRenderingCreateInfo" structextends="VkGraphicsPipelineCreateInfo">
+<member values="VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO"><type>VkStructureType</type> <name>sType</name></member>
+<member optional="true">const <type>void</type>*                                                <name>pNext</name></member>
+<member><type>uint32_t</type>                                                                   <name>viewMask</name></member>
+<member optional="true"><type>uint32_t</type>                                                   <name>colorAttachmentCount</name></member>
+<member noautovalidity="true" len="colorAttachmentCount">const <type>VkFormat</type>*           <name>pColorAttachmentFormats</name></member>
+<member noautovalidity="true"><type>VkFormat</type>                                             <name>depthAttachmentFormat</name></member>
+<member noautovalidity="true"><type>VkFormat</type>                                             <name>stencilAttachmentFormat</name></member>
+</type>
+<type category="struct" name="VkRenderingInfo">
+<member values="VK_STRUCTURE_TYPE_RENDERING_INFO"><type>VkStructureType</type>                  <name>sType</name></member>
+<member optional="true">const <type>void</type>*                                                <name>pNext</name></member>
+<member optional="true"><type>VkRenderingFlags</type>                                           <name>flags</name></member>
+<member><type>VkRect2D</type>                                                                   <name>renderArea</name></member>
+<member><type>uint32_t</type>                                                                   <name>layerCount</name></member>
+<member><type>uint32_t</type>                                                                   <name>viewMask</name></member>
+<member optional="true"><type>uint32_t</type>                                                   <name>colorAttachmentCount</name></member>
+<member len="colorAttachmentCount">const <type>VkRenderingAttachmentInfo</type>*                <name>pColorAttachments</name></member>
+<member optional="true">const <type>VkRenderingAttachmentInfo</type>*                           <name>pDepthAttachment</name></member>
+<member optional="true">const <type>VkRenderingAttachmentInfo</type>*                           <name>pStencilAttachment</name></member>
+</type>
+<type category="struct" name="VkRenderingAttachmentInfo">
+<member values="VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO"><type>VkStructureType</type>       <name>sType</name></member>
+<member optional="true">const <type>void</type>*                                                <name>pNext</name></member>
+<member optional="true"><type>VkImageView</type>                                                <name>imageView</name></member>
+<member><type>VkImageLayout</type>                                                              <name>imageLayout</name></member>
+<member optional="true"><type>VkResolveModeFlagBits</type>                                      <name>resolveMode</name></member>
+<member optional="true"><type>VkImageView</type>                                                <name>resolveImageView</name></member>
+<member><type>VkImageLayout</type>                                                              <name>resolveImageLayout</name></member>
+<member><type>VkAttachmentLoadOp</type>                                                         <name>loadOp</name></member>
+<member><type>VkAttachmentStoreOp</type>                                                        <name>storeOp</name></member>
+<member><type>VkClearValue</type>                                                               <name>clearValue</name></member>
+</type>
 </types>
 <enums name="API Constants">
 <enum type="uint32_t" value="256" name="VK_MAX_PHYSICAL_DEVICE_NAME_SIZE" />
@@ -686,6 +976,15 @@
 <enum value="7" name="VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL" />
 <enum value="8" name="VK_IMAGE_LAYOUT_PREINITIALIZED" />
 </enums>
+<enums name="VkAttachmentLoadOp" type="enum">
+<enum value="0" name="VK_ATTACHMENT_LOAD_OP_LOAD" />
+<enum value="1" name="VK_ATTACHMENT_LOAD_OP_CLEAR" />
+<enum value="2" name="VK_ATTACHMENT_LOAD_OP_DONT_CARE" />
+</enums>
+<enums name="VkAttachmentStoreOp" type="enum">
+<enum value="0" name="VK_ATTACHMENT_STORE_OP_STORE" />
+<enum value="1" name="VK_ATTACHMENT_STORE_OP_DONT_CARE" />
+</enums>
 <enums name="VkImageType" type="enum">
 <enum value="0" name="VK_IMAGE_TYPE_1D" />
 <enum value="1" name="VK_IMAGE_TYPE_2D" />
@@ -695,13 +994,123 @@
 <enum value="0" name="VK_IMAGE_TILING_OPTIMAL" />
 <enum value="1" name="VK_IMAGE_TILING_LINEAR" />
 </enums>
+<enums name="VkImageViewType" type="enum">
+<enum value="0" name="VK_IMAGE_VIEW_TYPE_1D" />
+<enum value="1" name="VK_IMAGE_VIEW_TYPE_2D" />
+<enum value="2" name="VK_IMAGE_VIEW_TYPE_3D" />
+<enum value="3" name="VK_IMAGE_VIEW_TYPE_CUBE" />
+<enum value="4" name="VK_IMAGE_VIEW_TYPE_1D_ARRAY" />
+<enum value="5" name="VK_IMAGE_VIEW_TYPE_2D_ARRAY" />
+<enum value="6" name="VK_IMAGE_VIEW_TYPE_CUBE_ARRAY" />
+</enums>
 <enums name="VkCommandBufferLevel" type="enum">
 <enum value="0" name="VK_COMMAND_BUFFER_LEVEL_PRIMARY" />
 <enum value="1" name="VK_COMMAND_BUFFER_LEVEL_SECONDARY" />
 </enums>
+<enums name="VkComponentSwizzle" type="enum">
+<enum value="0" name="VK_COMPONENT_SWIZZLE_IDENTITY" />
+<enum value="1" name="VK_COMPONENT_SWIZZLE_ZERO" />
+<enum value="2" name="VK_COMPONENT_SWIZZLE_ONE" />
+<enum value="3" name="VK_COMPONENT_SWIZZLE_R" />
+<enum value="4" name="VK_COMPONENT_SWIZZLE_G" />
+<enum value="5" name="VK_COMPONENT_SWIZZLE_B" />
+<enum value="6" name="VK_COMPONENT_SWIZZLE_A" />
+</enums>
+<enums name="VkPipelineBindPoint" type="enum">
+<enum value="0" name="VK_PIPELINE_BIND_POINT_GRAPHICS" />
+<enum value="1" name="VK_PIPELINE_BIND_POINT_COMPUTE" />
+</enums>
+<enums name="VkPrimitiveTopology" type="enum">
+<enum value="0" name="VK_PRIMITIVE_TOPOLOGY_POINT_LIST" />
+<enum value="1" name="VK_PRIMITIVE_TOPOLOGY_LINE_LIST" />
+<enum value="2" name="VK_PRIMITIVE_TOPOLOGY_LINE_STRIP" />
+<enum value="3" name="VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST" />
+<enum value="4" name="VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP" />
+<enum value="5" name="VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN" />
+<enum value="6" name="VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY" />
+<enum value="7" name="VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY" />
+<enum value="8" name="VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY" />
+<enum value="9" name="VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP_WITH_ADJACENCY" />
+<enum value="10" name="VK_PRIMITIVE_TOPOLOGY_PATCH_LIST" />
+</enums>
 <enums name="VkSharingMode" type="enum">
 <enum value="0" name="VK_SHARING_MODE_EXCLUSIVE" />
 <enum value="1" name="VK_SHARING_MODE_CONCURRENT" />
+</enums>
+<enums name="VkCompareOp" type="enum">
+<enum value="0" name="VK_COMPARE_OP_NEVER" />
+<enum value="1" name="VK_COMPARE_OP_LESS" />
+<enum value="2" name="VK_COMPARE_OP_EQUAL" />
+<enum value="3" name="VK_COMPARE_OP_LESS_OR_EQUAL" />
+<enum value="4" name="VK_COMPARE_OP_GREATER" />
+<enum value="5" name="VK_COMPARE_OP_NOT_EQUAL" />
+<enum value="6" name="VK_COMPARE_OP_GREATER_OR_EQUAL" />
+<enum value="7" name="VK_COMPARE_OP_ALWAYS" />
+</enums>
+<enums name="VkPolygonMode" type="enum">
+<enum value="0" name="VK_POLYGON_MODE_FILL" />
+<enum value="1" name="VK_POLYGON_MODE_LINE" />
+<enum value="2" name="VK_POLYGON_MODE_POINT" />
+</enums>
+<enums name="VkFrontFace" type="enum">
+<enum value="0" name="VK_FRONT_FACE_COUNTER_CLOCKWISE" />
+<enum value="1" name="VK_FRONT_FACE_CLOCKWISE" />
+</enums>
+<enums name="VkBlendFactor" type="enum">
+<enum value="0" name="VK_BLEND_FACTOR_ZERO" />
+<enum value="1" name="VK_BLEND_FACTOR_ONE" />
+<enum value="2" name="VK_BLEND_FACTOR_SRC_COLOR" />
+<enum value="3" name="VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR" />
+<enum value="4" name="VK_BLEND_FACTOR_DST_COLOR" />
+<enum value="5" name="VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR" />
+<enum value="6" name="VK_BLEND_FACTOR_SRC_ALPHA" />
+<enum value="7" name="VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA" />
+<enum value="8" name="VK_BLEND_FACTOR_DST_ALPHA" />
+<enum value="9" name="VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA" />
+<enum value="10" name="VK_BLEND_FACTOR_CONSTANT_COLOR" />
+<enum value="11" name="VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR" />
+<enum value="12" name="VK_BLEND_FACTOR_CONSTANT_ALPHA" />
+<enum value="13" name="VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA" />
+<enum value="14" name="VK_BLEND_FACTOR_SRC_ALPHA_SATURATE" />
+<enum value="15" name="VK_BLEND_FACTOR_SRC1_COLOR" />
+<enum value="16" name="VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR" />
+<enum value="17" name="VK_BLEND_FACTOR_SRC1_ALPHA" />
+<enum value="18" name="VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA" />
+</enums>
+<enums name="VkBlendOp" type="enum">
+<enum value="0" name="VK_BLEND_OP_ADD" />
+<enum value="1" name="VK_BLEND_OP_SUBTRACT" />
+<enum value="2" name="VK_BLEND_OP_REVERSE_SUBTRACT" />
+<enum value="3" name="VK_BLEND_OP_MIN" />
+<enum value="4" name="VK_BLEND_OP_MAX" />
+</enums>
+<enums name="VkStencilOp" type="enum">
+<enum value="0" name="VK_STENCIL_OP_KEEP" />
+<enum value="1" name="VK_STENCIL_OP_ZERO" />
+<enum value="2" name="VK_STENCIL_OP_REPLACE" />
+<enum value="3" name="VK_STENCIL_OP_INCREMENT_AND_CLAMP" />
+<enum value="4" name="VK_STENCIL_OP_DECREMENT_AND_CLAMP" />
+<enum value="5" name="VK_STENCIL_OP_INVERT" />
+<enum value="6" name="VK_STENCIL_OP_INCREMENT_AND_WRAP" />
+<enum value="7" name="VK_STENCIL_OP_DECREMENT_AND_WRAP" />
+</enums>
+<enums name="VkLogicOp" type="enum">
+<enum value="0" name="VK_LOGIC_OP_CLEAR" />
+<enum value="1" name="VK_LOGIC_OP_AND" />
+<enum value="2" name="VK_LOGIC_OP_AND_REVERSE" />
+<enum value="3" name="VK_LOGIC_OP_COPY" />
+<enum value="4" name="VK_LOGIC_OP_AND_INVERTED" />
+<enum value="5" name="VK_LOGIC_OP_NO_OP" />
+<enum value="6" name="VK_LOGIC_OP_XOR" />
+<enum value="7" name="VK_LOGIC_OP_OR" />
+<enum value="8" name="VK_LOGIC_OP_NOR" />
+<enum value="9" name="VK_LOGIC_OP_EQUIVALENT" />
+<enum value="10" name="VK_LOGIC_OP_INVERT" />
+<enum value="11" name="VK_LOGIC_OP_OR_REVERSE" />
+<enum value="12" name="VK_LOGIC_OP_COPY_INVERTED" />
+<enum value="13" name="VK_LOGIC_OP_OR_INVERTED" />
+<enum value="14" name="VK_LOGIC_OP_NAND" />
+<enum value="15" name="VK_LOGIC_OP_SET" />
 </enums>
 <enums name="VkPhysicalDeviceType" type="enum">
 <enum value="0" name="VK_PHYSICAL_DEVICE_TYPE_OTHER" />
@@ -709,6 +1118,10 @@
 <enum value="2" name="VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU" />
 <enum value="3" name="VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU" />
 <enum value="4" name="VK_PHYSICAL_DEVICE_TYPE_CPU" />
+</enums>
+<enums name="VkVertexInputRate" type="enum">
+<enum value="0" name="VK_VERTEX_INPUT_RATE_VERTEX" />
+<enum value="1" name="VK_VERTEX_INPUT_RATE_INSTANCE" />
 </enums>
 <enums name="VkFormat" type="enum">
 <enum value="0" name="VK_FORMAT_UNDEFINED" />
@@ -970,11 +1383,28 @@
 <enum value="-13" name="VK_ERROR_UNKNOWN" />
 <unused start="-14" />
 </enums>
+<enums name="VkDynamicState" type="enum">
+<enum value="0" name="VK_DYNAMIC_STATE_VIEWPORT" />
+<enum value="1" name="VK_DYNAMIC_STATE_SCISSOR" />
+<enum value="2" name="VK_DYNAMIC_STATE_LINE_WIDTH" />
+<enum value="3" name="VK_DYNAMIC_STATE_DEPTH_BIAS" />
+<enum value="4" name="VK_DYNAMIC_STATE_BLEND_CONSTANTS" />
+<enum value="5" name="VK_DYNAMIC_STATE_DEPTH_BOUNDS" />
+<enum value="6" name="VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK" />
+<enum value="7" name="VK_DYNAMIC_STATE_STENCIL_WRITE_MASK" />
+<enum value="8" name="VK_DYNAMIC_STATE_STENCIL_REFERENCE" />
+</enums>
 <enums name="VkQueueFlagBits" type="bitmask">
 <enum bitpos="0" name="VK_QUEUE_GRAPHICS_BIT" />
 <enum bitpos="1" name="VK_QUEUE_COMPUTE_BIT" />
 <enum bitpos="2" name="VK_QUEUE_TRANSFER_BIT" />
 <enum bitpos="3" name="VK_QUEUE_SPARSE_BINDING_BIT" />
+</enums>
+<enums name="VkCullModeFlagBits" type="bitmask">
+<enum value="0" name="VK_CULL_MODE_NONE" />
+<enum bitpos="0" name="VK_CULL_MODE_FRONT_BIT" />
+<enum bitpos="1" name="VK_CULL_MODE_BACK_BIT" />
+<enum value="0x00000003" name="VK_CULL_MODE_FRONT_AND_BACK" />
 </enums>
 <enums name="VkDeviceQueueCreateFlagBits" type="bitmask">
 </enums>
@@ -1031,6 +1461,21 @@
 <enum bitpos="3" name="VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT" />
 <enum bitpos="4" name="VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT" />
 </enums>
+<enums name="VkImageViewCreateFlagBits" type="bitmask">
+</enums>
+<enums name="VkPipelineCreateFlagBits" type="bitmask">
+<enum bitpos="0" name="VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT" />
+<enum bitpos="1" name="VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT" />
+<enum bitpos="2" name="VK_PIPELINE_CREATE_DERIVATIVE_BIT" />
+</enums>
+<enums name="VkPipelineShaderStageCreateFlagBits" type="bitmask">
+</enums>
+<enums name="VkColorComponentFlagBits" type="bitmask">
+<enum bitpos="0" name="VK_COLOR_COMPONENT_R_BIT" />
+<enum bitpos="1" name="VK_COLOR_COMPONENT_G_BIT" />
+<enum bitpos="2" name="VK_COLOR_COMPONENT_B_BIT" />
+<enum bitpos="3" name="VK_COLOR_COMPONENT_A_BIT" />
+</enums>
 <enums name="VkQueryControlFlagBits" type="bitmask">
 <enum bitpos="0" name="VK_QUERY_CONTROL_PRECISE_BIT" />
 </enums>
@@ -1080,6 +1525,13 @@
 </enums>
 <enums name="VkSemaphoreWaitFlagBits" type="bitmask">
 <enum bitpos="0" name="VK_SEMAPHORE_WAIT_ANY_BIT" />
+</enums>
+<enums name="VkResolveModeFlagBits" type="bitmask">
+<enum value="0" name="VK_RESOLVE_MODE_NONE" />
+<enum bitpos="0" name="VK_RESOLVE_MODE_SAMPLE_ZERO_BIT" />
+<enum bitpos="1" name="VK_RESOLVE_MODE_AVERAGE_BIT" />
+<enum bitpos="2" name="VK_RESOLVE_MODE_MIN_BIT" />
+<enum bitpos="3" name="VK_RESOLVE_MODE_MAX_BIT" />
 </enums>
 <enums name="VkAccessFlagBits2" type="bitmask" bitwidth="64">
 <enum value="0" name="VK_ACCESS_2_NONE" />
@@ -1135,6 +1587,15 @@
 <enum bitpos="0" name="VK_SUBMIT_PROTECTED_BIT" />
 </enums>
 <enums name="VkPipelineLayoutCreateFlagBits" type="bitmask">
+</enums>
+<enums name="VkPipelineColorBlendStateCreateFlagBits" type="bitmask">
+</enums>
+<enums name="VkPipelineDepthStencilStateCreateFlagBits" type="bitmask">
+</enums>
+<enums name="VkRenderingFlagBits" type="bitmask">
+<enum bitpos="0" name="VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT" />
+<enum bitpos="1" name="VK_RENDERING_SUSPENDING_BIT" />
+<enum bitpos="2" name="VK_RENDERING_RESUMING_BIT" />
 </enums>
 <enums name="VkInstanceCreateFlagBits" type="bitmask">
 </enums>
@@ -1258,6 +1719,19 @@
 <param optional="true" externsync="true"><type>VkImage</type> <name>image</name></param>
 <param optional="true">const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
 </command>
+<command successcodes="VK_SUCCESS" errorcodes="VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_OUT_OF_DEVICE_MEMORY,VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS_KHR">
+<proto><type>VkResult</type> <name>vkCreateImageView</name></proto>
+<param><type>VkDevice</type> <name>device</name></param>
+<param>const <type>VkImageViewCreateInfo</type>* <name>pCreateInfo</name></param>
+<param optional="true">const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+<param><type>VkImageView</type>* <name>pView</name></param>
+</command>
+<command>
+<proto><type>void</type> <name>vkDestroyImageView</name></proto>
+<param><type>VkDevice</type> <name>device</name></param>
+<param optional="true" externsync="true"><type>VkImageView</type> <name>imageView</name></param>
+<param optional="true">const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+</command>
 <command>
 <proto><type>void</type> <name>vkGetImageMemoryRequirements</name></proto>
 <param><type>VkDevice</type> <name>device</name></param>
@@ -1341,6 +1815,30 @@
 <proto><type>void</type> <name>vkDestroyPipelineLayout</name></proto>
 <param><type>VkDevice</type> <name>device</name></param>
 <param optional="true" externsync="true"><type>VkPipelineLayout</type> <name>pipelineLayout</name></param>
+<param optional="true">const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+</command>
+<command api="vulkan" successcodes="VK_SUCCESS,VK_PIPELINE_COMPILE_REQUIRED_EXT" errorcodes="VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_OUT_OF_DEVICE_MEMORY,VK_ERROR_INVALID_SHADER_NV">
+<proto><type>VkResult</type> <name>vkCreateGraphicsPipelines</name></proto>
+<param><type>VkDevice</type> <name>device</name></param>
+<param optional="true"><type>VkPipelineCache</type> <name>pipelineCache</name></param>
+<param><type>uint32_t</type> <name>createInfoCount</name></param>
+<param len="createInfoCount">const <type>VkGraphicsPipelineCreateInfo</type>* <name>pCreateInfos</name></param>
+<param optional="true">const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+<param len="createInfoCount"><type>VkPipeline</type>* <name>pPipelines</name></param>
+</command>
+<command api="vulkan" successcodes="VK_SUCCESS,VK_PIPELINE_COMPILE_REQUIRED_EXT" errorcodes="VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_OUT_OF_DEVICE_MEMORY,VK_ERROR_INVALID_SHADER_NV">
+<proto><type>VkResult</type> <name>vkCreateComputePipelines</name></proto>
+<param><type>VkDevice</type> <name>device</name></param>
+<param optional="true"><type>VkPipelineCache</type> <name>pipelineCache</name></param>
+<param><type>uint32_t</type> <name>createInfoCount</name></param>
+<param len="createInfoCount">const <type>VkComputePipelineCreateInfo</type>* <name>pCreateInfos</name></param>
+<param optional="true">const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+<param len="createInfoCount"><type>VkPipeline</type>* <name>pPipelines</name></param>
+</command>
+<command>
+<proto><type>void</type> <name>vkDestroyPipeline</name></proto>
+<param><type>VkDevice</type> <name>device</name></param>
+<param optional="true" externsync="true"><type>VkPipeline</type> <name>pipeline</name></param>
 <param optional="true">const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
 </command>
 <command successcodes="VK_SUCCESS" errorcodes="VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_OUT_OF_DEVICE_MEMORY">
@@ -1429,6 +1927,36 @@
 <param len="rangeCount">const <type>VkImageSubresourceRange</type>* <name>pRanges</name></param>
 </command>
 <command queues="graphics,compute" renderpass="both" cmdbufferlevel="primary,secondary" tasks="state">
+<proto><type>void</type> <name>vkCmdBindPipeline</name></proto>
+<param externsync="true"><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+<param><type>VkPipelineBindPoint</type> <name>pipelineBindPoint</name></param>
+<param><type>VkPipeline</type> <name>pipeline</name></param>
+</command>
+<command queues="compute" renderpass="outside" cmdbufferlevel="primary,secondary" tasks="action">
+<proto><type>void</type> <name>vkCmdDispatch</name></proto>
+<param externsync="true"><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+<param><type>uint32_t</type> <name>groupCountX</name></param>
+<param><type>uint32_t</type> <name>groupCountY</name></param>
+<param><type>uint32_t</type> <name>groupCountZ</name></param>
+</command>
+<command queues="graphics" renderpass="outside" cmdbufferlevel="primary,secondary" tasks="action,state">
+<proto><type>void</type> <name>vkCmdBeginRendering</name></proto>
+<param externsync="true"><type>VkCommandBuffer</type>                   <name>commandBuffer</name></param>
+<param>const <type>VkRenderingInfo</type>*                              <name>pRenderingInfo</name></param>
+</command>
+<command queues="graphics" renderpass="inside" cmdbufferlevel="primary,secondary" tasks="action">
+<proto><type>void</type> <name>vkCmdDraw</name></proto>
+<param externsync="true"><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+<param><type>uint32_t</type> <name>vertexCount</name></param>
+<param><type>uint32_t</type> <name>instanceCount</name></param>
+<param><type>uint32_t</type> <name>firstVertex</name></param>
+<param><type>uint32_t</type> <name>firstInstance</name></param>
+</command>
+<command queues="graphics" renderpass="inside" cmdbufferlevel="primary,secondary" tasks="action,state">
+<proto><type>void</type> <name>vkCmdEndRendering</name></proto>
+<param externsync="true"><type>VkCommandBuffer</type>                   <name>commandBuffer</name></param>
+</command>
+<command queues="graphics,compute" renderpass="both" cmdbufferlevel="primary,secondary" tasks="state">
 <proto><type>void</type> <name>vkCmdPushConstants</name></proto>
 <param externsync="true"><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
 <param><type>VkPipelineLayout</type> <name>layout</name></param>
@@ -1455,6 +1983,8 @@
 <enum bitpos="10" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_ALIAS_BIT" />
 </require>
 <require>
+<enum bitpos="3" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_VIEW_INDEX_FROM_DEVICE_INDEX_BIT" />
+<enum bitpos="4" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_DISPATCH_BASE_BIT" />
 <enum bitpos="2" extends="VkDependencyFlagBits" name="VK_DEPENDENCY_DEVICE_GROUP_BIT" />
 </require>
 <require>
@@ -1559,6 +2089,8 @@
 <enum extends="VkStructureType" value="53" name="VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES" />
 </require>
 <require>
+<enum bitpos="8" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT" />
+<enum bitpos="9" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT" />
 <enum offset="0" extends="VkResult" extnumber="298" name="VK_PIPELINE_COMPILE_REQUIRED" />
 </require>
 <require>
@@ -1571,6 +2103,10 @@
 <enum offset="6" extends="VkStructureType" extnumber="315" name="VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO" />
 <enum offset="0" extends="VkImageLayout" extnumber="315" name="VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL" />
 <enum offset="1" extends="VkImageLayout" extnumber="315" name="VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL" />
+</require>
+<require>
+<enum bitpos="0" extends="VkPipelineShaderStageCreateFlagBits" name="VK_PIPELINE_SHADER_STAGE_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT" />
+<enum bitpos="1" extends="VkPipelineShaderStageCreateFlagBits" name="VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT" />
 </require>
 <require>
 <enum offset="0" extends="VkFormat" extnumber="331" name="VK_FORMAT_G8_B8R8_2PLANE_444_UNORM" />
@@ -1597,6 +2133,31 @@
 <enum offset="11" extends="VkFormat" extnumber="67" name="VK_FORMAT_ASTC_10x10_SFLOAT_BLOCK" />
 <enum offset="12" extends="VkFormat" extnumber="67" name="VK_FORMAT_ASTC_12x10_SFLOAT_BLOCK" />
 <enum offset="13" extends="VkFormat" extnumber="67" name="VK_FORMAT_ASTC_12x12_SFLOAT_BLOCK" />
+</require>
+<require>
+<enum offset="0" extends="VkStructureType" extnumber="45" name="VK_STRUCTURE_TYPE_RENDERING_INFO" />
+<enum offset="1" extends="VkStructureType" extnumber="45" name="VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO" />
+<enum offset="2" extends="VkStructureType" extnumber="45" name="VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO" />
+<enum offset="0" extends="VkAttachmentStoreOp" extnumber="302" name="VK_ATTACHMENT_STORE_OP_NONE" />
+</require>
+<require>
+<enum offset="0" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_CULL_MODE" />
+<enum offset="1" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_FRONT_FACE" />
+<enum offset="2" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY" />
+<enum offset="3" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT" />
+<enum offset="4" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT" />
+<enum offset="5" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE" />
+<enum offset="6" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE" />
+<enum offset="7" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE" />
+<enum offset="8" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_DEPTH_COMPARE_OP" />
+<enum offset="9" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE" />
+<enum offset="10" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE" />
+<enum offset="11" extends="VkDynamicState" extnumber="268" name="VK_DYNAMIC_STATE_STENCIL_OP" />
+</require>
+<require>
+<enum offset="1" extends="VkDynamicState" extnumber="378" name="VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE" />
+<enum offset="2" extends="VkDynamicState" extnumber="378" name="VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE" />
+<enum offset="4" extends="VkDynamicState" extnumber="378" name="VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE" />
 </require>
 <require>
 <enum value="0" extends="VkImageAspectFlagBits" name="VK_IMAGE_ASPECT_NONE" />
@@ -1675,6 +2236,14 @@
 <enum bitpos="12" extends="VkBufferUsageFlagBits" name="VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT" />
 </require>
 </extension>
+<extension name="VK_KHR_dynamic_rendering" number="45" supported="vulkan">
+<require>
+<enum bitpos="21" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR" />
+</require>
+<require>
+<enum bitpos="22" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RENDERING_FRAGMENT_DENSITY_MAP_ATTACHMENT_BIT_EXT" />
+</require>
+</extension>
 <extension name="VK_NV_corner_sampled_image" number="51" supported="vulkan">
 <require>
 <enum bitpos="13" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_CORNER_SAMPLED_BIT_NV" />
@@ -1697,6 +2266,18 @@
 <enum bitpos="9" extends="VkBufferUsageFlagBits" name="VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT" />
 </require>
 </extension>
+<extension name="VK_NV_clip_space_w_scaling" number="88" supported="vulkan">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_VIEWPORT_W_SCALING_NV" />
+</require>
+</extension>
+<extension name="VK_EXT_discard_rectangles" number="100" supported="vulkan,vulkansc">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_DISCARD_RECTANGLE_EXT" />
+<enum offset="1" extends="VkDynamicState" name="VK_DYNAMIC_STATE_DISCARD_RECTANGLE_ENABLE_EXT" />
+<enum offset="2" extends="VkDynamicState" name="VK_DYNAMIC_STATE_DISCARD_RECTANGLE_MODE_EXT" />
+</require>
+</extension>
 <extension name="VK_KHR_shared_presentable_image" number="112" supported="vulkan,vulkansc">
 <require>
 <enum offset="0" extends="VkImageLayout" name="VK_IMAGE_LAYOUT_SHARED_PRESENT_KHR" />
@@ -1705,6 +2286,7 @@
 <extension name="VK_AMDX_shader_enqueue" number="135" supported="vulkan">
 <require>
 <enum bitpos="25" extends="VkBufferUsageFlagBits" name="VK_BUFFER_USAGE_EXECUTION_GRAPH_SCRATCH_BIT_AMDX" protect="VK_ENABLE_BETA_EXTENSIONS" />
+<enum offset="0" extends="VkPipelineBindPoint" name="VK_PIPELINE_BIND_POINT_EXECUTION_GRAPH_AMDX" protect="VK_ENABLE_BETA_EXTENSIONS" />
 </require>
 </extension>
 <extension name="VK_KHR_extension_136" number="136" supported="disabled">
@@ -1717,6 +2299,57 @@
 <extension name="VK_EXT_sample_locations" number="144" supported="vulkan,vulkansc">
 <require>
 <enum bitpos="12" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT" />
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_EXT" />
+</require>
+</extension>
+<extension name="VK_EXT_blend_operation_advanced" number="149" supported="vulkan,vulkansc">
+<require>
+<enum offset="0" extends="VkBlendOp" name="VK_BLEND_OP_ZERO_EXT" />
+<enum offset="1" extends="VkBlendOp" name="VK_BLEND_OP_SRC_EXT" />
+<enum offset="2" extends="VkBlendOp" name="VK_BLEND_OP_DST_EXT" />
+<enum offset="3" extends="VkBlendOp" name="VK_BLEND_OP_SRC_OVER_EXT" />
+<enum offset="4" extends="VkBlendOp" name="VK_BLEND_OP_DST_OVER_EXT" />
+<enum offset="5" extends="VkBlendOp" name="VK_BLEND_OP_SRC_IN_EXT" />
+<enum offset="6" extends="VkBlendOp" name="VK_BLEND_OP_DST_IN_EXT" />
+<enum offset="7" extends="VkBlendOp" name="VK_BLEND_OP_SRC_OUT_EXT" />
+<enum offset="8" extends="VkBlendOp" name="VK_BLEND_OP_DST_OUT_EXT" />
+<enum offset="9" extends="VkBlendOp" name="VK_BLEND_OP_SRC_ATOP_EXT" />
+<enum offset="10" extends="VkBlendOp" name="VK_BLEND_OP_DST_ATOP_EXT" />
+<enum offset="11" extends="VkBlendOp" name="VK_BLEND_OP_XOR_EXT" />
+<enum offset="12" extends="VkBlendOp" name="VK_BLEND_OP_MULTIPLY_EXT" />
+<enum offset="13" extends="VkBlendOp" name="VK_BLEND_OP_SCREEN_EXT" />
+<enum offset="14" extends="VkBlendOp" name="VK_BLEND_OP_OVERLAY_EXT" />
+<enum offset="15" extends="VkBlendOp" name="VK_BLEND_OP_DARKEN_EXT" />
+<enum offset="16" extends="VkBlendOp" name="VK_BLEND_OP_LIGHTEN_EXT" />
+<enum offset="17" extends="VkBlendOp" name="VK_BLEND_OP_COLORDODGE_EXT" />
+<enum offset="18" extends="VkBlendOp" name="VK_BLEND_OP_COLORBURN_EXT" />
+<enum offset="19" extends="VkBlendOp" name="VK_BLEND_OP_HARDLIGHT_EXT" />
+<enum offset="20" extends="VkBlendOp" name="VK_BLEND_OP_SOFTLIGHT_EXT" />
+<enum offset="21" extends="VkBlendOp" name="VK_BLEND_OP_DIFFERENCE_EXT" />
+<enum offset="22" extends="VkBlendOp" name="VK_BLEND_OP_EXCLUSION_EXT" />
+<enum offset="23" extends="VkBlendOp" name="VK_BLEND_OP_INVERT_EXT" />
+<enum offset="24" extends="VkBlendOp" name="VK_BLEND_OP_INVERT_RGB_EXT" />
+<enum offset="25" extends="VkBlendOp" name="VK_BLEND_OP_LINEARDODGE_EXT" />
+<enum offset="26" extends="VkBlendOp" name="VK_BLEND_OP_LINEARBURN_EXT" />
+<enum offset="27" extends="VkBlendOp" name="VK_BLEND_OP_VIVIDLIGHT_EXT" />
+<enum offset="28" extends="VkBlendOp" name="VK_BLEND_OP_LINEARLIGHT_EXT" />
+<enum offset="29" extends="VkBlendOp" name="VK_BLEND_OP_PINLIGHT_EXT" />
+<enum offset="30" extends="VkBlendOp" name="VK_BLEND_OP_HARDMIX_EXT" />
+<enum offset="31" extends="VkBlendOp" name="VK_BLEND_OP_HSL_HUE_EXT" />
+<enum offset="32" extends="VkBlendOp" name="VK_BLEND_OP_HSL_SATURATION_EXT" />
+<enum offset="33" extends="VkBlendOp" name="VK_BLEND_OP_HSL_COLOR_EXT" />
+<enum offset="34" extends="VkBlendOp" name="VK_BLEND_OP_HSL_LUMINOSITY_EXT" />
+<enum offset="35" extends="VkBlendOp" name="VK_BLEND_OP_PLUS_EXT" />
+<enum offset="36" extends="VkBlendOp" name="VK_BLEND_OP_PLUS_CLAMPED_EXT" />
+<enum offset="37" extends="VkBlendOp" name="VK_BLEND_OP_PLUS_CLAMPED_ALPHA_EXT" />
+<enum offset="38" extends="VkBlendOp" name="VK_BLEND_OP_PLUS_DARKER_EXT" />
+<enum offset="39" extends="VkBlendOp" name="VK_BLEND_OP_MINUS_EXT" />
+<enum offset="40" extends="VkBlendOp" name="VK_BLEND_OP_MINUS_CLAMPED_EXT" />
+<enum offset="41" extends="VkBlendOp" name="VK_BLEND_OP_CONTRAST_EXT" />
+<enum offset="42" extends="VkBlendOp" name="VK_BLEND_OP_INVERT_OVG_EXT" />
+<enum offset="43" extends="VkBlendOp" name="VK_BLEND_OP_RED_EXT" />
+<enum offset="44" extends="VkBlendOp" name="VK_BLEND_OP_GREEN_EXT" />
+<enum offset="45" extends="VkBlendOp" name="VK_BLEND_OP_BLUE_EXT" />
 </require>
 </extension>
 <extension name="VK_KHR_acceleration_structure" number="151" supported="vulkan">
@@ -1734,6 +2367,20 @@
 <enum bitpos="12" extends="VkShaderStageFlagBits" name="VK_SHADER_STAGE_INTERSECTION_BIT_KHR" />
 <enum bitpos="13" extends="VkShaderStageFlagBits" name="VK_SHADER_STAGE_CALLABLE_BIT_KHR" />
 <enum bitpos="10" extends="VkBufferUsageFlagBits" name="VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR" />
+<enum offset="0" extends="VkPipelineBindPoint" extnumber="166" name="VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR" />
+<enum bitpos="14" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_ANY_HIT_SHADERS_BIT_KHR" />
+<enum bitpos="15" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_CLOSEST_HIT_SHADERS_BIT_KHR" />
+<enum bitpos="16" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_MISS_SHADERS_BIT_KHR" />
+<enum bitpos="17" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_INTERSECTION_SHADERS_BIT_KHR" />
+<enum bitpos="12" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_SKIP_TRIANGLES_BIT_KHR" />
+<enum bitpos="13" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_SKIP_AABBS_BIT_KHR" />
+<enum bitpos="19" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY_BIT_KHR" />
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_RAY_TRACING_PIPELINE_STACK_SIZE_KHR" />
+</require>
+</extension>
+<extension name="VK_NV_fill_rectangle" number="154" supported="vulkan">
+<require>
+<enum offset="0" extends="VkPolygonMode" name="VK_POLYGON_MODE_FILL_RECTANGLE_NV" />
 </require>
 </extension>
 <extension name="VK_EXT_image_drm_format_modifier" number="159" supported="vulkan,vulkansc">
@@ -1746,9 +2393,26 @@
 <enum bitpos="10" extends="VkImageAspectFlagBits" name="VK_IMAGE_ASPECT_MEMORY_PLANE_3_BIT_EXT" />
 </require>
 </extension>
+<extension name="VK_NV_shading_rate_image" number="165" supported="vulkan">
+<require>
+<enum offset="4" extends="VkDynamicState" name="VK_DYNAMIC_STATE_VIEWPORT_SHADING_RATE_PALETTE_NV" />
+<enum offset="6" extends="VkDynamicState" name="VK_DYNAMIC_STATE_VIEWPORT_COARSE_SAMPLE_ORDER_NV" />
+</require>
+</extension>
+<extension name="VK_NV_ray_tracing" number="166" supported="vulkan">
+<require>
+<enum bitpos="5" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_DEFER_COMPILE_BIT_NV" />
+</require>
+</extension>
 <extension name="VK_KHR_global_priority" number="189" supported="vulkan">
 <require>
 <enum extends="VkResult" extnumber="175" offset="1" dir="-" name="VK_ERROR_NOT_PERMITTED_KHR" />
+</require>
+</extension>
+<extension name="VK_NV_scissor_exclusive" number="206" supported="vulkan">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_EXCLUSIVE_SCISSOR_ENABLE_NV" />
+<enum offset="1" extends="VkDynamicState" name="VK_DYNAMIC_STATE_EXCLUSIVE_SCISSOR_NV" />
 </require>
 </extension>
 <extension name="VK_EXT_fragment_density_map" number="219" supported="vulkan">
@@ -1756,11 +2420,13 @@
 <enum bitpos="14" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT" />
 <enum offset="0" extends="VkImageLayout" name="VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT" />
 <enum bitpos="9" extends="VkImageUsageFlagBits" name="VK_IMAGE_USAGE_FRAGMENT_DENSITY_MAP_BIT_EXT" />
+<enum bitpos="0" extends="VkImageViewCreateFlagBits" name="VK_IMAGE_VIEW_CREATE_FRAGMENT_DENSITY_MAP_DYNAMIC_BIT_EXT" />
 </require>
 </extension>
 <extension name="VK_KHR_fragment_shading_rate" number="227" supported="vulkan,vulkansc">
 <require>
 <enum offset="3" extends="VkImageLayout" extnumber="165" name="VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR" />
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_FRAGMENT_SHADING_RATE_KHR" />
 <enum bitpos="8" extends="VkImageUsageFlagBits" name="VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR" />
 </require>
 </extension>
@@ -1786,6 +2452,11 @@
 <enum bitpos="19" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_RESERVED_19_BIT_EXT" />
 </require>
 </extension>
+<extension name="VK_EXT_line_rasterization" number="260" supported="vulkan,vulkansc">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_LINE_STIPPLE_EXT" />
+</require>
+</extension>
 <extension name="VK_KHR_deferred_host_operations" number="269" supported="vulkan">
 <require>
 <enum extends="VkResult" offset="0" name="VK_THREAD_IDLE_KHR" />
@@ -1794,9 +2465,20 @@
 <enum extends="VkResult" offset="3" name="VK_OPERATION_NOT_DEFERRED_KHR" />
 </require>
 </extension>
+<extension name="VK_KHR_pipeline_executable_properties" number="270" supported="vulkan">
+<require>
+<enum bitpos="6" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR" />
+<enum bitpos="7" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR" />
+</require>
+</extension>
 <extension name="VK_EXT_host_image_copy" number="271" supported="vulkan">
 <require>
 <enum bitpos="22" extends="VkImageUsageFlagBits" name="VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_NV_device_generated_commands" number="278" supported="vulkan">
+<require>
+<enum bitpos="18" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_INDIRECT_BINDABLE_BIT_NV" />
 </require>
 </extension>
 <extension name="VK_EXT_robustness2" number="287" supported="vulkan,vulkansc">
@@ -1836,6 +2518,16 @@
 <enum extends="VkFormat" extnumber="289" offset="27" name="VK_FORMAT_ASTC_6x6x6_UNORM_BLOCK_EXT" />
 <enum extends="VkFormat" extnumber="289" offset="28" name="VK_FORMAT_ASTC_6x6x6_SRGB_BLOCK_EXT" />
 <enum extends="VkFormat" extnumber="289" offset="29" name="VK_FORMAT_ASTC_6x6x6_SFLOAT_BLOCK_EXT" />
+</require>
+</extension>
+<extension name="VK_KHR_pipeline_library" number="291" supported="vulkan">
+<require>
+<enum bitpos="11" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_LIBRARY_BIT_KHR" />
+</require>
+</extension>
+<extension name="VK_KHR_extension_297" number="297" supported="disabled">
+<require>
+<enum bitpos="3" extends="VkPipelineShaderStageCreateFlagBits" name="VK_PIPELINE_SHADER_STAGE_CREATE_RESERVED_3_BIT_KHR" />
 </require>
 </extension>
 <extension name="VK_KHR_video_encode_queue" number="300" supported="vulkan">
@@ -1911,7 +2603,9 @@
 <enum bitpos="26" extends="VkBufferUsageFlagBits" name="VK_BUFFER_USAGE_PUSH_DESCRIPTORS_DESCRIPTOR_BUFFER_BIT_EXT" />
 <enum bitpos="5" extends="VkBufferCreateFlagBits" name="VK_BUFFER_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT" />
 <enum bitpos="16" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT" />
+<enum bitpos="2" extends="VkImageViewCreateFlagBits" name="VK_IMAGE_VIEW_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT" />
 <enum bitpos="41" extends="VkAccessFlagBits2" name="VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT" />
+<enum bitpos="29" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT" />
 </require>
 </extension>
 <extension name="VK_AMD_extension_319" number="319" supported="disabled">
@@ -1921,7 +2615,14 @@
 </extension>
 <extension name="VK_EXT_graphics_pipeline_library" number="321" supported="vulkan">
 <require>
+<enum bitpos="23" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT" />
+<enum bitpos="10" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT" />
 <enum bitpos="1" extends="VkPipelineLayoutCreateFlagBits" name="VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_NV_ray_tracing_motion_blur" number="328" supported="vulkan">
+<require>
+<enum bitpos="20" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_ALLOW_MOTION_BIT_NV" />
 </require>
 </extension>
 <extension name="VK_EXT_mesh_shader" number="329" supported="vulkan">
@@ -1930,6 +2631,11 @@
 <enum bitpos="7" extends="VkShaderStageFlagBits" name="VK_SHADER_STAGE_MESH_BIT_EXT" />
 <enum bitpos="11" extends="VkQueryPipelineStatisticFlagBits" name="VK_QUERY_PIPELINE_STATISTIC_TASK_SHADER_INVOCATIONS_BIT_EXT" />
 <enum bitpos="12" extends="VkQueryPipelineStatisticFlagBits" name="VK_QUERY_PIPELINE_STATISTIC_MESH_SHADER_INVOCATIONS_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_EXT_fragment_density_map2" number="333" supported="vulkan">
+<require>
+<enum bitpos="1" extends="VkImageViewCreateFlagBits" name="VK_IMAGE_VIEW_CREATE_FRAGMENT_DENSITY_MAP_DEFERRED_BIT_EXT" />
 </require>
 </extension>
 <extension name="VK_EXT_image_compression_control" number="339" supported="vulkan">
@@ -1941,11 +2647,19 @@
 <require>
 <enum offset="0" extends="VkImageLayout" name="VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT" />
 <enum bitpos="19" extends="VkImageUsageFlagBits" name="VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT" />
+<enum bitpos="25" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT" />
+<enum bitpos="26" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT" />
 <enum bitpos="3" extends="VkDependencyFlagBits" name="VK_DEPENDENCY_FEEDBACK_LOOP_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_EXT_vertex_input_dynamic_state" number="353" supported="vulkan,vulkansc">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_VERTEX_INPUT_EXT" />
 </require>
 </extension>
 <extension name="VK_HUAWEI_subpass_shading" number="370" supported="vulkan">
 <require>
+<enum offset="3" extends="VkPipelineBindPoint" extnumber="370" name="VK_PIPELINE_BIND_POINT_SUBPASS_SHADING_HUAWEI" />
 <enum bitpos="39" extends="VkPipelineStageFlagBits2" name="VK_PIPELINE_STAGE_2_SUBPASS_SHADER_BIT_HUAWEI" />
 <enum bitpos="14" extends="VkShaderStageFlagBits" name="VK_SHADER_STAGE_SUBPASS_SHADING_BIT_HUAWEI" />
 </require>
@@ -1965,6 +2679,17 @@
 <extension name="VK_EXT_multisampled_render_to_single_sampled" number="377" supported="vulkan">
 <require>
 <enum bitpos="18" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_EXT_extended_dynamic_state2" number="378" supported="vulkan,vulkansc">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_PATCH_CONTROL_POINTS_EXT" />
+<enum offset="3" extends="VkDynamicState" name="VK_DYNAMIC_STATE_LOGIC_OP_EXT" />
+</require>
+</extension>
+<extension name="VK_EXT_color_write_enable" number="382" supported="vulkan,vulkansc">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COLOR_WRITE_ENABLE_EXT" />
 </require>
 </extension>
 <extension name="VK_KHR_ray_tracing_maintenance1" number="387" supported="vulkan">
@@ -1992,6 +2717,17 @@
 <enum bitpos="45" extends="VkAccessFlagBits2" name="VK_ACCESS_2_MICROMAP_WRITE_BIT_EXT" />
 <enum bitpos="23" extends="VkBufferUsageFlagBits" name="VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT" />
 <enum bitpos="24" extends="VkBufferUsageFlagBits" name="VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT" />
+<enum bitpos="24" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_OPACITY_MICROMAP_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_NV_displacement_micromap" number="398" supported="vulkan">
+<require>
+<enum bitpos="28" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_RAY_TRACING_DISPLACEMENT_MICROMAP_BIT_NV" protect="VK_ENABLE_BETA_EXTENSIONS" />
+</require>
+</extension>
+<extension name="VK_EXT_load_store_op_none" number="401" supported="vulkan">
+<require>
+<enum offset="0" extends="VkAttachmentLoadOp" name="VK_ATTACHMENT_LOAD_OP_NONE_EXT" />
 </require>
 </extension>
 <extension name="VK_HUAWEI_cluster_culling_shader" number="405" supported="vulkan">
@@ -2023,6 +2759,11 @@
 <enum bitpos="24" extends="VkImageUsageFlagBits" name="VK_IMAGE_USAGE_RESERVED_24_BIT_COREAVI" />
 </require>
 </extension>
+<extension name="VK_EXT_nested_command_buffer" number="452" supported="vulkan">
+<require>
+<enum bitpos="4" extends="VkRenderingFlagBits" name="VK_RENDERING_CONTENTS_INLINE_BIT_EXT" />
+</require>
+</extension>
 <extension name="VK_ARM_extension_453" number="453" supported="disabled">
 <require>
 <enum bitpos="11" extends="VkQueueFlagBits" name="VK_QUEUE_RESERVED_11_BIT_ARM" />
@@ -2031,9 +2772,65 @@
 <enum bitpos="50" extends="VkAccessFlagBits2" name="VK_ACCESS_2_RESERVED_50_BIT_ARM" />
 </require>
 </extension>
+<extension name="VK_EXT_extended_dynamic_state3" number="456" supported="vulkan">
+<require>
+<enum offset="2" extends="VkDynamicState" name="VK_DYNAMIC_STATE_TESSELLATION_DOMAIN_ORIGIN_EXT" />
+<enum offset="3" extends="VkDynamicState" name="VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT" />
+<enum offset="4" extends="VkDynamicState" name="VK_DYNAMIC_STATE_POLYGON_MODE_EXT" />
+<enum offset="5" extends="VkDynamicState" name="VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT" />
+<enum offset="6" extends="VkDynamicState" name="VK_DYNAMIC_STATE_SAMPLE_MASK_EXT" />
+<enum offset="7" extends="VkDynamicState" name="VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT" />
+<enum offset="8" extends="VkDynamicState" name="VK_DYNAMIC_STATE_ALPHA_TO_ONE_ENABLE_EXT" />
+<enum offset="9" extends="VkDynamicState" name="VK_DYNAMIC_STATE_LOGIC_OP_ENABLE_EXT" />
+<enum offset="10" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT" />
+<enum offset="11" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT" />
+<enum offset="12" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT" />
+<enum offset="13" extends="VkDynamicState" name="VK_DYNAMIC_STATE_RASTERIZATION_STREAM_EXT" />
+<enum offset="14" extends="VkDynamicState" name="VK_DYNAMIC_STATE_CONSERVATIVE_RASTERIZATION_MODE_EXT" />
+<enum offset="15" extends="VkDynamicState" name="VK_DYNAMIC_STATE_EXTRA_PRIMITIVE_OVERESTIMATION_SIZE_EXT" />
+<enum offset="16" extends="VkDynamicState" name="VK_DYNAMIC_STATE_DEPTH_CLIP_ENABLE_EXT" />
+<enum offset="17" extends="VkDynamicState" name="VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_ENABLE_EXT" />
+<enum offset="18" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COLOR_BLEND_ADVANCED_EXT" />
+<enum offset="19" extends="VkDynamicState" name="VK_DYNAMIC_STATE_PROVOKING_VERTEX_MODE_EXT" />
+<enum offset="20" extends="VkDynamicState" name="VK_DYNAMIC_STATE_LINE_RASTERIZATION_MODE_EXT" />
+<enum offset="21" extends="VkDynamicState" name="VK_DYNAMIC_STATE_LINE_STIPPLE_ENABLE_EXT" />
+<enum offset="22" extends="VkDynamicState" name="VK_DYNAMIC_STATE_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT" />
+</require>
+<require>
+<enum offset="23" extends="VkDynamicState" name="VK_DYNAMIC_STATE_VIEWPORT_W_SCALING_ENABLE_NV" />
+</require>
+<require>
+<enum offset="24" extends="VkDynamicState" name="VK_DYNAMIC_STATE_VIEWPORT_SWIZZLE_NV" />
+</require>
+<require>
+<enum offset="25" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COVERAGE_TO_COLOR_ENABLE_NV" />
+<enum offset="26" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COVERAGE_TO_COLOR_LOCATION_NV" />
+</require>
+<require>
+<enum offset="27" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COVERAGE_MODULATION_MODE_NV" />
+<enum offset="28" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COVERAGE_MODULATION_TABLE_ENABLE_NV" />
+<enum offset="29" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COVERAGE_MODULATION_TABLE_NV" />
+</require>
+<require>
+<enum offset="30" extends="VkDynamicState" name="VK_DYNAMIC_STATE_SHADING_RATE_IMAGE_ENABLE_NV" />
+</require>
+<require>
+<enum offset="31" extends="VkDynamicState" name="VK_DYNAMIC_STATE_REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV" />
+</require>
+<require>
+<enum offset="32" extends="VkDynamicState" name="VK_DYNAMIC_STATE_COVERAGE_REDUCTION_MODE_NV" />
+</require>
+</extension>
 <extension name="VK_EXT_extension_461" number="461" supported="disabled">
 <require>
 <enum bitpos="23" extends="VkImageUsageFlagBits" name="VK_IMAGE_USAGE_RESERVED_23_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_EXT_rasterization_order_attachment_access" number="464" supported="vulkan">
+<require>
+<enum bitpos="0" extends="VkPipelineColorBlendStateCreateFlagBits" name="VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT" />
+<enum bitpos="0" extends="VkPipelineDepthStencilStateCreateFlagBits" name="VK_PIPELINE_DEPTH_STENCIL_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_DEPTH_ACCESS_BIT_EXT" />
+<enum bitpos="1" extends="VkPipelineDepthStencilStateCreateFlagBits" name="VK_PIPELINE_DEPTH_STENCIL_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_STENCIL_ACCESS_BIT_EXT" />
 </require>
 </extension>
 <extension name="VK_NV_optical_flow" number="465" supported="vulkan">
@@ -2043,6 +2840,25 @@
 <enum bitpos="29" extends="VkPipelineStageFlagBits2" name="VK_PIPELINE_STAGE_2_OPTICAL_FLOW_BIT_NV" />
 <enum bitpos="42" extends="VkAccessFlagBits2" name="VK_ACCESS_2_OPTICAL_FLOW_READ_BIT_NV" />
 <enum bitpos="43" extends="VkAccessFlagBits2" name="VK_ACCESS_2_OPTICAL_FLOW_WRITE_BIT_NV" />
+</require>
+</extension>
+<extension name="VK_EXT_legacy_dithering" number="466" supported="vulkan">
+<require>
+<enum bitpos="3" extends="VkRenderingFlagBits" name="VK_RENDERING_ENABLE_LEGACY_DITHERING_BIT_EXT" />
+</require>
+<require>
+<enum bitpos="3" extends="VkRenderingFlagBits" name="VK_RENDERING_ENABLE_LEGACY_DITHERING_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_EXT_pipeline_protected_access" number="467" supported="vulkan">
+<require>
+<enum bitpos="27" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_NO_PROTECTED_ACCESS_BIT_EXT" />
+<enum bitpos="30" extends="VkPipelineCreateFlagBits" name="VK_PIPELINE_CREATE_PROTECTED_ACCESS_ONLY_BIT_EXT" />
+</require>
+</extension>
+<extension name="VK_ANDROID_external_format_resolve" number="469" supported="vulkan">
+<require>
+<enum bitpos="4" extends="VkResolveModeFlagBits" name="VK_RESOLVE_MODE_EXTERNAL_FORMAT_DOWNSAMPLE_ANDROID" />
 </require>
 </extension>
 <extension name="VK_KHR_maintenance5" number="471" supported="vulkan">
@@ -2068,6 +2884,11 @@
 <require>
 <enum bitpos="20" extends="VkImageCreateFlagBits" name="VK_IMAGE_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR" />
 <enum bitpos="6" extends="VkBufferCreateFlagBits" name="VK_BUFFER_CREATE_VIDEO_PROFILE_INDEPENDENT_BIT_KHR" />
+</require>
+</extension>
+<extension name="VK_EXT_attachment_feedback_loop_dynamic_state" number="525" supported="vulkan">
+<require>
+<enum offset="0" extends="VkDynamicState" name="VK_DYNAMIC_STATE_ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT" />
 </require>
 </extension>
 </extensions>

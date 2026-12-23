@@ -17,7 +17,9 @@
 
 // A program's foreign functions: the pairs, and what is wrong ("" when
 // nothing is). `any`: it holds a foreign call at all.
-pub type FrFns = { Bool any; List(Str) names; List(Str) sigs; Str err; };
+// `host`: it locks itself down (resid_foreign_lockdown), so it is the GPU
+// host.
+pub type FrFns = { Bool any; List(Str) names; List(Str) sigs; Str err; Bool host; };
 
 pub FrFns fr_fns(Kg g) {
     Map(Str, Int) seen = {};
@@ -26,7 +28,7 @@ pub FrFns fr_fns(Kg g) {
 
 pub FrFns fr_none() {
     List(Str) none = [];
-    return FrFns {.any = false, .names = none, .sigs = none, .err = ""};
+    return FrFns {.any = false, .names = none, .sigs = none, .err = "", .host = false};
 }
 
 FrFns fr_at(Kg g, Int id, Map(Str, Int) seen, FrFns acc) {
@@ -34,13 +36,13 @@ FrFns fr_at(Kg g, Int id, Map(Str, Int) seen, FrFns acc) {
     if (!str_starts_with(g.ns[id].text, "resid_foreign_") || (g.ns[id].kind != "call" && g.ns[id].kind != "ref")) { return fr_at(g, id + 1, seen, acc); }
     Str n = g.ns[id].text;
     Int a = if (n == "resid_foreign_sym") { 1 } else if (n == "resid_foreign_proc") { 2 } else { 0 - 1 };
-    if (a < 0) { return fr_at(g, id + 1, seen, FrFns {.any = true, .names = acc.names, .sigs = acc.sigs, .err = acc.err}); }
+    if (a < 0) { return fr_at(g, id + 1, seen, FrFns {.any = true, .names = acc.names, .sigs = acc.sigs, .err = acc.err, .host = acc.host || n == "resid_foreign_lockdown"}); }
     Str nm = fr_lit(g, id, a);
     Str sig = fr_lit(g, id, a + 1);
     Str e = if (acc.err != "") { acc.err } else if (nm == "" || sig == "") { n + " takes the function's name and C type as string literals" } else if (!fr_name_ok(nm, 0)) { "`" + nm + "` is not a C function's name" } else { fr_sig_err(sig) };
     Str key = nm + " " + sig;
-    if (e != "" || seen.contains(key)) { return fr_at(g, id + 1, seen, FrFns {.any = true, .names = acc.names, .sigs = acc.sigs, .err = e}); }
-    return fr_at(g, id + 1, seen.insert(key, 1), FrFns {.any = true, .names = acc.names.concat([nm]), .sigs = acc.sigs.concat([sig]), .err = ""});
+    if (e != "" || seen.contains(key)) { return fr_at(g, id + 1, seen, FrFns {.any = true, .names = acc.names, .sigs = acc.sigs, .err = e, .host = acc.host}); }
+    return fr_at(g, id + 1, seen.insert(key, 1), FrFns {.any = true, .names = acc.names.concat([nm]), .sigs = acc.sigs.concat([sig]), .err = "", .host = acc.host});
 }
 
 // Argument i's string literal, without its quotes ("" for anything else).
@@ -89,7 +91,17 @@ pub List(Str) fr_hook_main(List(Str) ls, FrFns f) {
     if (f.names.len() == 0) { return ls; }
     Str n = f"{f.names.len()}";
     List(Str) tab = ["@resid.foreign.tab = private constant [" + n + " x { ptr, ptr, ptr, i64, i64 }] [" + str_join(fr_rows(f, 0, ListBuf()), ", ") + "]", "declare void @resid_foreign_table(ptr, i64)"];
-    return nt_hook_first(ls.concat(fr_stubs(f, 0, ListBuf())).concat(tab), "  call void @resid_foreign_table(ptr @resid.foreign.tab, i64 " + n + ")");
+    List(Str) l1 = nt_hook_first(ls.concat(fr_stubs(f, 0, ListBuf())).concat(tab), "  call void @resid_foreign_table(ptr @resid.foreign.tab, i64 " + n + ")");
+    return if (f.host) { fr_enter(l1.concat(["declare void @resid_foreign_enter()"]), 0, ListBuf()) } else { l1 };
+}
+
+// A program that locks itself down is the GPU host: the first half of that
+// (runtime/rt/gpu_host.resid) comes right after the process's start, before
+// main's thread is made.
+List(Str) fr_enter(List(Str) ls, Int i, ListBuf(Str) acc) {
+    if (i >= ls.len()) { return acc.finish(); }
+    Bool start = str_starts_with(ls[i], "  call void @resid_start_hosted(");
+    return fr_enter(ls, i + 1, if (start) { acc.push(ls[i]).push("  call void @resid_foreign_enter()") } else { acc.push(ls[i]) });
 }
 
 List(Str) fr_rows(FrFns f, Int i, ListBuf(Str) acc) {
