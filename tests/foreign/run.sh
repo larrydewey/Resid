@@ -82,7 +82,7 @@ for b in engine engine_debug; do
 done
 
 # Damaged requests, under four seeds: refused, or made safely.
-echo "both ways taken true, still answers true" > "$WORK/fuzzed"
+printf '%s\n' "with words alone the same true" "both ways taken true, still answers true" > "$WORK/fuzzed"
 for s in a aa aaa aaaa; do
     [ -x "$WORK/fuzz" ] && check "fuzz_${#s}" 0 "$WORK/fuzzed" "$WORK/fuzz" "$WORK/libt.so" "$s"
 done

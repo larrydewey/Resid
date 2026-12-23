@@ -34,6 +34,36 @@ Tally go(Int f, List(UInt(8)) base, Int s, Int left, Tally t) {
     return go(f, base, next(next(s)), left - 1, Tally {.made = t.made + (if (ok) { 1 } else { 0 }), .refused = t.refused + (if (ok) { 0 } else { 1 })});
 }
 
+// Two ways to make one call: the same random arguments with the words
+// alone, and as a whole request with no buffers. They must answer alike.
+// (`h` 0: mostly numbers, for a function of numbers.)
+List(Int) words(Int s, Int h, Int left, ListBuf(Int) b) {
+    if (left <= 0) { return b.finish(); }
+    Int k = if (h == 0 && pick(next(s), 60) > 0) { 0 } else { pick(s, 9) };
+    Int x = next(s);
+    ListBuf(Int) c = if (k < 4) { b.push(0).push(0).push(odd(x, 48)) } else if (k < 7) { b.push(2).push(16).push(h) } else if (k == 7) { b.push(3).push(0).push(0) } else { b.push(pick(x, 5)).push(odd(next(x), 48)).push(odd(x, 48)) };
+    return words(next(x), h, left - 1, c);
+}
+
+List(UInt(8)) whole(List(Int) ws, Int i, ListBuf(UInt(8)) b) {
+    if (i >= ws.len()) { return b.finish(); }
+    List(UInt(8)) w = mem_int(ws[i], 8).bytes;
+    return whole(ws, i + 1, resid_bytes_append(b, w, 0, 8));
+}
+
+@requires(foreign)
+Tally both(Int f, Int n, Int h, Int s, Int left, Tally t) {
+    if (left <= 0) { return t; }
+    List(Int) ws = words(s, h, if (pick(s, 20) == 0) { pick(next(s), 40) } else { n }, ListBuf());
+    List(UInt(8)) a = resid_foreign_call_flat(f, ws);
+    List(UInt(8)) b = resid_foreign_call(f, whole([ws.len() / 3, 0, 0, 0, 0, 0].concat(ws), 0, ListBuf()));
+    // (Past 32 arguments the two give different reasons.)
+    Bool same = get_int(a, 0, 8) == get_int(b, 0, 8) && get_int(a, 8, 8) == get_int(b, 8, 8) || (ws.len() > 96 && get_int(a, 0, 8) != 0 && get_int(b, 0, 8) != 0);
+    if (!same) { println(f"{ws}: {a}, not {b}"); return Tally {.made = -1000000000, .refused = 0}; }
+    Bool ok = get_int(a, 0, 8) == 0;
+    return both(f, n, h, next(next(s)), left - 1, Tally {.made = t.made + (if (ok) { 1 } else { 0 }), .refused = t.refused + (if (ok) { 0 } else { 1 })});
+}
+
 // The second argument's length is the seed.
 @requires(foreign, args)
 Int main() {
@@ -50,6 +80,10 @@ Int main() {
     Int seed = str_len(args.get(2)) * 7919;
     Tally t1 = go(f, good.bytes, seed + 1, 400000, Tally {.made = 0, .refused = 0});
     Tally t2 = go(f, rich.bytes, seed + 2, 400000, Tally {.made = 0, .refused = 0});
+    Int mix = resid_foreign_sym(l, "t_mix", "i32(i32,float,i64,float,i32,i64,float,i32,i64,i32,float,i64)");
+    Tally t3 = both(f, 1, p.id, seed + 3, 200000, Tally {.made = 0, .refused = 0});
+    Tally t4 = both(mix, 12, 0, seed + 4, 100000, Tally {.made = 0, .refused = 0});
+    println(f"with words alone the same {t3.made > 0 && t3.refused > 0 && t4.made > 0 && t4.refused > 0}");
     Int again = match (foreign_function("t_number", resid_foreign_sym(l, "t_number", "i32(ptr)"))) { Ok(g) => g, Err(_) => 0 };
     println(f"both ways taken {t1.made > 0 && t1.refused > 0 && t2.made > 0 && t2.refused > 0}, still answers {again != 0}");
     return 0;

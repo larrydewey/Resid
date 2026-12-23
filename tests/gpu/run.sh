@@ -36,7 +36,7 @@ CC="$(command -v clang-22 || command -v clang)"
 HERE="$ROOT/tests/gpu"
 "$ROOT/tools/resid-gpugen" --check || exit 1
 RT="${RESID_RT:-$ROOT/build/boot}"
-mkdir -p "$WORK/home" "$WORK/real" "$WORK/self" "$WORK/bare" "$WORK/serve" "$WORK/forged"
+mkdir -p "$WORK/home" "$WORK/real" "$WORK/self" "$WORK/bare" "$WORK/serve" "$WORK/forged" "$WORK/upload"
 cp -r "$ROOT/lib" "$WORK/home/lib"
 cp "$HERE"/host/*.resid "$WORK/home/lib/host/"
 sed '/if (!resid_foreign_lockdown(/d' "$ROOT/lib/host/boot.resid" > "$WORK/home/lib/host/boot_plain.resid"
@@ -67,9 +67,9 @@ says() { local f; f="$(mktemp "$WORK/want.XXXXXX")"; printf '%s\n' "$@" > "$f"; 
 # ── Builds, side by side ────────────────────────────────────────────────
 host() { "$COMPILER" "$RESID_HOME/lib/host/$1.resid" --target x86_64-linux-hosted -o "$2" > "$WORK/$1.log" 2>&1; }
 host gpu_host "$WORK/real/resid-gpu-host" & host selftest "$WORK/self/resid-gpu-host" & host validate "$WORK/validate" &
-host server "$WORK/serve/resid-gpu-host" & "$CC" -O2 -w "$HERE/host/forger.c" -o "$WORK/forged/resid-gpu-host" > "$WORK/forger.log" 2>&1 &
+host server "$WORK/serve/resid-gpu-host" & host upload "$WORK/upload/resid-gpu-host" & "$CC" -O2 -w "$HERE/host/forger.c" -o "$WORK/forged/resid-gpu-host" > "$WORK/forger.log" 2>&1 &
 "$CC" -O2 -w -Wno-override-module "$HERE/launch.c" "$RT/rt.ll" -o "$WORK/launch" -lm -lpthread > "$WORK/launch.log" 2>&1 & wait
-for b in real/resid-gpu-host:gpu_host self/resid-gpu-host:selftest validate:validate launch:launch serve/resid-gpu-host:server forged/resid-gpu-host:forger; do
+for b in real/resid-gpu-host:gpu_host self/resid-gpu-host:selftest validate:validate launch:launch serve/resid-gpu-host:server forged/resid-gpu-host:forger upload/resid-gpu-host:upload; do
     [ -x "$WORK/${b%:*}" ] || no "build_${b#*:}" "$(grep -m1 -A2 error "$WORK/${b#*:}.log")"
 done
 [ "$fail" = 0 ] || { echo "gpu: $pass passed, $fail failed, $skip skipped"; exit 1; }
@@ -78,12 +78,12 @@ cp "$WORK/launch" "$WORK/real/"; cp "$WORK/launch" "$WORK/self/"; cp "$WORK/laun
 prog() { # NAME HOST-DIRECTORY
     RESID_HOME="$WORK/$2" "$COMPILER" "$HERE/prog/$1.resid" -o "$WORK/$2/$1" > "$WORK/$2-$1.log" 2>&1 || no "build_$2_$1" "$(grep -m1 -A2 error "$WORK/$2-$1.log")"
 }
-for d in real serve forged; do
+for d in real serve forged upload; do
     ln -s "$WORK/home/lib" "$WORK/$d/lib"
     for f in "$RT"/rt*.ll; do ln -s "$f" "$WORK/$d/"; done
 done
-prog use real & prog use serve & prog confined serve & prog jobs serve & prog codec serve & prog forged forged & prog fuzz forged & wait
-[ -x "$WORK/real/use" ] && [ -x "$WORK/serve/use" ] && [ -x "$WORK/serve/confined" ] && [ -x "$WORK/serve/jobs" ] && [ -x "$WORK/serve/codec" ] && [ -x "$WORK/forged/forged" ] && [ -x "$WORK/forged/fuzz" ] || no build_programs "see above"
+prog use real & prog use serve & prog confined serve & prog jobs serve & prog codec serve & prog forged forged & prog fuzz forged & prog upload upload & wait
+[ -x "$WORK/real/use" ] && [ -x "$WORK/serve/use" ] && [ -x "$WORK/serve/confined" ] && [ -x "$WORK/serve/jobs" ] && [ -x "$WORK/serve/codec" ] && [ -x "$WORK/forged/forged" ] && [ -x "$WORK/forged/fuzz" ] && [ -x "$WORK/upload/upload" ] || no build_programs "see above"
 sha() { sha256sum "$1" | cut -c1-64; }
 REAL="$(sha "$WORK/real/resid-gpu-host")"; SELF="$(sha "$WORK/self/resid-gpu-host")"; SERVE="$(sha "$WORK/serve/resid-gpu-host")"
 
@@ -134,6 +134,7 @@ done
 # ── Programs (lib/gpu.resid) ────────────────────────────────────────────
 check use "$HERE/use.out" "$WORK/serve/use"
 check jobs "$(says 40)" "$WORK/serve/jobs" 500 10
+check upload "$(says 'all of it: done' "three bytes over a page's end: done" 'past the arena: out of range' 'past the memory: out of range' 'back as it went: true' 'fifteen wrong ones refused: done' 'closed true')" "$WORK/upload/upload"
 check program_confined_uses "$(says 'confined: 1' '[1, 2, 3], closed true')" "$WORK/serve/confined"
 if selected pinned; then
     # Another host in the pinned one's place is not run, and a program

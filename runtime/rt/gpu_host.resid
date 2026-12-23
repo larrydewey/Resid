@@ -341,5 +341,15 @@ pub Int rt_foreign_arena_get(Int h, Int off, Int n) { return rt_shm_get(h, off, 
 @export("resid_foreign_arena_put", "i8(i64,i64,ptr)")
 pub Int rt_foreign_arena_put(Int h, Int off, Int l) { return rt_disp_shm_put(h, off, l, c_list_len(l)); }
 
+// n bytes from byte `from` of an arena to byte `at` of mapped device
+// memory (a handle of vkMapMemory's), both ranges checked. Each byte is
+// read once and goes nowhere else, so what the program changes meanwhile
+// is only what the device sees there: any mix of the old and the new.
+@export("resid_foreign_arena_upload", "i8(i64,i64,i64,i64,i64)")
+pub Int rt_foreign_arena_upload(Int h, Int from, Int m, Int at, Int n) {
+    Int p = if (n > 0) { map_at(m, at, n) } else { 0 };
+    return if (p != 0 && shm_peek(p, h, from, n)) { 1 } else { 0 };
+}
+
 @export("resid_foreign_arena_end", "i8(i64)")
 pub Int rt_foreign_arena_end(Int h) { return rt_disp_shm_free(h); }

@@ -184,7 +184,7 @@ pub Result(Int, ForeignError) vk_destroy_device(VkDeviceFns t, Handle device_) {
 /// `vkGetDeviceQueue`.
 @requires(foreign)
 pub Result(Handle, ForeignError) vk_get_device_queue(VkDeviceFns t, Handle device_, Int queue_family_index, Int queue_index) {
-    Answer a = foreign_call("vkGetDeviceQueue", t.get_device_queue, [arg_handle(device_, vk_kind_device(), false), arg_of(mem_uint(queue_family_index, 4)), arg_of(mem_uint(queue_index, 4)), AOut(8)], [OutHandle {.arg = 3, .at = 0, .kind = vk_kind_queue(), .count = 1, .parent = device_, .shared = true, .size = 0, .from = 0}], EndsNone, false)?;
+    Answer a = foreign_call("vkGetDeviceQueue", t.get_device_queue, [arg_handle(device_, vk_kind_device(), false), arg_uint(queue_family_index, 4), arg_uint(queue_index, 4), AOut(8)], [OutHandle {.arg = 3, .at = 0, .kind = vk_kind_queue(), .count = 1, .parent = device_, .shared = true, .size = 0, .from = 0}], EndsNone, false)?;
     return Ok(get_handle(a.outs[0], 0, vk_kind_queue()));
 }
 
@@ -273,7 +273,7 @@ pub Result(Int, ForeignError) vk_free_memory(VkDeviceFns t, Handle device_, Hand
 /// `vkBindBufferMemory`.
 @requires(foreign)
 pub Result(Int, ForeignError) vk_bind_buffer_memory(VkDeviceFns t, Handle device_, Handle buffer, Handle memory, Int memory_offset) {
-    Answer a = foreign_call("vkBindBufferMemory", t.bind_buffer_memory, [arg_handle(device_, vk_kind_device(), false), arg_handle(buffer, vk_kind_buffer(), false), arg_handle(memory, vk_kind_device_memory(), false), arg_of(mem_int(memory_offset, 8))], [], EndsNone, true)?;
+    Answer a = foreign_call("vkBindBufferMemory", t.bind_buffer_memory, [arg_handle(device_, vk_kind_device(), false), arg_handle(buffer, vk_kind_buffer(), false), arg_handle(memory, vk_kind_device_memory(), false), arg_int(memory_offset, 8)], [], EndsNone, true)?;
     Int r = vk_check("vkBindBufferMemory", a.result)?;
     return Ok(r);
 }
@@ -281,7 +281,7 @@ pub Result(Int, ForeignError) vk_bind_buffer_memory(VkDeviceFns t, Handle device
 /// `vkBindImageMemory`.
 @requires(foreign)
 pub Result(Int, ForeignError) vk_bind_image_memory(VkDeviceFns t, Handle device_, Handle image, Handle memory, Int memory_offset) {
-    Answer a = foreign_call("vkBindImageMemory", t.bind_image_memory, [arg_handle(device_, vk_kind_device(), false), arg_handle(image, vk_kind_image(), false), arg_handle(memory, vk_kind_device_memory(), false), arg_of(mem_int(memory_offset, 8))], [], EndsNone, true)?;
+    Answer a = foreign_call("vkBindImageMemory", t.bind_image_memory, [arg_handle(device_, vk_kind_device(), false), arg_handle(image, vk_kind_image(), false), arg_handle(memory, vk_kind_device_memory(), false), arg_int(memory_offset, 8)], [], EndsNone, true)?;
     Int r = vk_check("vkBindImageMemory", a.result)?;
     return Ok(r);
 }
@@ -289,7 +289,7 @@ pub Result(Int, ForeignError) vk_bind_image_memory(VkDeviceFns t, Handle device_
 /// `vkMapMemory`.
 @requires(foreign)
 pub Result(Handle, ForeignError) vk_map_memory(VkDeviceFns t, Handle device_, Handle memory, Int offset, Int size, Int flags) {
-    Answer a = foreign_call("vkMapMemory", t.map_memory, [arg_handle(device_, vk_kind_device(), false), arg_handle(memory, vk_kind_device_memory(), false), arg_of(mem_int(offset, 8)), arg_of(mem_int(size, 8)), arg_of(mem_flags("VkMemoryMapFlags", flags, 0, 4)), AOut(8)], [OutHandle {.arg = 5, .at = 0, .kind = mapping_kind(), .count = 1, .parent = memory, .shared = false, .size = size, .from = offset}], EndsNone, true)?;
+    Answer a = foreign_call("vkMapMemory", t.map_memory, [arg_handle(device_, vk_kind_device(), false), arg_handle(memory, vk_kind_device_memory(), false), arg_int(offset, 8), arg_int(size, 8), arg_of(mem_flags("VkMemoryMapFlags", flags, 0, 4)), AOut(8)], [OutHandle {.arg = 5, .at = 0, .kind = mapping_kind(), .count = 1, .parent = memory, .shared = false, .size = size, .from = offset}], EndsNone, true)?;
     Int r = vk_check("vkMapMemory", a.result)?;
     return Ok(get_handle(a.outs[0], 0, mapping_kind()));
 }
@@ -394,7 +394,7 @@ pub Result(Int, ForeignError) vk_destroy_semaphore(VkDeviceFns t, Handle device_
 /// `vkWaitSemaphores`; its result, 0 (VK_SUCCESS) or 2 (VK_TIMEOUT).
 @requires(foreign)
 pub Result(Int, ForeignError) vk_wait_semaphores(VkDeviceFns t, Handle device_, VkSemaphoreWaitInfo wait_info, Int timeout) {
-    Answer a = foreign_call("vkWaitSemaphores", t.wait_semaphores, [arg_handle(device_, vk_kind_device(), false), arg_ptr(mem_ptr(enc_vk_semaphore_wait_info(wait_info))), arg_of(mem_int(timeout, 8))], [], EndsNone, true)?;
+    Answer a = foreign_call("vkWaitSemaphores", t.wait_semaphores, [arg_handle(device_, vk_kind_device(), false), arg_ptr(mem_ptr(enc_vk_semaphore_wait_info(wait_info))), arg_int(timeout, 8)], [], EndsNone, true)?;
     Int r = vk_check("vkWaitSemaphores", a.result)?;
     return Ok(r);
 }
@@ -450,7 +450,7 @@ pub Result(Int, ForeignError) vk_end_command_buffer(VkDeviceFns t, Handle comman
 /// `vkCmdFillBuffer`.
 @requires(foreign)
 pub Result(Int, ForeignError) vk_cmd_fill_buffer(VkDeviceFns t, Handle command_buffer, Handle dst_buffer, Int dst_offset, Int size, Int data) {
-    Answer a = foreign_call("vkCmdFillBuffer", t.cmd_fill_buffer, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_handle(dst_buffer, vk_kind_buffer(), false), arg_of(mem_int(dst_offset, 8)), arg_of(mem_int(size, 8)), arg_of(mem_uint(data, 4))], [], EndsNone, false)?;
+    Answer a = foreign_call("vkCmdFillBuffer", t.cmd_fill_buffer, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_handle(dst_buffer, vk_kind_buffer(), false), arg_int(dst_offset, 8), arg_int(size, 8), arg_uint(data, 4)], [], EndsNone, false)?;
     return Ok(0);
 }
 
@@ -478,7 +478,7 @@ pub Result(Int, ForeignError) vk_cmd_bind_pipeline(VkDeviceFns t, Handle command
 /// `vkCmdDispatch`.
 @requires(foreign)
 pub Result(Int, ForeignError) vk_cmd_dispatch(VkDeviceFns t, Handle command_buffer, Int group_count_x, Int group_count_y, Int group_count_z) {
-    Answer a = foreign_call("vkCmdDispatch", t.cmd_dispatch, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_of(mem_uint(group_count_x, 4)), arg_of(mem_uint(group_count_y, 4)), arg_of(mem_uint(group_count_z, 4))], [], EndsNone, false)?;
+    Answer a = foreign_call("vkCmdDispatch", t.cmd_dispatch, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_uint(group_count_x, 4), arg_uint(group_count_y, 4), arg_uint(group_count_z, 4)], [], EndsNone, false)?;
     return Ok(0);
 }
 
@@ -492,7 +492,7 @@ pub Result(Int, ForeignError) vk_cmd_begin_rendering(VkDeviceFns t, Handle comma
 /// `vkCmdDraw`.
 @requires(foreign)
 pub Result(Int, ForeignError) vk_cmd_draw(VkDeviceFns t, Handle command_buffer, Int vertex_count, Int instance_count, Int first_vertex, Int first_instance) {
-    Answer a = foreign_call("vkCmdDraw", t.cmd_draw, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_of(mem_uint(vertex_count, 4)), arg_of(mem_uint(instance_count, 4)), arg_of(mem_uint(first_vertex, 4)), arg_of(mem_uint(first_instance, 4))], [], EndsNone, false)?;
+    Answer a = foreign_call("vkCmdDraw", t.cmd_draw, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_uint(vertex_count, 4), arg_uint(instance_count, 4), arg_uint(first_vertex, 4), arg_uint(first_instance, 4)], [], EndsNone, false)?;
     return Ok(0);
 }
 
@@ -506,7 +506,7 @@ pub Result(Int, ForeignError) vk_cmd_end_rendering(VkDeviceFns t, Handle command
 /// `vkCmdPushConstants`.
 @requires(foreign)
 pub Result(Int, ForeignError) vk_cmd_push_constants(VkDeviceFns t, Handle command_buffer, Handle layout, Int stage_flags, Int offset, List(UInt(8)) values) {
-    Answer a = foreign_call("vkCmdPushConstants", t.cmd_push_constants, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_handle(layout, vk_kind_pipeline_layout(), false), arg_of(mem_flags("VkShaderStageFlags", stage_flags, 2147483647, 4)), arg_of(mem_uint(offset, 4)), arg_of(mem_count("size", -1, [values.len()], [false], false, 4)), arg_ptr(mem_list(mem_blob(values, 1)))], [], EndsNone, false)?;
+    Answer a = foreign_call("vkCmdPushConstants", t.cmd_push_constants, [arg_handle(command_buffer, vk_kind_command_buffer(), false), arg_handle(layout, vk_kind_pipeline_layout(), false), arg_of(mem_flags("VkShaderStageFlags", stage_flags, 2147483647, 4)), arg_uint(offset, 4), arg_of(mem_count("size", -1, [values.len()], [false], false, 4)), arg_ptr(mem_list(mem_blob(values, 1)))], [], EndsNone, false)?;
     return Ok(0);
 }
 

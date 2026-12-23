@@ -1,0 +1,42 @@
+// Bytes from an arena to a device's memory and back (host/upload.resid).
+import "gpu.resid";
+import "gpu_wire.resid";
+
+type Did = { GpuArena a; Str how; };
+
+@requires(gpu)
+Result(Did, GpuError) ask(Gpu g, GpuArena a, GpuCmd c) {
+    GpuDone d = gpu_wait(g, gpu_submit(g, Some(a), [c])?, 5000)?;
+    Some(b) = d.arena;
+    return Ok(Did {.a = b, .how = match (d.fault) { None => "done", Some(f) => f.why }});
+}
+
+List(UInt(8)) mixed(Int i, ListBuf(UInt(8)) b) { return if (i >= 8192) { b.finish() } else { mixed(i + 1, b.push((UInt(8))((i * 7 + i / 256) & 255))) }; }
+
+Bool same(List(UInt(8)) a, Int i, List(UInt(8)) b, Int j, Int n) { return n <= 0 || (a[i] == b[j] && same(a, i + 1, b, j + 1, n - 1)); }
+
+@requires(gpu)
+Result(Int, GpuError) go() {
+    Gpu g = gpu_open()?;
+    ListBuf(UInt(8)) none = ListBuf();
+    List(UInt(8)) all = mixed(0, none);
+    GpuArena a = gpu_put(gpu_arena(g, 8192)?, 0, all)?;
+    Did u = ask(g, a, CmdUpload(GpuUpload {.from = 0, .buf = 1, .at = 0, .bytes = 8192}))?;
+    println("all of it: " + u.how);
+    Did v = ask(g, u.a, CmdUpload(GpuUpload {.from = 100, .buf = 1, .at = 4095, .bytes = 3}))?;
+    println("three bytes over a page's end: " + v.how);
+    Did w = ask(g, v.a, CmdUpload(GpuUpload {.from = 8190, .buf = 1, .at = 0, .bytes = 3}))?;
+    println("past the arena: " + w.how);
+    Did x = ask(g, w.a, CmdUpload(GpuUpload {.from = 0, .buf = 1, .at = 8190, .bytes = 3}))?;
+    println("past the memory: " + x.how);
+    Did y = ask(g, x.a, CmdDownload(GpuDownload {.buf = 1, .at = 0, .to = 0, .bytes = 8192}))?;
+    List(UInt(8)) back = gpu_get(y.a, 0, 8192)?;
+    println(f"back as it went: {same(back, 0, all, 0, 4095) && same(back, 4095, all, 100, 3) && same(back, 4098, all, 4098, 4094)}");
+    Did z = ask(g, y.a, CmdUpload(GpuUpload {.from = 0, .buf = 2, .at = 0, .bytes = 1}))?;
+    println("fifteen wrong ones refused: " + z.how);
+    println(f"closed {gpu_close(g)}");
+    return Ok(0);
+}
+
+@requires(gpu)
+Int main() { return match (go()) { Ok(x) => x, Err(e) => if (println(gpu_error_text(e))) { 1 } else { 1 } }; }

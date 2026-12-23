@@ -767,7 +767,9 @@ class Gen:
             return f'arg_handle({v}, {self.hk(k.of)}, {"true" if p.optional or p.noauto else "false"})'
         if k.k == "float":
             return f"ANum(float32_bits({v}))"
-        return f"arg_of({self.enc(k, v, p)})"
+        m = self.enc(k, v, p)
+        # A plain number needs no bytes on the way.
+        return re.sub(r"^mem_(u?int)\(", r"arg_\1(", m) if re.match(r"mem_u?int\(", m) else f"arg_of({m})"
 
     def command(self, c, o):
         ps = self.reg.params(c)
