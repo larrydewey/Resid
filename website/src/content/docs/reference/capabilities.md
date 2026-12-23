@@ -25,6 +25,7 @@ therefore enters a program only at `main` or a `test` block.
 | `clock` | the `clock` provider and `lib/clock.resid` |
 | `device` | the `device` provider: kernel devices through descriptors from `lib/dev/` ([device access](/Resid/reference/devices/)) |
 | `display` | the display builtins (`resid_disp_*`): the window-server connection, its bytes and descriptors, shared memory and waiting (no modes) |
+| `gpu` | a graphics processor, through `lib/gpu.resid`; the program starts the pinned GPU host for it, with no `process` or `filesystem` grant |
 | `foreign` | calls into a shared C library, which only the GPU host in `lib/host/` may make (no modes) |
 | `native_<m>` | calls into [native module](/Resid/reference/native-modules/) `m` (no modes) |
 | `declassify` | `declassify(s, "reason")`: publishing a [secret value](/Resid/reference/secrets/) (no modes); each call is recorded on the graph with its reason |
@@ -43,7 +44,8 @@ whose `write` is true). An unknown family
 or mode is an error (`E0213`).
 
 `network(readonly)` covers connecting out, listening on 127.0.0.1,
-accepting, sending and receiving. Binding a listener other machines can
+accepting, sending and receiving. `gpu(readonly)` covers opening a
+device (which starts its host process), asking what it is and closing it. Binding a listener other machines can
 reach (`resid_tcp_listen_at`, `http_listen_at`) is the one network write.
 
 `display`, `foreign`, `declassify`, `provision`, `assume` and `native_<m>` have no modes at all:

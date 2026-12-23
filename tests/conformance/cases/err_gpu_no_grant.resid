@@ -1,0 +1,3 @@
+import "gpu.resid";
+// Opening a device is an effect.
+Int main() { return match (gpu_open()) { Ok(_) => 0, Err(_) => 1 }; }

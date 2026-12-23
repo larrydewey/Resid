@@ -27,6 +27,37 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzo. Programs reach the GPU host (2026-12-23)
+
+Phase P4 of `PLAN-gpu-host.md`. `lib/gpu.resid` opens a device, makes arenas
+and submits commands; the compiler starts the launcher first in `main` and
+pins the host's SHA-256. The two processes share a ring in sealed memory and
+neither believes the other. Commands are encoded and decoded by generated
+code (`tools/resid-gpugen`); the host checks each and answers "not supported
+yet", as running them is phase P5, after the phase P6 gate measures the wire.
+
+Found on the way, by reading before testing: "hung" was first 10 seconds
+from a submission, which would have ended a host with a long queue it was
+working through (now: with work pending and nothing completed), and giving
+back an arena with every submission slot taken lost the device (one slot is
+now the runtime's own). In the tests: the first false read counts were
+caught only because the same mode also repeated a completion; they now go
+through a filled ring, where the count itself is what is wrong.
+
+The suites found one more: the new builtins had no integrity label, so a
+program with both a GPU and keys was refused (`ct`'s surface check). The
+labels suite now reads the table they are declared in.
+
+Checked: fixed point and a clean boot; gpu 71/0 (lavapipe), foreign 30/0,
+conformance 1022/9, ct 108/0, attest 95/0, labels 14/0, reduce 29/0, lsp
+20/0, http 6/0, ledger 27/0, graph 1453/1, pkg 130/1, own 32/1 (the nine
+conformance cases again), provenance 70/0. On the build before the label
+fix, which changed no runtime code: runtime 140/0, crypto 21930/0, tls
+266/0, ml 1949/0, regex, devgen 17/1, device 62/20 (7 skipped), and
+`tests/own/fuzz.sh` on 300 new seeds each plain, `-j` and `-J`, no
+disagreement. The failures are the ones v0.17.0 has in the same container.
+Not checked: a hardware driver, NVIDIA, a kernel with Yama, AArch64, spdm.
+
 ### 0zzn. The GPU host starts and locks itself down (2026-12-23)
 
 Phase P3 of `PLAN-gpu-host.md`. A launcher forked before `main` starts the

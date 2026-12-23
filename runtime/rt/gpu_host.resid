@@ -12,7 +12,9 @@ import "sys.resid";
 import "proc.resid";
 import "native.resid";
 import "bytelist.resid";
+import "shm.resid";
 import "gpu_launch.resid";
+import "gpu_ring.resid";
 
 // ─── Phase A: before the driver is loaded ────────────────────────────
 // First in main of a program that calls resid_foreign_lockdown
@@ -263,3 +265,81 @@ Bool gh_send(Int p, Int i, Int n) {
     if (r == 0 - 4) { return gh_send(p, i, n); }
     return r > 0 && gh_send(p, i + r, n);
 }
+
+// ─── The rings and the arenas ────────────────────────────────────────
+// The program's memory comes as a descriptor beside an empty frame (kind
+// 2 the rings, 3 an arena), made and sealed by the launcher; this side
+// checks that for itself (shm_adopt). A program that breaks the protocol
+// has lost its host, which exits (125).
+Int gh_ends() { return resid_raw_global("rt_gpu_host", 72); }   // the commands' end, the completions' end, the ring's handle
+
+// The descriptor of the next frame, which must be of kind k: -1 at the
+// program's end or for its closing frame.
+Int gh_pass(Int k) {
+    Int h = resid_raw_tls("gh_frame", 8);
+    Int n = gl_recv(3, h, 8, hs_deadline(3600000));
+    if (n < 0 && hs_poll(3, 1, hs_deadline(1)) == 0) { return gh_pass(k); }   // an hour without a word
+    Int fd = ld64(gl_got() + 8);
+    if (n == 8 && ld64(gl_got()) > 0 && ld32(h) == 0 && ld32(h + 4) == k && fd >= 0) { return fd; }
+    Bool over = n <= 0 || (n == 8 && ld32(h) == 0 && ld32(h + 4) == 1);
+    return if (over) { 0 - 1 } else { native_child_exit(125) };
+}
+
+// Wait for the rings: false when the program ended instead.
+@export("resid_foreign_rings", "i8()")
+pub Int rt_foreign_rings() {
+    if (ld64(gh_ends() + 64) != 0) { return 0; }
+    Int fd = gh_pass(2);
+    if (fd < 0) { return 0; }
+    Int s = shm_adopt(fd, gr_size());
+    if (s == 0) { return native_child_exit(125); }
+    return st64(gh_ends() + 64, s) + gr_end(gh_ends(), s, 0) + gr_end(gh_ends() + 32, s, 1) + 1;
+}
+
+// The next record, header and all, or an empty list when none came for
+// `ms`. The program's end needs no answer here: the launcher ends the host.
+@export("resid_foreign_next", "ptr(i64)")
+pub Int rt_foreign_next(Int ms) {
+    Int h = resid_raw_tls("gh_head", 16);
+    if (ld64(gh_ends() + 64) == 0) { return native_child_exit(125); }
+    Int n = gr_next(gh_ends(), h, rt_clock_monotonic_ns() + clamp(ms, 0, 86400000) * 1000000);
+    if (n < 0) { return native_child_exit(125); }
+    if (n == 0) { return bl_hdr(0, 0 - 1, 0, 4); }
+    Int f = bl_flat_new(n, 4);
+    // The header as it was checked, not read a second time.
+    _ = mcopy(f + 24, h, 16);
+    if (!gr_get(gh_ends(), 16, f + 40, n - 16) || !gr_take(gh_ends(), n)) { return native_child_exit(125); }
+    _ = st64(f, n) + st64(f + 16, n);
+    return bl_hdr(n, 0 - 1, f, 4);
+}
+
+// Complete a ticket: how it went (gpu.resid, gp_complete), the command at
+// fault, and the timeline.
+@export("resid_foreign_done", "i8(i64,i64,i64,i64)")
+pub Int rt_foreign_done(Int ticket, Int status, Int at, Int value) {
+    Int b = resid_raw_tls("gh_done", 32);
+    _ = st64(b, status) + st64(b + 8, at) + st64(b + 16, value) + st64(b + 24, 0);
+    if (ld64(gh_ends() + 64) == 0) { return native_child_exit(125); }
+    // The program reads each completion before it has more than 48 out.
+    Int r = gr_put(gh_ends() + 32, 1, ticket, b, 32, 0, 0, rt_clock_monotonic_ns() + 10000000000);
+    return if (r == 1) { 1 } else { native_child_exit(125) };
+}
+
+// The arena whose record was just read, of n bytes: its handle, or 0 when
+// it cannot be mapped.
+@export("resid_foreign_arena", "i64(i64)")
+pub Int rt_foreign_arena(Int n) {
+    Int fd = gh_pass(3);
+    return if (fd < 0) { native_child_exit(125) } else { shm_adopt(fd, n) };
+}
+
+// Bytes [off, off + n) of an arena, copied out; none when they are not in
+// it.
+@export("resid_foreign_arena_get", "ptr(i64,i64,i64)")
+pub Int rt_foreign_arena_get(Int h, Int off, Int n) { return rt_shm_get(h, off, n, 4); }
+
+@export("resid_foreign_arena_put", "i8(i64,i64,ptr)")
+pub Int rt_foreign_arena_put(Int h, Int off, Int l) { return rt_disp_shm_put(h, off, l, c_list_len(l)); }
+
+@export("resid_foreign_arena_end", "i8(i64)")
+pub Int rt_foreign_arena_end(Int h) { return rt_disp_shm_free(h); }

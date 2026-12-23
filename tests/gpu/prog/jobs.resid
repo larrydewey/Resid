@@ -1,0 +1,34 @@
+// Four jobs at a time, each with a device of its own, through the one
+// launcher: args 1 submissions a job, args 2 rounds. Says how many jobs
+// had every byte come back.
+import "gpu.resid";
+import "gpu_wire.resid";
+@requires(gpu)
+Result(Int, GpuError) turns(Gpu g, GpuArena a, Int n) {
+    if (n <= 0) { return Ok(if (gpu_close(g)) { 1 } else { 0 }); }
+    GpuArena b = gpu_put(a, n % 4000, [1, 2, 3])?;
+    GpuTicket t = gpu_submit(g, Some(b), [])?;
+    GpuDone d = gpu_wait(g, t, 5000)?;
+    Some(c) = d.arena;
+    List(UInt(8)) x = gpu_get(c, n % 4000, 3)?;
+    return if ((Int) x[2] == 3) { turns(g, c, n - 1) } else { Ok(-1) };
+}
+@requires(gpu)
+Int job(Int n) { return match (gpu_open()) { Err(e) => if (println(gpu_error_text(e))) { 0 } else { 0 }, Ok(g) => match (gpu_arena(g, 4096)) { Err(_) => 0, Ok(a) => match (turns(g, a, n)) { Ok(v) => v, Err(e) => if (println(gpu_error_text(e))) { 0 } else { 0 } } } }; }
+@requires(gpu)
+Int round(Int left, Int n, Int acc) {
+    if (left <= 0) { return acc; }
+    Result(Int, RegionError) a = spawn (gpu) { return job(n); };
+    Result(Int, RegionError) b = spawn (gpu) { return job(n); };
+    Result(Int, RegionError) c = spawn (gpu) { return job(n); };
+    Result(Int, RegionError) d = spawn (gpu) { return job(n); };
+    Int s = v(a) + v(b) + v(c) + v(d);
+    return round(left - 1, n, acc + s);
+}
+Int v(Result(Int, RegionError) r) { return match (r) { Ok(x) => x, Err(_) => 0 }; }
+@requires(gpu, args)
+Int main() {
+    Int n = str_parse_int(args.get(1));
+    println(f"{round(str_parse_int(args.get(2)), n, 0)}");
+    return 0;
+}

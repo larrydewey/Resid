@@ -1,0 +1,3 @@
+// Only lib/gpu.resid reaches the runtime's GPU entries.
+@requires(gpu(readonly))
+Int main() { return resid_gpu_open(1000)[0]; }

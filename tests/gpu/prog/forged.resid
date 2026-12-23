@@ -1,0 +1,40 @@
+// A program whose GPU host lies (tests/gpu/host/forger.c): mode args.get(1).
+import "gpu.resid";
+import "gpu_wire.resid";
+
+List(GpuCmd) say(Int mode, Int n, ListBuf(GpuCmd) acc) { return if (n <= 0) { acc.finish() } else { say(mode, n - 1, acc.push(CmdDropBuffer(GpuDropBuffer {.buf = mode}))) }; }
+
+Str done(Result(GpuDone, GpuError) r) {
+    return match (r) { Err(e) => gpu_error_text(e), Ok(d) => match (d.fault) { None => "done", Some(f) => f"command {f.at}: " + f.why } };
+}
+
+// More, up to n times 400 KB, until one fails: some lies show only when
+// the ring has been filled.
+@requires(gpu)
+Str more(Gpu g, List(GpuCmd) cs, Int n) {
+    Str r = match (gpu_submit(g, None, cs)) { Err(e) => gpu_error_text(e), Ok(t) => done(gpu_wait(g, t, 20000)) };
+    return if (r != "done" || n <= 1) { r } else { more(g, cs, n - 1) };
+}
+
+@requires(gpu)
+Result(Str, GpuError) once(Int mode) {
+    Gpu g = gpu_open()?;
+    GpuArena a = gpu_arena(g, 64)?;
+    GpuTicket t0 = gpu_submit(g, None, [])?;
+    Str first = done(gpu_wait(g, t0, 5000));
+    GpuTicket t = gpu_submit(g, Some(a), say(mode, 1, ListBuf()))?;
+    Str r1 = done(gpu_wait(g, t, 20000));
+    Str r2 = more(g, say(mode, 50000, ListBuf()), 8);
+    Str kept = match (gpu_put(a, 0, [1])) { Ok(_) => "an arena given away still works", Err(_) => "" };
+    Bool c = gpu_close(g);
+    return Ok(first + " / " + r1 + " / " + r2 + (if (c) { " / closed" } else { " / lost at close" }) + kept);
+}
+
+@requires(gpu, args)
+Int main() {
+    Int mode = str_parse_int(args.get(1));
+    println(match (once(mode)) { Ok(s) => s, Err(e) => gpu_error_text(e) });
+    // And the program can go on, with another host.
+    println(match (once(0)) { Ok(s) => s, Err(e) => gpu_error_text(e) });
+    return 0;
+}

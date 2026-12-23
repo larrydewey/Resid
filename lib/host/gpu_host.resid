@@ -1,15 +1,12 @@
 // The GPU host (PLAN-gpu-host.md): the process that runs the graphics
 // driver for a program, started and confined by the runtime
 // (runtime/rt/gpu_launch.resid, gpu_host.resid). Started by hand it exits.
-//
-//   residc <RESID_HOME>/lib/host/gpu_host.resid --target x86_64-linux-hosted -o resid-gpu-host
-//
-// It takes one command so far, the end; the others are phases P4 and P5.
+// tools/gpu/build-host.sh builds it where the compiler looks for it.
 import "boot.resid";
+import "serve.resid";
 
 @requires(foreign)
 Int main() {
     Int st = host_report(host_boot());
-    if (st != 0) { return st; }
-    return if (frame_recv(0).kind == frame_close()) { 0 } else { 125 };
+    return if (st != 0) { st } else { host_serve() };
 }

@@ -259,6 +259,16 @@ exec "$SCRIPT_DIR/stage2.bin" "$@"
 WRAPPER_EOF
 chmod +x "${OUT}/residc"
 ok "residc wrapper written"
+
+# The GPU host links the system C library, so a machine without its
+# development files has none, and only programs that open a GPU miss it.
+step "GPU host (tools/gpu/build-host.sh)"
+if "${SCRIPT_DIR}/tools/gpu/build-host.sh" "${OUT}" "${OUT}/stage2.bin" > "${OUT}/gpu-host.log" 2>&1; then
+    ok "resid-gpu-host written"
+else
+    rm -f "${OUT}/resid-gpu-host"
+    ok "none: $(tail -n 2 "${OUT}/gpu-host.log" | head -n 1) (programs that use lib/gpu.resid do not build)"
+fi
 refresh_install
 
 echo ""

@@ -5,6 +5,10 @@
 # machine's Vulkan driver, and against one with no driver that makes the
 # system calls a test asks for (host/selftest.resid).
 #
+# Then programs of their own (tests/gpu/prog, through lib/gpu.resid): against
+# the real host, one that lies (host/forger.c), and the host's half of the
+# wire against a program that breaks the protocol.
+#
 # Usage: tests/gpu/run.sh [-c COMPILER] [FILTER...]
 #
 # The real host's cases are skipped without a Vulkan driver, the
@@ -30,8 +34,9 @@ elif [ -z "${RESID_SIGNING_KEY:-}" ]; then
 fi
 CC="$(command -v clang-22 || command -v clang)"
 HERE="$ROOT/tests/gpu"
+"$ROOT/tools/resid-gpugen" --check || exit 1
 RT="${RESID_RT:-$ROOT/build/boot}"
-mkdir -p "$WORK/home" "$WORK/real" "$WORK/self" "$WORK/bare"
+mkdir -p "$WORK/home" "$WORK/real" "$WORK/self" "$WORK/bare" "$WORK/serve" "$WORK/forged"
 cp -r "$ROOT/lib" "$WORK/home/lib"
 cp "$HERE"/host/*.resid "$WORK/home/lib/host/"
 sed '/if (!resid_foreign_lockdown(/d' "$ROOT/lib/host/boot.resid" > "$WORK/home/lib/host/boot_plain.resid"
@@ -62,14 +67,25 @@ says() { local f; f="$(mktemp "$WORK/want.XXXXXX")"; printf '%s\n' "$@" > "$f"; 
 # ── Builds, side by side ────────────────────────────────────────────────
 host() { "$COMPILER" "$RESID_HOME/lib/host/$1.resid" --target x86_64-linux-hosted -o "$2" > "$WORK/$1.log" 2>&1; }
 host gpu_host "$WORK/real/resid-gpu-host" & host selftest "$WORK/self/resid-gpu-host" & host validate "$WORK/validate" &
+host server "$WORK/serve/resid-gpu-host" & "$CC" -O2 -w "$HERE/host/forger.c" -o "$WORK/forged/resid-gpu-host" > "$WORK/forger.log" 2>&1 &
 "$CC" -O2 -w -Wno-override-module "$HERE/launch.c" "$RT/rt.ll" -o "$WORK/launch" -lm -lpthread > "$WORK/launch.log" 2>&1 & wait
-for b in real/resid-gpu-host:gpu_host self/resid-gpu-host:selftest validate:validate launch:launch; do
+for b in real/resid-gpu-host:gpu_host self/resid-gpu-host:selftest validate:validate launch:launch serve/resid-gpu-host:server forged/resid-gpu-host:forger; do
     [ -x "$WORK/${b%:*}" ] || no "build_${b#*:}" "$(grep -m1 -A2 error "$WORK/${b#*:}.log")"
 done
 [ "$fail" = 0 ] || { echo "gpu: $pass passed, $fail failed, $skip skipped"; exit 1; }
-cp "$WORK/launch" "$WORK/real/"; cp "$WORK/launch" "$WORK/self/"; cp "$WORK/launch" "$WORK/bare/"
+cp "$WORK/launch" "$WORK/real/"; cp "$WORK/launch" "$WORK/self/"; cp "$WORK/launch" "$WORK/bare/"; cp "$WORK/launch" "$WORK/serve/"
+# Programs, each pinning the host of the RESID_HOME it is built in.
+prog() { # NAME HOST-DIRECTORY
+    RESID_HOME="$WORK/$2" "$COMPILER" "$HERE/prog/$1.resid" -o "$WORK/$2/$1" > "$WORK/$2-$1.log" 2>&1 || no "build_$2_$1" "$(grep -m1 -A2 error "$WORK/$2-$1.log")"
+}
+for d in real serve forged; do
+    ln -s "$WORK/home/lib" "$WORK/$d/lib"
+    for f in "$RT"/rt*.ll; do ln -s "$f" "$WORK/$d/"; done
+done
+prog use real & prog use serve & prog confined serve & prog jobs serve & prog codec serve & prog forged forged & prog fuzz forged & wait
+[ -x "$WORK/real/use" ] && [ -x "$WORK/serve/use" ] && [ -x "$WORK/serve/confined" ] && [ -x "$WORK/serve/jobs" ] && [ -x "$WORK/serve/codec" ] && [ -x "$WORK/forged/forged" ] && [ -x "$WORK/forged/fuzz" ] || no build_programs "see above"
 sha() { sha256sum "$1" | cut -c1-64; }
-REAL="$(sha "$WORK/real/resid-gpu-host")"; SELF="$(sha "$WORK/self/resid-gpu-host")"
+REAL="$(sha "$WORK/real/resid-gpu-host")"; SELF="$(sha "$WORK/self/resid-gpu-host")"; SERVE="$(sha "$WORK/serve/resid-gpu-host")"
 
 # ── Starting one ────────────────────────────────────────────────────────
 A_HOST="$(says 'a host' 'closed: exit 0')"
@@ -106,13 +122,54 @@ orphan program_killed - x
 check calls "$HERE/calls.out" "$WORK/self/launch" "$SELF" calls
 check calls_that_kill "$HERE/killed.out" "$WORK/self/launch" "$SELF" killed
 
+# ── The wire ────────────────────────────────────────────────────────────
+check codec "$HERE/codec.out" "$WORK/serve/codec"
+# A program that breaks the protocol, and random commands and rings.
+check hostile_program "$HERE/hostile.out" "$WORK/serve/launch" "$SERVE" hostile
+for seed in 1 "$((RANDOM + 2))"; do
+    [ "$seed" = 1 ] || echo "     (seed $seed)"
+    check "hostile_random_$([ "$seed" = 1 ] && echo fixed || echo new)" "$(says 'random commands: all answered' 'random rings: 40 of 40, ended another way: 0')" "$WORK/serve/launch" "$SERVE" hostile_random - "$seed"
+done
+
+# ── Programs (lib/gpu.resid) ────────────────────────────────────────────
+check use "$HERE/use.out" "$WORK/serve/use"
+check jobs "$(says 40)" "$WORK/serve/jobs" 500 10
+check program_confined_uses "$(says 'confined: 1' '[1, 2, 3], closed true')" "$WORK/serve/confined"
+if selected pinned; then
+    # Another host in the pinned one's place is not run, and a program
+    # with none to pin is not built.
+    mkdir "$WORK/swapped" "$WORK/none"; cp "$WORK/serve/confined" "$WORK/swapped/"; cp "$WORK/forged/resid-gpu-host" "$WORK/swapped/"
+    ln -s "$WORK/home/lib" "$WORK/none/lib"; ln -s "$RT/rt.ll" "$WORK/none/"
+    check pinned "$(says 'confined: 1' 'no GPU host: the host file is not the one this program was built with')" "$WORK/swapped/confined"
+    RESID_HOME="$WORK/none" "$COMPILER" "$HERE/prog/confined.resid" -o "$WORK/none/p" > "$WORK/none.log" 2>&1
+    grep -q "there is no GPU host to pin at .*tools/gpu/build-host.sh builds it" "$WORK/none.log" && ok pinned_none || no pinned_none "$(tail -n 1 "$WORK/none.log")"
+    python3 -I -c 'import sys; sys.exit(b"hgpu-host" + b"X " + bytes.fromhex(sys.argv[2]) not in open(sys.argv[1], "rb").read())' "$WORK/serve/confined.resid-prov.cbor" "$SERVE" && ok pinned_recorded || no pinned_recorded "not in the provenance record"
+fi
+# A host that lies: the device is lost, and the program goes on with
+# another. Mode 0 tells the truth.
+lie() {
+    local o; o="$(timeout 60 "$WORK/forged/forged" "$1" 2>&1)" || { echo "exit $?: $o"; return; }
+    [ "$1" = 0 ] && local want='done / done / done / closed' || local want='done / *the GPU device is lost / lost at close'
+    # shellcheck disable=SC2053
+    [[ "${o%%$'\n'*}" == $want && "${o#*$'\n'}" == 'done / done / done / closed' ]] || echo "$o"
+}
+export -f lie; export WORK
+LIES="$(sed -n 's/^        case \([0-9]*\):.*/\1/p' "$HERE/host/forger.c") 35 36 37 38"
+[ "$(echo $LIES | wc -w)" -ge 38 ] || no lies "only: $LIES"
+if selected lie; then
+    for m in $LIES; do echo "$m"; done | xargs -P 8 -I{} bash -c 'lie {} > "$WORK/lie.{}"'
+    for m in $LIES; do [ -s "$WORK/lie.$m" ] && no "lie_$m" "$(cat "$WORK/lie.$m")" || ok "lie_$m"; done
+fi
+check fuzz_host "$(says 'all rounds: true' 'some lost: true')" "$WORK/forged/fuzz" 40
+
 # ── The real one ────────────────────────────────────────────────────────
 READY="$(says 'ready: Vulkan 1.3 or later yes, a name yes' 'threads: more than one yes, all confined yes' 'closed: exit 0')"
 timeout 60 "$WORK/validate" > "$WORK/plain" 2>&1
 if [ "$(tail -n 1 "$WORK/plain")" != started ]; then
-    for n in real_host real_host_unprivileged validation; do skipped "$n" "no Vulkan driver: $(tail -n 1 "$WORK/plain")"; done
+    for n in real_host real_host_unprivileged real_host_used validation; do skipped "$n" "no Vulkan driver: $(tail -n 1 "$WORK/plain")"; done
 else
     check real_host "$READY" "$WORK/real/launch" "$REAL" ready
+    check real_host_used "$HERE/use.out" "$WORK/real/use"
     if [ "$(id -u)" = 0 ] && command -v setpriv > /dev/null; then
         # Not root, the host is non-dumpable from its first instruction.
         chmod 755 "$WORK" "$WORK/real"
