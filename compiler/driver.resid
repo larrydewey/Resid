@@ -5834,11 +5834,60 @@ List(Str) secret_mode_call(Bool sec) { return if (sec) { ["  %sm = call i8 @resi
 // The process entry alone, around whichever @main the program defines (a
 // test binary's is generated).
 List(Str) start_entry_ir() {
+    if (tgt_hosted()) { return hosted_entry_ir(); }
     Str nl = "\\0A";
     Str x86 = "xor %ebp, %ebp" + nl + "mov %rsp, %rdi" + nl + "lea _DYNAMIC(%rip), %rsi" + nl + "and $$-16, %rsp" + nl + "call resid_start" + nl + "call main" + nl + "mov %eax, %edi" + nl + "mov $$231, %eax" + nl + "syscall" + nl + "hlt";
     Str a64 = "mov x29, #0" + nl + "mov x30, #0" + nl + "mov x0, sp" + nl + "adrp x1, _DYNAMIC" + nl + "add x1, x1, :lo12:_DYNAMIC" + nl + "and sp, x0, #-16" + nl + "bl resid_start" + nl + "bl main" + nl + "mov x8, #94" + nl + "svc #0" + nl + "udf #0";
     Str st = if (tgt_a64()) { a64 } else { x86 };
     return ["declare void @resid_start(ptr, ptr)", "define void @_start() naked noinline nounwind {", "  call void asm sideeffect \"" + st + "\", \"~{memory}\"()", "  unreachable", "}", "@llvm.compiler.used = appending global [2 x ptr] [ptr @main, ptr @resid_start], section \"llvm.metadata\""];
+}
+
+// The hosted target's entry: the C library calls main. The program's own
+// (host_main_line) runs inside it.
+List(Str) hosted_entry_ir() {
+    return ["declare void @resid_start_hosted(i64, ptr, ptr)", "define i32 @main(i32 %argc, ptr %argv, ptr %envp) {", "entry:", "  %n = sext i32 %argc to i64", "  call void @resid_start_hosted(i64 %n, ptr %argv, ptr %envp)", "  %r = call i32 @resid_hosted_main()", "  ret i32 %r", "}"];
+}
+
+// Hidden visibility for the hosted target's symbols, so nothing the C
+// library or a driver imports resolves to one of ours; and the main every
+// other pass knows becomes the one hosted_entry_ir's calls.
+Str host_line(Str l) {
+    if (str_starts_with(l, "define i32 @main() ")) { return "define internal i32 @resid_hosted_main() " + str_slice(l, 19, str_len(l)); }
+    if (str_starts_with(l, "define i32 @main(")) { return l; }
+    if (str_starts_with(l, "define ")) { return "define " + host_hide(str_slice(l, 7, str_len(l))); }
+    Int eq = if (str_starts_with(l, "@") && !str_starts_with(l, "@llvm.")) { str_index_of(l, " = ", 0) } else { 0 - 1 };
+    return if (eq < 0) { l } else { str_slice(l, 0, eq + 3) + host_hide(str_slice(l, eq + 3, str_len(l))) };
+}
+
+// `hidden` after the linkage; a local or external symbol stays.
+Str host_hide(Str r) {
+    if (str_starts_with(r, "internal ") || str_starts_with(r, "private ") || str_starts_with(r, "external ") || str_starts_with(r, "hidden ")) { return r; }
+    if (str_starts_with(r, "linkonce_odr ")) { return "linkonce_odr hidden " + str_slice(r, 13, str_len(r)); }
+    return "hidden " + r;
+}
+
+// The names a hosted program may not define (E0315): what hosted.resid
+// imports, what LLVM calls by itself, and the C library's allocator. Any
+// other C name a program defines is hidden and touches nothing.
+Bool host_reserved(Str n) {
+    List(Str) names = ["getauxval", "fork", "pthread_attr_init", "pthread_attr_setstack", "pthread_attr_destroy", "pthread_create", "pthread_join", "dlopen", "dlsym", "dlclose", "dlerror", "memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen", "malloc", "calloc", "realloc", "free", "aligned_alloc", "posix_memalign", "exit", "abort", "atexit", "environ"];
+    return names.contains(n) || str_starts_with(n, "__libc_") || str_starts_with(n, "_dl_");
+}
+
+// The reserved names the module defines.
+List(Str) host_clashes(List(Str) ls, Int i, List(Str) acc) {
+    if (i >= ls.len()) { return acc; }
+    Str l = ls[i];
+    Int at = if (str_starts_with(l, "define ")) { str_index_of(l, " @", 0) } else { 0 - 1 };
+    Int lp = if (at < 0) { 0 - 1 } else { str_index_of(l, "(", at) };
+    Str nm = if (lp < 0) { "" } else { str_slice(l, at + 2, lp) };
+    return host_clashes(ls, i + 1, if (nm != "" && host_reserved(nm)) { acc.concat([nm]) } else { acc });
+}
+
+Str host_hidden(List(Str) ls, Int i, StrBuf acc) {
+    if (i >= ls.len()) { return acc.finish(); }
+    StrBuf a = acc.push(host_line(ls[i]));
+    return host_hidden(ls, i + 1, if (i + 1 < ls.len()) { a.push("\n") } else { a });
 }
 
 // %mag is divided as an UNSIGNED value: for INT64_MIN, `0 - v` is INT64_MIN
@@ -5870,6 +5919,8 @@ List(Str) rt_asm_defs() {
     Str sr = "mov $$15, %eax" + nl + "syscall" + nl + "hlt";
     Str cl = "mov %rcx, %r10" + nl + "mov $$56, %eax" + nl + "syscall" + nl + "test %rax, %rax" + nl + "jnz 1f" + nl + "xor %ebp, %ebp" + nl + "pop %rax" + nl + "pop %rdi" + nl + "call *%rax" + nl + "mov $$60, %eax" + nl + "xor %edi, %edi" + nl + "syscall" + nl + "hlt" + nl + "1:" + nl + "ret";
     if (tgt_a64()) { return rt_asm_a64(); }
+    // A hosted program uses the C library's memcpy, memmove and memset.
+    if (tgt_hosted()) { return [asm_fn("resid_setjmp", "i32", "ptr", sj), asm_fn("resid_longjmp", "void", "ptr, i32", lj), asm_fn("resid_clone", "i64", "i64, ptr, ptr, ptr, ptr", cl), asm_fn("resid_sigreturn", "void", "", sr)]; }
     return [asm_fn("memcpy", "ptr", "ptr, ptr, i64", cpy), asm_fn("memmove", "ptr", "ptr, ptr, i64", mov), asm_fn("memset", "ptr", "ptr, i32, i64", set), asm_fn("resid_setjmp", "i32", "ptr", sj), asm_fn("resid_longjmp", "void", "ptr, i32", lj), asm_fn("resid_clone", "i64", "i64, ptr, ptr, ptr, ptr", cl), asm_fn("resid_sigreturn", "void", "", sr), "@llvm.compiler.used = appending global [3 x ptr] [ptr @memcpy, ptr @memmove, ptr @memset], section \"llvm.metadata\""];
 }
 
@@ -11240,14 +11291,18 @@ Int main() {
         return 1;
     }
     Bool ri  =  resid_internals_set(rflag);
-    // --target: x86_64 (the default) or aarch64 (AArch64 Linux and Android).
+    // --target: x86_64 (the default), aarch64 (AArch64 Linux and Android), or
+    // x86_64-linux-hosted (linked against the system C library, which starts
+    // it: PLAN-gpu-host.md §5).
     Str tgt  =  pick_opt(argc, "--target", "x86_64");
-    Int tk  =  target_code(tgt);
+    Bool hst  =  tgt == "x86_64-linux-hosted";
+    Int tk  =  if (hst) { 0 } else { target_code(tgt) };
     if (tk < 0) {
-        println("error: unknown --target " + tgt + " (x86_64 or aarch64)");
+        println("error: unknown --target " + tgt + " (x86_64, aarch64 or x86_64-linux-hosted)");
         return 1;
     }
     Int _tgs  =  resid_raw_store64(tgt_word(), tk);
+    Int _hsw  =  resid_raw_store64(hosted_word(), if (hst) { 1 } else { 0 });
     // --loop-report: lowering names each loop that allocates and has no
     // region, with the reason (lower.resid, The loop report).
     Int _lrp  =  resid_raw_store64(loop_report_word(), if (pick_flag(argc, "--loop-report")) { 1 } else { 0 });
@@ -11436,7 +11491,7 @@ Int main() {
     Str vroot = op_std_root(["@stdroot::" + stdlib_dir()], 0);
     Bool reachv = vroot != dv_no_std() && at_reaches_verify(str_split(rr.done, ";"), vroot + "verify/", 0);
     Str vrhome = environment.get("RESID_HOME");
-    Str vrt = if (vrhome == "") { "build/boot/" + (if (tgt_a64()) { "rt-aarch64.ll" } else { "rt.ll" }) } else { vrhome + "/" + (if (tgt_a64()) { "rt-aarch64.ll" } else { "rt.ll" }) };
+    Str vrt = if (vrhome == "") { "build/boot/" + tgt_rt_file() } else { vrhome + "/" + tgt_rt_file() };
     Str vpe = if (!reachv || vdev) { "" } else if (pick_opt(argc, "-rtr", "") != "" || pick_opt(argc, "-rt", "") != "") { "-rt and -rtr replace the runtime, which holds the challenge marks and the random source" } else { at_pins_check(rr.done, vroot, vrt, vp_pins()) };
     if (vpe != "") {
         println("error[E0290]: this program reaches lib/verify/, and " + vpe + "; build with the standard library and runtime this residc was released with (or --verify-lib-dev while working on the library, which the provenance record states)");
@@ -11623,7 +11678,13 @@ List(Str) hdr_core = ["declare i1 @print(ptr)", "declare i1 @println(ptr)", "dec
     List(Str) all = if (rtmod) { all5 } else { tr_hook_main(all5) };
     List(Str) nkeep = resid_list_str_persist_copy([str_join(nb.links, " "), str_join(nb.prov, ";"), str_join(nb.asm, "\n")]);
     Str doc0  =  str_join(if (rtmod) { rt_slowpaths(rt_clean(all.concat(rt_asm_defs()))) } else { all }, "\n") + "\n";
-    Str doc  =  probe_stack(if (rtmod) { doc0 } else { inline_small(doc0) });
+    List(Str) clash  =  if (hst && !rtmod) { host_clashes(all, 0, []) } else { [] };
+    if (clash.len() > 0) {
+        println("error[E0315]: `" + clash[0] + "` is a function of the C library this target links against, which the runtime calls; rename the program's own (only a hosted build reserves the name)");
+        return 1;
+    }
+    Str doc1  =  probe_stack(if (rtmod) { doc0 } else { inline_small(doc0) });
+    Str doc  =  if (hst) { host_hidden(str_split(doc1, "\n"), 0, StrBuf()) } else { doc1 };
     // Debug builds record each runtime check for the artifact's facts.
     List(Str) chk = resid_list_str_persist_copy([if (gdbg) { ga_check_lines(all, 0, StrBuf()) } else { "" }]);
     Str ll0  =  out + ".ll";
@@ -11658,7 +11719,7 @@ List(Str) hdr_core = ["declare i1 @print(ptr)", "declare i1 @println(ptr)", "dec
     Str lto  =  if (olevel == "-O0") { "" } else { " -flto -fuse-ld=lld" + lparts + " -Wl,-mllvm,-align-loops=64 -Wl,-mllvm,-force-ordered-reductions" };
     // The Resid runtime's IR (runtime/rt/, lowered by boot.sh).
     Str rhome  =  environment.get("RESID_HOME");
-    Str rtname  =  if (tgt_a64()) { "rt-aarch64.ll" } else { "rt.ll" };
+    Str rtname  =  tgt_rt_file();
     Str rtr  =  pick_opt(argc, "-rtr", if (rhome == "") { "build/boot/" + rtname } else { rhome + "/" + rtname });
     // No C library: a static PIE of the program, the Resid runtime and
     // libgcc (128-bit division, Float(128) arithmetic). Position-independent
@@ -11689,9 +11750,16 @@ List(Str) hdr_core = ["declare i1 @print(ptr)", "declare i1 @println(ptr)", "dec
         return 1;
     }
     Str lin  =  if (nopre) { llo } else { ll };
-    Str cmd  =  "clang" + cross + " " + olevel + march + lto + " " + lin + " " + nkeep[0] + " " + rtc + " " + rtl + " -static-pie -nostdlib " + rtlib + " -Wno-override-module -o " + out;
+    // Hosted: a PIE of the system C library. Nothing is exported (the version
+    // script, beside hidden visibility), every import is bound at the start
+    // and read-only after, and a symbol nobody defines fails the link.
+    Str vers  =  out + ".vers";
+    Bool _vw  =  if (hst) { filesystem.write_all(vers, "{ local: *; };\n") } else { false };
+    Str lmode  =  if (hst) { "-pie -Wl,--no-undefined -Wl,-z,relro,-z,now,-z,noexecstack -Wl,--version-script=" + vers } else { "-static-pie -nostdlib" };
+    Str cmd  =  "clang" + cross + " " + olevel + march + lto + " " + lin + " " + nkeep[0] + " " + rtc + " " + rtl + " " + lmode + " " + rtlib + " -Wno-override-module -o " + out;
     Int rc  =  process.run(cmd);
     Int _rmo  =  if (nopre) { process.run("rm -f " + llo) } else { 0 };
+    Int _rmv  =  if (hst) { process.run("rm -f " + vers) } else { 0 };
     if (rc != 0) {
         println("clang failed");
         return 1;

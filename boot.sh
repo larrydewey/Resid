@@ -33,6 +33,9 @@ RT_SRC="runtime/rt/rt.resid" # relative: symbol names follow the import path
 RT_LL="${OUT}/rt.ll"
 # The same runtime lowered for AArch64 (--target aarch64), also committed.
 RT_A64_LL="${OUT}/rt-aarch64.ll"
+# And for the hosted target (--target x86_64-linux-hosted), which links the
+# system C library: its own entry file, runtime/rt/rt_hosted.resid.
+RT_HOST_LL="${OUT}/rt-hosted.ll"
 
 # Force stdlib resolution to this checkout's freshly-synced build/boot/
 export RESID_HOME="${OUT}"
@@ -80,7 +83,9 @@ build_rt() { # build_rt <compiler> <out-base> [target]: runtime IR to <out-base>
     # timeout, not the compiler).
     local rc=0
     local log="${2}.log"
-    timeout 7200 "$1" "$RT_SRC" --runtime-module ${3:+--target "$3"} -o "$2" > "$log" 2>&1 || rc=$?
+    local src="$RT_SRC"
+    case "${3:-}" in *-hosted) src="${RT_SRC%rt.resid}rt_hosted.resid" ;; esac
+    timeout 7200 "$1" "$src" --runtime-module ${3:+--target "$3"} -o "$2" > "$log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         [ "$rc" -eq 124 ] && echo "  (no exit after 900s — raise the timeout in build_rt)" >&2
         tail -40 "$log" >&2
@@ -122,10 +127,12 @@ if [ "$BOOTSTRAP_SELF" -eq 1 ]; then
         # compiler lowers.
         build_rt "$PREV_BIN" "${OUT}/reseed_rt${i}"
         build_rt "$PREV_BIN" "${OUT}/reseed_rta${i}" aarch64
+        build_rt "$PREV_BIN" "${OUT}/reseed_rth${i}" x86_64-linux-hosted
         RT_SAME=0
-        cmp -s "${OUT}/reseed_rt${i}.ll" "$RT_LL" && cmp -s "${OUT}/reseed_rta${i}.ll" "$RT_A64_LL" && RT_SAME=1
+        cmp -s "${OUT}/reseed_rt${i}.ll" "$RT_LL" && cmp -s "${OUT}/reseed_rta${i}.ll" "$RT_A64_LL" && cmp -s "${OUT}/reseed_rth${i}.ll" "$RT_HOST_LL" && RT_SAME=1
         cp "${OUT}/reseed_rt${i}.ll" "$RT_LL"
         cp "${OUT}/reseed_rta${i}.ll" "$RT_A64_LL"
+        cp "${OUT}/reseed_rth${i}.ll" "$RT_HOST_LL"
         # The compiler pins the runtime and the verify closure
         # (compiler/verify_pins.resid): regenerate before compiling.
         if command -v python3 >/dev/null 2>&1; then python3 tools/attest/verify_pins.py --write > /dev/null; fi
@@ -135,12 +142,12 @@ if [ "$BOOTSTRAP_SELF" -eq 1 ]; then
             ok "converged after $i round$([ "$i" -eq 1 ] && echo "" || echo "s")"
             cp "$NEXT_LL" "$SEED_LL"
             link_clang "$SEED_LL" "${OUT}/stage2.bin"
-            rm -f "${OUT}"/reseed_round*.ll "${OUT}"/reseed_round*.bin "${OUT}"/reseed_rt*.ll "${OUT}"/reseed_rta*.ll
+            rm -f "${OUT}"/reseed_round*.ll "${OUT}"/reseed_round*.bin "${OUT}"/reseed_rt*.ll
             ok "stage2 seeded from the self-hosted compiler"
             refresh_install
             echo ""
             echo "Verify with a clean ./boot.sh (no args) and commit the new seed:"
-            echo "  git add -f build/boot/seed.ll build/boot/rt.ll build/boot/rt-aarch64.ll build/boot/stage2.bin && git commit"
+            echo "  git add -f build/boot/seed.ll build/boot/rt.ll build/boot/rt-aarch64.ll build/boot/rt-hosted.ll build/boot/stage2.bin && git commit"
             exit 0
         fi
         PREV_LL="$NEXT_LL"
@@ -171,7 +178,9 @@ build_rt "${OUT}/stage1.bin" "${OUT}/rt_check"
 cmp -s "${OUT}/rt_check.ll" "$RT_LL" || die "runtime IR differs from build/boot/rt.ll — runtime or compiler source changed; re-seed with --bootstrap-from-self"
 build_rt "${OUT}/stage1.bin" "${OUT}/rta_check" aarch64
 cmp -s "${OUT}/rta_check.ll" "$RT_A64_LL" || die "AArch64 runtime IR differs from build/boot/rt-aarch64.ll — re-seed with --bootstrap-from-self"
-ok "runtime IR reproduced (x86-64 and AArch64)"
+build_rt "${OUT}/stage1.bin" "${OUT}/rth_check" x86_64-linux-hosted
+cmp -s "${OUT}/rth_check.ll" "$RT_HOST_LL" || die "hosted runtime IR differs from build/boot/rt-hosted.ll — re-seed with --bootstrap-from-self"
+ok "runtime IR reproduced (x86-64, AArch64 and hosted)"
 
 # ── 2. stage1 -> stage2 (must reproduce the committed seed) ──────────────
 # The compiler links to -o itself and writes its IR to <out>.ll, so each

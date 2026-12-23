@@ -59,6 +59,7 @@ mkdir -p "$HOME_DIR"
 cp -r "$ROOT/lib" "$HOME_DIR/lib"
 ln -s "$ROOT/build/boot/rt.ll" "$HOME_DIR/rt.ll"
 ln -s "$ROOT/build/boot/rt-aarch64.ll" "$HOME_DIR/rt-aarch64.ll"
+ln -s "$ROOT/build/boot/rt-hosted.ll" "$HOME_DIR/rt-hosted.ll"
 for f in "$CASES"/*.dev; do
     cp "$f" "$HOME_DIR/lib/dev/fx_$(basename "$f" .dev).resid"
 done

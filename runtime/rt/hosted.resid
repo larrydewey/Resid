@@ -1,0 +1,63 @@
+// The hosted target: a position-independent executable the system C library
+// loads and starts (PLAN-gpu-host.md §5). Only this file calls the C
+// library, and only rt_hosted.resid imports it; a static program's runtime
+// has host_none.resid. A program may not define a name imported here
+// (E0315, host_reserved in compiler/codegen.resid): keep the two in step.
+
+@import("getauxval", "i64(i64)")
+pub Int hc_getauxval(Int key) { return 0; }
+
+@import("fork", "i32()")
+pub Int hc_fork() { return 0; }
+
+@import("pthread_attr_init", "i32(ptr)")
+pub Int hc_attr_init(Int a) { return 0; }
+
+@import("pthread_attr_setstack", "i32(ptr,ptr,i64)")
+pub Int hc_attr_setstack(Int a, Int stk, Int size) { return 0; }
+
+@import("pthread_attr_destroy", "i32(ptr)")
+pub Int hc_attr_destroy(Int a) { return 0; }
+
+@import("pthread_create", "i32(ptr,ptr,ptr,ptr)")
+pub Int hc_create(Int t, Int a, Int fn, Int arg) { return 0; }
+
+@import("pthread_join", "i32(i64,ptr)")
+pub Int hc_join(Int t, Int res) { return 0; }
+
+pub Bool hosted() { return true; }
+
+// What resid_start does for a static program, less what the loader has
+// done (relocation) and owns (the thread pointer, thread-local storage).
+// The compiler's main calls it first, with main's own arguments.
+@export("resid_start_hosted", "void(i64,ptr,ptr)")
+pub Int rt_start_hosted(Int argc, Int argv, Int envp) {
+    _ = st64(argv_w(), argc) + st64(argv_w() + 8, argv);
+    _ = set_envp(envp);
+    _ = st64(hwcap_w(), hc_getauxval(16));        // AT_HWCAP
+    _ = st64(hwcap2_w(), hc_getauxval(26));       // AT_HWCAP2
+    _ = st64(pagesz_w(), hc_getauxval(6));        // AT_PAGESZ
+    _ = st64(secure_w(), hc_getauxval(23) + 1);   // AT_SECURE, plus one
+    _ = sigchld_default_at(resid_raw_global("rt_sigchld", 64));
+    return intern_init();
+}
+
+// A thread running thread_main(rec) on the `size` bytes at stk, through
+// pthread_create, so it has the C library's own per-thread state (which a
+// driver's code needs). Our stack, not one of its: the guard below it and
+// the signal stack above it are where the overflow handler expects them.
+// The pthread_t goes into the record's thread word. 0, or -1.
+pub Int host_thread(Int rec, Int stk, Int size) {
+    Int a = resid_raw_tls("host_attr", 64);       // pthread_attr_t, 56 bytes
+    if (hc_attr_init(a) != 0) { return 0 - 1; }
+    Bool ok = hc_attr_setstack(a, stk, size) == 0 && hc_create(rec + 24, a, resid_raw_fn("thread_main"), rec) == 0;
+    _ = hc_attr_destroy(a);
+    return if (ok) { 0 } else { 0 - 1 };
+}
+
+// Wait until the thread has gone: its stack may then be unmapped.
+pub Int host_join(Int t) { return hc_join(t, 0); }
+
+// fork(2) through the C library, whose locks and thread records it puts
+// right in the child.
+pub Int host_fork() { return hc_fork(); }

@@ -1,0 +1,4 @@
+// The hosted target's runtime calls the C library's fork, so a program may
+// not define the name there (E0315). A static build has no C library.
+Int fork(Int a) { return a * 3; }
+Int main() { println(f"{fork(2)}"); return 0; }

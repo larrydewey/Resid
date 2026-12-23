@@ -1,0 +1,9 @@
+// Static programs have no C library: hosted() is false and nothing below it
+// is called. hosted.resid holds the same names for the hosted target.
+pub Bool hosted() { return false; }
+
+pub Int host_thread(Int rec, Int stk, Int size) { return 0 - 1; }
+
+pub Int host_join(Int t) { return 0; }
+
+pub Int host_fork() { return 0 - 1; }

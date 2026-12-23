@@ -49,7 +49,8 @@ fi
 [ -x "$COMPILER" ] || { echo "compiler not found: $COMPILER (run ./boot.sh)"; exit 2; }
 export RESID_HOME="${RESID_HOME:-$ROOT/build/boot}"
 # RESID_TARGET=aarch64 cross-compiles every case (the binaries run through
-# binfmt_misc, e.g. qemu-user).
+# binfmt_misc, e.g. qemu-user). RESID_TARGET=x86_64-linux-hosted builds each
+# case against the system C library and runs it here.
 TARGET_ARGS=""
 RESID_TARGET="${RESID_TARGET:-}"
 [ -n "$RESID_TARGET" ] && TARGET_ARGS="--target $RESID_TARGET"
@@ -57,7 +58,7 @@ RESID_TARGET="${RESID_TARGET:-}"
 # native-module sandbox cannot be installed, so those cases are skipped
 # (they compile; they run on real hardware of the target).
 EMULATED=0
-[ -n "$RESID_TARGET" ] && [ "$(uname -m)" != "$RESID_TARGET" ] && EMULATED=1
+[ -n "$RESID_TARGET" ] && [ "$(uname -m)" != "${RESID_TARGET%%-*}" ] && EMULATED=1
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -77,7 +78,7 @@ run_case() {
     local args=""
     [ -f "$CASES/$name.args" ] && args="$(sed "s#@TMP@#$dir#g" "$CASES/$name.args")"
     # A cross build links the native fixtures built for its target.
-    [ -n "$RESID_TARGET" ] && args="$(sed "s#native/\([a-z_]*\)\.ll#native/$RESID_TARGET/\1.ll#g" <<< "$args")"
+    [ "$RESID_TARGET" = aarch64 ] && args="$(sed "s#native/\([a-z_]*\)\.ll#native/$RESID_TARGET/\1.ll#g" <<< "$args")"
     local tmode=""
     [ -f "$CASES/$name.test" ] && tmode="test"
     # Run from the repo root, as a user of the checkout would.
