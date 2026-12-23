@@ -25124,7 +25124,7 @@ br label %tco.s0
 tco.s0:
 br label %tco.head
 }
-define internal i64 @__mruntime_rt_sys_resid__sha_byte(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i64 @sha_byte(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 %t10691 = sdiv i64 %p1, 4
 %t10692 = mul i64 %t10691, 8
@@ -25294,7 +25294,7 @@ L3901:
 ret i64 0
 L3903:
 %t10770 = add i64 %p1, %p2
-%t10771 = call i64 @__mruntime_rt_sys_resid__sha_byte(i64 %p0, i64 %p2)
+%t10771 = call i64 @sha_byte(i64 %p0, i64 %p2)
 %t10772 = call i64 @st8(i64 %t10770, i64 %t10771)
 %t10773 = add nsw i64 %p2, 1
 br label %tco.s0
@@ -25336,7 +25336,7 @@ br i1 %t10787, label %L3904, label %L3906
 L3904:
 ret i64 0
 L3906:
-%t10788 = call i64 @__mruntime_rt_sys_resid__sha_byte(i64 %p0, i64 %p2)
+%t10788 = call i64 @sha_byte(i64 %p0, i64 %p2)
 %t10790 = ptrtoint ptr @.s10789 to i64
 %t10791 = mul i64 2, %p2
 %t10792 = add i64 %p1, %t10791
@@ -76877,7 +76877,7 @@ entry:
 %t34280 = ptrtoint ptr %t34280p to i64
 ret i64 %t34280
 }
-define internal i64 @__mruntime_rt_native_resid__hs_poll(i64 %p0.in, i64 %p1.in, i64 %p2.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i64 @hs_poll(i64 %p0.in, i64 %p1.in, i64 %p2.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 br label %tco.head
 tco.head:
@@ -76949,7 +76949,7 @@ br i1 %t34310, label %L11356, label %L11358
 L11356:
 ret i64 %p2
 L11358:
-%t34311 = call i64 @__mruntime_rt_native_resid__hs_poll(i64 %p0, i64 1, i64 %p4)
+%t34311 = call i64 @hs_poll(i64 %p0, i64 1, i64 %p4)
 %t34312 = icmp eq i64 %t34311, 0
 br i1 %t34312, label %L11359, label %L11361
 L11359:
@@ -77075,7 +77075,7 @@ L11376:
 %t34370 = icmp eq i64 %t34365, %t34369
 br i1 %t34370, label %L11377, label %L11379
 L11377:
-%t34371 = call i64 @__mruntime_rt_native_resid__hs_poll(i64 %p0, i64 4, i64 %p4)
+%t34371 = call i64 @hs_poll(i64 %p0, i64 4, i64 %p4)
 %t34372 = icmp ne i64 %t34371, 0
 br label %LSL34373
 LSL34373:
@@ -77129,7 +77129,7 @@ tco.head:
 %p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
-%t34390 = call i64 @__mruntime_rt_native_resid__hs_wait_nohang(i64 %p0)
+%t34390 = call i64 @hs_wait_nohang(i64 %p0)
 %t34391 = sub nsw i64 0, 1
 %t34392 = icmp ne i64 %t34390, %t34391
 br i1 %t34392, label %L11383, label %L11385
@@ -77146,7 +77146,7 @@ L11388:
 %t34396 = icmp sge i64 %p1, 0
 br i1 %t34396, label %L11389, label %L11390
 L11389:
-%t34397 = call i64 @__mruntime_rt_native_resid__hs_poll(i64 %p1, i64 1, i64 %p2)
+%t34397 = call i64 @hs_poll(i64 %p1, i64 1, i64 %p2)
 br label %L11391
 L11390:
 br label %L11391
@@ -77165,7 +77165,7 @@ br label %tco.s0
 tco.s0:
 br label %tco.head
 }
-define internal i64 @__mruntime_rt_native_resid__hs_wait_nohang(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i64 @hs_wait_nohang(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 %t34403p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.hs_wstatus)
 %t34403 = ptrtoint ptr %t34403p to i64
@@ -77325,7 +77325,7 @@ L11427:
 %t34468 = mul i64 %p0, 8
 %t34469 = add i64 %t34467, %t34468
 %t34470 = call i64 @ld64(i64 %t34469)
-%t34471 = call i64 @__mruntime_rt_native_resid__hs_wait_nohang(i64 %t34470)
+%t34471 = call i64 @hs_wait_nohang(i64 %t34470)
 %t34472 = sub nsw i64 0, 1
 %t34473 = icmp eq i64 %t34471, %t34472
 br i1 %t34473, label %L11428, label %L11430
@@ -77378,7 +77378,7 @@ br label %LSL34497
 LSL34497:
 br i1 %t34496, label %LSJ34497, label %LSR34497
 LSR34497:
-%t34498 = call i1 @__mruntime_rt_native_resid__hs_caps_within(i64 %t34494)
+%t34498 = call i1 @hs_caps_within(i64 %t34494)
 %t34499 = xor i1 %t34498, true
 br label %LSJ34497
 LSJ34497:
@@ -77387,7 +77387,7 @@ br i1 %t34500, label %L11437, label %L11439
 L11437:
 ret i64 0
 L11439:
-%t34501 = call i1 @__mruntime_rt_native_resid__hs_peer_is(i64 %t34494)
+%t34501 = call i1 @hs_peer_is(i64 %t34494)
 %t34502 = xor i1 %t34501, true
 br i1 %t34502, label %L11440, label %L11442
 L11440:
@@ -77639,7 +77639,7 @@ br label %tco.s0
 tco.s0:
 br label %tco.head
 }
-define internal i1 @__mruntime_rt_native_resid__hs_caps_within(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i1 @hs_caps_within(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 %t34602 = call i64 @xmalloc(i64 8)
 %t34603 = call i64 @xmalloc(i64 24)
@@ -77724,7 +77724,7 @@ LSJ34652:
 %t34653 = phi i1 [ false, %LSL34652 ], [ %t34651, %LSR34652 ]
 ret i1 %t34653
 }
-define internal i1 @__mruntime_rt_native_resid__hs_peer_is(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i1 @hs_peer_is(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 %t34654 = call i64 @xmalloc(i64 16)
 %t34655 = call i64 @xmalloc(i64 8)
@@ -78785,7 +78785,7 @@ br i1 %t35122, label %L11647, label %L11649
 L11647:
 ret i1 false
 L11649:
-%t35123 = call i64 @__mruntime_rt_native_resid__native_oom_first()
+%t35123 = call i64 @native_oom_first()
 %t35124 = tail call i1 @__mruntime_rt_native_resid__native_unmap_clocks()
 ret i1 %t35124
 }
@@ -78806,7 +78806,7 @@ L11652:
 %t35133 = icmp eq i64 %t35132, 0
 ret i1 %t35133
 }
-define internal i64 @__mruntime_rt_native_resid__native_oom_first() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+define internal i64 @native_oom_first() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 %t35135 = ptrtoint ptr @.s35134 to i64
 %t35136 = or i64 524288, 1
@@ -102170,6 +102170,2190 @@ entry:
 %rv = inttoptr i64 %r to ptr
 ret ptr %rv
 }
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_w() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t45808p = getelementptr i8, ptr @rtg.rt_gpu_launch, i64 0
+%t45808 = ptrtoint ptr %t45808p to i64
+ret i64 %t45808
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_no_launcher() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 1
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_no_yama() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 2
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_traced() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 3
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_no_image() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 4
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_wrong_image() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 5
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_no_start() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 6
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_no_answer() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 7
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_got() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t45809p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.gl_got)
+%t45809 = ptrtoint ptr %t45809p to i64
+ret i64 %t45809
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_recv(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
+%t45810 = call i64 @hs_poll(i64 %p0, i64 1, i64 %p3)
+%t45811 = icmp eq i64 %t45810, 0
+br i1 %t45811, label %L15541, label %L15543
+L15541:
+%t45812 = sub nsw i64 0, 1
+ret i64 %t45812
+L15543:
+%t45813p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.gl_msg)
+%t45813 = ptrtoint ptr %t45813p to i64
+%t45814p = inttoptr i64 %t45813 to ptr
+%t45814q = trunc i64 0 to i8
+call void @llvm.memset.p0.i64(ptr %t45814p, i8 %t45814q, i64 160, i1 false)
+%t45814 = add i64 0, 0
+%t45815 = add i64 %t45813, 56
+%t45816 = call i64 @st64(i64 %t45815, i64 %p1)
+%t45817 = add i64 %t45813, 64
+%t45818 = call i64 @st64(i64 %t45817, i64 %p2)
+%t45819 = add i64 %t45816, %t45818
+%t45820 = add i64 %t45813, 16
+%t45821 = add i64 %t45813, 56
+%t45822 = call i64 @st64(i64 %t45820, i64 %t45821)
+%t45823 = add i64 %t45819, %t45822
+%t45824 = add i64 %t45813, 24
+%t45825 = call i64 @st64(i64 %t45824, i64 1)
+%t45826 = add i64 %t45823, %t45825
+%t45827 = add i64 %t45813, 32
+%t45828 = add i64 %t45813, 72
+%t45829 = call i64 @st64(i64 %t45827, i64 %t45828)
+%t45830 = add i64 %t45826, %t45829
+%t45831 = add i64 %t45813, 40
+%t45832 = call i64 @st64(i64 %t45831, i64 88)
+%t45833 = add i64 %t45830, %t45832
+%t45834 = or i64 64, 1073741824
+%t45835 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 47, i64 %p0, i64 %t45813, i64 %t45834, i64 0, i64 0, i64 0)
+%t45836 = sub nsw i64 0, 4
+%t45837 = icmp eq i64 %t45835, %t45836
+br label %LSL45838
+LSL45838:
+br i1 %t45837, label %LSJ45838, label %LSR45838
+LSR45838:
+%t45839 = sub nsw i64 0, 11
+%t45840 = icmp eq i64 %t45835, %t45839
+br label %LSJ45838
+LSJ45838:
+%t45841 = phi i1 [ true, %LSL45838 ], [ %t45840, %LSR45838 ]
+br i1 %t45841, label %L15544, label %L15546
+L15544:
+br label %tco.s0
+tco.s0:
+br label %tco.head
+L15546:
+%t45843 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45844 = sub nsw i64 0, 1
+%t45845 = call i64 @st64(i64 %t45843, i64 %t45844)
+%t45846 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45847 = add i64 %t45846, 8
+%t45848 = sub nsw i64 0, 1
+%t45849 = call i64 @st64(i64 %t45847, i64 %t45848)
+%t45850 = add i64 %t45845, %t45849
+%t45851 = icmp slt i64 %t45835, 0
+br i1 %t45851, label %L15547, label %L15549
+L15547:
+%t45852 = sub nsw i64 0, 1
+ret i64 %t45852
+L15549:
+%t45853 = add i64 %t45813, 72
+%t45854 = add i64 %t45813, 40
+%t45855 = call i64 @ld64(i64 %t45854)
+%t45856 = icmp slt i64 %t45855, 88
+br i1 %t45856, label %L15550, label %L15551
+L15550:
+br label %L15552
+L15551:
+br label %L15552
+L15552:
+%t45857 = phi i64 [ %t45855, %L15550 ], [ 88, %L15551 ]
+%t45858 = call i64 @__mruntime_rt_gpu_launch_resid__gl_ctl(i64 %t45853, i64 0, i64 %t45857)
+%t45859 = add i64 %t45813, 48
+%t45860 = call i64 @ld32(i64 %t45859)
+%t45861 = and i64 %t45860, 8
+%t45862 = icmp ne i64 %t45861, 0
+br i1 %t45862, label %L15553, label %L15555
+L15553:
+%t45863 = call i64 @__mruntime_rt_gpu_launch_resid__gl_drop_fd()
+%t45864 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45865 = sub nsw i64 0, 1
+%t45866 = call i64 @st64(i64 %t45864, i64 %t45865)
+%t45867 = add i64 %t45863, %t45866
+br label %L15555
+L15555:
+ret i64 %t45835
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_ctl(i64 %p0.in, i64 %p1.in, i64 %p2.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %t45921, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%t45868 = sub i64 %p2, %p1
+%t45869 = icmp slt i64 %t45868, 16
+br i1 %t45869, label %L15556, label %L15558
+L15556:
+ret i64 0
+L15558:
+%t45870 = add i64 %p0, %p1
+%t45871 = call i64 @ld64(i64 %t45870)
+%t45872 = icmp slt i64 %t45871, 16
+br label %LSL45873
+LSL45873:
+br i1 %t45872, label %LSJ45873, label %LSR45873
+LSR45873:
+%t45874 = sub i64 %p2, %p1
+%t45875 = icmp sgt i64 %t45871, %t45874
+br label %LSJ45873
+LSJ45873:
+%t45876 = phi i1 [ true, %LSL45873 ], [ %t45875, %LSR45873 ]
+br i1 %t45876, label %L15559, label %L15561
+L15559:
+ret i64 0
+L15561:
+%t45877 = add i64 %p0, %p1
+%t45878 = add i64 %t45877, 16
+%t45879 = add i64 %p0, %p1
+%t45880 = add i64 %t45879, 8
+%t45881 = call i64 @ld32(i64 %t45880)
+%t45882 = icmp eq i64 %t45881, 1
+br label %LSL45883
+LSL45883:
+br i1 %t45882, label %LSR45883, label %LSJ45883
+LSR45883:
+%t45884 = add i64 %p0, %p1
+%t45885 = add i64 %t45884, 12
+%t45886 = call i64 @ld32(i64 %t45885)
+%t45887 = icmp eq i64 %t45886, 2
+br label %LSJ45883
+LSJ45883:
+%t45888 = phi i1 [ false, %LSL45883 ], [ %t45887, %LSR45883 ]
+br label %LSL45889
+LSL45889:
+br i1 %t45888, label %LSR45889, label %LSJ45889
+LSR45889:
+%t45890 = icmp eq i64 %t45871, 28
+br label %LSJ45889
+LSJ45889:
+%t45891 = phi i1 [ false, %LSL45889 ], [ %t45890, %LSR45889 ]
+br label %LSL45892
+LSL45892:
+br i1 %t45891, label %LSR45892, label %LSJ45892
+LSR45892:
+%t45893 = add i64 %t45878, 4
+%t45894 = call i64 @ld32(i64 %t45893)
+%t45895 = call i64 @__mruntime_rt_gpu_launch_resid__gl_uid()
+%t45896 = icmp eq i64 %t45894, %t45895
+br label %LSJ45892
+LSJ45892:
+%t45897 = phi i1 [ false, %LSL45892 ], [ %t45896, %LSR45892 ]
+br label %LSL45898
+LSL45898:
+br i1 %t45897, label %LSR45898, label %LSJ45898
+LSR45898:
+%t45899 = add i64 %t45878, 8
+%t45900 = call i64 @ld32(i64 %t45899)
+%t45901 = call i64 @__mruntime_rt_gpu_launch_resid__gl_gid()
+%t45902 = icmp eq i64 %t45900, %t45901
+br label %LSJ45898
+LSJ45898:
+%t45903 = phi i1 [ false, %LSL45898 ], [ %t45902, %LSR45898 ]
+br i1 %t45903, label %L15562, label %L15563
+L15562:
+%t45904 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45905 = call i64 @ld32(i64 %t45878)
+%t45906 = call i64 @st64(i64 %t45904, i64 %t45905)
+br label %L15564
+L15563:
+br label %L15564
+L15564:
+%t45907 = phi i64 [ %t45906, %L15562 ], [ 0, %L15563 ]
+br label %LSL45908
+LSL45908:
+br i1 %t45882, label %LSR45908, label %LSJ45908
+LSR45908:
+%t45909 = add i64 %p0, %p1
+%t45910 = add i64 %t45909, 12
+%t45911 = call i64 @ld32(i64 %t45910)
+%t45912 = icmp eq i64 %t45911, 1
+br label %LSJ45908
+LSJ45908:
+%t45913 = phi i1 [ false, %LSL45908 ], [ %t45912, %LSR45908 ]
+br i1 %t45913, label %L15565, label %L15566
+L15565:
+%t45914 = sub nsw i64 %t45871, 16
+%t45915 = sdiv i64 %t45914, 4
+%t45916 = call i64 @__mruntime_rt_gpu_launch_resid__gl_fds(i64 %t45878, i64 0, i64 %t45915)
+br label %L15567
+L15566:
+br label %L15567
+L15567:
+%t45917 = phi i64 [ %t45916, %L15565 ], [ 0, %L15566 ]
+%t45918 = add i64 %t45871, 7
+%t45919 = sub nsw i64 0, 8
+%t45920 = and i64 %t45918, %t45919
+%t45921 = add i64 %p1, %t45920
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_fds(i64 %p0.in, i64 %p1.in, i64 %p2.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %t45936, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%t45923 = icmp sge i64 %p1, %p2
+br i1 %t45923, label %L15568, label %L15570
+L15568:
+ret i64 0
+L15570:
+%t45924 = mul i64 %p1, 4
+%t45925 = add i64 %p0, %t45924
+%t45926 = call i64 @ld32(i64 %t45925)
+%t45927 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45928 = add i64 %t45927, 8
+%t45929 = call i64 @ld64(i64 %t45928)
+%t45930 = icmp slt i64 %t45929, 0
+br i1 %t45930, label %L15571, label %L15572
+L15571:
+%t45931 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45932 = add i64 %t45931, 8
+%t45933 = call i64 @st64(i64 %t45932, i64 %t45926)
+br label %L15573
+L15572:
+%t45934 = call i64 @sys_close(i64 %t45926)
+br label %L15573
+L15573:
+%t45935 = phi i64 [ %t45933, %L15571 ], [ %t45934, %L15572 ]
+%t45936 = add nsw i64 %p1, 1
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_drop_fd() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t45938 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45939 = add i64 %t45938, 8
+%t45940 = call i64 @ld64(i64 %t45939)
+%t45941 = icmp sge i64 %t45940, 0
+br i1 %t45941, label %L15574, label %L15575
+L15574:
+%t45942 = call i64 @sys_close(i64 %t45940)
+%t45943 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t45944 = add i64 %t45943, 8
+%t45945 = sub nsw i64 0, 1
+%t45946 = call i64 @st64(i64 %t45944, i64 %t45945)
+%t45947 = add i64 %t45942, %t45946
+br label %L15576
+L15575:
+br label %L15576
+L15576:
+%t45948 = phi i64 [ %t45947, %L15574 ], [ 0, %L15575 ]
+ret i64 %t45948
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_uid() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t45949 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 102, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+ret i64 %t45949
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_gid() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t45950 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 104, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+ret i64 %t45950
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_send(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
+%t45951p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.gl_out)
+%t45951 = ptrtoint ptr %t45951p to i64
+%t45952p = inttoptr i64 %t45951 to ptr
+%t45952q = trunc i64 0 to i8
+call void @llvm.memset.p0.i64(ptr %t45952p, i8 %t45952q, i64 96, i1 false)
+%t45952 = add i64 0, 0
+%t45953 = add i64 %t45951, 56
+%t45954 = call i64 @st64(i64 %t45953, i64 %p1)
+%t45955 = add i64 %t45951, 64
+%t45956 = call i64 @st64(i64 %t45955, i64 %p2)
+%t45957 = add i64 %t45954, %t45956
+%t45958 = add i64 %t45951, 16
+%t45959 = add i64 %t45951, 56
+%t45960 = call i64 @st64(i64 %t45958, i64 %t45959)
+%t45961 = add i64 %t45957, %t45960
+%t45962 = add i64 %t45951, 24
+%t45963 = call i64 @st64(i64 %t45962, i64 1)
+%t45964 = add i64 %t45961, %t45963
+%t45965 = icmp sge i64 %p3, 0
+br i1 %t45965, label %L15577, label %L15578
+L15577:
+%t45966 = add i64 %t45951, 32
+%t45967 = add i64 %t45951, 72
+%t45968 = call i64 @st64(i64 %t45966, i64 %t45967)
+%t45969 = add i64 %t45951, 40
+%t45970 = call i64 @st64(i64 %t45969, i64 24)
+%t45971 = add i64 %t45968, %t45970
+%t45972 = add i64 %t45951, 72
+%t45973 = call i64 @st64(i64 %t45972, i64 20)
+%t45974 = add i64 %t45971, %t45973
+%t45975 = add i64 %t45951, 80
+%t45976 = call i64 @st32(i64 %t45975, i64 1)
+%t45977 = add i64 %t45974, %t45976
+%t45978 = add i64 %t45951, 84
+%t45979 = call i64 @st32(i64 %t45978, i64 1)
+%t45980 = add i64 %t45977, %t45979
+%t45981 = add i64 %t45951, 88
+%t45982 = call i64 @st32(i64 %t45981, i64 %p3)
+%t45983 = add i64 %t45980, %t45982
+br label %L15579
+L15578:
+br label %L15579
+L15579:
+%t45984 = phi i64 [ %t45983, %L15577 ], [ 0, %L15578 ]
+%t45985 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 46, i64 %p0, i64 %t45951, i64 16384, i64 0, i64 0, i64 0)
+%t45986 = sub nsw i64 0, 4
+%t45987 = icmp eq i64 %t45985, %t45986
+br i1 %t45987, label %L15580, label %L15582
+L15580:
+br label %tco.s0
+tco.s0:
+br label %tco.head
+L15582:
+%t45989 = icmp eq i64 %t45985, %p2
+ret i1 %t45989
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_pair(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t45990p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.gl_sv)
+%t45990 = ptrtoint ptr %t45990p to i64
+%t45991 = or i64 %p0, 524288
+%t45992 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 53, i64 1, i64 %t45991, i64 0, i64 %t45990, i64 0, i64 0)
+%t45993 = icmp ne i64 %t45992, 0
+br i1 %t45993, label %L15583, label %L15585
+L15583:
+ret i1 false
+L15585:
+%t45994 = call i64 @ld32(i64 %t45990)
+%t45995 = call i64 @st64(i64 %p1, i64 %t45994)
+%t45996 = add i64 %p1, 8
+%t45997 = add i64 %t45990, 4
+%t45998 = call i64 @ld32(i64 %t45997)
+%t45999 = call i64 @st64(i64 %t45996, i64 %t45998)
+%t46000 = add i64 %t45995, %t45999
+%t46001 = add i64 %t45990, 8
+%t46002 = call i64 @st32(i64 %t46001, i64 1)
+%t46003 = add i64 %t46000, %t46002
+%t46004 = call i64 @ld64(i64 %p1)
+%t46005 = add i64 %t45990, 8
+%t46006 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 54, i64 %t46004, i64 1, i64 16, i64 %t46005, i64 4, i64 0)
+%t46007 = icmp eq i64 %t46006, 0
+%t46008 = add i64 %p1, 8
+%t46009 = call i64 @ld64(i64 %t46008)
+%t46010 = add i64 %t45990, 8
+%t46011 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 54, i64 %t46009, i64 1, i64 16, i64 %t46010, i64 4, i64 0)
+%t46012 = icmp eq i64 %t46011, 0
+br label %LSL46013
+LSL46013:
+br i1 %t46007, label %LSR46013, label %LSJ46013
+LSR46013:
+br label %LSJ46013
+LSJ46013:
+%t46014 = phi i1 [ false, %LSL46013 ], [ %t46012, %LSR46013 ]
+br i1 %t46014, label %L15586, label %L15588
+L15586:
+ret i1 true
+L15588:
+%t46015 = call i64 @ld64(i64 %p1)
+%t46016 = call i64 @sys_close(i64 %t46015)
+%t46017 = mul nsw i64 %t46016, 0
+%t46018 = add i64 %p1, 8
+%t46019 = call i64 @ld64(i64 %t46018)
+%t46020 = call i64 @sys_close(i64 %t46019)
+%t46021 = mul nsw i64 %t46020, 0
+%t46022 = add nsw i64 %t46017, %t46021
+%t46023 = icmp ne i64 %t46022, 0
+ret i1 %t46023
+}
+define internal i64 @rt_gpu_launcher(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46024 = call i64 @__mruntime_rt_gpu_launch_resid__gl_launch(i64 %p0, i64 %p1, i64 0)
+ret i64 %t46024
+}
+define hidden void @resid_gpu_launcher(ptr %a0, ptr %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x0i = ptrtoint ptr %a0 to i64
+%x1i = ptrtoint ptr %a1 to i64
+%r = call i64 @rt_gpu_launcher(i64 %x0i, i64 %x1i)
+ret void
+}
+define internal i64 @rt_gpu_launcher_test(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46025 = tail call i64 @__mruntime_rt_gpu_launch_resid__gl_launch(i64 %p0, i64 %p1, i64 %p2)
+ret i64 %t46025
+}
+define hidden void @resid_gpu_launcher_test(ptr %a0, ptr %a1, i64 %a2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x0i = ptrtoint ptr %a0 to i64
+%x1i = ptrtoint ptr %a1 to i64
+%r = call i64 @rt_gpu_launcher_test(i64 %x0i, i64 %x1i, i64 %a2)
+ret void
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_launch(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46026 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46027 = call i64 @ld64(i64 %t46026)
+%t46028 = icmp ne i64 %t46027, 0
+br i1 %t46028, label %L15589, label %L15591
+L15589:
+ret i64 0
+L15591:
+%t46029 = call i1 @hs_yama_ok()
+%t46030 = xor i1 %t46029, true
+br i1 %t46030, label %L15592, label %L15594
+L15592:
+%t46031 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46032 = add i64 %t46031, 24
+%t46033 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_yama()
+%t46034 = call i64 @st64(i64 %t46032, i64 %t46033)
+ret i64 %t46034
+L15594:
+%t46035 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46036 = add i64 %t46035, 24
+%t46037 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_launcher()
+%t46038 = call i64 @st64(i64 %t46036, i64 %t46037)
+%t46039 = call i64 @xmalloc(i64 24)
+%t46040 = call i1 @__mruntime_rt_gpu_launch_resid__gl_pair(i64 5, i64 %t46039)
+%t46041 = xor i1 %t46040, true
+br i1 %t46041, label %L15595, label %L15597
+L15595:
+%t46042 = call i64 @c_free(i64 %t46039)
+ret i64 %t46042
+L15597:
+%t46043 = call i64 @ld64(i64 %t46039)
+%t46044 = add i64 %t46039, 8
+%t46045 = call i64 @ld64(i64 %t46044)
+%t46046 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 39, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46047 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 56, i64 8388608, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46048 = icmp eq i64 %t46047, 0
+br i1 %t46048, label %L15598, label %L15600
+L15598:
+%t46049 = call i64 @sys_close(i64 %t46043)
+%t46050 = call i64 @__mruntime_rt_gpu_launch_resid__gl_main(i64 %t46045, i64 %t46046, i64 %p0, i64 %p1, i64 %p2)
+ret i64 %t46050
+L15600:
+%t46051 = call i64 @sys_close(i64 %t46045)
+%t46052 = icmp slt i64 %t46047, 0
+br i1 %t46052, label %L15601, label %L15603
+L15601:
+%t46053 = call i64 @sys_close(i64 %t46043)
+%t46054 = mul nsw i64 %t46053, 0
+%t46055 = call i64 @c_free(i64 %t46039)
+%t46056 = add nsw i64 %t46054, %t46055
+ret i64 %t46056
+L15603:
+%t46057 = call i64 @hs_deadline(i64 10000)
+%t46058 = call i64 @__mruntime_rt_gpu_launch_resid__gl_recv(i64 %t46043, i64 %t46039, i64 8, i64 %t46057)
+%t46059 = icmp eq i64 %t46058, 8
+br label %LSL46060
+LSL46060:
+br i1 %t46059, label %LSR46060, label %LSJ46060
+LSR46060:
+%t46061 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t46062 = call i64 @ld64(i64 %t46061)
+%t46063 = icmp eq i64 %t46062, %t46047
+br label %LSJ46060
+LSJ46060:
+%t46064 = phi i1 [ false, %LSL46060 ], [ %t46063, %LSR46060 ]
+br i1 %t46064, label %L15604, label %L15605
+L15604:
+%t46065 = call i64 @ld64(i64 %t46039)
+br label %L15606
+L15605:
+%t46066 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_launcher()
+br label %L15606
+L15606:
+%t46067 = phi i64 [ %t46065, %L15604 ], [ %t46066, %L15605 ]
+%t46068 = call i64 @c_free(i64 %t46039)
+%t46069 = icmp ne i64 %t46067, 0
+br i1 %t46069, label %L15607, label %L15609
+L15607:
+%t46070 = call i64 @sys_close(i64 %t46043)
+%t46071 = call i64 @sc4(i64 61, i64 %t46047, i64 0, i64 1073741824, i64 0)
+%t46072 = add i64 %t46070, %t46071
+%t46073 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46074 = add i64 %t46073, 24
+%t46075 = call i64 @st64(i64 %t46074, i64 %t46067)
+ret i64 %t46075
+L15609:
+%t46076 = call i64 @fam_gpu()
+%t46077 = call i64 @fam_mark(i64 %t46043, i64 %t46076)
+%t46078 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46079 = add i64 %t46078, 8
+%t46080 = call i64 @st64(i64 %t46079, i64 %t46047)
+%t46081 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46082 = add i64 %t46081, 24
+%t46083 = call i64 @st64(i64 %t46082, i64 0)
+%t46084 = add i64 %t46080, %t46083
+%t46085 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46086 = add i64 %t46043, 1
+%t46087 = call i64 @st64(i64 %t46085, i64 %t46086)
+%t46088 = add i64 %t46084, %t46087
+ret i64 %t46088
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_hosts() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 8
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46089 = add i64 %p0, 128
+%t46090 = mul i64 %p1, 32
+%t46091 = add i64 %t46089, %t46090
+ret i64 %t46091
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_env_n() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 3
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_env(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46092 = icmp eq i64 %p0, 0
+br i1 %t46092, label %L15610, label %L15612
+L15610:
+%t46094 = ptrtoint ptr @.s46093 to i64
+ret i64 %t46094
+L15612:
+%t46095 = icmp eq i64 %p0, 1
+br i1 %t46095, label %L15613, label %L15615
+L15613:
+%t46097 = ptrtoint ptr @.s46096 to i64
+ret i64 %t46097
+L15615:
+%t46099 = ptrtoint ptr @.s46098 to i64
+ret i64 %t46099
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_env_fill(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46100 = call i64 @__mruntime_rt_gpu_launch_resid__gl_env_n()
+%t46101 = icmp sge i64 %p1, %t46100
+br i1 %t46101, label %L15616, label %L15617
+L15616:
+%t46102 = mul i64 %p1, 8
+%t46103 = add i64 %p0, %t46102
+%t46104 = call i64 @st64(i64 %t46103, i64 0)
+br label %L15618
+L15617:
+%t46105 = mul i64 %p1, 8
+%t46106 = add i64 %p0, %t46105
+%t46107 = call i64 @__mruntime_rt_gpu_launch_resid__gl_env(i64 %p1)
+%t46108 = call i64 @st64(i64 %t46106, i64 %t46107)
+%t46109 = add nsw i64 %p1, 1
+%t46110 = call i64 @__mruntime_rt_gpu_launch_resid__gl_env_fill(i64 %p0, i64 %t46109)
+%t46111 = add i64 %t46108, %t46110
+br label %L15618
+L15618:
+%t46112 = phi i64 [ %t46104, %L15616 ], [ %t46111, %L15617 ]
+ret i64 %t46112
+}
+define internal i1 @gl_env_is(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46113 = call i64 @__mruntime_rt_gpu_launch_resid__gl_env_n()
+%t46114 = icmp sge i64 %p1, %t46113
+br i1 %t46114, label %L15619, label %L15621
+L15619:
+%t46115 = mul i64 %p1, 8
+%t46116 = add i64 %p0, %t46115
+%t46117 = call i64 @ld64(i64 %t46116)
+%t46118 = icmp eq i64 %t46117, 0
+ret i1 %t46118
+L15621:
+%t46119 = mul i64 %p1, 8
+%t46120 = add i64 %p0, %t46119
+%t46121 = call i64 @ld64(i64 %t46120)
+%t46122 = icmp ne i64 %t46121, 0
+br label %LSL46123
+LSL46123:
+br i1 %t46122, label %LSR46123, label %LSJ46123
+LSR46123:
+%t46124 = call i64 @__mruntime_rt_gpu_launch_resid__gl_env(i64 %p1)
+%t46125 = call i64 @c_strcmp(i64 %t46121, i64 %t46124)
+%t46126 = icmp eq i64 %t46125, 0
+br label %LSJ46123
+LSJ46123:
+%t46127 = phi i1 [ false, %LSL46123 ], [ %t46126, %LSR46123 ]
+br label %LSL46128
+LSL46128:
+br i1 %t46127, label %LSR46128, label %LSJ46128
+LSR46128:
+%t46129 = add nsw i64 %p1, 1
+%t46130 = call i1 @gl_env_is(i64 %p0, i64 %t46129)
+br label %LSJ46128
+LSJ46128:
+%t46131 = phi i1 [ false, %LSL46128 ], [ %t46130, %LSR46128 ]
+ret i1 %t46131
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_main(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46132 = call i64 @hs_nodump()
+%t46133 = icmp eq i64 %p4, 1
+br i1 %t46133, label %L15622, label %L15623
+L15622:
+%t46134 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 101, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+br label %L15624
+L15623:
+br label %L15624
+L15624:
+%t46135 = phi i64 [ %t46134, %L15622 ], [ 0, %L15623 ]
+%t46136 = icmp ne i64 %p0, 3
+br label %LSL46137
+LSL46137:
+br i1 %t46136, label %LSR46137, label %LSJ46137
+LSR46137:
+%t46138 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 292, i64 %p0, i64 3, i64 524288, i64 0, i64 0, i64 0)
+%t46139 = icmp ne i64 %t46138, 3
+br label %LSJ46137
+LSJ46137:
+%t46140 = phi i1 [ false, %LSL46137 ], [ %t46139, %LSR46137 ]
+br i1 %t46140, label %L15625, label %L15627
+L15625:
+%t46141 = call i64 @native_child_exit(i64 126)
+ret i64 %t46141
+L15627:
+%t46142 = call i1 @hs_settle()
+%t46143 = xor i1 %t46142, true
+br i1 %t46143, label %L15628, label %L15630
+L15628:
+%t46144 = call i64 @native_child_exit(i64 126)
+ret i64 %t46144
+L15630:
+%t46145 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46146 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 0, i64 %t46145)
+%t46147 = call i64 @xmalloc(i64 %t46146)
+%t46148 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46149 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 0, i64 %t46148)
+%t46150p = inttoptr i64 %t46147 to ptr
+%t46150q = trunc i64 0 to i8
+call void @llvm.memset.p0.i64(ptr %t46150p, i8 %t46150q, i64 %t46149, i1 false)
+%t46150 = add i64 0, 0
+%t46151 = call i1 @hs_untraced()
+%t46152 = xor i1 %t46151, true
+br i1 %t46152, label %L15631, label %L15633
+L15631:
+%t46153 = call i64 @__mruntime_rt_gpu_launch_resid__gl_traced()
+%t46154 = call i64 @__mruntime_rt_gpu_launch_resid__gl_say(i64 %t46153)
+%t46155 = mul nsw i64 %t46154, 0
+%t46156 = call i64 @native_child_exit(i64 124)
+%t46157 = add nsw i64 %t46155, %t46156
+ret i64 %t46157
+L15633:
+%t46158 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 434, i64 %p1, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46159 = icmp slt i64 %t46158, 0
+br label %LSL46160
+LSL46160:
+br i1 %t46159, label %LSJ46160, label %LSR46160
+LSR46160:
+%t46161 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 110, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46162 = icmp ne i64 %t46161, %p1
+br label %LSJ46160
+LSJ46160:
+%t46163 = phi i1 [ true, %LSL46160 ], [ %t46162, %LSR46160 ]
+br i1 %t46163, label %L15634, label %L15636
+L15634:
+%t46164 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_launcher()
+%t46165 = call i64 @__mruntime_rt_gpu_launch_resid__gl_say(i64 %t46164)
+%t46166 = mul nsw i64 %t46165, 0
+%t46167 = call i64 @native_child_exit(i64 125)
+%t46168 = add nsw i64 %t46166, %t46167
+ret i64 %t46168
+L15636:
+%t46169 = call i64 @st64(i64 %t46147, i64 3)
+%t46170 = add i64 %t46147, 8
+%t46171 = call i64 @st64(i64 %t46170, i64 %t46158)
+%t46172 = add i64 %t46169, %t46171
+%t46173 = add i64 %t46147, 16
+%t46174 = call i64 @st64(i64 %t46173, i64 %p2)
+%t46175 = add i64 %t46172, %t46174
+%t46176 = add i64 %t46147, 24
+%t46177 = call i64 @st64(i64 %t46176, i64 %p3)
+%t46178 = add i64 %t46175, %t46177
+%t46179 = add i64 %t46147, 32
+%t46180 = call i64 @st64(i64 %t46179, i64 %p4)
+%t46181 = add i64 %t46178, %t46180
+%t46182 = add i64 %t46147, 48
+%t46184 = ptrtoint ptr @.s46183 to i64
+%t46185 = call i64 @st64(i64 %t46182, i64 %t46184)
+%t46186 = add i64 %t46147, 64
+%t46187 = call i64 @__mruntime_rt_gpu_launch_resid__gl_env_fill(i64 %t46186, i64 0)
+%t46188 = add i64 %t46185, %t46187
+%t46189 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 112, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46190 = icmp sge i64 %t46189, 0
+br label %LSL46191
+LSL46191:
+br i1 %t46190, label %LSR46191, label %LSJ46191
+LSR46191:
+%t46193 = ptrtoint ptr @.s46192 to i64
+%t46194 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 80, i64 %t46193, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46195 = icmp eq i64 %t46194, 0
+br label %LSJ46191
+LSJ46191:
+%t46196 = phi i1 [ false, %LSL46191 ], [ %t46195, %LSR46191 ]
+%t46197 = xor i1 %t46196, true
+br label %LSL46198
+LSL46198:
+br i1 %t46197, label %LSJ46198, label %LSR46198
+LSR46198:
+%t46199 = call i64 @__mruntime_rt_gpu_launch_resid__gl_say(i64 0)
+%t46200 = icmp eq i64 %t46199, 0
+br label %LSJ46198
+LSJ46198:
+%t46201 = phi i1 [ true, %LSL46198 ], [ %t46200, %LSR46198 ]
+br i1 %t46201, label %L15637, label %L15639
+L15637:
+%t46202 = call i64 @native_child_exit(i64 125)
+ret i64 %t46202
+L15639:
+%t46203 = call i64 @xmalloc(i64 64)
+%t46204 = call i64 @__mruntime_rt_gpu_launch_resid__gl_loop(i64 %t46147, i64 %t46203)
+ret i64 %t46204
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_say(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46205 = call i64 @xmalloc(i64 8)
+%t46206 = call i64 @st64(i64 %t46205, i64 %p0)
+%t46207 = sub nsw i64 0, 1
+%t46208 = call i1 @__mruntime_rt_gpu_launch_resid__gl_send(i64 3, i64 %t46205, i64 8, i64 %t46207)
+br i1 %t46208, label %L15640, label %L15641
+L15640:
+br label %L15642
+L15641:
+br label %L15642
+L15642:
+%t46209 = phi i64 [ 1, %L15640 ], [ 0, %L15641 ]
+ret i64 %t46209
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_loop(i64 %p0.in, i64 %p1.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ], [ %p0, %tco.s1 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ], [ %p1, %tco.s1 ]
+%t46210p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.gl_poll)
+%t46210 = ptrtoint ptr %t46210p to i64
+%t46211 = call i64 @st32(i64 %t46210, i64 3)
+%t46212 = add i64 %t46210, 4
+%t46213 = call i64 @st32(i64 %t46212, i64 1)
+%t46214 = add i64 %t46211, %t46213
+%t46215 = add i64 %t46210, 8
+%t46216 = add i64 %p0, 8
+%t46217 = call i64 @ld64(i64 %t46216)
+%t46218 = call i64 @st32(i64 %t46215, i64 %t46217)
+%t46219 = add i64 %t46214, %t46218
+%t46220 = add i64 %t46210, 12
+%t46221 = call i64 @st32(i64 %t46220, i64 1)
+%t46222 = add i64 %t46219, %t46221
+%t46223 = call i64 @__mruntime_rt_gpu_launch_resid__gl_poll_hosts(i64 %p0, i64 %t46210, i64 0)
+%t46224 = add i64 %t46222, %t46223
+%t46225 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46226 = add i64 2, %t46225
+%t46227 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 271, i64 %t46210, i64 %t46226, i64 0, i64 0, i64 8, i64 0)
+%t46228 = icmp slt i64 %t46227, 0
+br label %LSL46229
+LSL46229:
+br i1 %t46228, label %LSR46229, label %LSJ46229
+LSR46229:
+%t46230 = sub nsw i64 0, 4
+%t46231 = icmp ne i64 %t46227, %t46230
+br label %LSJ46229
+LSJ46229:
+%t46232 = phi i1 [ false, %LSL46229 ], [ %t46231, %LSR46229 ]
+br i1 %t46232, label %L15643, label %L15645
+L15643:
+%t46233 = call i64 @__mruntime_rt_gpu_launch_resid__gl_end(i64 %p0)
+ret i64 %t46233
+L15645:
+%t46234 = icmp slt i64 %t46227, 0
+br i1 %t46234, label %L15646, label %L15648
+L15646:
+br label %tco.s0
+tco.s0:
+br label %tco.head
+L15648:
+%t46236 = add i64 %t46210, 12
+%t46237 = call i64 @ld32(i64 %t46236)
+%t46238 = ashr i64 %t46237, 16
+%t46239 = and i64 %t46238, 65535
+%t46240 = icmp ne i64 %t46239, 0
+br i1 %t46240, label %L15649, label %L15651
+L15649:
+%t46241 = call i64 @__mruntime_rt_gpu_launch_resid__gl_end(i64 %p0)
+ret i64 %t46241
+L15651:
+%t46242 = call i64 @__mruntime_rt_gpu_launch_resid__gl_reap(i64 %p0, i64 0)
+%t46243 = add i64 %t46210, 4
+%t46244 = call i64 @ld32(i64 %t46243)
+%t46245 = ashr i64 %t46244, 16
+%t46246 = and i64 %t46245, 65535
+%t46247 = icmp eq i64 %t46246, 0
+br i1 %t46247, label %L15652, label %L15654
+L15652:
+br label %tco.s1
+tco.s1:
+br label %tco.head
+L15654:
+%t46249 = call i64 @hs_deadline(i64 1000)
+%t46250 = call i64 @__mruntime_rt_gpu_launch_resid__gl_recv(i64 3, i64 %p1, i64 64, i64 %t46249)
+%t46251 = call i64 @__mruntime_rt_gpu_launch_resid__gl_drop_fd()
+%t46252 = icmp ne i64 %t46250, 16
+br i1 %t46252, label %L15655, label %L15657
+L15655:
+%t46253 = call i64 @__mruntime_rt_gpu_launch_resid__gl_end(i64 %p0)
+ret i64 %t46253
+L15657:
+%t46254 = call i64 @ld64(i64 %p1)
+%t46255 = icmp eq i64 %t46254, 1
+br i1 %t46255, label %L15658, label %L15659
+L15658:
+br label %L15660
+L15659:
+%t46256 = add i64 %p1, 8
+%t46257 = call i64 @ld64(i64 %t46256)
+%t46258 = call i64 @__mruntime_rt_gpu_launch_resid__gl_find(i64 %p0, i64 %t46257, i64 0)
+br label %L15660
+L15660:
+%t46259 = phi i64 [ 0, %L15658 ], [ %t46258, %L15659 ]
+%t46260 = icmp eq i64 %t46254, 1
+br i1 %t46260, label %L15661, label %L15662
+L15661:
+%t46261 = call i1 @__mruntime_rt_gpu_launch_resid__gl_start(i64 %p0, i64 %p1)
+br label %L15663
+L15662:
+%t46262 = icmp eq i64 %t46259, 0
+br i1 %t46262, label %L15664, label %L15665
+L15664:
+%t46263 = sub nsw i64 0, 1
+%t46264 = sub nsw i64 0, 1
+%t46265 = call i1 @__mruntime_rt_gpu_launch_resid__gl_answer(i64 %p1, i64 %t46263, i64 0, i64 0, i64 %t46264)
+br label %L15666
+L15665:
+%t46266 = call i1 @__mruntime_rt_gpu_launch_resid__gl_ask(i64 %p0, i64 %p1, i64 %t46254, i64 %t46259)
+br label %L15666
+L15666:
+%t46267 = phi i1 [ %t46265, %L15664 ], [ %t46266, %L15665 ]
+br label %L15663
+L15663:
+%t46268 = phi i1 [ %t46261, %L15661 ], [ %t46267, %L15666 ]
+br i1 %t46268, label %L15667, label %L15668
+L15667:
+%t46269 = call i64 @__mruntime_rt_gpu_launch_resid__gl_loop(i64 %p0, i64 %p1)
+br label %L15669
+L15668:
+%t46270 = call i64 @__mruntime_rt_gpu_launch_resid__gl_end(i64 %p0)
+br label %L15669
+L15669:
+%t46271 = phi i64 [ %t46269, %L15667 ], [ %t46270, %L15668 ]
+ret i64 %t46271
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_poll_hosts(i64 %p0.in, i64 %p1.in, i64 %p2.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %t46290, %tco.s0 ]
+%t46272 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46273 = icmp sge i64 %p2, %t46272
+br i1 %t46273, label %L15670, label %L15672
+L15670:
+ret i64 0
+L15672:
+%t46274 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %p2)
+%t46275 = add i64 %p1, 16
+%t46276 = mul i64 %p2, 8
+%t46277 = add i64 %t46275, %t46276
+%t46278 = call i64 @ld64(i64 %t46274)
+%t46279 = icmp eq i64 %t46278, 0
+br i1 %t46279, label %L15673, label %L15674
+L15673:
+%t46280 = sub nsw i64 0, 1
+br label %L15675
+L15674:
+%t46281 = add i64 %t46274, 16
+%t46282 = call i64 @ld64(i64 %t46281)
+br label %L15675
+L15675:
+%t46283 = phi i64 [ %t46280, %L15673 ], [ %t46282, %L15674 ]
+%t46284 = call i64 @st32(i64 %t46277, i64 %t46283)
+%t46285 = add i64 %p1, 20
+%t46286 = mul i64 %p2, 8
+%t46287 = add i64 %t46285, %t46286
+%t46288 = call i64 @st32(i64 %t46287, i64 1)
+%t46289 = add i64 %t46284, %t46288
+%t46290 = add nsw i64 %p2, 1
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_end(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46292 = call i64 @__mruntime_rt_gpu_launch_resid__gl_end_each(i64 %p0, i64 0)
+%t46293 = mul nsw i64 %t46292, 0
+%t46294 = call i64 @native_child_exit(i64 0)
+%t46295 = add nsw i64 %t46293, %t46294
+ret i64 %t46295
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_end_each(i64 %p0.in, i64 %p1.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %t46300, %tco.s0 ]
+%t46296 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46297 = icmp sge i64 %p1, %t46296
+br i1 %t46297, label %L15676, label %L15678
+L15676:
+ret i64 0
+L15678:
+%t46298 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %p1)
+%t46299 = call i1 @__mruntime_rt_gpu_launch_resid__gl_kill(i64 %t46298)
+%t46300 = add nsw i64 %p1, 1
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_find(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46302 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46303 = icmp sge i64 %p2, %t46302
+br label %LSL46304
+LSL46304:
+br i1 %t46303, label %LSJ46304, label %LSR46304
+LSR46304:
+%t46305 = icmp sle i64 %p1, 0
+br label %LSJ46304
+LSJ46304:
+%t46306 = phi i1 [ true, %LSL46304 ], [ %t46305, %LSR46304 ]
+br i1 %t46306, label %L15679, label %L15681
+L15679:
+ret i64 0
+L15681:
+%t46307 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %p2)
+%t46308 = call i64 @ld64(i64 %t46307)
+%t46309 = icmp eq i64 %t46308, %p1
+br i1 %t46309, label %L15682, label %L15683
+L15682:
+%t46310 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %p2)
+br label %L15684
+L15683:
+%t46311 = add nsw i64 %p2, 1
+%t46312 = call i64 @__mruntime_rt_gpu_launch_resid__gl_find(i64 %p0, i64 %p1, i64 %t46311)
+br label %L15684
+L15684:
+%t46313 = phi i64 [ %t46310, %L15682 ], [ %t46312, %L15683 ]
+ret i64 %t46313
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_reap(i64 %p0.in, i64 %p1.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %t46318, %tco.s0 ]
+%t46314 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46315 = icmp sge i64 %p1, %t46314
+br i1 %t46315, label %L15685, label %L15687
+L15685:
+ret i64 0
+L15687:
+%t46316 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %p1)
+%t46317 = call i64 @__mruntime_rt_gpu_launch_resid__gl_reap1(i64 %t46316)
+%t46318 = add nsw i64 %p1, 1
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_reap1(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46320 = call i64 @ld64(i64 %p0)
+%t46321 = icmp eq i64 %t46320, 0
+br label %LSL46322
+LSL46322:
+br i1 %t46321, label %LSJ46322, label %LSR46322
+LSR46322:
+%t46323 = add i64 %p0, 16
+%t46324 = call i64 @ld64(i64 %t46323)
+%t46325 = icmp slt i64 %t46324, 0
+br label %LSJ46322
+LSJ46322:
+%t46326 = phi i1 [ true, %LSL46322 ], [ %t46325, %LSR46322 ]
+br i1 %t46326, label %L15688, label %L15690
+L15688:
+ret i64 0
+L15690:
+%t46327 = add i64 %p0, 8
+%t46328 = call i64 @ld64(i64 %t46327)
+%t46329 = call i64 @hs_wait_nohang(i64 %t46328)
+%t46330 = sub nsw i64 0, 1
+%t46331 = icmp eq i64 %t46329, %t46330
+br i1 %t46331, label %L15691, label %L15693
+L15691:
+ret i64 0
+L15693:
+%t46332 = add i64 %p0, 16
+%t46333 = call i64 @ld64(i64 %t46332)
+%t46334 = call i64 @sys_close(i64 %t46333)
+%t46335 = mul nsw i64 %t46334, 0
+%t46336 = add i64 %p0, 16
+%t46337 = sub nsw i64 0, 1
+%t46338 = call i64 @st64(i64 %t46336, i64 %t46337)
+%t46339 = add nsw i64 %t46335, %t46338
+%t46340 = add i64 %p0, 24
+%t46341 = icmp sgt i64 %t46329, 0
+br i1 %t46341, label %L15694, label %L15695
+L15694:
+br label %L15696
+L15695:
+br label %L15696
+L15696:
+%t46342 = phi i64 [ %t46329, %L15694 ], [ 0, %L15695 ]
+%t46343 = call i64 @st64(i64 %t46340, i64 %t46342)
+%t46344 = add i64 %t46339, %t46343
+ret i64 %t46344
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_kill(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46345 = call i64 @ld64(i64 %p0)
+%t46346 = icmp eq i64 %t46345, 0
+br i1 %t46346, label %L15697, label %L15699
+L15697:
+ret i1 true
+L15699:
+%t46347 = add i64 %p0, 16
+%t46348 = call i64 @ld64(i64 %t46347)
+%t46349 = icmp sge i64 %t46348, 0
+br i1 %t46349, label %L15700, label %L15701
+L15700:
+%t46350 = add i64 %p0, 16
+%t46351 = call i64 @ld64(i64 %t46350)
+%t46352 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 424, i64 %t46351, i64 9, i64 0, i64 0, i64 0, i64 0)
+br label %L15702
+L15701:
+br label %L15702
+L15702:
+%t46353 = phi i64 [ %t46352, %L15700 ], [ 0, %L15701 ]
+%t46354 = call i64 @hs_deadline(i64 2000)
+%t46355 = call i1 @__mruntime_rt_gpu_launch_resid__gl_gone(i64 %p0, i64 %t46354)
+ret i1 %t46355
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_gone(i64 %p0.in, i64 %p1.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%t46356 = call i64 @__mruntime_rt_gpu_launch_resid__gl_reap1(i64 %p0)
+%t46357 = add i64 %p0, 16
+%t46358 = call i64 @ld64(i64 %t46357)
+%t46359 = icmp slt i64 %t46358, 0
+br i1 %t46359, label %L15703, label %L15705
+L15703:
+ret i1 true
+L15705:
+%t46360 = add i64 %p0, 16
+%t46361 = call i64 @ld64(i64 %t46360)
+%t46362 = call i64 @hs_poll(i64 %t46361, i64 1, i64 %p1)
+%t46363 = icmp eq i64 %t46362, 0
+br i1 %t46363, label %L15706, label %L15708
+L15706:
+ret i1 false
+L15708:
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_ask(i64 %p0, i64 %p1, i64 %p2, i64 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46365 = icmp ne i64 %p2, 2
+br label %LSL46366
+LSL46366:
+br i1 %t46365, label %LSR46366, label %LSJ46366
+LSR46366:
+%t46367 = icmp ne i64 %p2, 3
+br label %LSJ46366
+LSJ46366:
+%t46368 = phi i1 [ false, %LSL46366 ], [ %t46367, %LSR46366 ]
+br i1 %t46368, label %L15709, label %L15711
+L15709:
+ret i1 false
+L15711:
+%t46369 = icmp eq i64 %p2, 2
+br i1 %t46369, label %L15712, label %L15713
+L15712:
+%t46370 = call i1 @__mruntime_rt_gpu_launch_resid__gl_kill(i64 %p3)
+br i1 %t46370, label %L15715, label %L15716
+L15715:
+br label %L15717
+L15716:
+br label %L15717
+L15717:
+%t46371 = phi i64 [ 1, %L15715 ], [ 0, %L15716 ]
+br label %L15714
+L15713:
+%t46372 = call i64 @__mruntime_rt_gpu_launch_resid__gl_reap1(i64 %p3)
+br label %L15714
+L15714:
+%t46373 = phi i64 [ %t46371, %L15717 ], [ %t46372, %L15713 ]
+%t46374 = add i64 %p3, 16
+%t46375 = call i64 @ld64(i64 %t46374)
+%t46376 = icmp sge i64 %t46375, 0
+br i1 %t46376, label %L15718, label %L15719
+L15718:
+br label %L15720
+L15719:
+br label %L15720
+L15720:
+%t46377 = phi i64 [ 1, %L15718 ], [ 0, %L15719 ]
+%t46378 = call i64 @ld64(i64 %p3)
+%t46379 = add i64 %p3, 24
+%t46380 = call i64 @ld64(i64 %t46379)
+%t46381 = sub nsw i64 0, 1
+%t46382 = call i1 @__mruntime_rt_gpu_launch_resid__gl_answer(i64 %p1, i64 %t46377, i64 %t46378, i64 %t46380, i64 %t46381)
+ret i1 %t46382
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_answer(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46383 = call i64 @st64(i64 %p0, i64 %p1)
+%t46384 = add i64 %p0, 8
+%t46385 = call i64 @st64(i64 %t46384, i64 %p2)
+%t46386 = add i64 %t46383, %t46385
+%t46387 = add i64 %p0, 16
+%t46388 = call i64 @st64(i64 %t46387, i64 %p3)
+%t46389 = add i64 %t46386, %t46388
+%t46390 = call i1 @__mruntime_rt_gpu_launch_resid__gl_send(i64 3, i64 %p0, i64 24, i64 %p4)
+ret i1 %t46390
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_image(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46391 = add i64 %p0, 40
+%t46392 = call i64 @ld64(i64 %t46391)
+%t46393 = icmp ne i64 %t46392, 0
+br i1 %t46393, label %L15721, label %L15723
+L15721:
+ret i64 0
+L15723:
+%t46394 = call i64 @xmalloc(i64 4096)
+%t46395 = sub nsw i64 0, 100
+%t46397 = ptrtoint ptr @.s46396 to i64
+%t46398 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 267, i64 %t46395, i64 %t46397, i64 %t46394, i64 4000, i64 0, i64 0)
+%t46399 = icmp sgt i64 %t46398, 0
+br label %LSL46400
+LSL46400:
+br i1 %t46399, label %LSR46400, label %LSJ46400
+LSR46400:
+%t46401 = icmp slt i64 %t46398, 4000
+br label %LSJ46400
+LSJ46400:
+%t46402 = phi i1 [ false, %LSL46400 ], [ %t46401, %LSR46400 ]
+br i1 %t46402, label %L15724, label %L15725
+L15724:
+%t46403 = call i64 @__mruntime_rt_gpu_launch_resid__gl_slash(i64 %t46394, i64 %t46398)
+br label %L15726
+L15725:
+br label %L15726
+L15726:
+%t46404 = phi i64 [ %t46403, %L15724 ], [ 0, %L15725 ]
+%t46405 = add i64 %t46394, %t46404
+%t46407 = ptrtoint ptr @.s46406 to i64
+%t46408 = call i64 @mcopy(i64 %t46405, i64 %t46407, i64 16)
+%t46409 = icmp sgt i64 %t46404, 0
+br i1 %t46409, label %L15727, label %L15728
+L15727:
+%t46410 = call i64 @sys_open(i64 %t46394, i64 524288, i64 0)
+br label %L15729
+L15728:
+%t46411 = sub nsw i64 0, 1
+br label %L15729
+L15729:
+%t46412 = phi i64 [ %t46410, %L15727 ], [ %t46411, %L15728 ]
+%t46413 = icmp sge i64 %t46412, 0
+br label %LSL46414
+LSL46414:
+br i1 %t46413, label %LSJ46414, label %LSR46414
+LSR46414:
+%t46415 = add i64 %p0, 24
+%t46416 = call i64 @ld64(i64 %t46415)
+%t46417 = icmp eq i64 %t46416, 0
+br label %LSJ46414
+LSJ46414:
+%t46418 = phi i1 [ true, %LSL46414 ], [ %t46417, %LSR46414 ]
+br i1 %t46418, label %L15730, label %L15731
+L15730:
+br label %L15732
+L15731:
+%t46419 = add i64 %p0, 24
+%t46420 = call i64 @ld64(i64 %t46419)
+%t46421 = call i64 @sys_open(i64 %t46420, i64 524288, i64 0)
+br label %L15732
+L15732:
+%t46422 = phi i64 [ %t46412, %L15730 ], [ %t46421, %L15731 ]
+%t46423 = call i64 @c_free(i64 %t46394)
+%t46424 = icmp slt i64 %t46422, 0
+br i1 %t46424, label %L15733, label %L15735
+L15733:
+%t46425 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_image()
+ret i64 %t46425
+L15735:
+%t46426 = call i64 @__mruntime_rt_gpu_launch_resid__gl_image_of(i64 %p0, i64 %t46422)
+%t46427 = call i64 @sys_close(i64 %t46422)
+%t46428 = mul nsw i64 %t46427, 0
+%t46429 = add nsw i64 %t46428, %t46426
+ret i64 %t46429
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_slash(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46430 = icmp sle i64 %p1, 0
+br i1 %t46430, label %L15736, label %L15737
+L15736:
+br label %L15738
+L15737:
+%t46431 = add i64 %p0, %p1
+%t46432 = sub nsw i64 %t46431, 1
+%t46433 = call i64 @ld8(i64 %t46432)
+%t46434 = icmp eq i64 %t46433, 47
+br i1 %t46434, label %L15739, label %L15740
+L15739:
+%t46435 = sub nsw i64 %p1, 1
+br label %L15741
+L15740:
+%t46436 = sub nsw i64 %p1, 1
+%t46437 = call i64 @__mruntime_rt_gpu_launch_resid__gl_slash(i64 %p0, i64 %t46436)
+br label %L15741
+L15741:
+%t46438 = phi i64 [ %t46435, %L15739 ], [ %t46437, %L15740 ]
+br label %L15738
+L15738:
+%t46439 = phi i64 [ 0, %L15736 ], [ %t46438, %L15741 ]
+ret i64 %t46439
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_image_of(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46440 = call i64 @sys_mmap(i64 67108864)
+%t46441 = icmp eq i64 %t46440, 0
+br i1 %t46441, label %L15742, label %L15744
+L15742:
+%t46442 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_image()
+ret i64 %t46442
+L15744:
+%t46443 = call i64 @__mruntime_rt_gpu_launch_resid__gl_read(i64 %p1, i64 %t46440, i64 0, i64 67108864)
+%t46444 = icmp sle i64 %t46443, 0
+br label %LSL46445
+LSL46445:
+br i1 %t46444, label %LSJ46445, label %LSR46445
+LSR46445:
+%t46446 = icmp sge i64 %t46443, 67108864
+br label %LSJ46445
+LSJ46445:
+%t46447 = phi i1 [ true, %LSL46445 ], [ %t46446, %LSR46445 ]
+br i1 %t46447, label %L15745, label %L15746
+L15745:
+%t46448 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_image()
+br label %L15747
+L15746:
+%t46449 = add i64 %p0, 16
+%t46450 = call i64 @ld64(i64 %t46449)
+%t46451 = call i1 @__mruntime_rt_gpu_launch_resid__gl_pinned(i64 %t46440, i64 %t46443, i64 %t46450)
+%t46452 = xor i1 %t46451, true
+br i1 %t46452, label %L15748, label %L15749
+L15748:
+%t46453 = call i64 @__mruntime_rt_gpu_launch_resid__gl_wrong_image()
+br label %L15750
+L15749:
+%t46454 = call i64 @__mruntime_rt_gpu_launch_resid__gl_seal(i64 %p0, i64 %t46440, i64 %t46443)
+br label %L15750
+L15750:
+%t46455 = phi i64 [ %t46453, %L15748 ], [ %t46454, %L15749 ]
+br label %L15747
+L15747:
+%t46456 = phi i64 [ %t46448, %L15745 ], [ %t46455, %L15750 ]
+%t46457 = call i64 @sys_munmap(i64 %t46440, i64 67108864)
+%t46458 = mul nsw i64 %t46457, 0
+%t46459 = add nsw i64 %t46458, %t46456
+ret i64 %t46459
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_read(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
+%t46460 = icmp sge i64 %p2, %p3
+br i1 %t46460, label %L15751, label %L15753
+L15751:
+ret i64 %p2
+L15753:
+%t46461 = add i64 %p1, %p2
+%t46462 = sub i64 %p3, %p2
+%t46463 = call i64 @sc(i64 0, i64 %p0, i64 %t46461, i64 %t46462)
+%t46464 = sub nsw i64 0, 4
+%t46465 = icmp eq i64 %t46463, %t46464
+br i1 %t46465, label %L15754, label %L15756
+L15754:
+br label %tco.s0
+tco.s0:
+br label %tco.head
+L15756:
+%t46467 = icmp slt i64 %t46463, 0
+br i1 %t46467, label %L15757, label %L15759
+L15757:
+ret i64 %t46463
+L15759:
+%t46468 = icmp eq i64 %t46463, 0
+br i1 %t46468, label %L15760, label %L15761
+L15760:
+br label %L15762
+L15761:
+%t46469 = add i64 %p2, %t46463
+%t46470 = call i64 @__mruntime_rt_gpu_launch_resid__gl_read(i64 %p0, i64 %p1, i64 %t46469, i64 %p3)
+br label %L15762
+L15762:
+%t46471 = phi i64 [ %p2, %L15760 ], [ %t46470, %L15761 ]
+ret i64 %t46471
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_pinned(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46472 = call i64 @sha_new()
+%t46473 = call i64 @sha_bytes(i64 %t46472, i64 %p0, i64 %p1)
+%t46474 = add i64 %p0, %t46473
+%t46475 = sub i64 %p1, %t46473
+%t46476 = call i64 @sha_finish(i64 %t46472, i64 %t46474, i64 %t46475, i64 %p1)
+%t46477 = call i1 @__mruntime_rt_gpu_launch_resid__gl_same(i64 %t46472, i64 %p2, i64 0)
+%t46478 = call i64 @c_free(i64 %t46472)
+%t46479 = mul nsw i64 %t46478, 0
+%t46480 = icmp eq i64 %t46479, 0
+br label %LSL46481
+LSL46481:
+br i1 %t46480, label %LSR46481, label %LSJ46481
+LSR46481:
+br label %LSJ46481
+LSJ46481:
+%t46482 = phi i1 [ false, %LSL46481 ], [ %t46477, %LSR46481 ]
+ret i1 %t46482
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_same(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46483 = icmp sge i64 %p2, 32
+br label %LSL46484
+LSL46484:
+br i1 %t46483, label %LSJ46484, label %LSR46484
+LSR46484:
+%t46485 = call i64 @sha_byte(i64 %p0, i64 %p2)
+%t46486 = add i64 %p1, %p2
+%t46487 = call i64 @ld8(i64 %t46486)
+%t46488 = icmp eq i64 %t46485, %t46487
+br label %LSL46489
+LSL46489:
+br i1 %t46488, label %LSR46489, label %LSJ46489
+LSR46489:
+%t46490 = add nsw i64 %p2, 1
+%t46491 = call i1 @__mruntime_rt_gpu_launch_resid__gl_same(i64 %p0, i64 %p1, i64 %t46490)
+br label %LSJ46489
+LSJ46489:
+%t46492 = phi i1 [ false, %LSL46489 ], [ %t46491, %LSR46489 ]
+br label %LSJ46484
+LSJ46484:
+%t46493 = phi i1 [ true, %LSL46484 ], [ %t46492, %LSJ46489 ]
+ret i1 %t46493
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_seal(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46495 = ptrtoint ptr @.s46494 to i64
+%t46496 = or i64 1, 2
+%t46497 = or i64 %t46496, 16
+%t46498 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 319, i64 %t46495, i64 %t46497, i64 0, i64 0, i64 0, i64 0)
+%t46499 = sub nsw i64 0, 22
+%t46500 = icmp eq i64 %t46498, %t46499
+br i1 %t46500, label %L15763, label %L15764
+L15763:
+%t46502 = ptrtoint ptr @.s46501 to i64
+%t46503 = or i64 1, 2
+%t46504 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 319, i64 %t46502, i64 %t46503, i64 0, i64 0, i64 0, i64 0)
+br label %L15765
+L15764:
+br label %L15765
+L15765:
+%t46505 = phi i64 [ %t46504, %L15763 ], [ %t46498, %L15764 ]
+%t46506 = icmp slt i64 %t46505, 0
+br i1 %t46506, label %L15766, label %L15768
+L15766:
+%t46507 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_image()
+ret i64 %t46507
+L15768:
+%t46508 = call i1 @__mruntime_rt_gpu_launch_resid__gl_write(i64 %t46505, i64 %p1, i64 0, i64 %p2)
+br label %LSL46509
+LSL46509:
+br i1 %t46508, label %LSR46509, label %LSJ46509
+LSR46509:
+%t46510 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 91, i64 %t46505, i64 73, i64 0, i64 0, i64 0, i64 0)
+%t46511 = icmp eq i64 %t46510, 0
+br label %LSJ46509
+LSJ46509:
+%t46512 = phi i1 [ false, %LSL46509 ], [ %t46511, %LSR46509 ]
+br label %LSL46513
+LSL46513:
+br i1 %t46512, label %LSR46513, label %LSJ46513
+LSR46513:
+%t46514 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 72, i64 %t46505, i64 1033, i64 47, i64 0, i64 0, i64 0)
+%t46515 = icmp eq i64 %t46514, 0
+br label %LSL46516
+LSL46516:
+br i1 %t46515, label %LSJ46516, label %LSR46516
+LSR46516:
+%t46517 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 72, i64 %t46505, i64 1033, i64 15, i64 0, i64 0, i64 0)
+%t46518 = icmp eq i64 %t46517, 0
+br label %LSJ46516
+LSJ46516:
+%t46519 = phi i1 [ true, %LSL46516 ], [ %t46518, %LSR46516 ]
+br label %LSJ46513
+LSJ46513:
+%t46520 = phi i1 [ false, %LSL46513 ], [ %t46519, %LSJ46516 ]
+%t46521 = xor i1 %t46520, true
+br i1 %t46521, label %L15769, label %L15771
+L15769:
+%t46522 = call i64 @sys_close(i64 %t46505)
+%t46523 = mul nsw i64 %t46522, 0
+%t46524 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_image()
+%t46525 = add nsw i64 %t46523, %t46524
+ret i64 %t46525
+L15771:
+%t46526 = add i64 %p0, 40
+%t46527 = add i64 %t46505, 1
+%t46528 = call i64 @st64(i64 %t46526, i64 %t46527)
+ret i64 %t46528
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_write(i64 %p0, i64 %p1, i64 %p2, i64 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46529 = icmp sge i64 %p2, %p3
+br i1 %t46529, label %L15772, label %L15774
+L15772:
+ret i1 true
+L15774:
+%t46530 = add i64 %p1, %p2
+%t46531 = sub i64 %p3, %p2
+%t46532 = call i64 @sc(i64 1, i64 %p0, i64 %t46530, i64 %t46531)
+%t46533 = icmp sgt i64 %t46532, 0
+br label %LSL46534
+LSL46534:
+br i1 %t46533, label %LSR46534, label %LSJ46534
+LSR46534:
+%t46535 = add i64 %p2, %t46532
+%t46536 = call i1 @__mruntime_rt_gpu_launch_resid__gl_write(i64 %p0, i64 %p1, i64 %t46535, i64 %p3)
+br label %LSJ46534
+LSJ46534:
+%t46537 = phi i1 [ false, %LSL46534 ], [ %t46536, %LSR46534 ]
+ret i1 %t46537
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_start(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46538 = call i64 @__mruntime_rt_gpu_launch_resid__gl_free(i64 %p0, i64 0)
+%t46539 = icmp slt i64 %t46538, 0
+br i1 %t46539, label %L15775, label %L15776
+L15775:
+%t46540 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_start()
+br label %L15777
+L15776:
+%t46541 = call i64 @__mruntime_rt_gpu_launch_resid__gl_image(i64 %p0)
+br label %L15777
+L15777:
+%t46542 = phi i64 [ %t46540, %L15775 ], [ %t46541, %L15776 ]
+%t46543 = icmp ne i64 %t46542, 0
+br i1 %t46543, label %L15778, label %L15780
+L15778:
+%t46544 = sub nsw i64 0, 1
+%t46545 = call i1 @__mruntime_rt_gpu_launch_resid__gl_answer(i64 %p1, i64 %t46542, i64 0, i64 0, i64 %t46544)
+ret i1 %t46545
+L15780:
+%t46546 = add i64 %p1, 32
+%t46547 = call i1 @__mruntime_rt_gpu_launch_resid__gl_pair(i64 1, i64 %t46546)
+%t46548 = xor i1 %t46547, true
+br i1 %t46548, label %L15781, label %L15783
+L15781:
+%t46549 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_start()
+%t46550 = sub nsw i64 0, 1
+%t46551 = call i1 @__mruntime_rt_gpu_launch_resid__gl_answer(i64 %p1, i64 %t46549, i64 0, i64 0, i64 %t46550)
+ret i1 %t46551
+L15783:
+%t46552 = call i64 @ld64(i64 %t46546)
+%t46553 = add i64 %t46546, 8
+%t46554 = call i64 @ld64(i64 %t46553)
+%t46555 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 39, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46556 = or i64 8388608, 17
+%t46557 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 56, i64 %t46556, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46558 = icmp eq i64 %t46557, 0
+br i1 %t46558, label %L15784, label %L15786
+L15784:
+%t46559 = call i64 @__mruntime_rt_gpu_launch_resid__gl_exec(i64 %p0, i64 %t46554, i64 %t46555)
+%t46560 = icmp eq i64 %t46559, 1
+ret i1 %t46560
+L15786:
+%t46561 = call i64 @sys_close(i64 %t46554)
+%t46562 = icmp sgt i64 %t46557, 0
+br i1 %t46562, label %L15787, label %L15788
+L15787:
+%t46563 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 434, i64 %t46557, i64 0, i64 0, i64 0, i64 0, i64 0)
+br label %L15789
+L15788:
+%t46564 = sub nsw i64 0, 1
+br label %L15789
+L15789:
+%t46565 = phi i64 [ %t46563, %L15787 ], [ %t46564, %L15788 ]
+%t46566 = icmp slt i64 %t46565, 0
+br i1 %t46566, label %L15790, label %L15792
+L15790:
+%t46567 = icmp sgt i64 %t46557, 0
+br i1 %t46567, label %L15793, label %L15794
+L15793:
+%t46568 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 62, i64 %t46557, i64 9, i64 0, i64 0, i64 0, i64 0)
+%t46569 = call i64 @sc4(i64 61, i64 %t46557, i64 0, i64 0, i64 0)
+%t46570 = add i64 %t46568, %t46569
+br label %L15795
+L15794:
+br label %L15795
+L15795:
+%t46571 = phi i64 [ %t46570, %L15793 ], [ 0, %L15794 ]
+%t46572 = call i64 @sys_close(i64 %t46552)
+%t46573 = mul nsw i64 %t46572, 0
+%t46574 = icmp eq i64 %t46573, 0
+br label %LSL46575
+LSL46575:
+br i1 %t46574, label %LSR46575, label %LSJ46575
+LSR46575:
+%t46576 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_start()
+%t46577 = sub nsw i64 0, 1
+%t46578 = call i1 @__mruntime_rt_gpu_launch_resid__gl_answer(i64 %p1, i64 %t46576, i64 0, i64 0, i64 %t46577)
+br label %LSJ46575
+LSJ46575:
+%t46579 = phi i1 [ false, %LSL46575 ], [ %t46578, %LSR46575 ]
+ret i1 %t46579
+L15792:
+%t46580 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %t46538)
+%t46581 = call i64 @ld64(i64 %t46580)
+%t46582 = call i64 @ld64(i64 %t46580)
+%t46583 = icmp eq i64 %t46582, 0
+br i1 %t46583, label %L15796, label %L15797
+L15796:
+%t46584 = add i64 %t46538, 1
+br label %L15798
+L15797:
+%t46585 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+br label %L15798
+L15798:
+%t46586 = phi i64 [ %t46584, %L15796 ], [ %t46585, %L15797 ]
+%t46587 = add i64 %t46581, %t46586
+%t46588 = call i64 @st64(i64 %t46580, i64 %t46587)
+%t46589 = add i64 %t46580, 8
+%t46590 = call i64 @st64(i64 %t46589, i64 %t46557)
+%t46591 = add i64 %t46588, %t46590
+%t46592 = add i64 %t46580, 16
+%t46593 = call i64 @st64(i64 %t46592, i64 %t46565)
+%t46594 = add i64 %t46591, %t46593
+%t46595 = add i64 %t46580, 24
+%t46596 = call i64 @st64(i64 %t46595, i64 0)
+%t46597 = add i64 %t46594, %t46596
+%t46598 = call i64 @ld64(i64 %t46580)
+%t46599 = call i1 @__mruntime_rt_gpu_launch_resid__gl_answer(i64 %p1, i64 0, i64 %t46598, i64 %t46557, i64 %t46552)
+%t46600 = call i64 @sys_close(i64 %t46552)
+%t46601 = mul nsw i64 %t46600, 0
+%t46602 = icmp eq i64 %t46601, 0
+br label %LSL46603
+LSL46603:
+br i1 %t46602, label %LSR46603, label %LSJ46603
+LSR46603:
+br label %LSJ46603
+LSJ46603:
+%t46604 = phi i1 [ false, %LSL46603 ], [ %t46599, %LSR46603 ]
+ret i1 %t46604
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_free(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46605 = call i64 @__mruntime_rt_gpu_launch_resid__gl_hosts()
+%t46606 = icmp sge i64 %p1, %t46605
+br i1 %t46606, label %L15799, label %L15801
+L15799:
+%t46607 = sub nsw i64 0, 1
+ret i64 %t46607
+L15801:
+%t46608 = call i64 @__mruntime_rt_gpu_launch_resid__gl_host(i64 %p0, i64 %p1)
+%t46609 = call i64 @ld64(i64 %t46608)
+%t46610 = icmp eq i64 %t46609, 0
+br label %LSL46611
+LSL46611:
+br i1 %t46610, label %LSJ46611, label %LSR46611
+LSR46611:
+%t46612 = add i64 %t46608, 16
+%t46613 = call i64 @ld64(i64 %t46612)
+%t46614 = icmp slt i64 %t46613, 0
+br label %LSJ46611
+LSJ46611:
+%t46615 = phi i1 [ true, %LSL46611 ], [ %t46614, %LSR46611 ]
+br i1 %t46615, label %L15802, label %L15803
+L15802:
+br label %L15804
+L15803:
+%t46616 = add nsw i64 %p1, 1
+%t46617 = call i64 @__mruntime_rt_gpu_launch_resid__gl_free(i64 %p0, i64 %t46616)
+br label %L15804
+L15804:
+%t46618 = phi i64 [ %p1, %L15802 ], [ %t46617, %L15803 ]
+ret i64 %t46618
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_exec(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46619 = add i64 %p0, 32
+%t46620 = call i64 @ld64(i64 %t46619)
+%t46621 = icmp eq i64 %t46620, 2
+br i1 %t46621, label %L15805, label %L15807
+L15805:
+%t46622 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 56, i64 17, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46623 = icmp ne i64 %t46622, 0
+br i1 %t46623, label %L15808, label %L15810
+L15808:
+%t46624 = call i64 @sc4(i64 61, i64 %t46622, i64 0, i64 0, i64 0)
+%t46625 = mul nsw i64 %t46624, 0
+%t46626 = call i64 @native_child_exit(i64 124)
+%t46627 = add nsw i64 %t46625, %t46626
+ret i64 %t46627
+L15810:
+br label %L15807
+L15807:
+%t46628 = icmp eq i64 %t46620, 3
+br i1 %t46628, label %L15811, label %L15812
+L15811:
+%t46629 = call i64 @__mruntime_rt_gpu_launch_resid__gl_other(i64 %p0)
+br label %L15813
+L15812:
+br label %L15813
+L15813:
+%t46630 = phi i64 [ %t46629, %L15811 ], [ %p1, %L15812 ]
+%t46631 = add i64 %p0, 40
+%t46632 = call i64 @ld64(i64 %t46631)
+%t46633 = sub i64 %t46632, 1
+%t46634 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 72, i64 %t46630, i64 1030, i64 16, i64 0, i64 0, i64 0)
+%t46635 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 72, i64 %t46633, i64 1030, i64 16, i64 0, i64 0, i64 0)
+%t46636 = icmp slt i64 %t46634, 0
+br label %LSL46637
+LSL46637:
+br i1 %t46636, label %LSJ46637, label %LSR46637
+LSR46637:
+%t46638 = icmp slt i64 %t46635, 0
+br label %LSJ46637
+LSJ46637:
+%t46639 = phi i1 [ true, %LSL46637 ], [ %t46638, %LSR46637 ]
+br i1 %t46639, label %L15814, label %L15816
+L15814:
+%t46640 = call i64 @native_child_exit(i64 127)
+ret i64 %t46640
+L15816:
+%t46641 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 292, i64 %t46634, i64 3, i64 0, i64 0, i64 0, i64 0)
+%t46642 = icmp ne i64 %t46641, 3
+br label %LSL46643
+LSL46643:
+br i1 %t46642, label %LSJ46643, label %LSR46643
+LSR46643:
+%t46644 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 292, i64 %t46635, i64 4, i64 524288, i64 0, i64 0, i64 0)
+%t46645 = icmp ne i64 %t46644, 4
+br label %LSJ46643
+LSJ46643:
+%t46646 = phi i1 [ true, %LSL46643 ], [ %t46645, %LSR46643 ]
+br i1 %t46646, label %L15817, label %L15819
+L15817:
+%t46647 = call i64 @native_child_exit(i64 127)
+ret i64 %t46647
+L15819:
+%t46648 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 436, i64 5, i64 4294967295, i64 0, i64 0, i64 0, i64 0)
+%t46649 = icmp ne i64 %t46648, 0
+br i1 %t46649, label %L15820, label %L15822
+L15820:
+%t46650 = call i64 @native_child_exit(i64 127)
+ret i64 %t46650
+L15822:
+%t46651 = call i64 @xmalloc(i64 16)
+%t46652 = call i64 @st64(i64 %t46651, i64 0)
+%t46653 = add i64 %t46651, 8
+%t46654 = call i64 @st64(i64 %t46653, i64 0)
+%t46655 = add i64 %t46652, %t46654
+%t46656 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 160, i64 4, i64 %t46651, i64 0, i64 0, i64 0, i64 0)
+%t46657 = icmp ne i64 %t46656, 0
+br i1 %t46657, label %L15823, label %L15825
+L15823:
+%t46658 = call i64 @native_child_exit(i64 127)
+ret i64 %t46658
+L15825:
+%t46659 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 157, i64 1, i64 9, i64 0, i64 0, i64 0, i64 0)
+%t46660 = icmp ne i64 %t46620, 2
+br label %LSL46661
+LSL46661:
+br i1 %t46660, label %LSR46661, label %LSJ46661
+LSR46661:
+%t46662 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 110, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t46663 = icmp ne i64 %t46662, %p2
+br label %LSJ46661
+LSJ46661:
+%t46664 = phi i1 [ false, %LSL46661 ], [ %t46663, %LSR46661 ]
+br i1 %t46664, label %L15826, label %L15828
+L15826:
+%t46665 = call i64 @native_child_exit(i64 127)
+ret i64 %t46665
+L15828:
+%t46667 = ptrtoint ptr @.s46666 to i64
+%t46668 = add i64 %p0, 48
+%t46669 = add i64 %p0, 64
+%t46670 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 322, i64 4, i64 %t46667, i64 %t46668, i64 %t46669, i64 4096, i64 0)
+%t46671 = call i64 @native_child_exit(i64 127)
+ret i64 %t46671
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_other(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46672 = call i64 @xmalloc(i64 16)
+%t46673 = call i1 @__mruntime_rt_gpu_launch_resid__gl_pair(i64 1, i64 %t46672)
+br i1 %t46673, label %L15829, label %L15830
+L15829:
+%t46674 = call i64 @ld64(i64 %t46672)
+br label %L15831
+L15830:
+%t46675 = sub nsw i64 0, 1
+br label %L15831
+L15831:
+%t46676 = phi i64 [ %t46674, %L15829 ], [ %t46675, %L15830 ]
+ret i64 %t46676
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_call(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46677 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46678 = add i64 %t46677, 16
+%t46679 = call i64 @fx_lock(i64 %t46678)
+%t46680 = call i64 @ld64(i64 %t46677)
+%t46681 = sub i64 %t46680, 1
+%t46682 = call i64 @st64(i64 %p2, i64 %p0)
+%t46683 = add i64 %p2, 8
+%t46684 = call i64 @st64(i64 %t46683, i64 %p1)
+%t46685 = add i64 %t46682, %t46684
+%t46686 = icmp sge i64 %t46681, 0
+br label %LSL46687
+LSL46687:
+br i1 %t46686, label %LSR46687, label %LSJ46687
+LSR46687:
+%t46688 = sub nsw i64 0, 1
+%t46689 = call i1 @__mruntime_rt_gpu_launch_resid__gl_send(i64 %t46681, i64 %p2, i64 16, i64 %t46688)
+br label %LSJ46687
+LSJ46687:
+%t46690 = phi i1 [ false, %LSL46687 ], [ %t46689, %LSR46687 ]
+br label %LSL46691
+LSL46691:
+br i1 %t46690, label %LSR46691, label %LSJ46691
+LSR46691:
+%t46692 = call i64 @hs_deadline(i64 20000)
+%t46693 = call i64 @__mruntime_rt_gpu_launch_resid__gl_recv(i64 %t46681, i64 %p2, i64 24, i64 %t46692)
+%t46694 = icmp eq i64 %t46693, 24
+br label %LSJ46691
+LSJ46691:
+%t46695 = phi i1 [ false, %LSL46691 ], [ %t46694, %LSR46691 ]
+br label %LSL46696
+LSL46696:
+br i1 %t46695, label %LSR46696, label %LSJ46696
+LSR46696:
+%t46697 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t46698 = call i64 @ld64(i64 %t46697)
+%t46699 = add i64 %t46677, 8
+%t46700 = call i64 @ld64(i64 %t46699)
+%t46701 = icmp eq i64 %t46698, %t46700
+br label %LSJ46696
+LSJ46696:
+%t46702 = phi i1 [ false, %LSL46696 ], [ %t46701, %LSR46696 ]
+%t46703 = xor i1 %t46702, true
+br label %LSL46704
+LSL46704:
+br i1 %t46703, label %LSR46704, label %LSJ46704
+LSR46704:
+%t46705 = icmp sge i64 %t46681, 0
+br label %LSJ46704
+LSJ46704:
+%t46706 = phi i1 [ false, %LSL46704 ], [ %t46705, %LSR46704 ]
+br i1 %t46706, label %L15832, label %L15833
+L15832:
+%t46707 = call i64 @__mruntime_rt_gpu_launch_resid__gl_drop_fd()
+%t46708 = call i64 @fd_fam_clear(i64 %t46681)
+%t46709 = add i64 %t46707, %t46708
+%t46710 = call i64 @sys_close(i64 %t46681)
+%t46711 = add i64 %t46709, %t46710
+%t46712 = call i64 @st64(i64 %t46677, i64 0)
+%t46713 = add i64 %t46711, %t46712
+%t46714 = add i64 %t46677, 24
+%t46715 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_launcher()
+%t46716 = call i64 @st64(i64 %t46714, i64 %t46715)
+%t46717 = add i64 %t46713, %t46716
+br label %L15834
+L15833:
+br label %L15834
+L15834:
+%t46718 = phi i64 [ %t46717, %L15832 ], [ 0, %L15833 ]
+%t46719 = add i64 %t46677, 16
+%t46720 = call i64 @fx_unlock(i64 %t46719)
+%t46721 = mul nsw i64 %t46720, 0
+%t46722 = icmp eq i64 %t46721, 0
+br label %LSL46723
+LSL46723:
+br i1 %t46722, label %LSR46723, label %LSJ46723
+LSR46723:
+br label %LSJ46723
+LSJ46723:
+%t46724 = phi i1 [ false, %LSL46723 ], [ %t46702, %LSR46723 ]
+ret i1 %t46724
+}
+define internal i64 @rt_gpu_host_open(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46725 = call i64 @gl_open(i64 %p0)
+%t46726 = icmp ne i64 %t46725, 0
+br i1 %t46726, label %L15835, label %L15837
+L15835:
+ret i64 %t46725
+L15837:
+%t46727 = add i64 %p0, 16
+%t46728 = call i64 @ld64(i64 %t46727)
+%t46729 = add i64 %p0, 8
+%t46730 = call i64 @ld64(i64 %t46729)
+%t46731 = call i64 @hs_deadline(i64 %p1)
+%t46732 = call i1 @__mruntime_rt_gpu_launch_resid__gl_challenge(i64 %t46728, i64 %t46730, i64 %t46731)
+br i1 %t46732, label %L15838, label %L15840
+L15838:
+ret i64 0
+L15840:
+%t46733 = call i64 @ld64(i64 %p0)
+%t46734 = call i64 @rt_gpu_host_kill(i64 %t46733)
+%t46735 = add i64 %p0, 16
+%t46736 = call i64 @ld64(i64 %t46735)
+%t46737 = call i64 @rt_gpu_host_close(i64 %t46736)
+%t46738 = add i64 %t46734, %t46737
+%t46739 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_answer()
+ret i64 %t46739
+}
+define hidden i64 @resid_gpu_host_open(ptr %a0, i64 %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x0i = ptrtoint ptr %a0 to i64
+%r = call i64 @rt_gpu_host_open(i64 %x0i, i64 %a1)
+ret i64 %r
+}
+define internal i64 @gl_open(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46740 = call i64 @xmalloc(i64 24)
+%t46741 = call i1 @__mruntime_rt_gpu_launch_resid__gl_call(i64 1, i64 0, i64 %t46740)
+br i1 %t46741, label %L15841, label %L15842
+L15841:
+%t46742 = call i64 @ld64(i64 %t46740)
+br label %L15843
+L15842:
+%t46743 = call i64 @__mruntime_rt_gpu_launch_resid__gl_w()
+%t46744 = add i64 %t46743, 24
+%t46745 = call i64 @ld64(i64 %t46744)
+%t46746 = icmp sgt i64 %t46745, 1
+br i1 %t46746, label %L15844, label %L15845
+L15844:
+br label %L15846
+L15845:
+br label %L15846
+L15846:
+%t46747 = phi i64 [ %t46745, %L15844 ], [ 1, %L15845 ]
+br label %L15843
+L15843:
+%t46748 = phi i64 [ %t46742, %L15841 ], [ %t46747, %L15846 ]
+br i1 %t46741, label %L15847, label %L15848
+L15847:
+%t46749 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t46750 = add i64 %t46749, 8
+%t46751 = call i64 @ld64(i64 %t46750)
+br label %L15849
+L15848:
+%t46752 = sub nsw i64 0, 1
+br label %L15849
+L15849:
+%t46753 = phi i64 [ %t46751, %L15847 ], [ %t46752, %L15848 ]
+%t46754 = icmp eq i64 %t46748, 0
+br i1 %t46754, label %L15850, label %L15851
+L15850:
+%t46755 = add i64 %t46740, 8
+%t46756 = call i64 @ld64(i64 %t46755)
+%t46757 = call i64 @st64(i64 %p0, i64 %t46756)
+%t46758 = add i64 %p0, 8
+%t46759 = add i64 %t46740, 16
+%t46760 = call i64 @ld64(i64 %t46759)
+%t46761 = call i64 @st64(i64 %t46758, i64 %t46760)
+%t46762 = add i64 %t46757, %t46761
+%t46763 = add i64 %p0, 16
+%t46764 = call i64 @fam_gpu()
+%t46765 = call i64 @fam_mark(i64 %t46753, i64 %t46764)
+%t46766 = call i64 @st64(i64 %t46763, i64 %t46765)
+%t46767 = add i64 %t46762, %t46766
+br label %L15852
+L15851:
+br label %L15852
+L15852:
+%t46768 = phi i64 [ %t46767, %L15850 ], [ 0, %L15851 ]
+%t46769 = call i64 @c_free(i64 %t46740)
+%t46770 = mul nsw i64 %t46769, 0
+%t46771 = icmp eq i64 %t46748, 0
+br label %LSL46772
+LSL46772:
+br i1 %t46771, label %LSR46772, label %LSJ46772
+LSR46772:
+%t46773 = icmp slt i64 %t46753, 0
+br label %LSJ46772
+LSJ46772:
+%t46774 = phi i1 [ false, %LSL46772 ], [ %t46773, %LSR46772 ]
+br i1 %t46774, label %L15853, label %L15854
+L15853:
+%t46775 = call i64 @__mruntime_rt_gpu_launch_resid__gl_no_start()
+br label %L15855
+L15854:
+br label %L15855
+L15855:
+%t46776 = phi i64 [ %t46775, %L15853 ], [ %t46748, %L15854 ]
+%t46777 = add nsw i64 %t46770, %t46776
+ret i64 %t46777
+}
+define hidden i64 @resid_gpu_host_start(ptr %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x0i = ptrtoint ptr %a0 to i64
+%r = call i64 @gl_open(i64 %x0i)
+ret i64 %r
+}
+define internal i64 @rt_gpu_host_answer(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46778 = call i64 @hs_deadline(i64 %p2)
+%t46779 = call i1 @__mruntime_rt_gpu_launch_resid__gl_challenge(i64 %p0, i64 %p1, i64 %t46778)
+br i1 %t46779, label %L15856, label %L15857
+L15856:
+br label %L15858
+L15857:
+br label %L15858
+L15858:
+%t46780 = phi i64 [ 1, %L15856 ], [ 0, %L15857 ]
+ret i64 %t46780
+}
+define hidden i8 @resid_gpu_host_answer(i64 %a0, i64 %a1, i64 %a2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%r = call i64 @rt_gpu_host_answer(i64 %a0, i64 %a1, i64 %a2)
+%rv = trunc i64 %r to i8
+ret i8 %rv
+}
+define internal i1 @__mruntime_rt_gpu_launch_resid__gl_challenge(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46781 = call i64 @xmalloc(i64 16)
+%t46782 = call i64 @__mruntime_rt_gpu_launch_resid__gl_read_from(i64 %p0, i64 %p1, i64 %t46781, i64 0, i64 16, i64 %p2)
+%t46783 = icmp eq i64 %t46782, 16
+br label %LSL46784
+LSL46784:
+br i1 %t46783, label %LSR46784, label %LSJ46784
+LSR46784:
+%t46785 = call i1 @hs_send_until(i64 %p0, i64 %t46781, i64 0, i64 16, i64 %p2)
+br label %LSJ46784
+LSJ46784:
+%t46786 = phi i1 [ false, %LSL46784 ], [ %t46785, %LSR46784 ]
+%t46787 = call i64 @c_free(i64 %t46781)
+%t46788 = mul nsw i64 %t46787, 0
+%t46789 = icmp eq i64 %t46788, 0
+br label %LSL46790
+LSL46790:
+br i1 %t46789, label %LSR46790, label %LSJ46790
+LSR46790:
+br label %LSJ46790
+LSJ46790:
+%t46791 = phi i1 [ false, %LSL46790 ], [ %t46786, %LSR46790 ]
+ret i1 %t46791
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_read_from(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in, i64 %p4.in, i64 %p5.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %t46805, %tco.s0 ]
+%p4 = phi i64 [ %p4.in, %entry ], [ %p4, %tco.s0 ]
+%p5 = phi i64 [ %p5.in, %entry ], [ %p5, %tco.s0 ]
+%t46792 = icmp sge i64 %p3, %p4
+br i1 %t46792, label %L15859, label %L15861
+L15859:
+ret i64 %p3
+L15861:
+%t46793 = add i64 %p2, %p3
+%t46794 = sub i64 %p4, %p3
+%t46795 = call i64 @__mruntime_rt_gpu_launch_resid__gl_recv(i64 %p0, i64 %t46793, i64 %t46794, i64 %p5)
+%t46796 = icmp sle i64 %t46795, 0
+br i1 %t46796, label %L15862, label %L15864
+L15862:
+ret i64 %p3
+L15864:
+%t46797 = call i64 @__mruntime_rt_gpu_launch_resid__gl_drop_fd()
+%t46798 = call i64 @__mruntime_rt_gpu_launch_resid__gl_got()
+%t46799 = call i64 @ld64(i64 %t46798)
+%t46800 = icmp ne i64 %t46799, %p1
+br i1 %t46800, label %L15865, label %L15867
+L15865:
+%t46801 = add i64 %p2, %p3
+%t46802p = inttoptr i64 %t46801 to ptr
+%t46802q = trunc i64 0 to i8
+call void @llvm.memset.p0.i64(ptr %t46802p, i8 %t46802q, i64 %t46795, i1 false)
+%t46802 = add i64 0, 0
+%t46803 = mul nsw i64 %t46802, 0
+%t46804 = add nsw i64 %t46803, %p3
+ret i64 %t46804
+L15867:
+%t46805 = add i64 %p3, %t46795
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @rt_gpu_host_recv(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46807 = call i64 @hs_deadline(i64 %p4)
+%t46808 = call i64 @__mruntime_rt_gpu_launch_resid__gl_read_from(i64 %p0, i64 %p1, i64 %p2, i64 0, i64 %p3, i64 %t46807)
+ret i64 %t46808
+}
+define hidden i64 @resid_gpu_host_recv(i64 %a0, i64 %a1, ptr %a2, i64 %a3, i64 %a4) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x2i = ptrtoint ptr %a2 to i64
+%r = call i64 @rt_gpu_host_recv(i64 %a0, i64 %a1, i64 %x2i, i64 %a3, i64 %a4)
+ret i64 %r
+}
+define internal i64 @rt_gpu_host_send(i64 %p0, i64 %p1, i64 %p2, i64 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46809 = call i64 @hs_deadline(i64 %p3)
+%t46810 = call i1 @hs_send_until(i64 %p0, i64 %p1, i64 0, i64 %p2, i64 %t46809)
+br i1 %t46810, label %L15868, label %L15869
+L15868:
+br label %L15870
+L15869:
+br label %L15870
+L15870:
+%t46811 = phi i64 [ 1, %L15868 ], [ 0, %L15869 ]
+ret i64 %t46811
+}
+define hidden i8 @resid_gpu_host_send(i64 %a0, ptr %a1, i64 %a2, i64 %a3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x1i = ptrtoint ptr %a1 to i64
+%r = call i64 @rt_gpu_host_send(i64 %a0, i64 %x1i, i64 %a2, i64 %a3)
+%rv = trunc i64 %r to i8
+ret i8 %rv
+}
+define internal i64 @rt_gpu_host_kill(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46812 = call i64 @__mruntime_rt_gpu_launch_resid__gl_status(i64 2, i64 %p0, i64 0)
+ret i64 %t46812
+}
+define hidden i64 @resid_gpu_host_kill(i64 %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%r = call i64 @rt_gpu_host_kill(i64 %a0)
+ret i64 %r
+}
+define internal i64 @rt_gpu_host_state(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46813 = call i64 @__mruntime_rt_gpu_launch_resid__gl_status(i64 3, i64 %p0, i64 %p1)
+ret i64 %t46813
+}
+define hidden i64 @resid_gpu_host_state(i64 %a0, ptr %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x1i = ptrtoint ptr %a1 to i64
+%r = call i64 @rt_gpu_host_state(i64 %a0, i64 %x1i)
+ret i64 %r
+}
+define internal i64 @__mruntime_rt_gpu_launch_resid__gl_status(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46814 = call i64 @xmalloc(i64 24)
+%t46815 = call i1 @__mruntime_rt_gpu_launch_resid__gl_call(i64 %p0, i64 %p1, i64 %t46814)
+br i1 %t46815, label %L15871, label %L15872
+L15871:
+%t46816 = call i64 @ld64(i64 %t46814)
+br label %L15873
+L15872:
+%t46817 = sub nsw i64 0, 1
+br label %L15873
+L15873:
+%t46818 = phi i64 [ %t46816, %L15871 ], [ %t46817, %L15872 ]
+br label %LSL46819
+LSL46819:
+br i1 %t46815, label %LSR46819, label %LSJ46819
+LSR46819:
+%t46820 = icmp ne i64 %p2, 0
+br label %LSJ46819
+LSJ46819:
+%t46821 = phi i1 [ false, %LSL46819 ], [ %t46820, %LSR46819 ]
+br i1 %t46821, label %L15874, label %L15875
+L15874:
+%t46822 = add i64 %t46814, 16
+%t46823 = call i64 @ld64(i64 %t46822)
+%t46824 = call i64 @st64(i64 %p2, i64 %t46823)
+br label %L15876
+L15875:
+br label %L15876
+L15876:
+%t46825 = phi i64 [ %t46824, %L15874 ], [ 0, %L15875 ]
+%t46826 = call i64 @c_free(i64 %t46814)
+%t46827 = mul nsw i64 %t46826, 0
+%t46828 = add nsw i64 %t46827, %t46818
+ret i64 %t46828
+}
+define internal i64 @rt_gpu_host_close(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t46829 = icmp sge i64 %p0, 0
+br i1 %t46829, label %L15877, label %L15878
+L15877:
+%t46830 = call i64 @fd_fam_clear(i64 %p0)
+%t46831 = call i64 @sys_close(i64 %p0)
+%t46832 = add i64 %t46830, %t46831
+br label %L15879
+L15878:
+br label %L15879
+L15879:
+%t46833 = phi i64 [ %t46832, %L15877 ], [ 0, %L15878 ]
+ret i64 %t46833
+}
+define hidden void @resid_gpu_host_close(i64 %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%r = call i64 @rt_gpu_host_close(i64 %a0)
+ret void
+}
 define internal i64 @hc_getauxval(i64 %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 %r = call i64 @getauxval(i64 %a0)
@@ -102226,31 +104410,31 @@ ret i1 true
 }
 define internal i64 @rt_start_hosted(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45808 = call i64 @argv_w()
-%t45809 = call i64 @st64(i64 %t45808, i64 %p0)
-%t45810 = call i64 @argv_w()
-%t45811 = add i64 %t45810, 8
-%t45812 = call i64 @st64(i64 %t45811, i64 %p1)
-%t45813 = add i64 %t45809, %t45812
-%t45814 = call i64 @set_envp(i64 %p2)
-%t45815 = call i64 @hwcap_w()
-%t45816 = call i64 @hc_getauxval(i64 16)
-%t45817 = call i64 @st64(i64 %t45815, i64 %t45816)
-%t45818 = call i64 @hwcap2_w()
-%t45819 = call i64 @hc_getauxval(i64 26)
-%t45820 = call i64 @st64(i64 %t45818, i64 %t45819)
-%t45821 = call i64 @pagesz_w()
-%t45822 = call i64 @hc_getauxval(i64 6)
-%t45823 = call i64 @st64(i64 %t45821, i64 %t45822)
-%t45824 = call i64 @secure_w()
-%t45825 = call i64 @hc_getauxval(i64 23)
-%t45826 = add i64 %t45825, 1
-%t45827 = call i64 @st64(i64 %t45824, i64 %t45826)
-%t45828p = getelementptr i8, ptr @rtg.rt_sigchld, i64 0
-%t45828 = ptrtoint ptr %t45828p to i64
-%t45829 = call i64 @sigchld_default_at(i64 %t45828)
-%t45830 = call i64 @intern_init()
-ret i64 %t45830
+%t46834 = call i64 @argv_w()
+%t46835 = call i64 @st64(i64 %t46834, i64 %p0)
+%t46836 = call i64 @argv_w()
+%t46837 = add i64 %t46836, 8
+%t46838 = call i64 @st64(i64 %t46837, i64 %p1)
+%t46839 = add i64 %t46835, %t46838
+%t46840 = call i64 @set_envp(i64 %p2)
+%t46841 = call i64 @hwcap_w()
+%t46842 = call i64 @hc_getauxval(i64 16)
+%t46843 = call i64 @st64(i64 %t46841, i64 %t46842)
+%t46844 = call i64 @hwcap2_w()
+%t46845 = call i64 @hc_getauxval(i64 26)
+%t46846 = call i64 @st64(i64 %t46844, i64 %t46845)
+%t46847 = call i64 @pagesz_w()
+%t46848 = call i64 @hc_getauxval(i64 6)
+%t46849 = call i64 @st64(i64 %t46847, i64 %t46848)
+%t46850 = call i64 @secure_w()
+%t46851 = call i64 @hc_getauxval(i64 23)
+%t46852 = add i64 %t46851, 1
+%t46853 = call i64 @st64(i64 %t46850, i64 %t46852)
+%t46854p = getelementptr i8, ptr @rtg.rt_sigchld, i64 0
+%t46854 = ptrtoint ptr %t46854p to i64
+%t46855 = call i64 @sigchld_default_at(i64 %t46854)
+%t46856 = call i64 @intern_init()
+ret i64 %t46856
 }
 define hidden void @resid_start_hosted(i64 %a0, ptr %a1, ptr %a2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -102261,48 +104445,48 @@ ret void
 }
 define internal i64 @host_thread(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45831p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.host_attr)
-%t45831 = ptrtoint ptr %t45831p to i64
-%t45832 = call i64 @hc_attr_init(i64 %t45831)
-%t45833 = icmp ne i64 %t45832, 0
-br i1 %t45833, label %L15541, label %L15543
-L15541:
-%t45834 = sub nsw i64 0, 1
-ret i64 %t45834
-L15543:
-%t45835 = call i64 @hc_attr_setstack(i64 %t45831, i64 %p1, i64 %p2)
-%t45836 = icmp eq i64 %t45835, 0
-br label %LSL45837
-LSL45837:
-br i1 %t45836, label %LSR45837, label %LSJ45837
-LSR45837:
-%t45838 = add i64 %p0, 24
-%t45839 = ptrtoint ptr @thread_main to i64
-%t45840 = call i64 @hc_create(i64 %t45838, i64 %t45831, i64 %t45839, i64 %p0)
-%t45841 = icmp eq i64 %t45840, 0
-br label %LSJ45837
-LSJ45837:
-%t45842 = phi i1 [ false, %LSL45837 ], [ %t45841, %LSR45837 ]
-%t45843 = call i64 @hc_attr_destroy(i64 %t45831)
-br i1 %t45842, label %L15544, label %L15545
-L15544:
-br label %L15546
-L15545:
-%t45844 = sub nsw i64 0, 1
-br label %L15546
-L15546:
-%t45845 = phi i64 [ 0, %L15544 ], [ %t45844, %L15545 ]
-ret i64 %t45845
+%t46857p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.host_attr)
+%t46857 = ptrtoint ptr %t46857p to i64
+%t46858 = call i64 @hc_attr_init(i64 %t46857)
+%t46859 = icmp ne i64 %t46858, 0
+br i1 %t46859, label %L15880, label %L15882
+L15880:
+%t46860 = sub nsw i64 0, 1
+ret i64 %t46860
+L15882:
+%t46861 = call i64 @hc_attr_setstack(i64 %t46857, i64 %p1, i64 %p2)
+%t46862 = icmp eq i64 %t46861, 0
+br label %LSL46863
+LSL46863:
+br i1 %t46862, label %LSR46863, label %LSJ46863
+LSR46863:
+%t46864 = add i64 %p0, 24
+%t46865 = ptrtoint ptr @thread_main to i64
+%t46866 = call i64 @hc_create(i64 %t46864, i64 %t46857, i64 %t46865, i64 %p0)
+%t46867 = icmp eq i64 %t46866, 0
+br label %LSJ46863
+LSJ46863:
+%t46868 = phi i1 [ false, %LSL46863 ], [ %t46867, %LSR46863 ]
+%t46869 = call i64 @hc_attr_destroy(i64 %t46857)
+br i1 %t46868, label %L15883, label %L15884
+L15883:
+br label %L15885
+L15884:
+%t46870 = sub nsw i64 0, 1
+br label %L15885
+L15885:
+%t46871 = phi i64 [ 0, %L15883 ], [ %t46870, %L15884 ]
+ret i64 %t46871
 }
 define internal i64 @host_join(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45846 = call i64 @hc_join(i64 %p0, i64 0)
-ret i64 %t45846
+%t46872 = call i64 @hc_join(i64 %p0, i64 0)
+ret i64 %t46872
 }
 define internal i64 @host_fork() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45847 = tail call i64 @hc_fork()
-ret i64 %t45847
+%t46873 = tail call i64 @hc_fork()
+ret i64 %t46873
 }
 define internal i64 @hc_dlopen(i64 %a0, i64 %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -102322,19 +104506,19 @@ ret i64 %rvi
 }
 define internal i64 @__mruntime_rt_foreign_resid__fn_tab() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45848p = getelementptr i8, ptr @rtg.rt_foreign_tab, i64 0
-%t45848 = ptrtoint ptr %t45848p to i64
-ret i64 %t45848
+%t46874p = getelementptr i8, ptr @rtg.rt_foreign_tab, i64 0
+%t46874 = ptrtoint ptr %t46874p to i64
+ret i64 %t46874
 }
 define internal i64 @rt_foreign_table(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45849 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
-%t45850 = call i64 @st64(i64 %t45849, i64 %p0)
-%t45851 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
-%t45852 = add i64 %t45851, 8
-%t45853 = call i64 @st64(i64 %t45852, i64 %p1)
-%t45854 = add i64 %t45850, %t45853
-ret i64 %t45854
+%t46875 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
+%t46876 = call i64 @st64(i64 %t46875, i64 %p0)
+%t46877 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
+%t46878 = add i64 %t46877, 8
+%t46879 = call i64 @st64(i64 %t46878, i64 %p1)
+%t46880 = add i64 %t46876, %t46879
+ret i64 %t46880
 }
 define hidden void @resid_foreign_table(ptr %a0, i64 %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -102344,48 +104528,48 @@ ret void
 }
 define internal i64 @__mruntime_rt_foreign_resid__fn_entry(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45855 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
-%t45856 = add i64 %t45855, 8
-%t45857 = call i64 @ld64(i64 %t45856)
-%t45858 = icmp sge i64 %p2, %t45857
-br i1 %t45858, label %L15547, label %L15549
-L15547:
+%t46881 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
+%t46882 = add i64 %t46881, 8
+%t46883 = call i64 @ld64(i64 %t46882)
+%t46884 = icmp sge i64 %p2, %t46883
+br i1 %t46884, label %L15886, label %L15888
+L15886:
 ret i64 0
-L15549:
-%t45859 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
-%t45860 = call i64 @ld64(i64 %t45859)
-%t45861 = mul i64 %p2, 40
-%t45862 = add i64 %t45860, %t45861
-%t45863 = call i64 @ld64(i64 %t45862)
-%t45864 = call i64 @c_strcmp(i64 %t45863, i64 %p0)
-%t45865 = icmp eq i64 %t45864, 0
-br label %LSL45866
-LSL45866:
-br i1 %t45865, label %LSR45866, label %LSJ45866
-LSR45866:
-%t45867 = add i64 %t45862, 8
-%t45868 = call i64 @ld64(i64 %t45867)
-%t45869 = call i64 @c_strcmp(i64 %t45868, i64 %p1)
-%t45870 = icmp eq i64 %t45869, 0
-br label %LSJ45866
-LSJ45866:
-%t45871 = phi i1 [ false, %LSL45866 ], [ %t45870, %LSR45866 ]
-br i1 %t45871, label %L15550, label %L15551
-L15550:
-br label %L15552
-L15551:
-%t45872 = add nsw i64 %p2, 1
-%t45873 = call i64 @__mruntime_rt_foreign_resid__fn_entry(i64 %p0, i64 %p1, i64 %t45872)
-br label %L15552
-L15552:
-%t45874 = phi i64 [ %t45862, %L15550 ], [ %t45873, %L15551 ]
-ret i64 %t45874
+L15888:
+%t46885 = call i64 @__mruntime_rt_foreign_resid__fn_tab()
+%t46886 = call i64 @ld64(i64 %t46885)
+%t46887 = mul i64 %p2, 40
+%t46888 = add i64 %t46886, %t46887
+%t46889 = call i64 @ld64(i64 %t46888)
+%t46890 = call i64 @c_strcmp(i64 %t46889, i64 %p0)
+%t46891 = icmp eq i64 %t46890, 0
+br label %LSL46892
+LSL46892:
+br i1 %t46891, label %LSR46892, label %LSJ46892
+LSR46892:
+%t46893 = add i64 %t46888, 8
+%t46894 = call i64 @ld64(i64 %t46893)
+%t46895 = call i64 @c_strcmp(i64 %t46894, i64 %p1)
+%t46896 = icmp eq i64 %t46895, 0
+br label %LSJ46892
+LSJ46892:
+%t46897 = phi i1 [ false, %LSL46892 ], [ %t46896, %LSR46892 ]
+br i1 %t46897, label %L15889, label %L15890
+L15889:
+br label %L15891
+L15890:
+%t46898 = add nsw i64 %p2, 1
+%t46899 = call i64 @__mruntime_rt_foreign_resid__fn_entry(i64 %p0, i64 %p1, i64 %t46898)
+br label %L15891
+L15891:
+%t46900 = phi i64 [ %t46888, %L15889 ], [ %t46899, %L15890 ]
+ret i64 %t46900
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45875p = getelementptr i8, ptr @rtg.rt_foreign, i64 0
-%t45875 = ptrtoint ptr %t45875p to i64
-ret i64 %t45875
+%t46901p = getelementptr i8, ptr @rtg.rt_foreign, i64 0
+%t46901 = ptrtoint ptr %t46901p to i64
+ret i64 %t46901
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_slots() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -102393,290 +104577,290 @@ ret i64 65536
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_tid() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45876 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 186, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
-ret i64 %t45876
+%t46902 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 186, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+ret i64 %t46902
 }
 define internal i1 @__mruntime_rt_foreign_resid__fg_mine() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45877 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45878 = add i64 %t45877, 8
-%t45879 = call i64 @ld64(i64 %t45878)
-%t45880 = icmp ne i64 %t45879, 0
-br label %LSL45881
-LSL45881:
-br i1 %t45880, label %LSR45881, label %LSJ45881
-LSR45881:
-%t45882 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45883 = call i64 @ld64(i64 %t45882)
-%t45884 = call i64 @__mruntime_rt_foreign_resid__fg_tid()
-%t45885 = icmp eq i64 %t45883, %t45884
-br label %LSJ45881
-LSJ45881:
-%t45886 = phi i1 [ false, %LSL45881 ], [ %t45885, %LSR45881 ]
-ret i1 %t45886
+%t46903 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46904 = add i64 %t46903, 8
+%t46905 = call i64 @ld64(i64 %t46904)
+%t46906 = icmp ne i64 %t46905, 0
+br label %LSL46907
+LSL46907:
+br i1 %t46906, label %LSR46907, label %LSJ46907
+LSR46907:
+%t46908 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46909 = call i64 @ld64(i64 %t46908)
+%t46910 = call i64 @__mruntime_rt_foreign_resid__fg_tid()
+%t46911 = icmp eq i64 %t46909, %t46910
+br label %LSJ46907
+LSJ46907:
+%t46912 = phi i1 [ false, %LSL46907 ], [ %t46911, %LSR46907 ]
+ret i1 %t46912
 }
 define internal i1 @__mruntime_rt_foreign_resid__fg_start() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45887 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45888 = call i64 @ld64(i64 %t45887)
-%t45889 = icmp ne i64 %t45888, 0
-br i1 %t45889, label %L15553, label %L15555
-L15553:
-%t45890 = tail call i1 @__mruntime_rt_foreign_resid__fg_mine()
-ret i1 %t45890
-L15555:
-%t45891 = call i64 @__mruntime_rt_foreign_resid__fg_tid()
-%t45892 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45893p = inttoptr i64 %t45892 to ptr
-%t45893x = cmpxchg ptr %t45893p, i64 0, i64 %t45891 seq_cst seq_cst
-%t45893 = extractvalue {i64, i1} %t45893x, 1
-%t45894 = xor i1 %t45893, true
-br i1 %t45894, label %L15556, label %L15558
-L15556:
+%t46913 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46914 = call i64 @ld64(i64 %t46913)
+%t46915 = icmp ne i64 %t46914, 0
+br i1 %t46915, label %L15892, label %L15894
+L15892:
+%t46916 = tail call i1 @__mruntime_rt_foreign_resid__fg_mine()
+ret i1 %t46916
+L15894:
+%t46917 = call i64 @__mruntime_rt_foreign_resid__fg_tid()
+%t46918 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46919p = inttoptr i64 %t46918 to ptr
+%t46919x = cmpxchg ptr %t46919p, i64 0, i64 %t46917 seq_cst seq_cst
+%t46919 = extractvalue {i64, i1} %t46919x, 1
+%t46920 = xor i1 %t46919, true
+br i1 %t46920, label %L15895, label %L15897
+L15895:
 ret i1 false
-L15558:
-%t45895 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45896 = add i64 %t45895, 48
-%t45897 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 318, i64 %t45896, i64 8, i64 0, i64 0, i64 0, i64 0)
-%t45898 = icmp ne i64 %t45897, 8
-br i1 %t45898, label %L15559, label %L15561
-L15559:
+L15897:
+%t46921 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46922 = add i64 %t46921, 48
+%t46923 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 318, i64 %t46922, i64 8, i64 0, i64 0, i64 0, i64 0)
+%t46924 = icmp ne i64 %t46923, 8
+br i1 %t46924, label %L15898, label %L15900
+L15898:
 ret i1 false
-L15561:
-%t45899 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
-%t45900 = mul i64 %t45899, 64
-%t45901 = or i64 34, 16384
-%t45902 = sub nsw i64 0, 1
-%t45903 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 9, i64 0, i64 %t45900, i64 3, i64 %t45901, i64 %t45902, i64 0)
-%t45904 = icmp slt i64 %t45903, 0
-br i1 %t45904, label %L15562, label %L15564
-L15562:
+L15900:
+%t46925 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
+%t46926 = mul i64 %t46925, 64
+%t46927 = or i64 34, 16384
+%t46928 = sub nsw i64 0, 1
+%t46929 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 9, i64 0, i64 %t46926, i64 3, i64 %t46927, i64 %t46928, i64 0)
+%t46930 = icmp slt i64 %t46929, 0
+br i1 %t46930, label %L15901, label %L15903
+L15901:
 ret i1 false
-L15564:
-%t45905 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45906 = add i64 %t45905, 8
-%t45907 = call i64 @st64(i64 %t45906, i64 %t45903)
-%t45908 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45909 = add i64 %t45908, 24
-%t45910 = sub nsw i64 0, 1
-%t45911 = call i64 @st64(i64 %t45909, i64 %t45910)
-%t45912 = add i64 %t45907, %t45911
+L15903:
+%t46931 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46932 = add i64 %t46931, 8
+%t46933 = call i64 @st64(i64 %t46932, i64 %t46929)
+%t46934 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46935 = add i64 %t46934, 24
+%t46936 = sub nsw i64 0, 1
+%t46937 = call i64 @st64(i64 %t46935, i64 %t46936)
+%t46938 = add i64 %t46933, %t46937
 ret i1 true
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45913 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45914 = add i64 %t45913, 8
-%t45915 = call i64 @ld64(i64 %t45914)
-%t45916 = mul i64 %p0, 64
-%t45917 = add i64 %t45915, %t45916
-ret i64 %t45917
+%t46939 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46940 = add i64 %t46939, 8
+%t46941 = call i64 @ld64(i64 %t46940)
+%t46942 = mul i64 %p0, 64
+%t46943 = add i64 %t46941, %t46942
+ret i64 %t46943
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_find(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45918 = icmp sle i64 %p0, 0
-br label %LSL45919
-LSL45919:
-br i1 %t45918, label %LSJ45919, label %LSR45919
-LSR45919:
-%t45920 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45921 = add i64 %t45920, 8
-%t45922 = call i64 @ld64(i64 %t45921)
-%t45923 = icmp eq i64 %t45922, 0
-br label %LSJ45919
-LSJ45919:
-%t45924 = phi i1 [ true, %LSL45919 ], [ %t45923, %LSR45919 ]
-br i1 %t45924, label %L15565, label %L15567
-L15565:
+%t46944 = icmp sle i64 %p0, 0
+br label %LSL46945
+LSL46945:
+br i1 %t46944, label %LSJ46945, label %LSR46945
+LSR46945:
+%t46946 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46947 = add i64 %t46946, 8
+%t46948 = call i64 @ld64(i64 %t46947)
+%t46949 = icmp eq i64 %t46948, 0
+br label %LSJ46945
+LSJ46945:
+%t46950 = phi i1 [ true, %LSL46945 ], [ %t46949, %LSR46945 ]
+br i1 %t46950, label %L15904, label %L15906
+L15904:
 ret i64 0
-L15567:
-%t45925 = and i64 %p0, 65535
-%t45926 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %t45925)
-%t45927 = add i64 %t45926, 8
-%t45928 = call i64 @ld64(i64 %t45927)
-%t45929 = icmp ne i64 %t45928, 0
-br label %LSL45930
-LSL45930:
-br i1 %t45929, label %LSR45930, label %LSJ45930
-LSR45930:
-%t45931 = call i64 @ld64(i64 %t45926)
-%t45932 = ashr i64 %p0, 16
-%t45933 = icmp eq i64 %t45931, %t45932
-br label %LSJ45930
-LSJ45930:
-%t45934 = phi i1 [ false, %LSL45930 ], [ %t45933, %LSR45930 ]
-br i1 %t45934, label %L15568, label %L15569
-L15568:
-br label %L15570
-L15569:
-br label %L15570
-L15570:
-%t45935 = phi i64 [ %t45926, %L15568 ], [ 0, %L15569 ]
-ret i64 %t45935
+L15906:
+%t46951 = and i64 %p0, 65535
+%t46952 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %t46951)
+%t46953 = add i64 %t46952, 8
+%t46954 = call i64 @ld64(i64 %t46953)
+%t46955 = icmp ne i64 %t46954, 0
+br label %LSL46956
+LSL46956:
+br i1 %t46955, label %LSR46956, label %LSJ46956
+LSR46956:
+%t46957 = call i64 @ld64(i64 %t46952)
+%t46958 = ashr i64 %p0, 16
+%t46959 = icmp eq i64 %t46957, %t46958
+br label %LSJ46956
+LSJ46956:
+%t46960 = phi i1 [ false, %LSL46956 ], [ %t46959, %LSR46956 ]
+br i1 %t46960, label %L15907, label %L15908
+L15907:
+br label %L15909
+L15908:
+br label %L15909
+L15909:
+%t46961 = phi i64 [ %t46952, %L15907 ], [ 0, %L15908 ]
+ret i64 %t46961
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45936 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p0)
-%t45937 = icmp ne i64 %t45936, 0
-br label %LSL45938
-LSL45938:
-br i1 %t45937, label %LSR45938, label %LSJ45938
-LSR45938:
-%t45939 = add i64 %t45936, 8
-%t45940 = call i64 @ld64(i64 %t45939)
-%t45941 = icmp eq i64 %t45940, %p1
-br label %LSJ45938
-LSJ45938:
-%t45942 = phi i1 [ false, %LSL45938 ], [ %t45941, %LSR45938 ]
-br i1 %t45942, label %L15571, label %L15572
-L15571:
-br label %L15573
-L15572:
-br label %L15573
-L15573:
-%t45943 = phi i64 [ %t45936, %L15571 ], [ 0, %L15572 ]
-ret i64 %t45943
+%t46962 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p0)
+%t46963 = icmp ne i64 %t46962, 0
+br label %LSL46964
+LSL46964:
+br i1 %t46963, label %LSR46964, label %LSJ46964
+LSR46964:
+%t46965 = add i64 %t46962, 8
+%t46966 = call i64 @ld64(i64 %t46965)
+%t46967 = icmp eq i64 %t46966, %p1
+br label %LSJ46964
+LSJ46964:
+%t46968 = phi i1 [ false, %LSL46964 ], [ %t46967, %LSR46964 ]
+br i1 %t46968, label %L15910, label %L15911
+L15910:
+br label %L15912
+L15911:
+br label %L15912
+L15912:
+%t46969 = phi i64 [ %t46962, %L15910 ], [ 0, %L15911 ]
+ret i64 %t46969
 }
 define internal i1 @__mruntime_rt_foreign_resid__h_is_object(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45944 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p0)
-%t45945 = icmp ne i64 %t45944, 0
-br label %LSL45946
-LSL45946:
-br i1 %t45945, label %LSR45946, label %LSJ45946
-LSR45946:
-%t45947 = add i64 %t45944, 8
-%t45948 = call i64 @ld64(i64 %t45947)
-%t45949 = icmp sge i64 %t45948, 16
-br label %LSJ45946
-LSJ45946:
-%t45950 = phi i1 [ false, %LSL45946 ], [ %t45949, %LSR45946 ]
-ret i1 %t45950
+%t46970 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p0)
+%t46971 = icmp ne i64 %t46970, 0
+br label %LSL46972
+LSL46972:
+br i1 %t46971, label %LSR46972, label %LSJ46972
+LSR46972:
+%t46973 = add i64 %t46970, 8
+%t46974 = call i64 @ld64(i64 %t46973)
+%t46975 = icmp sge i64 %t46974, 16
+br label %LSJ46972
+LSJ46972:
+%t46976 = phi i1 [ false, %LSL46972 ], [ %t46975, %LSR46972 ]
+ret i1 %t46976
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_room(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45951 = icmp slt i64 %p0, 0
-br i1 %t45951, label %L15574, label %L15575
-L15574:
-%t45952 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
-%t45953 = add i64 %p1, %t45952
-%t45954 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45955 = add i64 %t45954, 16
-%t45956 = call i64 @ld64(i64 %t45955)
-%t45957 = sub i64 %t45953, %t45956
-br label %L15576
-L15575:
-%t45958 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p0)
-%t45959 = add i64 %t45958, 48
-%t45960 = call i64 @ld64(i64 %t45959)
-%t45961 = add i64 %p1, 1
-%t45962 = call i64 @__mruntime_rt_foreign_resid__h_room(i64 %t45960, i64 %t45961)
-br label %L15576
-L15576:
-%t45963 = phi i64 [ %t45957, %L15574 ], [ %t45962, %L15575 ]
-ret i64 %t45963
+%t46977 = icmp slt i64 %p0, 0
+br i1 %t46977, label %L15913, label %L15914
+L15913:
+%t46978 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
+%t46979 = add i64 %p1, %t46978
+%t46980 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46981 = add i64 %t46980, 16
+%t46982 = call i64 @ld64(i64 %t46981)
+%t46983 = sub i64 %t46979, %t46982
+br label %L15915
+L15914:
+%t46984 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p0)
+%t46985 = add i64 %t46984, 48
+%t46986 = call i64 @ld64(i64 %t46985)
+%t46987 = add i64 %p1, 1
+%t46988 = call i64 @__mruntime_rt_foreign_resid__h_room(i64 %t46986, i64 %t46987)
+br label %L15915
+L15915:
+%t46989 = phi i64 [ %t46983, %L15913 ], [ %t46988, %L15914 ]
+ret i64 %t46989
 }
 define internal i1 @__mruntime_rt_foreign_resid__h_has_room(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45964 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
-%t45965 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45966 = add i64 %t45965, 16
-%t45967 = call i64 @ld64(i64 %t45966)
-%t45968 = sub i64 %t45964, %t45967
-%t45969 = icmp sge i64 %t45968, %p0
-br label %LSL45970
-LSL45970:
-br i1 %t45969, label %LSJ45970, label %LSR45970
-LSR45970:
-%t45971 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45972 = add i64 %t45971, 24
-%t45973 = call i64 @ld64(i64 %t45972)
-%t45974 = call i64 @__mruntime_rt_foreign_resid__h_room(i64 %t45973, i64 0)
-%t45975 = icmp sge i64 %t45974, %p0
-br label %LSJ45970
-LSJ45970:
-%t45976 = phi i1 [ true, %LSL45970 ], [ %t45975, %LSR45970 ]
-ret i1 %t45976
+%t46990 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
+%t46991 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46992 = add i64 %t46991, 16
+%t46993 = call i64 @ld64(i64 %t46992)
+%t46994 = sub i64 %t46990, %t46993
+%t46995 = icmp sge i64 %t46994, %p0
+br label %LSL46996
+LSL46996:
+br i1 %t46995, label %LSJ46996, label %LSR46996
+LSR46996:
+%t46997 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t46998 = add i64 %t46997, 24
+%t46999 = call i64 @ld64(i64 %t46998)
+%t47000 = call i64 @__mruntime_rt_foreign_resid__h_room(i64 %t46999, i64 0)
+%t47001 = icmp sge i64 %t47000, %p0
+br label %LSJ46996
+LSJ46996:
+%t47002 = phi i1 [ true, %LSL46996 ], [ %t47001, %LSR46996 ]
+ret i1 %t47002
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_new(i64 %p0, i64 %p1, i64 %p2, i64 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t45977 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45978 = add i64 %t45977, 24
-%t45979 = call i64 @ld64(i64 %t45978)
-%t45980 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45981 = add i64 %t45980, 16
-%t45982 = call i64 @ld64(i64 %t45981)
-%t45983 = icmp slt i64 %t45979, 0
-br label %LSL45984
-LSL45984:
-br i1 %t45983, label %LSR45984, label %LSJ45984
-LSR45984:
-%t45985 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
-%t45986 = icmp sge i64 %t45982, %t45985
-br label %LSJ45984
-LSJ45984:
-%t45987 = phi i1 [ false, %LSL45984 ], [ %t45986, %LSR45984 ]
-br i1 %t45987, label %L15577, label %L15579
-L15577:
+%t47003 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47004 = add i64 %t47003, 24
+%t47005 = call i64 @ld64(i64 %t47004)
+%t47006 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47007 = add i64 %t47006, 16
+%t47008 = call i64 @ld64(i64 %t47007)
+%t47009 = icmp slt i64 %t47005, 0
+br label %LSL47010
+LSL47010:
+br i1 %t47009, label %LSR47010, label %LSJ47010
+LSR47010:
+%t47011 = call i64 @__mruntime_rt_foreign_resid__fg_slots()
+%t47012 = icmp sge i64 %t47008, %t47011
+br label %LSJ47010
+LSJ47010:
+%t47013 = phi i1 [ false, %LSL47010 ], [ %t47012, %LSR47010 ]
+br i1 %t47013, label %L15916, label %L15918
+L15916:
 ret i64 0
-L15579:
-%t45988 = icmp sge i64 %t45979, 0
-br i1 %t45988, label %L15580, label %L15581
-L15580:
-br label %L15582
-L15581:
-br label %L15582
-L15582:
-%t45989 = phi i64 [ %t45979, %L15580 ], [ %t45982, %L15581 ]
-%t45990 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %t45989)
-%t45991 = icmp sge i64 %t45979, 0
-br i1 %t45991, label %L15583, label %L15584
-L15583:
-%t45992 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45993 = add i64 %t45992, 24
-%t45994 = add i64 %t45990, 48
-%t45995 = call i64 @ld64(i64 %t45994)
-%t45996 = call i64 @st64(i64 %t45993, i64 %t45995)
-br label %L15585
-L15584:
-%t45997 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t45998 = add i64 %t45997, 16
-%t45999 = add i64 %t45982, 1
-%t46000 = call i64 @st64(i64 %t45998, i64 %t45999)
-%t46001 = call i64 @st64(i64 %t45990, i64 1)
-%t46002 = add i64 %t46000, %t46001
-br label %L15585
-L15585:
-%t46003 = phi i64 [ %t45996, %L15583 ], [ %t46002, %L15584 ]
-%t46004 = add i64 %t45990, 8
-%t46005 = call i64 @st64(i64 %t46004, i64 %p0)
-%t46006 = add i64 %t45990, 16
-%t46007 = call i64 @st64(i64 %t46006, i64 %p1)
-%t46008 = add i64 %t46005, %t46007
-%t46009 = add i64 %t45990, 24
-%t46010 = call i64 @st64(i64 %t46009, i64 %p2)
-%t46011 = add i64 %t46008, %t46010
-%t46012 = add i64 %t45990, 32
-%t46013 = call i64 @st64(i64 %t46012, i64 %p3)
-%t46014 = add i64 %t46011, %t46013
-%t46015 = add i64 %t45990, 40
-%t46016 = call i64 @st64(i64 %t46015, i64 0)
-%t46017 = add i64 %t46014, %t46016
-%t46018 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p2)
-%t46019 = icmp ne i64 %t46018, 0
-br i1 %t46019, label %L15586, label %L15587
-L15586:
-%t46020 = add i64 %t46018, 40
-%t46021 = call i64 @st64(i64 %t46020, i64 1)
-br label %L15588
-L15587:
-br label %L15588
-L15588:
-%t46022 = phi i64 [ %t46021, %L15586 ], [ 0, %L15587 ]
-%t46023 = call i64 @ld64(i64 %t45990)
-%t46024 = mul i64 %t46023, 65536
-%t46025 = add i64 %t46024, %t45989
-ret i64 %t46025
+L15918:
+%t47014 = icmp sge i64 %t47005, 0
+br i1 %t47014, label %L15919, label %L15920
+L15919:
+br label %L15921
+L15920:
+br label %L15921
+L15921:
+%t47015 = phi i64 [ %t47005, %L15919 ], [ %t47008, %L15920 ]
+%t47016 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %t47015)
+%t47017 = icmp sge i64 %t47005, 0
+br i1 %t47017, label %L15922, label %L15923
+L15922:
+%t47018 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47019 = add i64 %t47018, 24
+%t47020 = add i64 %t47016, 48
+%t47021 = call i64 @ld64(i64 %t47020)
+%t47022 = call i64 @st64(i64 %t47019, i64 %t47021)
+br label %L15924
+L15923:
+%t47023 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47024 = add i64 %t47023, 16
+%t47025 = add i64 %t47008, 1
+%t47026 = call i64 @st64(i64 %t47024, i64 %t47025)
+%t47027 = call i64 @st64(i64 %t47016, i64 1)
+%t47028 = add i64 %t47026, %t47027
+br label %L15924
+L15924:
+%t47029 = phi i64 [ %t47022, %L15922 ], [ %t47028, %L15923 ]
+%t47030 = add i64 %t47016, 8
+%t47031 = call i64 @st64(i64 %t47030, i64 %p0)
+%t47032 = add i64 %t47016, 16
+%t47033 = call i64 @st64(i64 %t47032, i64 %p1)
+%t47034 = add i64 %t47031, %t47033
+%t47035 = add i64 %t47016, 24
+%t47036 = call i64 @st64(i64 %t47035, i64 %p2)
+%t47037 = add i64 %t47034, %t47036
+%t47038 = add i64 %t47016, 32
+%t47039 = call i64 @st64(i64 %t47038, i64 %p3)
+%t47040 = add i64 %t47037, %t47039
+%t47041 = add i64 %t47016, 40
+%t47042 = call i64 @st64(i64 %t47041, i64 0)
+%t47043 = add i64 %t47040, %t47042
+%t47044 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p2)
+%t47045 = icmp ne i64 %t47044, 0
+br i1 %t47045, label %L15925, label %L15926
+L15925:
+%t47046 = add i64 %t47044, 40
+%t47047 = call i64 @st64(i64 %t47046, i64 1)
+br label %L15927
+L15926:
+br label %L15927
+L15927:
+%t47048 = phi i64 [ %t47047, %L15925 ], [ 0, %L15926 ]
+%t47049 = call i64 @ld64(i64 %t47016)
+%t47050 = mul i64 %t47049, 65536
+%t47051 = add i64 %t47050, %t47015
+ret i64 %t47051
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_same(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -102685,201 +104869,201 @@ tco.head:
 %p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
-%p3 = phi i64 [ %p3.in, %entry ], [ %t46047, %tco.s0 ]
-%t46026 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46027 = add i64 %t46026, 16
-%t46028 = call i64 @ld64(i64 %t46027)
-%t46029 = icmp sge i64 %p3, %t46028
-br i1 %t46029, label %L15589, label %L15591
-L15589:
+%p3 = phi i64 [ %p3.in, %entry ], [ %t47073, %tco.s0 ]
+%t47052 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47053 = add i64 %t47052, 16
+%t47054 = call i64 @ld64(i64 %t47053)
+%t47055 = icmp sge i64 %p3, %t47054
+br i1 %t47055, label %L15928, label %L15930
+L15928:
 ret i64 0
-L15591:
-%t46030 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p3)
-%t46031 = add i64 %t46030, 8
-%t46032 = call i64 @ld64(i64 %t46031)
-%t46033 = icmp eq i64 %t46032, %p0
-br label %LSL46034
-LSL46034:
-br i1 %t46033, label %LSR46034, label %LSJ46034
-LSR46034:
-%t46035 = add i64 %t46030, 16
-%t46036 = call i64 @ld64(i64 %t46035)
-%t46037 = icmp eq i64 %t46036, %p1
-br label %LSJ46034
-LSJ46034:
-%t46038 = phi i1 [ false, %LSL46034 ], [ %t46037, %LSR46034 ]
-br label %LSL46039
-LSL46039:
-br i1 %t46038, label %LSR46039, label %LSJ46039
-LSR46039:
-%t46040 = add i64 %t46030, 24
-%t46041 = call i64 @ld64(i64 %t46040)
-%t46042 = icmp eq i64 %t46041, %p2
-br label %LSJ46039
-LSJ46039:
-%t46043 = phi i1 [ false, %LSL46039 ], [ %t46042, %LSR46039 ]
-br i1 %t46043, label %L15592, label %L15594
-L15592:
-%t46044 = call i64 @ld64(i64 %t46030)
-%t46045 = mul i64 %t46044, 65536
-%t46046 = add i64 %t46045, %p3
-ret i64 %t46046
-L15594:
-%t46047 = add nsw i64 %p3, 1
+L15930:
+%t47056 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p3)
+%t47057 = add i64 %t47056, 8
+%t47058 = call i64 @ld64(i64 %t47057)
+%t47059 = icmp eq i64 %t47058, %p0
+br label %LSL47060
+LSL47060:
+br i1 %t47059, label %LSR47060, label %LSJ47060
+LSR47060:
+%t47061 = add i64 %t47056, 16
+%t47062 = call i64 @ld64(i64 %t47061)
+%t47063 = icmp eq i64 %t47062, %p1
+br label %LSJ47060
+LSJ47060:
+%t47064 = phi i1 [ false, %LSL47060 ], [ %t47063, %LSR47060 ]
+br label %LSL47065
+LSL47065:
+br i1 %t47064, label %LSR47065, label %LSJ47065
+LSR47065:
+%t47066 = add i64 %t47056, 24
+%t47067 = call i64 @ld64(i64 %t47066)
+%t47068 = icmp eq i64 %t47067, %p2
+br label %LSJ47065
+LSJ47065:
+%t47069 = phi i1 [ false, %LSL47065 ], [ %t47068, %LSR47065 ]
+br i1 %t47069, label %L15931, label %L15933
+L15931:
+%t47070 = call i64 @ld64(i64 %t47056)
+%t47071 = mul i64 %t47070, 65536
+%t47072 = add i64 %t47071, %p3
+ret i64 %t47072
+L15933:
+%t47073 = add nsw i64 %p3, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_end(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46049 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p0)
-%t46050 = icmp eq i64 %t46049, 0
-br i1 %t46050, label %L15595, label %L15597
-L15595:
+%t47075 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p0)
+%t47076 = icmp eq i64 %t47075, 0
+br i1 %t47076, label %L15934, label %L15936
+L15934:
 ret i64 0
-L15597:
-%t46051 = and i64 %p0, 65535
-%t46052 = add i64 %t46049, 40
-%t46053 = call i64 @ld64(i64 %t46052)
-%t46054 = icmp ne i64 %t46053, 0
-%t46055 = call i64 @ld64(i64 %t46049)
-%t46056 = add i64 %t46055, 1
-%t46057 = call i64 @st64(i64 %t46049, i64 %t46056)
-%t46058 = add i64 %t46049, 8
-%t46059 = call i64 @st64(i64 %t46058, i64 0)
-%t46060 = add i64 %t46057, %t46059
-%t46061 = add i64 %t46049, 16
-%t46062 = call i64 @st64(i64 %t46061, i64 0)
-%t46063 = add i64 %t46060, %t46062
-%t46064 = add i64 %t46049, 48
-%t46065 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46066 = add i64 %t46065, 24
-%t46067 = call i64 @ld64(i64 %t46066)
-%t46068 = call i64 @st64(i64 %t46064, i64 %t46067)
-%t46069 = add i64 %t46063, %t46068
-%t46070 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46071 = add i64 %t46070, 24
-%t46072 = call i64 @st64(i64 %t46071, i64 %t46051)
-br i1 %t46054, label %L15598, label %L15599
-L15598:
-%t46073 = call i64 @__mruntime_rt_foreign_resid__h_end_kids(i64 %p0, i64 0)
-br label %L15600
-L15599:
-br label %L15600
-L15600:
-%t46074 = phi i64 [ %t46073, %L15598 ], [ 0, %L15599 ]
-ret i64 %t46074
+L15936:
+%t47077 = and i64 %p0, 65535
+%t47078 = add i64 %t47075, 40
+%t47079 = call i64 @ld64(i64 %t47078)
+%t47080 = icmp ne i64 %t47079, 0
+%t47081 = call i64 @ld64(i64 %t47075)
+%t47082 = add i64 %t47081, 1
+%t47083 = call i64 @st64(i64 %t47075, i64 %t47082)
+%t47084 = add i64 %t47075, 8
+%t47085 = call i64 @st64(i64 %t47084, i64 0)
+%t47086 = add i64 %t47083, %t47085
+%t47087 = add i64 %t47075, 16
+%t47088 = call i64 @st64(i64 %t47087, i64 0)
+%t47089 = add i64 %t47086, %t47088
+%t47090 = add i64 %t47075, 48
+%t47091 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47092 = add i64 %t47091, 24
+%t47093 = call i64 @ld64(i64 %t47092)
+%t47094 = call i64 @st64(i64 %t47090, i64 %t47093)
+%t47095 = add i64 %t47089, %t47094
+%t47096 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47097 = add i64 %t47096, 24
+%t47098 = call i64 @st64(i64 %t47097, i64 %t47077)
+br i1 %t47080, label %L15937, label %L15938
+L15937:
+%t47099 = call i64 @__mruntime_rt_foreign_resid__h_end_kids(i64 %p0, i64 0)
+br label %L15939
+L15938:
+br label %L15939
+L15939:
+%t47100 = phi i64 [ %t47099, %L15937 ], [ 0, %L15938 ]
+ret i64 %t47100
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_end_kids(i64 %p0.in, i64 %p1.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 br label %tco.head
 tco.head:
 %p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
-%p1 = phi i64 [ %p1.in, %entry ], [ %t46093, %tco.s0 ]
-%t46075 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46076 = add i64 %t46075, 16
-%t46077 = call i64 @ld64(i64 %t46076)
-%t46078 = icmp sge i64 %p1, %t46077
-br i1 %t46078, label %L15601, label %L15603
-L15601:
+%p1 = phi i64 [ %p1.in, %entry ], [ %t47119, %tco.s0 ]
+%t47101 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47102 = add i64 %t47101, 16
+%t47103 = call i64 @ld64(i64 %t47102)
+%t47104 = icmp sge i64 %p1, %t47103
+br i1 %t47104, label %L15940, label %L15942
+L15940:
 ret i64 0
-L15603:
-%t46079 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p1)
-%t46080 = add i64 %t46079, 8
-%t46081 = call i64 @ld64(i64 %t46080)
-%t46082 = icmp ne i64 %t46081, 0
-br label %LSL46083
-LSL46083:
-br i1 %t46082, label %LSR46083, label %LSJ46083
-LSR46083:
-%t46084 = add i64 %t46079, 24
-%t46085 = call i64 @ld64(i64 %t46084)
-%t46086 = icmp eq i64 %t46085, %p0
-br label %LSJ46083
-LSJ46083:
-%t46087 = phi i1 [ false, %LSL46083 ], [ %t46086, %LSR46083 ]
-br i1 %t46087, label %L15604, label %L15605
-L15604:
-%t46088 = call i64 @ld64(i64 %t46079)
-%t46089 = mul i64 %t46088, 65536
-%t46090 = add i64 %t46089, %p1
-%t46091 = call i64 @__mruntime_rt_foreign_resid__h_end(i64 %t46090)
-br label %L15606
-L15605:
-br label %L15606
-L15606:
-%t46092 = phi i64 [ %t46091, %L15604 ], [ 0, %L15605 ]
-%t46093 = add nsw i64 %p1, 1
+L15942:
+%t47105 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p1)
+%t47106 = add i64 %t47105, 8
+%t47107 = call i64 @ld64(i64 %t47106)
+%t47108 = icmp ne i64 %t47107, 0
+br label %LSL47109
+LSL47109:
+br i1 %t47108, label %LSR47109, label %LSJ47109
+LSR47109:
+%t47110 = add i64 %t47105, 24
+%t47111 = call i64 @ld64(i64 %t47110)
+%t47112 = icmp eq i64 %t47111, %p0
+br label %LSJ47109
+LSJ47109:
+%t47113 = phi i1 [ false, %LSL47109 ], [ %t47112, %LSR47109 ]
+br i1 %t47113, label %L15943, label %L15944
+L15943:
+%t47114 = call i64 @ld64(i64 %t47105)
+%t47115 = mul i64 %t47114, 65536
+%t47116 = add i64 %t47115, %p1
+%t47117 = call i64 @__mruntime_rt_foreign_resid__h_end(i64 %t47116)
+br label %L15945
+L15944:
+br label %L15945
+L15945:
+%t47118 = phi i64 [ %t47117, %L15943 ], [ 0, %L15944 ]
+%t47119 = add nsw i64 %p1, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
 }
 define internal i64 @__mruntime_rt_foreign_resid__h_map_of(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46095 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46096 = add i64 %t46095, 16
-%t46097 = call i64 @ld64(i64 %t46096)
-%t46098 = icmp sge i64 %p1, %t46097
-br i1 %t46098, label %L15607, label %L15609
-L15607:
+%t47121 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47122 = add i64 %t47121, 16
+%t47123 = call i64 @ld64(i64 %t47122)
+%t47124 = icmp sge i64 %p1, %t47123
+br i1 %t47124, label %L15946, label %L15948
+L15946:
 ret i64 0
-L15609:
-%t46099 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p1)
-%t46100 = add i64 %t46099, 8
-%t46101 = call i64 @ld64(i64 %t46100)
-%t46102 = icmp eq i64 %t46101, 3
-br label %LSL46103
-LSL46103:
-br i1 %t46102, label %LSR46103, label %LSJ46103
-LSR46103:
-%t46104 = add i64 %t46099, 24
-%t46105 = call i64 @ld64(i64 %t46104)
-%t46106 = icmp eq i64 %t46105, %p0
-br label %LSJ46103
-LSJ46103:
-%t46107 = phi i1 [ false, %LSL46103 ], [ %t46106, %LSR46103 ]
-br i1 %t46107, label %L15610, label %L15611
-L15610:
-%t46108 = call i64 @ld64(i64 %t46099)
-%t46109 = mul i64 %t46108, 65536
-%t46110 = add i64 %t46109, %p1
-br label %L15612
-L15611:
-%t46111 = add nsw i64 %p1, 1
-%t46112 = call i64 @__mruntime_rt_foreign_resid__h_map_of(i64 %p0, i64 %t46111)
-br label %L15612
-L15612:
-%t46113 = phi i64 [ %t46110, %L15610 ], [ %t46112, %L15611 ]
-ret i64 %t46113
+L15948:
+%t47125 = call i64 @__mruntime_rt_foreign_resid__h_slot(i64 %p1)
+%t47126 = add i64 %t47125, 8
+%t47127 = call i64 @ld64(i64 %t47126)
+%t47128 = icmp eq i64 %t47127, 3
+br label %LSL47129
+LSL47129:
+br i1 %t47128, label %LSR47129, label %LSJ47129
+LSR47129:
+%t47130 = add i64 %t47125, 24
+%t47131 = call i64 @ld64(i64 %t47130)
+%t47132 = icmp eq i64 %t47131, %p0
+br label %LSJ47129
+LSJ47129:
+%t47133 = phi i1 [ false, %LSL47129 ], [ %t47132, %LSR47129 ]
+br i1 %t47133, label %L15949, label %L15950
+L15949:
+%t47134 = call i64 @ld64(i64 %t47125)
+%t47135 = mul i64 %t47134, 65536
+%t47136 = add i64 %t47135, %p1
+br label %L15951
+L15950:
+%t47137 = add nsw i64 %p1, 1
+%t47138 = call i64 @__mruntime_rt_foreign_resid__h_map_of(i64 %p0, i64 %t47137)
+br label %L15951
+L15951:
+%t47139 = phi i64 [ %t47136, %L15949 ], [ %t47138, %L15950 ]
+ret i64 %t47139
 }
 define internal i64 @rt_foreign_open(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46114 = call i1 @__mruntime_rt_foreign_resid__fg_start()
-%t46115 = xor i1 %t46114, true
-br label %LSL46116
-LSL46116:
-br i1 %t46115, label %LSJ46116, label %LSR46116
-LSR46116:
-%t46117 = call i1 @__mruntime_rt_foreign_resid__h_has_room(i64 1)
-%t46118 = xor i1 %t46117, true
-br label %LSJ46116
-LSJ46116:
-%t46119 = phi i1 [ true, %LSL46116 ], [ %t46118, %LSR46116 ]
-br i1 %t46119, label %L15613, label %L15615
-L15613:
+%t47140 = call i1 @__mruntime_rt_foreign_resid__fg_start()
+%t47141 = xor i1 %t47140, true
+br label %LSL47142
+LSL47142:
+br i1 %t47141, label %LSJ47142, label %LSR47142
+LSR47142:
+%t47143 = call i1 @__mruntime_rt_foreign_resid__h_has_room(i64 1)
+%t47144 = xor i1 %t47143, true
+br label %LSJ47142
+LSJ47142:
+%t47145 = phi i1 [ true, %LSL47142 ], [ %t47144, %LSR47142 ]
+br i1 %t47145, label %L15952, label %L15954
+L15952:
 ret i64 0
-L15615:
-%t46120 = call i64 @hc_dlopen(i64 %p0, i64 2)
-%t46121 = icmp eq i64 %t46120, 0
-br i1 %t46121, label %L15616, label %L15617
-L15616:
-br label %L15618
-L15617:
-%t46122 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 1, i64 %t46120, i64 0, i64 0)
-br label %L15618
-L15618:
-%t46123 = phi i64 [ 0, %L15616 ], [ %t46122, %L15617 ]
-ret i64 %t46123
+L15954:
+%t47146 = call i64 @hc_dlopen(i64 %p0, i64 2)
+%t47147 = icmp eq i64 %t47146, 0
+br i1 %t47147, label %L15955, label %L15956
+L15955:
+br label %L15957
+L15956:
+%t47148 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 1, i64 %t47146, i64 0, i64 0)
+br label %L15957
+L15957:
+%t47149 = phi i64 [ 0, %L15955 ], [ %t47148, %L15956 ]
+ret i64 %t47149
 }
 define hidden i64 @resid_foreign_open(ptr %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -102889,40 +105073,40 @@ ret i64 %r
 }
 define internal i64 @rt_foreign_sym(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46124 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
-%t46125 = xor i1 %t46124, true
-br i1 %t46125, label %L15619, label %L15621
-L15619:
+%t47150 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
+%t47151 = xor i1 %t47150, true
+br i1 %t47151, label %L15958, label %L15960
+L15958:
 ret i64 0
-L15621:
-%t46126 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 1)
-%t46127 = call i64 @__mruntime_rt_foreign_resid__fn_entry(i64 %p1, i64 %p2, i64 0)
-%t46128 = icmp eq i64 %t46126, 0
-br label %LSL46129
-LSL46129:
-br i1 %t46128, label %LSJ46129, label %LSR46129
-LSR46129:
-%t46130 = icmp eq i64 %t46127, 0
-br label %LSJ46129
-LSJ46129:
-%t46131 = phi i1 [ true, %LSL46129 ], [ %t46130, %LSR46129 ]
-br i1 %t46131, label %L15622, label %L15624
-L15622:
+L15960:
+%t47152 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 1)
+%t47153 = call i64 @__mruntime_rt_foreign_resid__fn_entry(i64 %p1, i64 %p2, i64 0)
+%t47154 = icmp eq i64 %t47152, 0
+br label %LSL47155
+LSL47155:
+br i1 %t47154, label %LSJ47155, label %LSR47155
+LSR47155:
+%t47156 = icmp eq i64 %t47153, 0
+br label %LSJ47155
+LSJ47155:
+%t47157 = phi i1 [ true, %LSL47155 ], [ %t47156, %LSR47155 ]
+br i1 %t47157, label %L15961, label %L15963
+L15961:
 ret i64 0
-L15624:
-%t46132 = add i64 %t46126, 16
-%t46133 = call i64 @ld64(i64 %t46132)
-%t46134 = call i64 @hc_dlsym(i64 %t46133, i64 %p1)
-%t46135 = icmp eq i64 %t46134, 0
-br i1 %t46135, label %L15625, label %L15626
-L15625:
-br label %L15627
-L15626:
-%t46136 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 2, i64 %t46134, i64 %p0, i64 %t46127)
-br label %L15627
-L15627:
-%t46137 = phi i64 [ 0, %L15625 ], [ %t46136, %L15626 ]
-ret i64 %t46137
+L15963:
+%t47158 = add i64 %t47152, 16
+%t47159 = call i64 @ld64(i64 %t47158)
+%t47160 = call i64 @hc_dlsym(i64 %t47159, i64 %p1)
+%t47161 = icmp eq i64 %t47160, 0
+br i1 %t47161, label %L15964, label %L15965
+L15964:
+br label %L15966
+L15965:
+%t47162 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 2, i64 %t47160, i64 %p0, i64 %t47153)
+br label %L15966
+L15966:
+%t47163 = phi i64 [ 0, %L15964 ], [ %t47162, %L15965 ]
+ret i64 %t47163
 }
 define hidden i64 @resid_foreign_sym(i64 %a0, ptr %a1, ptr %a2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -102933,113 +105117,113 @@ ret i64 %r
 }
 define internal i64 @rt_foreign_proc(i64 %p0, i64 %p1, i64 %p2, i64 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46138 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
-%t46139 = xor i1 %t46138, true
-br i1 %t46139, label %L15628, label %L15630
-L15628:
+%t47164 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
+%t47165 = xor i1 %t47164, true
+br i1 %t47165, label %L15967, label %L15969
+L15967:
 ret i64 0
-L15630:
-%t46140 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 2)
-%t46141 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p1)
-%t46142 = call i64 @__mruntime_rt_foreign_resid__fn_entry(i64 %p2, i64 %p3, i64 0)
-%t46143 = icmp eq i64 %t46140, 0
-br label %LSL46144
-LSL46144:
-br i1 %t46143, label %LSJ46144, label %LSR46144
-LSR46144:
-%t46145 = icmp eq i64 %t46142, 0
-br label %LSJ46144
-LSJ46144:
-%t46146 = phi i1 [ true, %LSL46144 ], [ %t46145, %LSR46144 ]
-br label %LSL46147
-LSL46147:
-br i1 %t46146, label %LSJ46147, label %LSR46147
-LSR46147:
-%t46148 = icmp ne i64 %p1, 0
-br label %LSL46149
-LSL46149:
-br i1 %t46148, label %LSR46149, label %LSJ46149
-LSR46149:
-%t46150 = icmp eq i64 %t46141, 0
-br label %LSJ46149
-LSJ46149:
-%t46151 = phi i1 [ false, %LSL46149 ], [ %t46150, %LSR46149 ]
-br label %LSJ46147
-LSJ46147:
-%t46152 = phi i1 [ true, %LSL46147 ], [ %t46151, %LSJ46149 ]
-br i1 %t46152, label %L15631, label %L15633
-L15631:
+L15969:
+%t47166 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 2)
+%t47167 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %p1)
+%t47168 = call i64 @__mruntime_rt_foreign_resid__fn_entry(i64 %p2, i64 %p3, i64 0)
+%t47169 = icmp eq i64 %t47166, 0
+br label %LSL47170
+LSL47170:
+br i1 %t47169, label %LSJ47170, label %LSR47170
+LSR47170:
+%t47171 = icmp eq i64 %t47168, 0
+br label %LSJ47170
+LSJ47170:
+%t47172 = phi i1 [ true, %LSL47170 ], [ %t47171, %LSR47170 ]
+br label %LSL47173
+LSL47173:
+br i1 %t47172, label %LSJ47173, label %LSR47173
+LSR47173:
+%t47174 = icmp ne i64 %p1, 0
+br label %LSL47175
+LSL47175:
+br i1 %t47174, label %LSR47175, label %LSJ47175
+LSR47175:
+%t47176 = icmp eq i64 %t47167, 0
+br label %LSJ47175
+LSJ47175:
+%t47177 = phi i1 [ false, %LSL47175 ], [ %t47176, %LSR47175 ]
+br label %LSJ47173
+LSJ47173:
+%t47178 = phi i1 [ true, %LSL47173 ], [ %t47177, %LSJ47175 ]
+br i1 %t47178, label %L15970, label %L15972
+L15970:
 ret i64 0
-L15633:
-%t46153 = add i64 %t46140, 32
-%t46154 = call i64 @ld64(i64 %t46153)
-%t46155 = add i64 %t46154, 8
-%t46156 = call i64 @ld64(i64 %t46155)
-%t46158 = ptrtoint ptr @.s46157 to i64
-%t46159 = call i64 @c_strcmp(i64 %t46156, i64 %t46158)
-%t46160 = icmp ne i64 %t46159, 0
-br i1 %t46160, label %L15634, label %L15636
-L15634:
+L15972:
+%t47179 = add i64 %t47166, 32
+%t47180 = call i64 @ld64(i64 %t47179)
+%t47181 = add i64 %t47180, 8
+%t47182 = call i64 @ld64(i64 %t47181)
+%t47184 = ptrtoint ptr @.s47183 to i64
+%t47185 = call i64 @c_strcmp(i64 %t47182, i64 %t47184)
+%t47186 = icmp ne i64 %t47185, 0
+br i1 %t47186, label %L15973, label %L15975
+L15973:
 ret i64 0
-L15636:
-%t46161 = icmp ne i64 %t46141, 0
-br label %LSL46162
-LSL46162:
-br i1 %t46161, label %LSR46162, label %LSJ46162
-LSR46162:
-%t46163 = add i64 %t46141, 8
-%t46164 = call i64 @ld64(i64 %t46163)
-%t46165 = icmp slt i64 %t46164, 16
-br label %LSJ46162
-LSJ46162:
-%t46166 = phi i1 [ false, %LSL46162 ], [ %t46165, %LSR46162 ]
-br i1 %t46166, label %L15637, label %L15639
-L15637:
+L15975:
+%t47187 = icmp ne i64 %t47167, 0
+br label %LSL47188
+LSL47188:
+br i1 %t47187, label %LSR47188, label %LSJ47188
+LSR47188:
+%t47189 = add i64 %t47167, 8
+%t47190 = call i64 @ld64(i64 %t47189)
+%t47191 = icmp slt i64 %t47190, 16
+br label %LSJ47188
+LSJ47188:
+%t47192 = phi i1 [ false, %LSL47188 ], [ %t47191, %LSR47188 ]
+br i1 %t47192, label %L15976, label %L15978
+L15976:
 ret i64 0
-L15639:
-%t46167 = call i64 @xmalloc(i64 16)
-%t46168 = icmp ne i64 %t46141, 0
-br i1 %t46168, label %L15640, label %L15641
-L15640:
-%t46169 = add i64 %t46141, 16
-%t46170 = call i64 @ld64(i64 %t46169)
-br label %L15642
-L15641:
-br label %L15642
-L15642:
-%t46171 = phi i64 [ %t46170, %L15640 ], [ 0, %L15641 ]
-%t46172 = call i64 @st64(i64 %t46167, i64 %t46171)
-%t46173 = add i64 %t46167, 8
-%t46174 = call i64 @st64(i64 %t46173, i64 %p2)
-%t46175 = add i64 %t46172, %t46174
-%t46176 = add i64 %t46140, 32
-%t46177 = call i64 @ld64(i64 %t46176)
-%t46178 = add i64 %t46177, 16
-%t46179 = call i64 @ld64(i64 %t46178)
-%t46180 = add i64 %t46140, 16
-%t46181 = call i64 @ld64(i64 %t46180)
-%t46182p = inttoptr i64 %t46179 to ptr
-%t46182 = call i64 %t46182p(i64 %t46181, i64 %t46167)
-%t46183 = call i64 @c_free(i64 %t46167)
-%t46184 = add nsw i64 %t46183, 0
-%t46185 = icmp eq i64 %t46182, 0
-br i1 %t46185, label %L15643, label %L15644
-L15643:
-br label %L15645
-L15644:
-%t46186 = icmp ne i64 %p1, 0
-br i1 %t46186, label %L15646, label %L15647
-L15646:
-br label %L15648
-L15647:
-br label %L15648
-L15648:
-%t46187 = phi i64 [ %p1, %L15646 ], [ %p0, %L15647 ]
-%t46188 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 2, i64 %t46182, i64 %t46187, i64 %t46142)
-br label %L15645
-L15645:
-%t46189 = phi i64 [ 0, %L15643 ], [ %t46188, %L15648 ]
-ret i64 %t46189
+L15978:
+%t47193 = call i64 @xmalloc(i64 16)
+%t47194 = icmp ne i64 %t47167, 0
+br i1 %t47194, label %L15979, label %L15980
+L15979:
+%t47195 = add i64 %t47167, 16
+%t47196 = call i64 @ld64(i64 %t47195)
+br label %L15981
+L15980:
+br label %L15981
+L15981:
+%t47197 = phi i64 [ %t47196, %L15979 ], [ 0, %L15980 ]
+%t47198 = call i64 @st64(i64 %t47193, i64 %t47197)
+%t47199 = add i64 %t47193, 8
+%t47200 = call i64 @st64(i64 %t47199, i64 %p2)
+%t47201 = add i64 %t47198, %t47200
+%t47202 = add i64 %t47166, 32
+%t47203 = call i64 @ld64(i64 %t47202)
+%t47204 = add i64 %t47203, 16
+%t47205 = call i64 @ld64(i64 %t47204)
+%t47206 = add i64 %t47166, 16
+%t47207 = call i64 @ld64(i64 %t47206)
+%t47208p = inttoptr i64 %t47205 to ptr
+%t47208 = call i64 %t47208p(i64 %t47207, i64 %t47193)
+%t47209 = call i64 @c_free(i64 %t47193)
+%t47210 = add nsw i64 %t47209, 0
+%t47211 = icmp eq i64 %t47208, 0
+br i1 %t47211, label %L15982, label %L15983
+L15982:
+br label %L15984
+L15983:
+%t47212 = icmp ne i64 %p1, 0
+br i1 %t47212, label %L15985, label %L15986
+L15985:
+br label %L15987
+L15986:
+br label %L15987
+L15987:
+%t47213 = phi i64 [ %p1, %L15985 ], [ %p0, %L15986 ]
+%t47214 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 2, i64 %t47208, i64 %t47213, i64 %t47168)
+br label %L15984
+L15984:
+%t47215 = phi i64 [ 0, %L15982 ], [ %t47214, %L15987 ]
+ret i64 %t47215
 }
 define hidden i64 @resid_foreign_proc(i64 %a0, i64 %a1, ptr %a2, ptr %a3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -103054,345 +105238,345 @@ ret i64 67108864
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_scratch(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46190 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46191 = add i64 %t46190, 40
-%t46192 = call i64 @ld64(i64 %t46191)
-%t46193 = icmp sge i64 %t46192, %p0
-br i1 %t46193, label %L15649, label %L15651
-L15649:
-%t46194 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46195 = add i64 %t46194, 32
-%t46196 = call i64 @ld64(i64 %t46195)
-%t46197 = add i64 %t46196, 4096
-ret i64 %t46197
-L15651:
-%t46198 = add i64 %p0, 65535
-%t46199 = sub nsw i64 0, 65536
-%t46200 = and i64 %t46198, %t46199
-%t46201 = icmp sgt i64 65536, %t46200
-br i1 %t46201, label %L15652, label %L15653
-L15652:
-br label %L15654
-L15653:
-br label %L15654
-L15654:
-%t46202 = phi i64 [ 65536, %L15652 ], [ %t46200, %L15653 ]
-%t46203 = icmp sgt i64 %t46192, 0
-br i1 %t46203, label %L15655, label %L15656
-L15655:
-%t46204 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46205 = add i64 %t46204, 32
-%t46206 = call i64 @ld64(i64 %t46205)
-%t46207 = add i64 %t46192, 8192
-%t46208 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 11, i64 %t46206, i64 %t46207, i64 0, i64 0, i64 0, i64 0)
-%t46209 = call i64 @mem_give(i64 %t46192)
-%t46210 = add i64 %t46208, %t46209
-%t46211 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46212 = add i64 %t46211, 40
-%t46213 = call i64 @st64(i64 %t46212, i64 0)
-%t46214 = add i64 %t46210, %t46213
-br label %L15657
-L15656:
-br label %L15657
-L15657:
-%t46215 = phi i64 [ %t46214, %L15655 ], [ 0, %L15656 ]
-%t46216 = call i1 @mem_try_take(i64 %t46202)
-%t46217 = xor i1 %t46216, true
-br i1 %t46217, label %L15658, label %L15660
-L15658:
+%t47216 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47217 = add i64 %t47216, 40
+%t47218 = call i64 @ld64(i64 %t47217)
+%t47219 = icmp sge i64 %t47218, %p0
+br i1 %t47219, label %L15988, label %L15990
+L15988:
+%t47220 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47221 = add i64 %t47220, 32
+%t47222 = call i64 @ld64(i64 %t47221)
+%t47223 = add i64 %t47222, 4096
+ret i64 %t47223
+L15990:
+%t47224 = add i64 %p0, 65535
+%t47225 = sub nsw i64 0, 65536
+%t47226 = and i64 %t47224, %t47225
+%t47227 = icmp sgt i64 65536, %t47226
+br i1 %t47227, label %L15991, label %L15992
+L15991:
+br label %L15993
+L15992:
+br label %L15993
+L15993:
+%t47228 = phi i64 [ 65536, %L15991 ], [ %t47226, %L15992 ]
+%t47229 = icmp sgt i64 %t47218, 0
+br i1 %t47229, label %L15994, label %L15995
+L15994:
+%t47230 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47231 = add i64 %t47230, 32
+%t47232 = call i64 @ld64(i64 %t47231)
+%t47233 = add i64 %t47218, 8192
+%t47234 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 11, i64 %t47232, i64 %t47233, i64 0, i64 0, i64 0, i64 0)
+%t47235 = call i64 @mem_give(i64 %t47218)
+%t47236 = add i64 %t47234, %t47235
+%t47237 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47238 = add i64 %t47237, 40
+%t47239 = call i64 @st64(i64 %t47238, i64 0)
+%t47240 = add i64 %t47236, %t47239
+br label %L15996
+L15995:
+br label %L15996
+L15996:
+%t47241 = phi i64 [ %t47240, %L15994 ], [ 0, %L15995 ]
+%t47242 = call i1 @mem_try_take(i64 %t47228)
+%t47243 = xor i1 %t47242, true
+br i1 %t47243, label %L15997, label %L15999
+L15997:
 ret i64 0
-L15660:
-%t46218 = add i64 %t46202, 8192
-%t46219 = sub nsw i64 0, 1
-%t46220 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 9, i64 0, i64 %t46218, i64 0, i64 34, i64 %t46219, i64 0)
-%t46221 = icmp slt i64 %t46220, 0
-br i1 %t46221, label %L15661, label %L15663
-L15661:
-%t46222 = call i64 @mem_give(i64 %t46202)
-%t46223 = mul nsw i64 %t46222, 0
-ret i64 %t46223
-L15663:
-%t46224 = add i64 %t46220, 4096
-%t46225 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 10, i64 %t46224, i64 %t46202, i64 3, i64 0, i64 0, i64 0)
-%t46226 = icmp ne i64 %t46225, 0
-br i1 %t46226, label %L15664, label %L15666
-L15664:
-%t46227 = add i64 %t46202, 8192
-%t46228 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 11, i64 %t46220, i64 %t46227, i64 0, i64 0, i64 0, i64 0)
-%t46229 = call i64 @mem_give(i64 %t46202)
-%t46230 = mul nsw i64 %t46229, 0
-ret i64 %t46230
-L15666:
-%t46231 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46232 = add i64 %t46231, 32
-%t46233 = call i64 @st64(i64 %t46232, i64 %t46220)
-%t46234 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46235 = add i64 %t46234, 40
-%t46236 = call i64 @st64(i64 %t46235, i64 %t46202)
-%t46237 = add i64 %t46233, %t46236
-%t46238 = add i64 %t46220, 4096
-ret i64 %t46238
+L15999:
+%t47244 = add i64 %t47228, 8192
+%t47245 = sub nsw i64 0, 1
+%t47246 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 9, i64 0, i64 %t47244, i64 0, i64 34, i64 %t47245, i64 0)
+%t47247 = icmp slt i64 %t47246, 0
+br i1 %t47247, label %L16000, label %L16002
+L16000:
+%t47248 = call i64 @mem_give(i64 %t47228)
+%t47249 = mul nsw i64 %t47248, 0
+ret i64 %t47249
+L16002:
+%t47250 = add i64 %t47246, 4096
+%t47251 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 10, i64 %t47250, i64 %t47228, i64 3, i64 0, i64 0, i64 0)
+%t47252 = icmp ne i64 %t47251, 0
+br i1 %t47252, label %L16003, label %L16005
+L16003:
+%t47253 = add i64 %t47228, 8192
+%t47254 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 11, i64 %t47246, i64 %t47253, i64 0, i64 0, i64 0, i64 0)
+%t47255 = call i64 @mem_give(i64 %t47228)
+%t47256 = mul nsw i64 %t47255, 0
+ret i64 %t47256
+L16005:
+%t47257 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47258 = add i64 %t47257, 32
+%t47259 = call i64 @st64(i64 %t47258, i64 %t47246)
+%t47260 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47261 = add i64 %t47260, 40
+%t47262 = call i64 @st64(i64 %t47261, i64 %t47228)
+%t47263 = add i64 %t47259, %t47262
+%t47264 = add i64 %t47246, 4096
+ret i64 %t47264
 }
 define internal i64 @rt_foreign_call(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46239 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
-%t46240 = xor i1 %t46239, true
-br i1 %t46240, label %L15667, label %L15669
-L15667:
-%t46241 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 1)
-ret i64 %t46241
-L15669:
-%t46242 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 2)
-%t46243 = icmp eq i64 %t46242, 0
-br i1 %t46243, label %L15670, label %L15672
-L15670:
-%t46244 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 2)
-ret i64 %t46244
-L15672:
-%t46245 = call i64 @lcount(i64 %p1)
-%t46246 = call i1 @lbytes(i64 %p1)
-%t46247 = xor i1 %t46246, true
-br label %LSL46248
-LSL46248:
-br i1 %t46247, label %LSJ46248, label %LSR46248
-LSR46248:
-%t46249 = icmp slt i64 %t46245, 48
-br label %LSJ46248
-LSJ46248:
-%t46250 = phi i1 [ true, %LSL46248 ], [ %t46249, %LSR46248 ]
-br i1 %t46250, label %L15673, label %L15675
-L15673:
-%t46251 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 3)
-ret i64 %t46251
-L15675:
-%t46252 = call i64 @bl_data(i64 %p1)
-%t46253 = call i64 @ld64(i64 %t46252)
-%t46254 = add i64 %t46252, 8
-%t46255 = call i64 @ld64(i64 %t46254)
-%t46256 = add i64 %t46252, 16
-%t46257 = call i64 @ld64(i64 %t46256)
-%t46258 = add i64 %t46252, 24
-%t46259 = call i64 @ld64(i64 %t46258)
-%t46260 = call i1 @ult(i64 %t46253, i64 33)
-%t46261 = xor i1 %t46260, true
-br label %LSL46262
-LSL46262:
-br i1 %t46261, label %LSJ46262, label %LSR46262
-LSR46262:
-%t46263 = call i1 @ult(i64 %t46255, i64 65537)
-%t46264 = xor i1 %t46263, true
-br label %LSJ46262
-LSJ46262:
-%t46265 = phi i1 [ true, %LSL46262 ], [ %t46264, %LSR46262 ]
-br label %LSL46266
-LSL46266:
-br i1 %t46265, label %LSJ46266, label %LSR46266
-LSR46266:
-%t46267 = call i1 @ult(i64 %t46257, i64 1048577)
-%t46268 = xor i1 %t46267, true
-br label %LSJ46266
-LSJ46266:
-%t46269 = phi i1 [ true, %LSL46266 ], [ %t46268, %LSR46266 ]
-br label %LSL46270
-LSL46270:
-br i1 %t46269, label %LSJ46270, label %LSR46270
-LSR46270:
-%t46271 = call i1 @ult(i64 %t46259, i64 65537)
-%t46272 = xor i1 %t46271, true
-br label %LSJ46270
-LSJ46270:
-%t46273 = phi i1 [ true, %LSL46270 ], [ %t46272, %LSR46270 ]
-br i1 %t46273, label %L15676, label %L15678
-L15676:
-%t46274 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 3)
-ret i64 %t46274
-L15678:
-%t46275 = mul i64 %t46253, 24
-%t46276 = add i64 48, %t46275
-%t46277 = mul i64 %t46255, 24
-%t46278 = add i64 %t46276, %t46277
-%t46279 = mul i64 %t46257, 40
-%t46280 = add i64 %t46278, %t46279
-%t46281 = mul i64 %t46259, 64
-%t46282 = add i64 %t46280, %t46281
-%t46283 = icmp sgt i64 %t46282, %t46245
-br i1 %t46283, label %L15679, label %L15681
-L15679:
-%t46284 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 3)
-ret i64 %t46284
-L15681:
-%t46285 = add i64 %t46252, %t46276
-%t46286 = sub i64 %t46245, %t46282
-%t46287 = call i64 @__mruntime_rt_foreign_resid__fg_layout(i64 %t46285, i64 %t46255, i64 %t46286, i64 0, i64 16, i64 0)
-%t46288 = icmp slt i64 %t46287, 0
-br i1 %t46288, label %L15682, label %L15684
-L15682:
-%t46289 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 4)
-ret i64 %t46289
-L15684:
-%t46290 = add i64 %t46242, 32
-%t46291 = call i64 @ld64(i64 %t46290)
-%t46292 = add i64 %t46291, 24
-%t46293 = call i64 @ld64(i64 %t46292)
-%t46294 = icmp ne i64 %t46253, %t46293
-br i1 %t46294, label %L15685, label %L15687
-L15685:
-%t46295 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 5)
-ret i64 %t46295
-L15687:
-%t46296 = add i64 %t46252, 40
-%t46297 = call i64 @ld64(i64 %t46296)
-%t46298 = icmp ne i64 %t46297, 0
-br label %LSL46299
-LSL46299:
-br i1 %t46298, label %LSR46299, label %LSJ46299
-LSR46299:
-%t46300 = call i1 @__mruntime_rt_foreign_resid__h_is_object(i64 %t46297)
-%t46301 = xor i1 %t46300, true
-br label %LSJ46299
-LSJ46299:
-%t46302 = phi i1 [ false, %LSL46299 ], [ %t46301, %LSR46299 ]
-br i1 %t46302, label %L15688, label %L15690
-L15688:
-%t46303 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 6)
-ret i64 %t46303
-L15690:
-%t46304 = add i64 %t46252, %t46280
-%t46305 = call i64 @__mruntime_rt_foreign_resid__fg_outs_count(i64 %t46304, i64 %t46259, i64 0, i64 0)
-%t46306 = call i1 @__mruntime_rt_foreign_resid__h_has_room(i64 %t46305)
-%t46307 = xor i1 %t46306, true
-br i1 %t46307, label %L15691, label %L15693
-L15691:
-%t46308 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 7)
-ret i64 %t46308
-L15693:
-%t46309 = mul i64 %t46255, 8
-%t46310 = mul i64 %t46253, 8
-%t46311 = add i64 %t46309, %t46310
-%t46312 = icmp sgt i64 %t46311, 8
-br i1 %t46312, label %L15694, label %L15695
-L15694:
-br label %L15696
-L15695:
-br label %L15696
-L15696:
-%t46313 = phi i64 [ %t46311, %L15694 ], [ 8, %L15695 ]
-%t46314 = call i64 @xmalloc(i64 %t46313)
-%t46315 = call i64 @__mruntime_rt_foreign_resid__fg_scratch(i64 %t46287)
-%t46316 = icmp eq i64 %t46315, 0
-br i1 %t46316, label %L15697, label %L15699
-L15697:
-%t46317 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t46314, i64 8)
-ret i64 %t46317
-L15699:
-%t46318 = add i64 %t46252, %t46276
-%t46319 = add i64 %t46252, %t46282
-%t46320 = call i64 @__mruntime_rt_foreign_resid__fg_fill(i64 %t46318, i64 %t46255, i64 %t46319, i64 %t46315, i64 %t46314, i64 16, i64 0)
-%t46321 = add i64 %t46252, %t46278
-%t46322 = add i64 %t46252, %t46276
-%t46323 = call i64 @__mruntime_rt_foreign_resid__fg_fixups(i64 %t46321, i64 %t46257, i64 %t46322, i64 %t46255, i64 %t46314, i64 0)
-%t46324 = icmp ne i64 %t46323, 0
-br i1 %t46324, label %L15700, label %L15702
-L15700:
-%t46325 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t46314, i64 %t46323)
-ret i64 %t46325
-L15702:
-%t46326 = add i64 %t46252, 48
-%t46327 = add i64 %t46252, %t46276
-%t46328 = add i64 %t46291, 32
-%t46329 = call i64 @ld64(i64 %t46328)
-%t46330 = call i64 @__mruntime_rt_foreign_resid__fg_args(i64 %t46326, i64 %t46253, i64 %t46327, i64 %t46255, i64 %t46314, i64 %t46329, i64 0)
-%t46331 = icmp ne i64 %t46330, 0
-br i1 %t46331, label %L15703, label %L15705
-L15703:
-%t46332 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t46314, i64 %t46330)
-ret i64 %t46332
-L15705:
-%t46333 = add i64 %t46252, %t46280
-%t46334 = add i64 %t46252, %t46276
-%t46335 = call i64 @__mruntime_rt_foreign_resid__fg_outs_ok(i64 %t46333, i64 %t46259, i64 %t46334, i64 %t46255, i64 0)
-%t46336 = icmp ne i64 %t46335, 0
-br i1 %t46336, label %L15706, label %L15708
-L15706:
-%t46337 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t46314, i64 %t46335)
-ret i64 %t46337
-L15708:
-%t46338 = add i64 %t46291, 16
-%t46339 = call i64 @ld64(i64 %t46338)
-%t46340 = add i64 %t46242, 16
-%t46341 = call i64 @ld64(i64 %t46340)
-%t46342 = mul i64 %t46255, 8
-%t46343 = add i64 %t46314, %t46342
-%t46344p = inttoptr i64 %t46339 to ptr
-%t46344 = call i64 %t46344p(i64 %t46341, i64 %t46343)
-%t46345 = add i64 %t46252, %t46276
-%t46346 = call i1 @__mruntime_rt_foreign_resid__fg_intact(i64 %t46345, i64 %t46255, i64 %t46315, i64 %t46314, i64 %t46287, i64 0)
-%t46347 = xor i1 %t46346, true
-br i1 %t46347, label %L15709, label %L15711
-L15709:
-%t46348 = call i64 @ld64(i64 %t46291)
-%t46349 = call i64 @__mruntime_rt_foreign_resid__fg_overrun(i64 %t46348)
-ret i64 %t46349
-L15711:
-%t46350 = add i64 %t46252, 32
-%t46351 = call i64 @ld64(i64 %t46350)
-%t46352 = and i64 %t46351, 1
-%t46353 = icmp ne i64 %t46352, 0
-br label %LSL46354
-LSL46354:
-br i1 %t46353, label %LSR46354, label %LSJ46354
-LSR46354:
-%t46355 = icmp slt i64 %t46344, 0
-br label %LSJ46354
-LSJ46354:
-%t46356 = phi i1 [ false, %LSL46354 ], [ %t46355, %LSR46354 ]
-%t46357 = add i64 %t46252, %t46280
-%t46358 = call i64 @__mruntime_rt_foreign_resid__fg_outs(i64 %t46357, i64 %t46259, i64 %t46314, i1 %t46356, i64 0)
-br i1 %t46356, label %L15712, label %L15713
-L15712:
-br label %L15714
-L15713:
-%t46359 = add i64 %t46252, 32
-%t46360 = call i64 @ld64(i64 %t46359)
-%t46361 = and i64 %t46360, 2
-%t46362 = icmp ne i64 %t46361, 0
-br i1 %t46362, label %L15715, label %L15716
-L15715:
-%t46363 = call i64 @__mruntime_rt_foreign_resid__h_map_of(i64 %t46297, i64 0)
-br label %L15717
-L15716:
-br label %L15717
-L15717:
-%t46364 = phi i64 [ %t46363, %L15715 ], [ %t46297, %L15716 ]
-%t46365 = call i64 @__mruntime_rt_foreign_resid__h_end(i64 %t46364)
-br label %L15714
-L15714:
-%t46366 = phi i64 [ 0, %L15712 ], [ %t46365, %L15717 ]
-%t46367 = add i64 %t46358, %t46366
-%t46368 = add i64 %t46252, %t46278
-%t46369 = call i64 @__mruntime_rt_foreign_resid__fg_blank(i64 %t46368, i64 %t46257, i64 %t46314, i64 0)
-%t46370 = add i64 %t46252, %t46276
-%t46371 = call i64 @__mruntime_rt_foreign_resid__fg_out_bytes(i64 %t46370, i64 %t46255, i64 0, i64 0)
-%t46372 = add i64 16, %t46371
-%t46373 = call i64 @bl_flat_new(i64 %t46372, i64 4)
-%t46374 = add i64 %t46373, 24
-%t46375 = call i64 @st64(i64 %t46374, i64 0)
-%t46376 = add i64 %t46373, 32
-%t46377 = call i64 @st64(i64 %t46376, i64 %t46344)
-%t46378 = add i64 %t46375, %t46377
-%t46379 = add i64 %t46252, %t46276
-%t46380 = add i64 %t46373, 40
-%t46381 = call i64 @__mruntime_rt_foreign_resid__fg_reply(i64 %t46379, i64 %t46255, i64 %t46314, i64 %t46380, i64 0)
-%t46382 = add i64 %t46378, %t46381
-%t46383 = call i64 @st64(i64 %t46373, i64 %t46372)
-%t46384 = add i64 %t46373, 16
-%t46385 = call i64 @st64(i64 %t46384, i64 %t46372)
-%t46386 = add i64 %t46383, %t46385
-%t46387 = call i64 @__mruntime_rt_foreign_resid__fg_free(i64 %t46314)
-%t46388 = sub nsw i64 0, 1
-%t46389 = call i64 @bl_hdr(i64 %t46372, i64 %t46388, i64 %t46373, i64 4)
-%t46390 = add i64 %t46387, %t46389
-ret i64 %t46390
+%t47265 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
+%t47266 = xor i1 %t47265, true
+br i1 %t47266, label %L16006, label %L16008
+L16006:
+%t47267 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 1)
+ret i64 %t47267
+L16008:
+%t47268 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 2)
+%t47269 = icmp eq i64 %t47268, 0
+br i1 %t47269, label %L16009, label %L16011
+L16009:
+%t47270 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 2)
+ret i64 %t47270
+L16011:
+%t47271 = call i64 @lcount(i64 %p1)
+%t47272 = call i1 @lbytes(i64 %p1)
+%t47273 = xor i1 %t47272, true
+br label %LSL47274
+LSL47274:
+br i1 %t47273, label %LSJ47274, label %LSR47274
+LSR47274:
+%t47275 = icmp slt i64 %t47271, 48
+br label %LSJ47274
+LSJ47274:
+%t47276 = phi i1 [ true, %LSL47274 ], [ %t47275, %LSR47274 ]
+br i1 %t47276, label %L16012, label %L16014
+L16012:
+%t47277 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 3)
+ret i64 %t47277
+L16014:
+%t47278 = call i64 @bl_data(i64 %p1)
+%t47279 = call i64 @ld64(i64 %t47278)
+%t47280 = add i64 %t47278, 8
+%t47281 = call i64 @ld64(i64 %t47280)
+%t47282 = add i64 %t47278, 16
+%t47283 = call i64 @ld64(i64 %t47282)
+%t47284 = add i64 %t47278, 24
+%t47285 = call i64 @ld64(i64 %t47284)
+%t47286 = call i1 @ult(i64 %t47279, i64 33)
+%t47287 = xor i1 %t47286, true
+br label %LSL47288
+LSL47288:
+br i1 %t47287, label %LSJ47288, label %LSR47288
+LSR47288:
+%t47289 = call i1 @ult(i64 %t47281, i64 65537)
+%t47290 = xor i1 %t47289, true
+br label %LSJ47288
+LSJ47288:
+%t47291 = phi i1 [ true, %LSL47288 ], [ %t47290, %LSR47288 ]
+br label %LSL47292
+LSL47292:
+br i1 %t47291, label %LSJ47292, label %LSR47292
+LSR47292:
+%t47293 = call i1 @ult(i64 %t47283, i64 1048577)
+%t47294 = xor i1 %t47293, true
+br label %LSJ47292
+LSJ47292:
+%t47295 = phi i1 [ true, %LSL47292 ], [ %t47294, %LSR47292 ]
+br label %LSL47296
+LSL47296:
+br i1 %t47295, label %LSJ47296, label %LSR47296
+LSR47296:
+%t47297 = call i1 @ult(i64 %t47285, i64 65537)
+%t47298 = xor i1 %t47297, true
+br label %LSJ47296
+LSJ47296:
+%t47299 = phi i1 [ true, %LSL47296 ], [ %t47298, %LSR47296 ]
+br i1 %t47299, label %L16015, label %L16017
+L16015:
+%t47300 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 3)
+ret i64 %t47300
+L16017:
+%t47301 = mul i64 %t47279, 24
+%t47302 = add i64 48, %t47301
+%t47303 = mul i64 %t47281, 24
+%t47304 = add i64 %t47302, %t47303
+%t47305 = mul i64 %t47283, 40
+%t47306 = add i64 %t47304, %t47305
+%t47307 = mul i64 %t47285, 64
+%t47308 = add i64 %t47306, %t47307
+%t47309 = icmp sgt i64 %t47308, %t47271
+br i1 %t47309, label %L16018, label %L16020
+L16018:
+%t47310 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 3)
+ret i64 %t47310
+L16020:
+%t47311 = add i64 %t47278, %t47302
+%t47312 = sub i64 %t47271, %t47308
+%t47313 = call i64 @__mruntime_rt_foreign_resid__fg_layout(i64 %t47311, i64 %t47281, i64 %t47312, i64 0, i64 16, i64 0)
+%t47314 = icmp slt i64 %t47313, 0
+br i1 %t47314, label %L16021, label %L16023
+L16021:
+%t47315 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 4)
+ret i64 %t47315
+L16023:
+%t47316 = add i64 %t47268, 32
+%t47317 = call i64 @ld64(i64 %t47316)
+%t47318 = add i64 %t47317, 24
+%t47319 = call i64 @ld64(i64 %t47318)
+%t47320 = icmp ne i64 %t47279, %t47319
+br i1 %t47320, label %L16024, label %L16026
+L16024:
+%t47321 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 5)
+ret i64 %t47321
+L16026:
+%t47322 = add i64 %t47278, 40
+%t47323 = call i64 @ld64(i64 %t47322)
+%t47324 = icmp ne i64 %t47323, 0
+br label %LSL47325
+LSL47325:
+br i1 %t47324, label %LSR47325, label %LSJ47325
+LSR47325:
+%t47326 = call i1 @__mruntime_rt_foreign_resid__h_is_object(i64 %t47323)
+%t47327 = xor i1 %t47326, true
+br label %LSJ47325
+LSJ47325:
+%t47328 = phi i1 [ false, %LSL47325 ], [ %t47327, %LSR47325 ]
+br i1 %t47328, label %L16027, label %L16029
+L16027:
+%t47329 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 6)
+ret i64 %t47329
+L16029:
+%t47330 = add i64 %t47278, %t47306
+%t47331 = call i64 @__mruntime_rt_foreign_resid__fg_outs_count(i64 %t47330, i64 %t47285, i64 0, i64 0)
+%t47332 = call i1 @__mruntime_rt_foreign_resid__h_has_room(i64 %t47331)
+%t47333 = xor i1 %t47332, true
+br i1 %t47333, label %L16030, label %L16032
+L16030:
+%t47334 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 7)
+ret i64 %t47334
+L16032:
+%t47335 = mul i64 %t47281, 8
+%t47336 = mul i64 %t47279, 8
+%t47337 = add i64 %t47335, %t47336
+%t47338 = icmp sgt i64 %t47337, 8
+br i1 %t47338, label %L16033, label %L16034
+L16033:
+br label %L16035
+L16034:
+br label %L16035
+L16035:
+%t47339 = phi i64 [ %t47337, %L16033 ], [ 8, %L16034 ]
+%t47340 = call i64 @xmalloc(i64 %t47339)
+%t47341 = call i64 @__mruntime_rt_foreign_resid__fg_scratch(i64 %t47313)
+%t47342 = icmp eq i64 %t47341, 0
+br i1 %t47342, label %L16036, label %L16038
+L16036:
+%t47343 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t47340, i64 8)
+ret i64 %t47343
+L16038:
+%t47344 = add i64 %t47278, %t47302
+%t47345 = add i64 %t47278, %t47308
+%t47346 = call i64 @__mruntime_rt_foreign_resid__fg_fill(i64 %t47344, i64 %t47281, i64 %t47345, i64 %t47341, i64 %t47340, i64 16, i64 0)
+%t47347 = add i64 %t47278, %t47304
+%t47348 = add i64 %t47278, %t47302
+%t47349 = call i64 @__mruntime_rt_foreign_resid__fg_fixups(i64 %t47347, i64 %t47283, i64 %t47348, i64 %t47281, i64 %t47340, i64 0)
+%t47350 = icmp ne i64 %t47349, 0
+br i1 %t47350, label %L16039, label %L16041
+L16039:
+%t47351 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t47340, i64 %t47349)
+ret i64 %t47351
+L16041:
+%t47352 = add i64 %t47278, 48
+%t47353 = add i64 %t47278, %t47302
+%t47354 = add i64 %t47317, 32
+%t47355 = call i64 @ld64(i64 %t47354)
+%t47356 = call i64 @__mruntime_rt_foreign_resid__fg_args(i64 %t47352, i64 %t47279, i64 %t47353, i64 %t47281, i64 %t47340, i64 %t47355, i64 0)
+%t47357 = icmp ne i64 %t47356, 0
+br i1 %t47357, label %L16042, label %L16044
+L16042:
+%t47358 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t47340, i64 %t47356)
+ret i64 %t47358
+L16044:
+%t47359 = add i64 %t47278, %t47306
+%t47360 = add i64 %t47278, %t47302
+%t47361 = call i64 @__mruntime_rt_foreign_resid__fg_outs_ok(i64 %t47359, i64 %t47285, i64 %t47360, i64 %t47281, i64 0)
+%t47362 = icmp ne i64 %t47361, 0
+br i1 %t47362, label %L16045, label %L16047
+L16045:
+%t47363 = tail call i64 @__mruntime_rt_foreign_resid__fg_done(i64 %t47340, i64 %t47361)
+ret i64 %t47363
+L16047:
+%t47364 = add i64 %t47317, 16
+%t47365 = call i64 @ld64(i64 %t47364)
+%t47366 = add i64 %t47268, 16
+%t47367 = call i64 @ld64(i64 %t47366)
+%t47368 = mul i64 %t47281, 8
+%t47369 = add i64 %t47340, %t47368
+%t47370p = inttoptr i64 %t47365 to ptr
+%t47370 = call i64 %t47370p(i64 %t47367, i64 %t47369)
+%t47371 = add i64 %t47278, %t47302
+%t47372 = call i1 @__mruntime_rt_foreign_resid__fg_intact(i64 %t47371, i64 %t47281, i64 %t47341, i64 %t47340, i64 %t47313, i64 0)
+%t47373 = xor i1 %t47372, true
+br i1 %t47373, label %L16048, label %L16050
+L16048:
+%t47374 = call i64 @ld64(i64 %t47317)
+%t47375 = call i64 @__mruntime_rt_foreign_resid__fg_overrun(i64 %t47374)
+ret i64 %t47375
+L16050:
+%t47376 = add i64 %t47278, 32
+%t47377 = call i64 @ld64(i64 %t47376)
+%t47378 = and i64 %t47377, 1
+%t47379 = icmp ne i64 %t47378, 0
+br label %LSL47380
+LSL47380:
+br i1 %t47379, label %LSR47380, label %LSJ47380
+LSR47380:
+%t47381 = icmp slt i64 %t47370, 0
+br label %LSJ47380
+LSJ47380:
+%t47382 = phi i1 [ false, %LSL47380 ], [ %t47381, %LSR47380 ]
+%t47383 = add i64 %t47278, %t47306
+%t47384 = call i64 @__mruntime_rt_foreign_resid__fg_outs(i64 %t47383, i64 %t47285, i64 %t47340, i1 %t47382, i64 0)
+br i1 %t47382, label %L16051, label %L16052
+L16051:
+br label %L16053
+L16052:
+%t47385 = add i64 %t47278, 32
+%t47386 = call i64 @ld64(i64 %t47385)
+%t47387 = and i64 %t47386, 2
+%t47388 = icmp ne i64 %t47387, 0
+br i1 %t47388, label %L16054, label %L16055
+L16054:
+%t47389 = call i64 @__mruntime_rt_foreign_resid__h_map_of(i64 %t47323, i64 0)
+br label %L16056
+L16055:
+br label %L16056
+L16056:
+%t47390 = phi i64 [ %t47389, %L16054 ], [ %t47323, %L16055 ]
+%t47391 = call i64 @__mruntime_rt_foreign_resid__h_end(i64 %t47390)
+br label %L16053
+L16053:
+%t47392 = phi i64 [ 0, %L16051 ], [ %t47391, %L16056 ]
+%t47393 = add i64 %t47384, %t47392
+%t47394 = add i64 %t47278, %t47304
+%t47395 = call i64 @__mruntime_rt_foreign_resid__fg_blank(i64 %t47394, i64 %t47283, i64 %t47340, i64 0)
+%t47396 = add i64 %t47278, %t47302
+%t47397 = call i64 @__mruntime_rt_foreign_resid__fg_out_bytes(i64 %t47396, i64 %t47281, i64 0, i64 0)
+%t47398 = add i64 16, %t47397
+%t47399 = call i64 @bl_flat_new(i64 %t47398, i64 4)
+%t47400 = add i64 %t47399, 24
+%t47401 = call i64 @st64(i64 %t47400, i64 0)
+%t47402 = add i64 %t47399, 32
+%t47403 = call i64 @st64(i64 %t47402, i64 %t47370)
+%t47404 = add i64 %t47401, %t47403
+%t47405 = add i64 %t47278, %t47302
+%t47406 = add i64 %t47399, 40
+%t47407 = call i64 @__mruntime_rt_foreign_resid__fg_reply(i64 %t47405, i64 %t47281, i64 %t47340, i64 %t47406, i64 0)
+%t47408 = add i64 %t47404, %t47407
+%t47409 = call i64 @st64(i64 %t47399, i64 %t47398)
+%t47410 = add i64 %t47399, 16
+%t47411 = call i64 @st64(i64 %t47410, i64 %t47398)
+%t47412 = add i64 %t47409, %t47411
+%t47413 = call i64 @__mruntime_rt_foreign_resid__fg_free(i64 %t47340)
+%t47414 = sub nsw i64 0, 1
+%t47415 = call i64 @bl_hdr(i64 %t47398, i64 %t47414, i64 %t47399, i64 4)
+%t47416 = add i64 %t47413, %t47415
+ret i64 %t47416
 }
 define hidden ptr @resid_foreign_call(i64 %a0, ptr %a1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -103403,180 +105587,180 @@ ret ptr %rv
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_free(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46391 = call i64 @c_free(i64 %p0)
-%t46392 = mul nsw i64 %t46391, 0
-ret i64 %t46392
+%t47417 = call i64 @c_free(i64 %p0)
+%t47418 = mul nsw i64 %t47417, 0
+ret i64 %t47418
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_done(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46393 = call i64 @__mruntime_rt_foreign_resid__fg_free(i64 %p0)
-%t46394 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 %p1)
-%t46395 = add i64 %t46393, %t46394
-ret i64 %t46395
+%t47419 = call i64 @__mruntime_rt_foreign_resid__fg_free(i64 %p0)
+%t47420 = call i64 @__mruntime_rt_foreign_resid__fg_no(i64 %p1)
+%t47421 = add i64 %t47419, %t47420
+ret i64 %t47421
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_no(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46396 = call i64 @bl_flat_new(i64 16, i64 4)
-%t46397 = add i64 %t46396, 24
-%t46398 = call i64 @st64(i64 %t46397, i64 %p0)
-%t46399 = add i64 %t46396, 32
-%t46400 = call i64 @st64(i64 %t46399, i64 0)
-%t46401 = add i64 %t46398, %t46400
-%t46402 = call i64 @st64(i64 %t46396, i64 16)
-%t46403 = add i64 %t46401, %t46402
-%t46404 = add i64 %t46396, 16
-%t46405 = call i64 @st64(i64 %t46404, i64 16)
-%t46406 = add i64 %t46403, %t46405
-%t46407 = sub nsw i64 0, 1
-%t46408 = call i64 @bl_hdr(i64 16, i64 %t46407, i64 %t46396, i64 4)
-ret i64 %t46408
+%t47422 = call i64 @bl_flat_new(i64 16, i64 4)
+%t47423 = add i64 %t47422, 24
+%t47424 = call i64 @st64(i64 %t47423, i64 %p0)
+%t47425 = add i64 %t47422, 32
+%t47426 = call i64 @st64(i64 %t47425, i64 0)
+%t47427 = add i64 %t47424, %t47426
+%t47428 = call i64 @st64(i64 %t47422, i64 16)
+%t47429 = add i64 %t47427, %t47428
+%t47430 = add i64 %t47422, 16
+%t47431 = call i64 @st64(i64 %t47430, i64 16)
+%t47432 = add i64 %t47429, %t47431
+%t47433 = sub nsw i64 0, 1
+%t47434 = call i64 @bl_hdr(i64 16, i64 %t47433, i64 %t47422, i64 4)
+ret i64 %t47434
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_up(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46409 = add i64 %p0, 15
-%t46410 = sub nsw i64 0, 16
-%t46411 = and i64 %t46409, %t46410
-ret i64 %t46411
+%t47435 = add i64 %p0, 15
+%t47436 = sub nsw i64 0, 16
+%t47437 = and i64 %t47435, %t47436
+ret i64 %t47437
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_layout(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %p5) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46412 = icmp sge i64 %p3, %p1
-br i1 %t46412, label %L15718, label %L15720
-L15718:
+%t47438 = icmp sge i64 %p3, %p1
+br i1 %t47438, label %L16057, label %L16059
+L16057:
 ret i64 %p4
-L15720:
-%t46413 = mul i64 %p3, 24
-%t46414 = add i64 %p0, %t46413
-%t46415 = call i64 @ld64(i64 %t46414)
-%t46416 = mul i64 %p3, 24
-%t46417 = add i64 %p0, %t46416
-%t46418 = add i64 %t46417, 8
-%t46419 = call i64 @ld64(i64 %t46418)
-%t46420 = mul i64 %p3, 24
-%t46421 = add i64 %p0, %t46420
-%t46422 = add i64 %t46421, 16
-%t46423 = call i64 @ld64(i64 %t46422)
-%t46424 = icmp slt i64 %t46415, 1
-br label %LSL46425
-LSL46425:
-br i1 %t46424, label %LSJ46425, label %LSR46425
-LSR46425:
-%t46426 = icmp sgt i64 %t46415, 3
-br label %LSJ46425
-LSJ46425:
-%t46427 = phi i1 [ true, %LSL46425 ], [ %t46426, %LSR46425 ]
-br label %LSL46428
-LSL46428:
-br i1 %t46427, label %LSJ46428, label %LSR46428
-LSR46428:
-%t46429 = call i64 @__mruntime_rt_foreign_resid__fg_max()
-%t46430 = call i1 @ult(i64 %t46419, i64 %t46429)
-%t46431 = xor i1 %t46430, true
-br label %LSJ46428
-LSJ46428:
-%t46432 = phi i1 [ true, %LSL46428 ], [ %t46431, %LSR46428 ]
-br i1 %t46432, label %L15721, label %L15723
-L15721:
-%t46433 = sub nsw i64 0, 1
-ret i64 %t46433
-L15723:
-%t46434 = icmp ne i64 %t46415, 2
-br label %LSL46435
-LSL46435:
-br i1 %t46434, label %LSR46435, label %LSJ46435
-LSR46435:
-%t46436 = icmp slt i64 %t46423, 0
-br label %LSL46437
-LSL46437:
-br i1 %t46436, label %LSJ46437, label %LSR46437
-LSR46437:
-%t46438 = icmp sgt i64 %t46423, %p2
-br label %LSJ46437
-LSJ46437:
-%t46439 = phi i1 [ true, %LSL46437 ], [ %t46438, %LSR46437 ]
-br label %LSL46440
-LSL46440:
-br i1 %t46439, label %LSJ46440, label %LSR46440
-LSR46440:
-%t46441 = sub nsw i64 %p2, %t46423
-%t46442 = icmp sgt i64 %t46419, %t46441
-br label %LSJ46440
-LSJ46440:
-%t46443 = phi i1 [ true, %LSL46440 ], [ %t46442, %LSR46440 ]
-br label %LSJ46435
-LSJ46435:
-%t46444 = phi i1 [ false, %LSL46435 ], [ %t46443, %LSJ46440 ]
-br i1 %t46444, label %L15724, label %L15726
-L15724:
-%t46445 = sub nsw i64 0, 1
-ret i64 %t46445
-L15726:
-%t46446 = call i64 @__mruntime_rt_foreign_resid__fg_up(i64 %t46419)
-%t46447 = add i64 %p4, %t46446
-%t46448 = add i64 %t46447, 16
-%t46449 = call i64 @__mruntime_rt_foreign_resid__fg_max()
-%t46450 = icmp sgt i64 %t46448, %t46449
-br i1 %t46450, label %L15727, label %L15728
-L15727:
-%t46451 = sub nsw i64 0, 1
-br label %L15729
-L15728:
-%t46452 = add nsw i64 %p3, 1
-%t46453 = call i64 @__mruntime_rt_foreign_resid__fg_layout(i64 %p0, i64 %p1, i64 %p2, i64 %t46452, i64 %t46448, i64 %p5)
-br label %L15729
-L15729:
-%t46454 = phi i64 [ %t46451, %L15727 ], [ %t46453, %L15728 ]
-ret i64 %t46454
+L16059:
+%t47439 = mul i64 %p3, 24
+%t47440 = add i64 %p0, %t47439
+%t47441 = call i64 @ld64(i64 %t47440)
+%t47442 = mul i64 %p3, 24
+%t47443 = add i64 %p0, %t47442
+%t47444 = add i64 %t47443, 8
+%t47445 = call i64 @ld64(i64 %t47444)
+%t47446 = mul i64 %p3, 24
+%t47447 = add i64 %p0, %t47446
+%t47448 = add i64 %t47447, 16
+%t47449 = call i64 @ld64(i64 %t47448)
+%t47450 = icmp slt i64 %t47441, 1
+br label %LSL47451
+LSL47451:
+br i1 %t47450, label %LSJ47451, label %LSR47451
+LSR47451:
+%t47452 = icmp sgt i64 %t47441, 3
+br label %LSJ47451
+LSJ47451:
+%t47453 = phi i1 [ true, %LSL47451 ], [ %t47452, %LSR47451 ]
+br label %LSL47454
+LSL47454:
+br i1 %t47453, label %LSJ47454, label %LSR47454
+LSR47454:
+%t47455 = call i64 @__mruntime_rt_foreign_resid__fg_max()
+%t47456 = call i1 @ult(i64 %t47445, i64 %t47455)
+%t47457 = xor i1 %t47456, true
+br label %LSJ47454
+LSJ47454:
+%t47458 = phi i1 [ true, %LSL47454 ], [ %t47457, %LSR47454 ]
+br i1 %t47458, label %L16060, label %L16062
+L16060:
+%t47459 = sub nsw i64 0, 1
+ret i64 %t47459
+L16062:
+%t47460 = icmp ne i64 %t47441, 2
+br label %LSL47461
+LSL47461:
+br i1 %t47460, label %LSR47461, label %LSJ47461
+LSR47461:
+%t47462 = icmp slt i64 %t47449, 0
+br label %LSL47463
+LSL47463:
+br i1 %t47462, label %LSJ47463, label %LSR47463
+LSR47463:
+%t47464 = icmp sgt i64 %t47449, %p2
+br label %LSJ47463
+LSJ47463:
+%t47465 = phi i1 [ true, %LSL47463 ], [ %t47464, %LSR47463 ]
+br label %LSL47466
+LSL47466:
+br i1 %t47465, label %LSJ47466, label %LSR47466
+LSR47466:
+%t47467 = sub nsw i64 %p2, %t47449
+%t47468 = icmp sgt i64 %t47445, %t47467
+br label %LSJ47466
+LSJ47466:
+%t47469 = phi i1 [ true, %LSL47466 ], [ %t47468, %LSR47466 ]
+br label %LSJ47461
+LSJ47461:
+%t47470 = phi i1 [ false, %LSL47461 ], [ %t47469, %LSJ47466 ]
+br i1 %t47470, label %L16063, label %L16065
+L16063:
+%t47471 = sub nsw i64 0, 1
+ret i64 %t47471
+L16065:
+%t47472 = call i64 @__mruntime_rt_foreign_resid__fg_up(i64 %t47445)
+%t47473 = add i64 %p4, %t47472
+%t47474 = add i64 %t47473, 16
+%t47475 = call i64 @__mruntime_rt_foreign_resid__fg_max()
+%t47476 = icmp sgt i64 %t47474, %t47475
+br i1 %t47476, label %L16066, label %L16067
+L16066:
+%t47477 = sub nsw i64 0, 1
+br label %L16068
+L16067:
+%t47478 = add nsw i64 %p3, 1
+%t47479 = call i64 @__mruntime_rt_foreign_resid__fg_layout(i64 %p0, i64 %p1, i64 %p2, i64 %t47478, i64 %t47474, i64 %p5)
+br label %L16068
+L16068:
+%t47480 = phi i64 [ %t47477, %L16066 ], [ %t47479, %L16067 ]
+ret i64 %t47480
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_canary(i64 %p0.in, i64 %p1.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
 br label %tco.head
 tco.head:
-%p0 = phi i64 [ %p0.in, %entry ], [ %t46462, %tco.s0 ]
+%p0 = phi i64 [ %p0.in, %entry ], [ %t47488, %tco.s0 ]
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
-%t46455 = icmp sge i64 %p0, %p1
-br i1 %t46455, label %L15730, label %L15732
-L15730:
+%t47481 = icmp sge i64 %p0, %p1
+br i1 %t47481, label %L16069, label %L16071
+L16069:
 ret i64 0
-L15732:
-%t46456 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46457 = add i64 %t46456, 48
-%t46458 = and i64 %p0, 7
-%t46459 = add i64 %t46457, %t46458
-%t46460 = call i64 @ld8(i64 %t46459)
-%t46461 = call i64 @st8(i64 %p0, i64 %t46460)
-%t46462 = add nsw i64 %p0, 1
+L16071:
+%t47482 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47483 = add i64 %t47482, 48
+%t47484 = and i64 %p0, 7
+%t47485 = add i64 %t47483, %t47484
+%t47486 = call i64 @ld8(i64 %t47485)
+%t47487 = call i64 @st8(i64 %p0, i64 %t47486)
+%t47488 = add nsw i64 %p0, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
 }
 define internal i1 @__mruntime_rt_foreign_resid__fg_canary_ok(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46464 = icmp sge i64 %p0, %p1
-br label %LSL46465
-LSL46465:
-br i1 %t46464, label %LSJ46465, label %LSR46465
-LSR46465:
-%t46466 = call i64 @ld8(i64 %p0)
-%t46467 = call i64 @__mruntime_rt_foreign_resid__fg()
-%t46468 = add i64 %t46467, 48
-%t46469 = and i64 %p0, 7
-%t46470 = add i64 %t46468, %t46469
-%t46471 = call i64 @ld8(i64 %t46470)
-%t46472 = icmp eq i64 %t46466, %t46471
-br label %LSL46473
-LSL46473:
-br i1 %t46472, label %LSR46473, label %LSJ46473
-LSR46473:
-%t46474 = add nsw i64 %p0, 1
-%t46475 = call i1 @__mruntime_rt_foreign_resid__fg_canary_ok(i64 %t46474, i64 %p1)
-br label %LSJ46473
-LSJ46473:
-%t46476 = phi i1 [ false, %LSL46473 ], [ %t46475, %LSR46473 ]
-br label %LSJ46465
-LSJ46465:
-%t46477 = phi i1 [ true, %LSL46465 ], [ %t46476, %LSJ46473 ]
-ret i1 %t46477
+%t47490 = icmp sge i64 %p0, %p1
+br label %LSL47491
+LSL47491:
+br i1 %t47490, label %LSJ47491, label %LSR47491
+LSR47491:
+%t47492 = call i64 @ld8(i64 %p0)
+%t47493 = call i64 @__mruntime_rt_foreign_resid__fg()
+%t47494 = add i64 %t47493, 48
+%t47495 = and i64 %p0, 7
+%t47496 = add i64 %t47494, %t47495
+%t47497 = call i64 @ld8(i64 %t47496)
+%t47498 = icmp eq i64 %t47492, %t47497
+br label %LSL47499
+LSL47499:
+br i1 %t47498, label %LSR47499, label %LSJ47499
+LSR47499:
+%t47500 = add nsw i64 %p0, 1
+%t47501 = call i1 @__mruntime_rt_foreign_resid__fg_canary_ok(i64 %t47500, i64 %p1)
+br label %LSJ47499
+LSJ47499:
+%t47502 = phi i1 [ false, %LSL47499 ], [ %t47501, %LSR47499 ]
+br label %LSJ47491
+LSJ47491:
+%t47503 = phi i1 [ true, %LSL47491 ], [ %t47502, %LSJ47499 ]
+ret i1 %t47503
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_fill(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in, i64 %p4.in, i64 %p5.in, i64 %p6.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -103587,150 +105771,150 @@ tco.head:
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
 %p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
 %p4 = phi i64 [ %p4.in, %entry ], [ %p4, %tco.s0 ]
-%p5 = phi i64 [ %p5.in, %entry ], [ %t46490, %tco.s0 ]
-%p6 = phi i64 [ %p6.in, %entry ], [ %t46509, %tco.s0 ]
-%t46478 = icmp eq i64 %p6, 0
-br i1 %t46478, label %L15733, label %L15734
-L15733:
-%t46479 = add i64 %p3, 16
-%t46480 = call i64 @__mruntime_rt_foreign_resid__fg_canary(i64 %p3, i64 %t46479)
-br label %L15735
-L15734:
-br label %L15735
-L15735:
-%t46481 = phi i64 [ %t46480, %L15733 ], [ 0, %L15734 ]
-%t46482 = icmp sge i64 %p6, %p1
-br i1 %t46482, label %L15736, label %L15738
-L15736:
+%p5 = phi i64 [ %p5.in, %entry ], [ %t47516, %tco.s0 ]
+%p6 = phi i64 [ %p6.in, %entry ], [ %t47535, %tco.s0 ]
+%t47504 = icmp eq i64 %p6, 0
+br i1 %t47504, label %L16072, label %L16073
+L16072:
+%t47505 = add i64 %p3, 16
+%t47506 = call i64 @__mruntime_rt_foreign_resid__fg_canary(i64 %p3, i64 %t47505)
+br label %L16074
+L16073:
+br label %L16074
+L16074:
+%t47507 = phi i64 [ %t47506, %L16072 ], [ 0, %L16073 ]
+%t47508 = icmp sge i64 %p6, %p1
+br i1 %t47508, label %L16075, label %L16077
+L16075:
 ret i64 0
-L15738:
-%t46483 = mul i64 %p6, 24
-%t46484 = add i64 %p0, %t46483
-%t46485 = add i64 %t46484, 8
-%t46486 = call i64 @ld64(i64 %t46485)
-%t46487 = add i64 %p3, %p5
-%t46488 = call i64 @__mruntime_rt_foreign_resid__fg_up(i64 %t46486)
-%t46489 = add i64 %p5, %t46488
-%t46490 = add i64 %t46489, 16
-%t46491 = mul i64 %p6, 8
-%t46492 = add i64 %p4, %t46491
-%t46493 = call i64 @st64(i64 %t46492, i64 %t46487)
-%t46494 = mul i64 %p6, 24
-%t46495 = add i64 %p0, %t46494
-%t46496 = call i64 @ld64(i64 %t46495)
-%t46497 = icmp eq i64 %t46496, 2
-br i1 %t46497, label %L15739, label %L15740
-L15739:
-%t46498p = inttoptr i64 %t46487 to ptr
-%t46498q = trunc i64 0 to i8
-call void @llvm.memset.p0.i64(ptr %t46498p, i8 %t46498q, i64 %t46486, i1 false)
-%t46498 = add i64 0, 0
-br label %L15741
-L15740:
-%t46499 = mul i64 %p6, 24
-%t46500 = add i64 %p0, %t46499
-%t46501 = add i64 %t46500, 16
-%t46502 = call i64 @ld64(i64 %t46501)
-%t46503 = add i64 %p2, %t46502
-%t46504 = call i64 @mcopy(i64 %t46487, i64 %t46503, i64 %t46486)
-br label %L15741
-L15741:
-%t46505 = phi i64 [ %t46498, %L15739 ], [ %t46504, %L15740 ]
-%t46506 = add i64 %t46487, %t46486
-%t46507 = add i64 %p3, %t46490
-%t46508 = call i64 @__mruntime_rt_foreign_resid__fg_canary(i64 %t46506, i64 %t46507)
-%t46509 = add nsw i64 %p6, 1
+L16077:
+%t47509 = mul i64 %p6, 24
+%t47510 = add i64 %p0, %t47509
+%t47511 = add i64 %t47510, 8
+%t47512 = call i64 @ld64(i64 %t47511)
+%t47513 = add i64 %p3, %p5
+%t47514 = call i64 @__mruntime_rt_foreign_resid__fg_up(i64 %t47512)
+%t47515 = add i64 %p5, %t47514
+%t47516 = add i64 %t47515, 16
+%t47517 = mul i64 %p6, 8
+%t47518 = add i64 %p4, %t47517
+%t47519 = call i64 @st64(i64 %t47518, i64 %t47513)
+%t47520 = mul i64 %p6, 24
+%t47521 = add i64 %p0, %t47520
+%t47522 = call i64 @ld64(i64 %t47521)
+%t47523 = icmp eq i64 %t47522, 2
+br i1 %t47523, label %L16078, label %L16079
+L16078:
+%t47524p = inttoptr i64 %t47513 to ptr
+%t47524q = trunc i64 0 to i8
+call void @llvm.memset.p0.i64(ptr %t47524p, i8 %t47524q, i64 %t47512, i1 false)
+%t47524 = add i64 0, 0
+br label %L16080
+L16079:
+%t47525 = mul i64 %p6, 24
+%t47526 = add i64 %p0, %t47525
+%t47527 = add i64 %t47526, 16
+%t47528 = call i64 @ld64(i64 %t47527)
+%t47529 = add i64 %p2, %t47528
+%t47530 = call i64 @mcopy(i64 %t47513, i64 %t47529, i64 %t47512)
+br label %L16080
+L16080:
+%t47531 = phi i64 [ %t47524, %L16078 ], [ %t47530, %L16079 ]
+%t47532 = add i64 %t47513, %t47512
+%t47533 = add i64 %p3, %t47516
+%t47534 = call i64 @__mruntime_rt_foreign_resid__fg_canary(i64 %t47532, i64 %t47533)
+%t47535 = add nsw i64 %p6, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
 }
 define internal i1 @__mruntime_rt_foreign_resid__fg_intact(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %p5) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46511 = icmp eq i64 %p5, 0
-br label %LSL46512
-LSL46512:
-br i1 %t46511, label %LSR46512, label %LSJ46512
-LSR46512:
-%t46513 = add i64 %p2, 16
-%t46514 = call i1 @__mruntime_rt_foreign_resid__fg_canary_ok(i64 %p2, i64 %t46513)
-%t46515 = xor i1 %t46514, true
-br label %LSJ46512
-LSJ46512:
-%t46516 = phi i1 [ false, %LSL46512 ], [ %t46515, %LSR46512 ]
-br i1 %t46516, label %L15742, label %L15744
-L15742:
+%t47537 = icmp eq i64 %p5, 0
+br label %LSL47538
+LSL47538:
+br i1 %t47537, label %LSR47538, label %LSJ47538
+LSR47538:
+%t47539 = add i64 %p2, 16
+%t47540 = call i1 @__mruntime_rt_foreign_resid__fg_canary_ok(i64 %p2, i64 %t47539)
+%t47541 = xor i1 %t47540, true
+br label %LSJ47538
+LSJ47538:
+%t47542 = phi i1 [ false, %LSL47538 ], [ %t47541, %LSR47538 ]
+br i1 %t47542, label %L16081, label %L16083
+L16081:
 ret i1 false
-L15744:
-%t46517 = icmp sge i64 %p5, %p1
-br i1 %t46517, label %L15745, label %L15747
-L15745:
+L16083:
+%t47543 = icmp sge i64 %p5, %p1
+br i1 %t47543, label %L16084, label %L16086
+L16084:
 ret i1 true
-L15747:
-%t46518 = add nsw i64 %p5, 1
-%t46519 = icmp slt i64 %t46518, %p1
-br i1 %t46519, label %L15748, label %L15749
-L15748:
-%t46520 = mul i64 %p5, 8
-%t46521 = add i64 %p3, %t46520
-%t46522 = add i64 %t46521, 8
-%t46523 = call i64 @ld64(i64 %t46522)
-br label %L15750
-L15749:
-%t46524 = add i64 %p2, %p4
-br label %L15750
-L15750:
-%t46525 = phi i64 [ %t46523, %L15748 ], [ %t46524, %L15749 ]
-%t46526 = mul i64 %p5, 8
-%t46527 = add i64 %p3, %t46526
-%t46528 = call i64 @ld64(i64 %t46527)
-%t46529 = mul i64 %p5, 24
-%t46530 = add i64 %p0, %t46529
-%t46531 = add i64 %t46530, 8
-%t46532 = call i64 @ld64(i64 %t46531)
-%t46533 = add i64 %t46528, %t46532
-%t46534 = call i1 @__mruntime_rt_foreign_resid__fg_canary_ok(i64 %t46533, i64 %t46525)
-br label %LSL46535
-LSL46535:
-br i1 %t46534, label %LSR46535, label %LSJ46535
-LSR46535:
-%t46536 = add nsw i64 %p5, 1
-%t46537 = call i1 @__mruntime_rt_foreign_resid__fg_intact(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %t46536)
-br label %LSJ46535
-LSJ46535:
-%t46538 = phi i1 [ false, %LSL46535 ], [ %t46537, %LSR46535 ]
-ret i1 %t46538
+L16086:
+%t47544 = add nsw i64 %p5, 1
+%t47545 = icmp slt i64 %t47544, %p1
+br i1 %t47545, label %L16087, label %L16088
+L16087:
+%t47546 = mul i64 %p5, 8
+%t47547 = add i64 %p3, %t47546
+%t47548 = add i64 %t47547, 8
+%t47549 = call i64 @ld64(i64 %t47548)
+br label %L16089
+L16088:
+%t47550 = add i64 %p2, %p4
+br label %L16089
+L16089:
+%t47551 = phi i64 [ %t47549, %L16087 ], [ %t47550, %L16088 ]
+%t47552 = mul i64 %p5, 8
+%t47553 = add i64 %p3, %t47552
+%t47554 = call i64 @ld64(i64 %t47553)
+%t47555 = mul i64 %p5, 24
+%t47556 = add i64 %p0, %t47555
+%t47557 = add i64 %t47556, 8
+%t47558 = call i64 @ld64(i64 %t47557)
+%t47559 = add i64 %t47554, %t47558
+%t47560 = call i1 @__mruntime_rt_foreign_resid__fg_canary_ok(i64 %t47559, i64 %t47551)
+br label %LSL47561
+LSL47561:
+br i1 %t47560, label %LSR47561, label %LSJ47561
+LSR47561:
+%t47562 = add nsw i64 %p5, 1
+%t47563 = call i1 @__mruntime_rt_foreign_resid__fg_intact(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %t47562)
+br label %LSJ47561
+LSJ47561:
+%t47564 = phi i1 [ false, %LSL47561 ], [ %t47563, %LSR47561 ]
+ret i1 %t47564
 }
 define internal i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46539 = call i1 @ult(i64 %p2, i64 %p1)
-%t46540 = xor i1 %t46539, true
-br i1 %t46540, label %L15751, label %L15753
-L15751:
+%t47565 = call i1 @ult(i64 %p2, i64 %p1)
+%t47566 = xor i1 %t47565, true
+br i1 %t47566, label %L16090, label %L16092
+L16090:
 ret i1 false
-L15753:
-%t46541 = mul i64 %p2, 24
-%t46542 = add i64 %p0, %t46541
-%t46543 = add i64 %t46542, 8
-%t46544 = call i64 @ld64(i64 %t46543)
-%t46545 = icmp sge i64 %p3, 0
-br label %LSL46546
-LSL46546:
-br i1 %t46545, label %LSR46546, label %LSJ46546
-LSR46546:
-%t46547 = icmp sle i64 %p3, %t46544
-br label %LSJ46546
-LSJ46546:
-%t46548 = phi i1 [ false, %LSL46546 ], [ %t46547, %LSR46546 ]
-br label %LSL46549
-LSL46549:
-br i1 %t46548, label %LSR46549, label %LSJ46549
-LSR46549:
-%t46550 = sub nsw i64 %t46544, %p3
-%t46551 = icmp sle i64 %p4, %t46550
-br label %LSJ46549
-LSJ46549:
-%t46552 = phi i1 [ false, %LSL46549 ], [ %t46551, %LSR46549 ]
-ret i1 %t46552
+L16092:
+%t47567 = mul i64 %p2, 24
+%t47568 = add i64 %p0, %t47567
+%t47569 = add i64 %t47568, 8
+%t47570 = call i64 @ld64(i64 %t47569)
+%t47571 = icmp sge i64 %p3, 0
+br label %LSL47572
+LSL47572:
+br i1 %t47571, label %LSR47572, label %LSJ47572
+LSR47572:
+%t47573 = icmp sle i64 %p3, %t47570
+br label %LSJ47572
+LSJ47572:
+%t47574 = phi i1 [ false, %LSL47572 ], [ %t47573, %LSR47572 ]
+br label %LSL47575
+LSL47575:
+br i1 %t47574, label %LSR47575, label %LSJ47575
+LSR47575:
+%t47576 = sub nsw i64 %t47570, %p3
+%t47577 = icmp sle i64 %p4, %t47576
+br label %LSJ47575
+LSJ47575:
+%t47578 = phi i1 [ false, %LSL47575 ], [ %t47577, %LSR47575 ]
+ret i1 %t47578
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_fixups(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in, i64 %p4.in, i64 %p5.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -103741,108 +105925,108 @@ tco.head:
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
 %p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
 %p4 = phi i64 [ %p4.in, %entry ], [ %p4, %tco.s0 ]
-%p5 = phi i64 [ %p5.in, %entry ], [ %t46606, %tco.s0 ]
-%t46553 = icmp sge i64 %p5, %p1
-br i1 %t46553, label %L15754, label %L15756
-L15754:
+%p5 = phi i64 [ %p5.in, %entry ], [ %t47632, %tco.s0 ]
+%t47579 = icmp sge i64 %p5, %p1
+br i1 %t47579, label %L16093, label %L16095
+L16093:
 ret i64 0
-L15756:
-%t46554 = mul i64 %p5, 40
-%t46555 = add i64 %p0, %t46554
-%t46556 = call i64 @ld64(i64 %t46555)
-%t46557 = add i64 %t46555, 16
-%t46558 = call i64 @ld64(i64 %t46557)
-%t46559 = add i64 %t46555, 8
-%t46560 = call i64 @ld64(i64 %t46559)
-%t46561 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t46556, i64 %t46560, i64 8)
-%t46562 = xor i1 %t46561, true
-br i1 %t46562, label %L15757, label %L15759
-L15757:
+L16095:
+%t47580 = mul i64 %p5, 40
+%t47581 = add i64 %p0, %t47580
+%t47582 = call i64 @ld64(i64 %t47581)
+%t47583 = add i64 %t47581, 16
+%t47584 = call i64 @ld64(i64 %t47583)
+%t47585 = add i64 %t47581, 8
+%t47586 = call i64 @ld64(i64 %t47585)
+%t47587 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t47582, i64 %t47586, i64 8)
+%t47588 = xor i1 %t47587, true
+br i1 %t47588, label %L16096, label %L16098
+L16096:
 ret i64 3
-L15759:
-%t46563 = icmp eq i64 %t46558, 2
-br i1 %t46563, label %L15760, label %L15761
-L15760:
-%t46564 = add i64 %t46555, 32
-%t46565 = call i64 @ld64(i64 %t46564)
-%t46566 = add i64 %t46555, 24
-%t46567 = call i64 @ld64(i64 %t46566)
-%t46568 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %t46565, i64 %t46567)
-br label %L15762
-L15761:
-br label %L15762
-L15762:
-%t46569 = phi i64 [ %t46568, %L15760 ], [ 0, %L15761 ]
-%t46570 = icmp eq i64 %t46558, 2
-br label %LSL46571
-LSL46571:
-br i1 %t46570, label %LSR46571, label %LSJ46571
-LSR46571:
-%t46572 = icmp eq i64 %t46569, 0
-br label %LSJ46571
-LSJ46571:
-%t46573 = phi i1 [ false, %LSL46571 ], [ %t46572, %LSR46571 ]
-br i1 %t46573, label %L15763, label %L15765
-L15763:
+L16098:
+%t47589 = icmp eq i64 %t47584, 2
+br i1 %t47589, label %L16099, label %L16100
+L16099:
+%t47590 = add i64 %t47581, 32
+%t47591 = call i64 @ld64(i64 %t47590)
+%t47592 = add i64 %t47581, 24
+%t47593 = call i64 @ld64(i64 %t47592)
+%t47594 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %t47591, i64 %t47593)
+br label %L16101
+L16100:
+br label %L16101
+L16101:
+%t47595 = phi i64 [ %t47594, %L16099 ], [ 0, %L16100 ]
+%t47596 = icmp eq i64 %t47584, 2
+br label %LSL47597
+LSL47597:
+br i1 %t47596, label %LSR47597, label %LSJ47597
+LSR47597:
+%t47598 = icmp eq i64 %t47595, 0
+br label %LSJ47597
+LSJ47597:
+%t47599 = phi i1 [ false, %LSL47597 ], [ %t47598, %LSR47597 ]
+br i1 %t47599, label %L16102, label %L16104
+L16102:
 ret i64 6
-L15765:
-%t46574 = icmp eq i64 %t46558, 1
-br label %LSL46575
-LSL46575:
-br i1 %t46574, label %LSR46575, label %LSJ46575
-LSR46575:
-%t46576 = add i64 %t46555, 24
-%t46577 = call i64 @ld64(i64 %t46576)
-%t46578 = add i64 %t46555, 32
-%t46579 = call i64 @ld64(i64 %t46578)
-%t46580 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t46577, i64 %t46579, i64 0)
-%t46581 = xor i1 %t46580, true
-br label %LSJ46575
-LSJ46575:
-%t46582 = phi i1 [ false, %LSL46575 ], [ %t46581, %LSR46575 ]
-br i1 %t46582, label %L15766, label %L15768
-L15766:
+L16104:
+%t47600 = icmp eq i64 %t47584, 1
+br label %LSL47601
+LSL47601:
+br i1 %t47600, label %LSR47601, label %LSJ47601
+LSR47601:
+%t47602 = add i64 %t47581, 24
+%t47603 = call i64 @ld64(i64 %t47602)
+%t47604 = add i64 %t47581, 32
+%t47605 = call i64 @ld64(i64 %t47604)
+%t47606 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t47603, i64 %t47605, i64 0)
+%t47607 = xor i1 %t47606, true
+br label %LSJ47601
+LSJ47601:
+%t47608 = phi i1 [ false, %LSL47601 ], [ %t47607, %LSR47601 ]
+br i1 %t47608, label %L16105, label %L16107
+L16105:
 ret i64 3
-L15768:
-%t46583 = icmp ne i64 %t46558, 1
-br label %LSL46584
-LSL46584:
-br i1 %t46583, label %LSR46584, label %LSJ46584
-LSR46584:
-%t46585 = icmp ne i64 %t46558, 2
-br label %LSJ46584
-LSJ46584:
-%t46586 = phi i1 [ false, %LSL46584 ], [ %t46585, %LSR46584 ]
-br i1 %t46586, label %L15769, label %L15771
-L15769:
+L16107:
+%t47609 = icmp ne i64 %t47584, 1
+br label %LSL47610
+LSL47610:
+br i1 %t47609, label %LSR47610, label %LSJ47610
+LSR47610:
+%t47611 = icmp ne i64 %t47584, 2
+br label %LSJ47610
+LSJ47610:
+%t47612 = phi i1 [ false, %LSL47610 ], [ %t47611, %LSR47610 ]
+br i1 %t47612, label %L16108, label %L16110
+L16108:
 ret i64 3
-L15771:
-%t46587 = icmp eq i64 %t46558, 2
-br i1 %t46587, label %L15772, label %L15773
-L15772:
-%t46588 = add i64 %t46569, 16
-%t46589 = call i64 @ld64(i64 %t46588)
-br label %L15774
-L15773:
-%t46590 = add i64 %t46555, 24
-%t46591 = call i64 @ld64(i64 %t46590)
-%t46592 = mul i64 %t46591, 8
-%t46593 = add i64 %p4, %t46592
-%t46594 = call i64 @ld64(i64 %t46593)
-%t46595 = add i64 %t46555, 32
-%t46596 = call i64 @ld64(i64 %t46595)
-%t46597 = add i64 %t46594, %t46596
-br label %L15774
-L15774:
-%t46598 = phi i64 [ %t46589, %L15772 ], [ %t46597, %L15773 ]
-%t46599 = mul i64 %t46556, 8
-%t46600 = add i64 %p4, %t46599
-%t46601 = call i64 @ld64(i64 %t46600)
-%t46602 = add i64 %t46555, 8
-%t46603 = call i64 @ld64(i64 %t46602)
-%t46604 = add i64 %t46601, %t46603
-%t46605 = call i64 @st64(i64 %t46604, i64 %t46598)
-%t46606 = add nsw i64 %p5, 1
+L16110:
+%t47613 = icmp eq i64 %t47584, 2
+br i1 %t47613, label %L16111, label %L16112
+L16111:
+%t47614 = add i64 %t47595, 16
+%t47615 = call i64 @ld64(i64 %t47614)
+br label %L16113
+L16112:
+%t47616 = add i64 %t47581, 24
+%t47617 = call i64 @ld64(i64 %t47616)
+%t47618 = mul i64 %t47617, 8
+%t47619 = add i64 %p4, %t47618
+%t47620 = call i64 @ld64(i64 %t47619)
+%t47621 = add i64 %t47581, 32
+%t47622 = call i64 @ld64(i64 %t47621)
+%t47623 = add i64 %t47620, %t47622
+br label %L16113
+L16113:
+%t47624 = phi i64 [ %t47615, %L16111 ], [ %t47623, %L16112 ]
+%t47625 = mul i64 %t47582, 8
+%t47626 = add i64 %p4, %t47625
+%t47627 = call i64 @ld64(i64 %t47626)
+%t47628 = add i64 %t47581, 8
+%t47629 = call i64 @ld64(i64 %t47628)
+%t47630 = add i64 %t47627, %t47629
+%t47631 = call i64 @st64(i64 %t47630, i64 %t47624)
+%t47632 = add nsw i64 %p5, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
@@ -103857,167 +106041,167 @@ tco.head:
 %p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
 %p4 = phi i64 [ %p4.in, %entry ], [ %p4, %tco.s0 ]
 %p5 = phi i64 [ %p5.in, %entry ], [ %p5, %tco.s0 ]
-%p6 = phi i64 [ %p6.in, %entry ], [ %t46668, %tco.s0 ]
-%t46608 = icmp sge i64 %p6, %p1
-br i1 %t46608, label %L15775, label %L15777
-L15775:
+%p6 = phi i64 [ %p6.in, %entry ], [ %t47694, %tco.s0 ]
+%t47634 = icmp sge i64 %p6, %p1
+br i1 %t47634, label %L16114, label %L16116
+L16114:
 ret i64 0
-L15777:
-%t46609 = mul i64 %p6, 24
-%t46610 = add i64 %p0, %t46609
-%t46611 = call i64 @ld64(i64 %t46610)
-%t46612 = mul i64 %p6, 24
-%t46613 = add i64 %p0, %t46612
-%t46614 = add i64 %t46613, 8
-%t46615 = call i64 @ld64(i64 %t46614)
-%t46616 = mul i64 %p6, 24
-%t46617 = add i64 %p0, %t46616
-%t46618 = add i64 %t46617, 16
-%t46619 = call i64 @ld64(i64 %t46618)
-%t46620 = icmp uge i64 %p6, 64
-%t46621 = add i64 %p6, 0
-%t46622 = select i1 %t46620, i64 63, i64 %t46621
-%t46623 = ashr i64 %p5, %t46622
-%t46624 = and i64 %t46623, 1
-%t46625 = icmp ne i64 %t46624, 0
-%t46626 = icmp eq i64 %t46611, 0
-br label %LSL46627
-LSL46627:
-br i1 %t46626, label %LSR46627, label %LSJ46627
-LSR46627:
-br label %LSJ46627
-LSJ46627:
-%t46628 = phi i1 [ false, %LSL46627 ], [ %t46625, %LSR46627 ]
-br label %LSL46629
-LSL46629:
-br i1 %t46628, label %LSJ46629, label %LSR46629
-LSR46629:
-%t46630 = icmp eq i64 %t46611, 1
-br label %LSL46631
-LSL46631:
-br i1 %t46630, label %LSR46631, label %LSJ46631
-LSR46631:
-%t46632 = xor i1 %t46625, true
-br label %LSJ46631
-LSJ46631:
-%t46633 = phi i1 [ false, %LSL46631 ], [ %t46632, %LSR46631 ]
-br label %LSJ46629
-LSJ46629:
-%t46634 = phi i1 [ true, %LSL46629 ], [ %t46633, %LSJ46631 ]
-br label %LSL46635
-LSL46635:
-br i1 %t46634, label %LSJ46635, label %LSR46635
-LSR46635:
-%t46636 = call i1 @ult(i64 %t46611, i64 4)
-%t46637 = xor i1 %t46636, true
-br label %LSJ46635
-LSJ46635:
-%t46638 = phi i1 [ true, %LSL46635 ], [ %t46637, %LSR46635 ]
-br i1 %t46638, label %L15778, label %L15780
-L15778:
+L16116:
+%t47635 = mul i64 %p6, 24
+%t47636 = add i64 %p0, %t47635
+%t47637 = call i64 @ld64(i64 %t47636)
+%t47638 = mul i64 %p6, 24
+%t47639 = add i64 %p0, %t47638
+%t47640 = add i64 %t47639, 8
+%t47641 = call i64 @ld64(i64 %t47640)
+%t47642 = mul i64 %p6, 24
+%t47643 = add i64 %p0, %t47642
+%t47644 = add i64 %t47643, 16
+%t47645 = call i64 @ld64(i64 %t47644)
+%t47646 = icmp uge i64 %p6, 64
+%t47647 = add i64 %p6, 0
+%t47648 = select i1 %t47646, i64 63, i64 %t47647
+%t47649 = ashr i64 %p5, %t47648
+%t47650 = and i64 %t47649, 1
+%t47651 = icmp ne i64 %t47650, 0
+%t47652 = icmp eq i64 %t47637, 0
+br label %LSL47653
+LSL47653:
+br i1 %t47652, label %LSR47653, label %LSJ47653
+LSR47653:
+br label %LSJ47653
+LSJ47653:
+%t47654 = phi i1 [ false, %LSL47653 ], [ %t47651, %LSR47653 ]
+br label %LSL47655
+LSL47655:
+br i1 %t47654, label %LSJ47655, label %LSR47655
+LSR47655:
+%t47656 = icmp eq i64 %t47637, 1
+br label %LSL47657
+LSL47657:
+br i1 %t47656, label %LSR47657, label %LSJ47657
+LSR47657:
+%t47658 = xor i1 %t47651, true
+br label %LSJ47657
+LSJ47657:
+%t47659 = phi i1 [ false, %LSL47657 ], [ %t47658, %LSR47657 ]
+br label %LSJ47655
+LSJ47655:
+%t47660 = phi i1 [ true, %LSL47655 ], [ %t47659, %LSJ47657 ]
+br label %LSL47661
+LSL47661:
+br i1 %t47660, label %LSJ47661, label %LSR47661
+LSR47661:
+%t47662 = call i1 @ult(i64 %t47637, i64 4)
+%t47663 = xor i1 %t47662, true
+br label %LSJ47661
+LSJ47661:
+%t47664 = phi i1 [ true, %LSL47661 ], [ %t47663, %LSR47661 ]
+br i1 %t47664, label %L16117, label %L16119
+L16117:
 ret i64 5
-L15780:
-%t46639 = icmp eq i64 %t46611, 1
-br label %LSL46640
-LSL46640:
-br i1 %t46639, label %LSR46640, label %LSJ46640
-LSR46640:
-%t46641 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t46615, i64 %t46619, i64 0)
-%t46642 = xor i1 %t46641, true
-br label %LSJ46640
-LSJ46640:
-%t46643 = phi i1 [ false, %LSL46640 ], [ %t46642, %LSR46640 ]
-br i1 %t46643, label %L15781, label %L15783
-L15781:
+L16119:
+%t47665 = icmp eq i64 %t47637, 1
+br label %LSL47666
+LSL47666:
+br i1 %t47665, label %LSR47666, label %LSJ47666
+LSR47666:
+%t47667 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t47641, i64 %t47645, i64 0)
+%t47668 = xor i1 %t47667, true
+br label %LSJ47666
+LSJ47666:
+%t47669 = phi i1 [ false, %LSL47666 ], [ %t47668, %LSR47666 ]
+br i1 %t47669, label %L16120, label %L16122
+L16120:
 ret i64 3
-L15783:
-%t46644 = icmp eq i64 %t46611, 2
-br i1 %t46644, label %L15784, label %L15785
-L15784:
-%t46645 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %t46619, i64 %t46615)
-br label %L15786
-L15785:
-br label %L15786
-L15786:
-%t46646 = phi i64 [ %t46645, %L15784 ], [ 0, %L15785 ]
-%t46647 = icmp eq i64 %t46611, 2
-br label %LSL46648
-LSL46648:
-br i1 %t46647, label %LSR46648, label %LSJ46648
-LSR46648:
-%t46649 = icmp eq i64 %t46646, 0
-br label %LSJ46648
-LSJ46648:
-%t46650 = phi i1 [ false, %LSL46648 ], [ %t46649, %LSR46648 ]
-br i1 %t46650, label %L15787, label %L15789
-L15787:
+L16122:
+%t47670 = icmp eq i64 %t47637, 2
+br i1 %t47670, label %L16123, label %L16124
+L16123:
+%t47671 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %t47645, i64 %t47641)
+br label %L16125
+L16124:
+br label %L16125
+L16125:
+%t47672 = phi i64 [ %t47671, %L16123 ], [ 0, %L16124 ]
+%t47673 = icmp eq i64 %t47637, 2
+br label %LSL47674
+LSL47674:
+br i1 %t47673, label %LSR47674, label %LSJ47674
+LSR47674:
+%t47675 = icmp eq i64 %t47672, 0
+br label %LSJ47674
+LSJ47674:
+%t47676 = phi i1 [ false, %LSL47674 ], [ %t47675, %LSR47674 ]
+br i1 %t47676, label %L16126, label %L16128
+L16126:
 ret i64 6
-L15789:
-%t46651 = icmp eq i64 %t46611, 0
-br i1 %t46651, label %L15790, label %L15791
-L15790:
-br label %L15792
-L15791:
-%t46652 = icmp eq i64 %t46611, 1
-br i1 %t46652, label %L15793, label %L15794
-L15793:
-%t46653 = mul i64 %t46615, 8
-%t46654 = add i64 %p4, %t46653
-%t46655 = call i64 @ld64(i64 %t46654)
-%t46656 = add i64 %t46655, %t46619
-br label %L15795
-L15794:
-%t46657 = icmp eq i64 %t46611, 2
-br i1 %t46657, label %L15796, label %L15797
-L15796:
-%t46658 = add i64 %t46646, 16
-%t46659 = call i64 @ld64(i64 %t46658)
-br label %L15798
-L15797:
-br label %L15798
-L15798:
-%t46660 = phi i64 [ %t46659, %L15796 ], [ 0, %L15797 ]
-br label %L15795
-L15795:
-%t46661 = phi i64 [ %t46656, %L15793 ], [ %t46660, %L15798 ]
-br label %L15792
-L15792:
-%t46662 = phi i64 [ %t46619, %L15790 ], [ %t46661, %L15795 ]
-%t46663 = mul i64 %p3, 8
-%t46664 = add i64 %p4, %t46663
-%t46665 = mul i64 %p6, 8
-%t46666 = add i64 %t46664, %t46665
-%t46667 = call i64 @st64(i64 %t46666, i64 %t46662)
-%t46668 = add nsw i64 %p6, 1
+L16128:
+%t47677 = icmp eq i64 %t47637, 0
+br i1 %t47677, label %L16129, label %L16130
+L16129:
+br label %L16131
+L16130:
+%t47678 = icmp eq i64 %t47637, 1
+br i1 %t47678, label %L16132, label %L16133
+L16132:
+%t47679 = mul i64 %t47641, 8
+%t47680 = add i64 %p4, %t47679
+%t47681 = call i64 @ld64(i64 %t47680)
+%t47682 = add i64 %t47681, %t47645
+br label %L16134
+L16133:
+%t47683 = icmp eq i64 %t47637, 2
+br i1 %t47683, label %L16135, label %L16136
+L16135:
+%t47684 = add i64 %t47672, 16
+%t47685 = call i64 @ld64(i64 %t47684)
+br label %L16137
+L16136:
+br label %L16137
+L16137:
+%t47686 = phi i64 [ %t47685, %L16135 ], [ 0, %L16136 ]
+br label %L16134
+L16134:
+%t47687 = phi i64 [ %t47682, %L16132 ], [ %t47686, %L16137 ]
+br label %L16131
+L16131:
+%t47688 = phi i64 [ %t47645, %L16129 ], [ %t47687, %L16134 ]
+%t47689 = mul i64 %p3, 8
+%t47690 = add i64 %p4, %t47689
+%t47691 = mul i64 %p6, 8
+%t47692 = add i64 %t47690, %t47691
+%t47693 = call i64 @st64(i64 %t47692, i64 %t47688)
+%t47694 = add nsw i64 %p6, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_outs_count(i64 %p0, i64 %p1, i64 %p2, i64 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46670 = icmp sge i64 %p2, %p1
-br i1 %t46670, label %L15799, label %L15801
-L15799:
+%t47696 = icmp sge i64 %p2, %p1
+br i1 %t47696, label %L16138, label %L16140
+L16138:
 ret i64 %p3
-L15801:
-%t46671 = mul i64 %p2, 64
-%t46672 = add i64 %p0, %t46671
-%t46673 = add i64 %t46672, 32
-%t46674 = call i64 @ld64(i64 %t46673)
-%t46675 = call i1 @ult(i64 %t46674, i64 65537)
-%t46676 = xor i1 %t46675, true
-br i1 %t46676, label %L15802, label %L15803
-L15802:
-%t46677 = shl i64 1, 40
-br label %L15804
-L15803:
-%t46678 = add nsw i64 %p2, 1
-%t46679 = add i64 %p3, %t46674
-%t46680 = call i64 @__mruntime_rt_foreign_resid__fg_outs_count(i64 %p0, i64 %p1, i64 %t46678, i64 %t46679)
-br label %L15804
-L15804:
-%t46681 = phi i64 [ %t46677, %L15802 ], [ %t46680, %L15803 ]
-ret i64 %t46681
+L16140:
+%t47697 = mul i64 %p2, 64
+%t47698 = add i64 %p0, %t47697
+%t47699 = add i64 %t47698, 32
+%t47700 = call i64 @ld64(i64 %t47699)
+%t47701 = call i1 @ult(i64 %t47700, i64 65537)
+%t47702 = xor i1 %t47701, true
+br i1 %t47702, label %L16141, label %L16142
+L16141:
+%t47703 = shl i64 1, 40
+br label %L16143
+L16142:
+%t47704 = add nsw i64 %p2, 1
+%t47705 = add i64 %p3, %t47700
+%t47706 = call i64 @__mruntime_rt_foreign_resid__fg_outs_count(i64 %p0, i64 %p1, i64 %t47704, i64 %t47705)
+br label %L16143
+L16143:
+%t47707 = phi i64 [ %t47703, %L16141 ], [ %t47706, %L16142 ]
+ret i64 %t47707
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_outs_ok(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in, i64 %p4.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -104027,181 +106211,181 @@ tco.head:
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
 %p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
-%p4 = phi i64 [ %p4.in, %entry ], [ %t46745, %tco.s0 ]
-%t46682 = icmp sge i64 %p4, %p1
-br i1 %t46682, label %L15805, label %L15807
-L15805:
+%p4 = phi i64 [ %p4.in, %entry ], [ %t47771, %tco.s0 ]
+%t47708 = icmp sge i64 %p4, %p1
+br i1 %t47708, label %L16144, label %L16146
+L16144:
 ret i64 0
-L15807:
-%t46683 = mul i64 %p4, 64
-%t46684 = add i64 %p0, %t46683
-%t46685 = add i64 %t46684, 16
-%t46686 = call i64 @ld64(i64 %t46685)
-%t46687 = call i64 @ld64(i64 %t46684)
-%t46688 = add i64 %t46684, 8
-%t46689 = call i64 @ld64(i64 %t46688)
-%t46690 = add i64 %t46684, 32
-%t46691 = call i64 @ld64(i64 %t46690)
-%t46692 = mul i64 %t46691, 8
-%t46693 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t46687, i64 %t46689, i64 %t46692)
-%t46694 = xor i1 %t46693, true
-br label %LSL46695
-LSL46695:
-br i1 %t46694, label %LSJ46695, label %LSR46695
-LSR46695:
-%t46696 = call i64 @ld64(i64 %t46684)
-%t46697 = mul i64 %t46696, 24
-%t46698 = add i64 %p2, %t46697
-%t46699 = call i64 @ld64(i64 %t46698)
-%t46700 = icmp ne i64 %t46699, 2
-br label %LSJ46695
-LSJ46695:
-%t46701 = phi i1 [ true, %LSL46695 ], [ %t46700, %LSR46695 ]
-br i1 %t46701, label %L15808, label %L15810
-L15808:
+L16146:
+%t47709 = mul i64 %p4, 64
+%t47710 = add i64 %p0, %t47709
+%t47711 = add i64 %t47710, 16
+%t47712 = call i64 @ld64(i64 %t47711)
+%t47713 = call i64 @ld64(i64 %t47710)
+%t47714 = add i64 %t47710, 8
+%t47715 = call i64 @ld64(i64 %t47714)
+%t47716 = add i64 %t47710, 32
+%t47717 = call i64 @ld64(i64 %t47716)
+%t47718 = mul i64 %t47717, 8
+%t47719 = call i1 @__mruntime_rt_foreign_resid__fg_in(i64 %p2, i64 %p3, i64 %t47713, i64 %t47715, i64 %t47718)
+%t47720 = xor i1 %t47719, true
+br label %LSL47721
+LSL47721:
+br i1 %t47720, label %LSJ47721, label %LSR47721
+LSR47721:
+%t47722 = call i64 @ld64(i64 %t47710)
+%t47723 = mul i64 %t47722, 24
+%t47724 = add i64 %p2, %t47723
+%t47725 = call i64 @ld64(i64 %t47724)
+%t47726 = icmp ne i64 %t47725, 2
+br label %LSJ47721
+LSJ47721:
+%t47727 = phi i1 [ true, %LSL47721 ], [ %t47726, %LSR47721 ]
+br i1 %t47727, label %L16147, label %L16149
+L16147:
 ret i64 3
-L15810:
-%t46702 = icmp slt i64 %t46686, 16
-br label %LSL46703
-LSL46703:
-br i1 %t46702, label %LSR46703, label %LSJ46703
-LSR46703:
-%t46704 = icmp ne i64 %t46686, 3
-br label %LSJ46703
-LSJ46703:
-%t46705 = phi i1 [ false, %LSL46703 ], [ %t46704, %LSR46703 ]
-br i1 %t46705, label %L15811, label %L15813
-L15811:
+L16149:
+%t47728 = icmp slt i64 %t47712, 16
+br label %LSL47729
+LSL47729:
+br i1 %t47728, label %LSR47729, label %LSJ47729
+LSR47729:
+%t47730 = icmp ne i64 %t47712, 3
+br label %LSJ47729
+LSJ47729:
+%t47731 = phi i1 [ false, %LSL47729 ], [ %t47730, %LSR47729 ]
+br i1 %t47731, label %L16150, label %L16152
+L16150:
 ret i64 3
-L15813:
-%t46706 = add i64 %t46684, 48
-%t46707 = call i64 @ld64(i64 %t46706)
-%t46708 = icmp slt i64 %t46707, 0
-br label %LSL46709
-LSL46709:
-br i1 %t46708, label %LSJ46709, label %LSR46709
-LSR46709:
-%t46710 = icmp eq i64 %t46686, 3
-br label %LSL46711
-LSL46711:
-br i1 %t46710, label %LSR46711, label %LSJ46711
-LSR46711:
-%t46712 = add i64 %t46684, 32
-%t46713 = call i64 @ld64(i64 %t46712)
-%t46714 = icmp ne i64 %t46713, 1
-br label %LSJ46711
-LSJ46711:
-%t46715 = phi i1 [ false, %LSL46711 ], [ %t46714, %LSR46711 ]
-br label %LSJ46709
-LSJ46709:
-%t46716 = phi i1 [ true, %LSL46709 ], [ %t46715, %LSJ46711 ]
-br i1 %t46716, label %L15814, label %L15816
-L15814:
+L16152:
+%t47732 = add i64 %t47710, 48
+%t47733 = call i64 @ld64(i64 %t47732)
+%t47734 = icmp slt i64 %t47733, 0
+br label %LSL47735
+LSL47735:
+br i1 %t47734, label %LSJ47735, label %LSR47735
+LSR47735:
+%t47736 = icmp eq i64 %t47712, 3
+br label %LSL47737
+LSL47737:
+br i1 %t47736, label %LSR47737, label %LSJ47737
+LSR47737:
+%t47738 = add i64 %t47710, 32
+%t47739 = call i64 @ld64(i64 %t47738)
+%t47740 = icmp ne i64 %t47739, 1
+br label %LSJ47737
+LSJ47737:
+%t47741 = phi i1 [ false, %LSL47737 ], [ %t47740, %LSR47737 ]
+br label %LSJ47735
+LSJ47735:
+%t47742 = phi i1 [ true, %LSL47735 ], [ %t47741, %LSJ47737 ]
+br i1 %t47742, label %L16153, label %L16155
+L16153:
 ret i64 3
-L15816:
-%t46717 = add i64 %t46684, 40
-%t46718 = call i64 @ld64(i64 %t46717)
-%t46719 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %t46718)
-%t46720 = icmp eq i64 %t46719, 0
-br label %LSL46721
-LSL46721:
-br i1 %t46720, label %LSR46721, label %LSJ46721
-LSR46721:
-%t46722 = add i64 %t46684, 40
-%t46723 = call i64 @ld64(i64 %t46722)
-%t46724 = icmp ne i64 %t46723, 0
-br label %LSL46725
-LSL46725:
-br i1 %t46724, label %LSJ46725, label %LSR46725
-LSR46725:
-%t46726 = icmp eq i64 %t46686, 3
-br label %LSJ46725
-LSJ46725:
-%t46727 = phi i1 [ true, %LSL46725 ], [ %t46726, %LSR46725 ]
-br label %LSJ46721
-LSJ46721:
-%t46728 = phi i1 [ false, %LSL46721 ], [ %t46727, %LSJ46725 ]
-br i1 %t46728, label %L15817, label %L15819
-L15817:
+L16155:
+%t47743 = add i64 %t47710, 40
+%t47744 = call i64 @ld64(i64 %t47743)
+%t47745 = call i64 @__mruntime_rt_foreign_resid__h_find(i64 %t47744)
+%t47746 = icmp eq i64 %t47745, 0
+br label %LSL47747
+LSL47747:
+br i1 %t47746, label %LSR47747, label %LSJ47747
+LSR47747:
+%t47748 = add i64 %t47710, 40
+%t47749 = call i64 @ld64(i64 %t47748)
+%t47750 = icmp ne i64 %t47749, 0
+br label %LSL47751
+LSL47751:
+br i1 %t47750, label %LSJ47751, label %LSR47751
+LSR47751:
+%t47752 = icmp eq i64 %t47712, 3
+br label %LSJ47751
+LSJ47751:
+%t47753 = phi i1 [ true, %LSL47751 ], [ %t47752, %LSR47751 ]
+br label %LSJ47747
+LSJ47747:
+%t47754 = phi i1 [ false, %LSL47747 ], [ %t47753, %LSJ47751 ]
+br i1 %t47754, label %L16156, label %L16158
+L16156:
 ret i64 6
-L15819:
-%t46729 = icmp eq i64 %t46686, 3
-br label %LSL46730
-LSL46730:
-br i1 %t46729, label %LSR46730, label %LSJ46730
-LSR46730:
-%t46731 = add i64 %t46684, 56
-%t46732 = call i64 @ld64(i64 %t46731)
-%t46733 = add i64 %t46684, 48
-%t46734 = call i64 @ld64(i64 %t46733)
-%t46735 = call i1 @__mruntime_rt_foreign_resid__fg_map_ok(i64 %t46719, i64 %t46732, i64 %t46734)
-%t46736 = xor i1 %t46735, true
-br label %LSJ46730
-LSJ46730:
-%t46737 = phi i1 [ false, %LSL46730 ], [ %t46736, %LSR46730 ]
-br i1 %t46737, label %L15820, label %L15822
-L15820:
+L16158:
+%t47755 = icmp eq i64 %t47712, 3
+br label %LSL47756
+LSL47756:
+br i1 %t47755, label %LSR47756, label %LSJ47756
+LSR47756:
+%t47757 = add i64 %t47710, 56
+%t47758 = call i64 @ld64(i64 %t47757)
+%t47759 = add i64 %t47710, 48
+%t47760 = call i64 @ld64(i64 %t47759)
+%t47761 = call i1 @__mruntime_rt_foreign_resid__fg_map_ok(i64 %t47745, i64 %t47758, i64 %t47760)
+%t47762 = xor i1 %t47761, true
+br label %LSJ47756
+LSJ47756:
+%t47763 = phi i1 [ false, %LSL47756 ], [ %t47762, %LSR47756 ]
+br i1 %t47763, label %L16159, label %L16161
+L16159:
 ret i64 9
-L15822:
-%t46738 = icmp eq i64 %t46686, 3
-br label %LSL46739
-LSL46739:
-br i1 %t46738, label %LSR46739, label %LSJ46739
-LSR46739:
-%t46740 = add i64 %t46684, 40
-%t46741 = call i64 @ld64(i64 %t46740)
-%t46742 = call i64 @__mruntime_rt_foreign_resid__h_map_of(i64 %t46741, i64 0)
-%t46743 = icmp ne i64 %t46742, 0
-br label %LSJ46739
-LSJ46739:
-%t46744 = phi i1 [ false, %LSL46739 ], [ %t46743, %LSR46739 ]
-br i1 %t46744, label %L15823, label %L15825
-L15823:
+L16161:
+%t47764 = icmp eq i64 %t47712, 3
+br label %LSL47765
+LSL47765:
+br i1 %t47764, label %LSR47765, label %LSJ47765
+LSR47765:
+%t47766 = add i64 %t47710, 40
+%t47767 = call i64 @ld64(i64 %t47766)
+%t47768 = call i64 @__mruntime_rt_foreign_resid__h_map_of(i64 %t47767, i64 0)
+%t47769 = icmp ne i64 %t47768, 0
+br label %LSJ47765
+LSJ47765:
+%t47770 = phi i1 [ false, %LSL47765 ], [ %t47769, %LSR47765 ]
+br i1 %t47770, label %L16162, label %L16164
+L16162:
 ret i64 10
-L15825:
-%t46745 = add nsw i64 %p4, 1
+L16164:
+%t47771 = add nsw i64 %p4, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
 }
 define internal i1 @__mruntime_rt_foreign_resid__fg_map_ok(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46747 = add i64 %p0, 8
-%t46748 = call i64 @ld64(i64 %t46747)
-%t46749 = icmp slt i64 %t46748, 16
-br i1 %t46749, label %L15826, label %L15828
-L15826:
+%t47773 = add i64 %p0, 8
+%t47774 = call i64 @ld64(i64 %t47773)
+%t47775 = icmp slt i64 %t47774, 16
+br i1 %t47775, label %L16165, label %L16167
+L16165:
 ret i1 false
-L15828:
-%t46750 = add i64 %p0, 32
-%t46751 = call i64 @ld64(i64 %t46750)
-%t46752 = icmp sgt i64 %p2, 0
-br label %LSL46753
-LSL46753:
-br i1 %t46752, label %LSR46753, label %LSJ46753
-LSR46753:
-%t46754 = icmp sge i64 %p1, 0
-br label %LSJ46753
-LSJ46753:
-%t46755 = phi i1 [ false, %LSL46753 ], [ %t46754, %LSR46753 ]
-br label %LSL46756
-LSL46756:
-br i1 %t46755, label %LSR46756, label %LSJ46756
-LSR46756:
-%t46757 = icmp sle i64 %p1, %t46751
-br label %LSJ46756
-LSJ46756:
-%t46758 = phi i1 [ false, %LSL46756 ], [ %t46757, %LSR46756 ]
-br label %LSL46759
-LSL46759:
-br i1 %t46758, label %LSR46759, label %LSJ46759
-LSR46759:
-%t46760 = sub nsw i64 %t46751, %p1
-%t46761 = icmp sle i64 %p2, %t46760
-br label %LSJ46759
-LSJ46759:
-%t46762 = phi i1 [ false, %LSL46759 ], [ %t46761, %LSR46759 ]
-ret i1 %t46762
+L16167:
+%t47776 = add i64 %p0, 32
+%t47777 = call i64 @ld64(i64 %t47776)
+%t47778 = icmp sgt i64 %p2, 0
+br label %LSL47779
+LSL47779:
+br i1 %t47778, label %LSR47779, label %LSJ47779
+LSR47779:
+%t47780 = icmp sge i64 %p1, 0
+br label %LSJ47779
+LSJ47779:
+%t47781 = phi i1 [ false, %LSL47779 ], [ %t47780, %LSR47779 ]
+br label %LSL47782
+LSL47782:
+br i1 %t47781, label %LSR47782, label %LSJ47782
+LSR47782:
+%t47783 = icmp sle i64 %p1, %t47777
+br label %LSJ47782
+LSJ47782:
+%t47784 = phi i1 [ false, %LSL47782 ], [ %t47783, %LSR47782 ]
+br label %LSL47785
+LSL47785:
+br i1 %t47784, label %LSR47785, label %LSJ47785
+LSR47785:
+%t47786 = sub nsw i64 %t47777, %p1
+%t47787 = icmp sle i64 %p2, %t47786
+br label %LSJ47785
+LSJ47785:
+%t47788 = phi i1 [ false, %LSL47785 ], [ %t47787, %LSR47785 ]
+ret i1 %t47788
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_outs(i64 %p0.in, i64 %p1.in, i64 %p2.in, i1 %p3.in, i64 %p4.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -104211,37 +106395,37 @@ tco.head:
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
 %p3 = phi i1 [ %p3.in, %entry ], [ %p3, %tco.s0 ]
-%p4 = phi i64 [ %p4.in, %entry ], [ %t46779, %tco.s0 ]
-%t46763 = icmp sge i64 %p4, %p1
-br i1 %t46763, label %L15829, label %L15831
-L15829:
+%p4 = phi i64 [ %p4.in, %entry ], [ %t47805, %tco.s0 ]
+%t47789 = icmp sge i64 %p4, %p1
+br i1 %t47789, label %L16168, label %L16170
+L16168:
 ret i64 0
-L15831:
-%t46764 = mul i64 %p4, 64
-%t46765 = add i64 %p0, %t46764
-%t46766 = call i64 @ld64(i64 %t46765)
-%t46767 = mul i64 %t46766, 8
-%t46768 = add i64 %p2, %t46767
-%t46769 = call i64 @ld64(i64 %t46768)
-%t46770 = add i64 %t46765, 8
-%t46771 = call i64 @ld64(i64 %t46770)
-%t46772 = add i64 %t46769, %t46771
-br i1 %p3, label %L15832, label %L15833
-L15832:
-%t46773 = add i64 %t46765, 32
-%t46774 = call i64 @ld64(i64 %t46773)
-%t46775 = mul i64 %t46774, 8
-%t46776p = inttoptr i64 %t46772 to ptr
-%t46776q = trunc i64 0 to i8
-call void @llvm.memset.p0.i64(ptr %t46776p, i8 %t46776q, i64 %t46775, i1 false)
-%t46776 = add i64 0, 0
-br label %L15834
-L15833:
-%t46777 = call i64 @__mruntime_rt_foreign_resid__fg_outs_row(i64 %t46765, i64 %t46772, i64 0)
-br label %L15834
-L15834:
-%t46778 = phi i64 [ %t46776, %L15832 ], [ %t46777, %L15833 ]
-%t46779 = add nsw i64 %p4, 1
+L16170:
+%t47790 = mul i64 %p4, 64
+%t47791 = add i64 %p0, %t47790
+%t47792 = call i64 @ld64(i64 %t47791)
+%t47793 = mul i64 %t47792, 8
+%t47794 = add i64 %p2, %t47793
+%t47795 = call i64 @ld64(i64 %t47794)
+%t47796 = add i64 %t47791, 8
+%t47797 = call i64 @ld64(i64 %t47796)
+%t47798 = add i64 %t47795, %t47797
+br i1 %p3, label %L16171, label %L16172
+L16171:
+%t47799 = add i64 %t47791, 32
+%t47800 = call i64 @ld64(i64 %t47799)
+%t47801 = mul i64 %t47800, 8
+%t47802p = inttoptr i64 %t47798 to ptr
+%t47802q = trunc i64 0 to i8
+call void @llvm.memset.p0.i64(ptr %t47802p, i8 %t47802q, i64 %t47801, i1 false)
+%t47802 = add i64 0, 0
+br label %L16173
+L16172:
+%t47803 = call i64 @__mruntime_rt_foreign_resid__fg_outs_row(i64 %t47791, i64 %t47798, i64 0)
+br label %L16173
+L16173:
+%t47804 = phi i64 [ %t47802, %L16171 ], [ %t47803, %L16172 ]
+%t47805 = add nsw i64 %p4, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
@@ -104252,63 +106436,63 @@ br label %tco.head
 tco.head:
 %p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
-%p2 = phi i64 [ %p2.in, %entry ], [ %t46809, %tco.s0 ]
-%t46781 = add i64 %p0, 32
-%t46782 = call i64 @ld64(i64 %t46781)
-%t46783 = icmp sge i64 %p2, %t46782
-br i1 %t46783, label %L15835, label %L15837
-L15835:
+%p2 = phi i64 [ %p2.in, %entry ], [ %t47835, %tco.s0 ]
+%t47807 = add i64 %p0, 32
+%t47808 = call i64 @ld64(i64 %t47807)
+%t47809 = icmp sge i64 %p2, %t47808
+br i1 %t47809, label %L16174, label %L16176
+L16174:
 ret i64 0
-L15837:
-%t46784 = mul i64 %p2, 8
-%t46785 = add i64 %p1, %t46784
-%t46786 = call i64 @ld64(i64 %t46785)
-%t46787 = add i64 %p0, 16
-%t46788 = call i64 @ld64(i64 %t46787)
-%t46789 = add i64 %p0, 40
-%t46790 = call i64 @ld64(i64 %t46789)
-%t46791 = icmp ne i64 %t46786, 0
-br label %LSL46792
-LSL46792:
-br i1 %t46791, label %LSR46792, label %LSJ46792
-LSR46792:
-%t46793 = add i64 %p0, 24
-%t46794 = call i64 @ld64(i64 %t46793)
-%t46795 = icmp ne i64 %t46794, 0
-br label %LSJ46792
-LSJ46792:
-%t46796 = phi i1 [ false, %LSL46792 ], [ %t46795, %LSR46792 ]
-br i1 %t46796, label %L15838, label %L15839
-L15838:
-%t46797 = call i64 @__mruntime_rt_foreign_resid__h_same(i64 %t46788, i64 %t46786, i64 %t46790, i64 0)
-br label %L15840
-L15839:
-br label %L15840
-L15840:
-%t46798 = phi i64 [ %t46797, %L15838 ], [ 0, %L15839 ]
-%t46799 = icmp eq i64 %t46786, 0
-br i1 %t46799, label %L15841, label %L15842
-L15841:
-br label %L15843
-L15842:
-%t46800 = mul i64 %p2, 8
-%t46801 = add i64 %p1, %t46800
-%t46802 = icmp ne i64 %t46798, 0
-br i1 %t46802, label %L15844, label %L15845
-L15844:
-br label %L15846
-L15845:
-%t46803 = add i64 %p0, 48
-%t46804 = call i64 @ld64(i64 %t46803)
-%t46805 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 %t46788, i64 %t46786, i64 %t46790, i64 %t46804)
-br label %L15846
-L15846:
-%t46806 = phi i64 [ %t46798, %L15844 ], [ %t46805, %L15845 ]
-%t46807 = call i64 @st64(i64 %t46801, i64 %t46806)
-br label %L15843
-L15843:
-%t46808 = phi i64 [ 0, %L15841 ], [ %t46807, %L15846 ]
-%t46809 = add nsw i64 %p2, 1
+L16176:
+%t47810 = mul i64 %p2, 8
+%t47811 = add i64 %p1, %t47810
+%t47812 = call i64 @ld64(i64 %t47811)
+%t47813 = add i64 %p0, 16
+%t47814 = call i64 @ld64(i64 %t47813)
+%t47815 = add i64 %p0, 40
+%t47816 = call i64 @ld64(i64 %t47815)
+%t47817 = icmp ne i64 %t47812, 0
+br label %LSL47818
+LSL47818:
+br i1 %t47817, label %LSR47818, label %LSJ47818
+LSR47818:
+%t47819 = add i64 %p0, 24
+%t47820 = call i64 @ld64(i64 %t47819)
+%t47821 = icmp ne i64 %t47820, 0
+br label %LSJ47818
+LSJ47818:
+%t47822 = phi i1 [ false, %LSL47818 ], [ %t47821, %LSR47818 ]
+br i1 %t47822, label %L16177, label %L16178
+L16177:
+%t47823 = call i64 @__mruntime_rt_foreign_resid__h_same(i64 %t47814, i64 %t47812, i64 %t47816, i64 0)
+br label %L16179
+L16178:
+br label %L16179
+L16179:
+%t47824 = phi i64 [ %t47823, %L16177 ], [ 0, %L16178 ]
+%t47825 = icmp eq i64 %t47812, 0
+br i1 %t47825, label %L16180, label %L16181
+L16180:
+br label %L16182
+L16181:
+%t47826 = mul i64 %p2, 8
+%t47827 = add i64 %p1, %t47826
+%t47828 = icmp ne i64 %t47824, 0
+br i1 %t47828, label %L16183, label %L16184
+L16183:
+br label %L16185
+L16184:
+%t47829 = add i64 %p0, 48
+%t47830 = call i64 @ld64(i64 %t47829)
+%t47831 = call i64 @__mruntime_rt_foreign_resid__h_new(i64 %t47814, i64 %t47812, i64 %t47816, i64 %t47830)
+br label %L16185
+L16185:
+%t47832 = phi i64 [ %t47824, %L16183 ], [ %t47831, %L16184 ]
+%t47833 = call i64 @st64(i64 %t47827, i64 %t47832)
+br label %L16182
+L16182:
+%t47834 = phi i64 [ 0, %L16180 ], [ %t47833, %L16185 ]
+%t47835 = add nsw i64 %p2, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
@@ -104320,25 +106504,25 @@ tco.head:
 %p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
-%p3 = phi i64 [ %p3.in, %entry ], [ %t46824, %tco.s0 ]
-%t46811 = icmp sge i64 %p3, %p1
-br i1 %t46811, label %L15847, label %L15849
-L15847:
+%p3 = phi i64 [ %p3.in, %entry ], [ %t47850, %tco.s0 ]
+%t47837 = icmp sge i64 %p3, %p1
+br i1 %t47837, label %L16186, label %L16188
+L16186:
 ret i64 0
-L15849:
-%t46812 = mul i64 %p3, 40
-%t46813 = add i64 %p0, %t46812
-%t46814 = call i64 @ld64(i64 %t46813)
-%t46815 = mul i64 %t46814, 8
-%t46816 = add i64 %p2, %t46815
-%t46817 = call i64 @ld64(i64 %t46816)
-%t46818 = mul i64 %p3, 40
-%t46819 = add i64 %p0, %t46818
-%t46820 = add i64 %t46819, 8
-%t46821 = call i64 @ld64(i64 %t46820)
-%t46822 = add i64 %t46817, %t46821
-%t46823 = call i64 @st64(i64 %t46822, i64 0)
-%t46824 = add nsw i64 %p3, 1
+L16188:
+%t47838 = mul i64 %p3, 40
+%t47839 = add i64 %p0, %t47838
+%t47840 = call i64 @ld64(i64 %t47839)
+%t47841 = mul i64 %t47840, 8
+%t47842 = add i64 %p2, %t47841
+%t47843 = call i64 @ld64(i64 %t47842)
+%t47844 = mul i64 %p3, 40
+%t47845 = add i64 %p0, %t47844
+%t47846 = add i64 %t47845, 8
+%t47847 = call i64 @ld64(i64 %t47846)
+%t47848 = add i64 %t47843, %t47847
+%t47849 = call i64 @st64(i64 %t47848, i64 0)
+%t47850 = add nsw i64 %p3, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
@@ -104349,30 +106533,30 @@ br label %tco.head
 tco.head:
 %p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
-%p2 = phi i64 [ %p2.in, %entry ], [ %t46827, %tco.s0 ]
-%p3 = phi i64 [ %p3.in, %entry ], [ %t46837, %tco.s0 ]
-%t46826 = icmp sge i64 %p2, %p1
-br i1 %t46826, label %L15850, label %L15852
-L15850:
+%p2 = phi i64 [ %p2.in, %entry ], [ %t47853, %tco.s0 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %t47863, %tco.s0 ]
+%t47852 = icmp sge i64 %p2, %p1
+br i1 %t47852, label %L16189, label %L16191
+L16189:
 ret i64 %p3
-L15852:
-%t46827 = add nsw i64 %p2, 1
-%t46828 = mul i64 %p2, 24
-%t46829 = add i64 %p0, %t46828
-%t46830 = call i64 @ld64(i64 %t46829)
-%t46831 = icmp eq i64 %t46830, 1
-br i1 %t46831, label %L15853, label %L15854
-L15853:
-br label %L15855
-L15854:
-%t46832 = mul i64 %p2, 24
-%t46833 = add i64 %p0, %t46832
-%t46834 = add i64 %t46833, 8
-%t46835 = call i64 @ld64(i64 %t46834)
-%t46836 = add i64 %p3, %t46835
-br label %L15855
-L15855:
-%t46837 = phi i64 [ %p3, %L15853 ], [ %t46836, %L15854 ]
+L16191:
+%t47853 = add nsw i64 %p2, 1
+%t47854 = mul i64 %p2, 24
+%t47855 = add i64 %p0, %t47854
+%t47856 = call i64 @ld64(i64 %t47855)
+%t47857 = icmp eq i64 %t47856, 1
+br i1 %t47857, label %L16192, label %L16193
+L16192:
+br label %L16194
+L16193:
+%t47858 = mul i64 %p2, 24
+%t47859 = add i64 %p0, %t47858
+%t47860 = add i64 %t47859, 8
+%t47861 = call i64 @ld64(i64 %t47860)
+%t47862 = add i64 %p3, %t47861
+br label %L16194
+L16194:
+%t47863 = phi i64 [ %p3, %L16192 ], [ %t47862, %L16193 ]
 br label %tco.s0
 tco.s0:
 br label %tco.head
@@ -104384,156 +106568,156 @@ tco.head:
 %p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ], [ %p0, %tco.s1 ]
 %p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ], [ %p1, %tco.s1 ]
 %p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ], [ %p2, %tco.s1 ]
-%p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ], [ %t46854, %tco.s1 ]
-%p4 = phi i64 [ %p4.in, %entry ], [ %t46848, %tco.s0 ], [ %t46855, %tco.s1 ]
-%t46839 = icmp sge i64 %p4, %p1
-br i1 %t46839, label %L15856, label %L15858
-L15856:
+%p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ], [ %t47880, %tco.s1 ]
+%p4 = phi i64 [ %p4.in, %entry ], [ %t47874, %tco.s0 ], [ %t47881, %tco.s1 ]
+%t47865 = icmp sge i64 %p4, %p1
+br i1 %t47865, label %L16195, label %L16197
+L16195:
 ret i64 0
-L15858:
-%t46840 = mul i64 %p4, 24
-%t46841 = add i64 %p0, %t46840
-%t46842 = add i64 %t46841, 8
-%t46843 = call i64 @ld64(i64 %t46842)
-%t46844 = mul i64 %p4, 24
-%t46845 = add i64 %p0, %t46844
-%t46846 = call i64 @ld64(i64 %t46845)
-%t46847 = icmp eq i64 %t46846, 1
-br i1 %t46847, label %L15859, label %L15861
-L15859:
-%t46848 = add nsw i64 %p4, 1
+L16197:
+%t47866 = mul i64 %p4, 24
+%t47867 = add i64 %p0, %t47866
+%t47868 = add i64 %t47867, 8
+%t47869 = call i64 @ld64(i64 %t47868)
+%t47870 = mul i64 %p4, 24
+%t47871 = add i64 %p0, %t47870
+%t47872 = call i64 @ld64(i64 %t47871)
+%t47873 = icmp eq i64 %t47872, 1
+br i1 %t47873, label %L16198, label %L16200
+L16198:
+%t47874 = add nsw i64 %p4, 1
 br label %tco.s0
 tco.s0:
 br label %tco.head
-L15861:
-%t46850 = mul i64 %p4, 8
-%t46851 = add i64 %p2, %t46850
-%t46852 = call i64 @ld64(i64 %t46851)
-%t46853 = call i64 @mcopy(i64 %p3, i64 %t46852, i64 %t46843)
-%t46854 = add i64 %p3, %t46843
-%t46855 = add nsw i64 %p4, 1
+L16200:
+%t47876 = mul i64 %p4, 8
+%t47877 = add i64 %p2, %t47876
+%t47878 = call i64 @ld64(i64 %t47877)
+%t47879 = call i64 @mcopy(i64 %p3, i64 %t47878, i64 %t47869)
+%t47880 = add i64 %p3, %t47869
+%t47881 = add nsw i64 %p4, 1
 br label %tco.s1
 tco.s1:
 br label %tco.head
 }
 define internal i64 @__mruntime_rt_foreign_resid__fg_overrun(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46858 = ptrtoint ptr @.s46857 to i64
-%t46859 = call i1 @write_cstr(i64 2, i64 %t46858)
-br label %LSL46860
-LSL46860:
-br i1 %t46859, label %LSR46860, label %LSJ46860
-LSR46860:
-%t46861 = call i1 @write_cstr(i64 2, i64 %p0)
-br label %LSJ46860
-LSJ46860:
-%t46862 = phi i1 [ false, %LSL46860 ], [ %t46861, %LSR46860 ]
-br label %LSL46863
-LSL46863:
-br i1 %t46862, label %LSR46863, label %LSJ46863
-LSR46863:
-%t46865 = ptrtoint ptr @.s46864 to i64
-%t46866 = call i1 @write_cstr(i64 2, i64 %t46865)
-br label %LSJ46863
-LSJ46863:
-%t46867 = phi i1 [ false, %LSL46863 ], [ %t46866, %LSR46863 ]
-br i1 %t46867, label %L15862, label %L15863
-L15862:
-br label %L15864
-L15863:
-br label %L15864
-L15864:
-%t46868 = phi i64 [ 122, %L15862 ], [ 122, %L15863 ]
-%t46869 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 231, i64 %t46868, i64 0, i64 0, i64 0, i64 0, i64 0)
-ret i64 %t46869
+%t47884 = ptrtoint ptr @.s47883 to i64
+%t47885 = call i1 @write_cstr(i64 2, i64 %t47884)
+br label %LSL47886
+LSL47886:
+br i1 %t47885, label %LSR47886, label %LSJ47886
+LSR47886:
+%t47887 = call i1 @write_cstr(i64 2, i64 %p0)
+br label %LSJ47886
+LSJ47886:
+%t47888 = phi i1 [ false, %LSL47886 ], [ %t47887, %LSR47886 ]
+br label %LSL47889
+LSL47889:
+br i1 %t47888, label %LSR47889, label %LSJ47889
+LSR47889:
+%t47891 = ptrtoint ptr @.s47890 to i64
+%t47892 = call i1 @write_cstr(i64 2, i64 %t47891)
+br label %LSJ47889
+LSJ47889:
+%t47893 = phi i1 [ false, %LSL47889 ], [ %t47892, %LSR47889 ]
+br i1 %t47893, label %L16201, label %L16202
+L16201:
+br label %L16203
+L16202:
+br label %L16203
+L16203:
+%t47894 = phi i64 [ 122, %L16201 ], [ 122, %L16202 ]
+%t47895 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 231, i64 %t47894, i64 0, i64 0, i64 0, i64 0, i64 0)
+ret i64 %t47895
 }
 define internal i64 @__mruntime_rt_foreign_resid__map_at(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46870 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
-br i1 %t46870, label %L15865, label %L15866
-L15865:
-%t46871 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 3)
-br label %L15867
-L15866:
-br label %L15867
-L15867:
-%t46872 = phi i64 [ %t46871, %L15865 ], [ 0, %L15866 ]
-%t46873 = icmp eq i64 %t46872, 0
-br label %LSL46874
-LSL46874:
-br i1 %t46873, label %LSJ46874, label %LSR46874
-LSR46874:
-%t46875 = icmp slt i64 %p1, 0
-br label %LSJ46874
-LSJ46874:
-%t46876 = phi i1 [ true, %LSL46874 ], [ %t46875, %LSR46874 ]
-br label %LSL46877
-LSL46877:
-br i1 %t46876, label %LSJ46877, label %LSR46877
-LSR46877:
-%t46878 = icmp slt i64 %p2, 0
-br label %LSJ46877
-LSJ46877:
-%t46879 = phi i1 [ true, %LSL46877 ], [ %t46878, %LSR46877 ]
-br label %LSL46880
-LSL46880:
-br i1 %t46879, label %LSJ46880, label %LSR46880
-LSR46880:
-%t46881 = add i64 %t46872, 32
-%t46882 = call i64 @ld64(i64 %t46881)
-%t46883 = icmp sgt i64 %p1, %t46882
-br label %LSJ46880
-LSJ46880:
-%t46884 = phi i1 [ true, %LSL46880 ], [ %t46883, %LSR46880 ]
-br label %LSL46885
-LSL46885:
-br i1 %t46884, label %LSJ46885, label %LSR46885
-LSR46885:
-%t46886 = add i64 %t46872, 32
-%t46887 = call i64 @ld64(i64 %t46886)
-%t46888 = sub i64 %t46887, %p1
-%t46889 = icmp sgt i64 %p2, %t46888
-br label %LSJ46885
-LSJ46885:
-%t46890 = phi i1 [ true, %LSL46885 ], [ %t46889, %LSR46885 ]
-br i1 %t46890, label %L15868, label %L15870
-L15868:
+%t47896 = call i1 @__mruntime_rt_foreign_resid__fg_mine()
+br i1 %t47896, label %L16204, label %L16205
+L16204:
+%t47897 = call i64 @__mruntime_rt_foreign_resid__h_find_ty(i64 %p0, i64 3)
+br label %L16206
+L16205:
+br label %L16206
+L16206:
+%t47898 = phi i64 [ %t47897, %L16204 ], [ 0, %L16205 ]
+%t47899 = icmp eq i64 %t47898, 0
+br label %LSL47900
+LSL47900:
+br i1 %t47899, label %LSJ47900, label %LSR47900
+LSR47900:
+%t47901 = icmp slt i64 %p1, 0
+br label %LSJ47900
+LSJ47900:
+%t47902 = phi i1 [ true, %LSL47900 ], [ %t47901, %LSR47900 ]
+br label %LSL47903
+LSL47903:
+br i1 %t47902, label %LSJ47903, label %LSR47903
+LSR47903:
+%t47904 = icmp slt i64 %p2, 0
+br label %LSJ47903
+LSJ47903:
+%t47905 = phi i1 [ true, %LSL47903 ], [ %t47904, %LSR47903 ]
+br label %LSL47906
+LSL47906:
+br i1 %t47905, label %LSJ47906, label %LSR47906
+LSR47906:
+%t47907 = add i64 %t47898, 32
+%t47908 = call i64 @ld64(i64 %t47907)
+%t47909 = icmp sgt i64 %p1, %t47908
+br label %LSJ47906
+LSJ47906:
+%t47910 = phi i1 [ true, %LSL47906 ], [ %t47909, %LSR47906 ]
+br label %LSL47911
+LSL47911:
+br i1 %t47910, label %LSJ47911, label %LSR47911
+LSR47911:
+%t47912 = add i64 %t47898, 32
+%t47913 = call i64 @ld64(i64 %t47912)
+%t47914 = sub i64 %t47913, %p1
+%t47915 = icmp sgt i64 %p2, %t47914
+br label %LSJ47911
+LSJ47911:
+%t47916 = phi i1 [ true, %LSL47911 ], [ %t47915, %LSR47911 ]
+br i1 %t47916, label %L16207, label %L16209
+L16207:
 ret i64 0
-L15870:
-%t46891 = add i64 %t46872, 16
-%t46892 = call i64 @ld64(i64 %t46891)
-%t46893 = add i64 %t46892, %p1
-ret i64 %t46893
+L16209:
+%t47917 = add i64 %t47898, 16
+%t47918 = call i64 @ld64(i64 %t47917)
+%t47919 = add i64 %t47918, %p1
+ret i64 %t47919
 }
 define internal i64 @rt_foreign_map_get(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46894 = call i64 @__mruntime_rt_foreign_resid__map_at(i64 %p0, i64 %p1, i64 %p2)
-%t46895 = icmp eq i64 %t46894, 0
-br label %LSL46896
-LSL46896:
-br i1 %t46895, label %LSJ46896, label %LSR46896
-LSR46896:
-%t46897 = icmp eq i64 %p2, 0
-br label %LSJ46896
-LSJ46896:
-%t46898 = phi i1 [ true, %LSL46896 ], [ %t46897, %LSR46896 ]
-br i1 %t46898, label %L15871, label %L15873
-L15871:
-%t46899 = sub nsw i64 0, 1
-%t46900 = call i64 @bl_hdr(i64 0, i64 %t46899, i64 0, i64 4)
-ret i64 %t46900
-L15873:
-%t46901 = call i64 @bl_flat_new(i64 %p2, i64 4)
-%t46902 = add i64 %t46901, 24
-%t46903c = call { i64, i64, i64 } asm sideeffect "rep movsb", "={di},={si},={cx},0,1,2,~{memory},~{dirflag},~{fpsr},~{flags}"(i64 %t46902, i64 %t46894, i64 %p2)
-%t46903 = add i64 0, 0
-%t46904 = call i64 @st64(i64 %t46901, i64 %p2)
-%t46905 = add i64 %t46901, 16
-%t46906 = call i64 @st64(i64 %t46905, i64 %p2)
-%t46907 = add i64 %t46904, %t46906
-%t46908 = sub nsw i64 0, 1
-%t46909 = call i64 @bl_hdr(i64 %p2, i64 %t46908, i64 %t46901, i64 4)
-ret i64 %t46909
+%t47920 = call i64 @__mruntime_rt_foreign_resid__map_at(i64 %p0, i64 %p1, i64 %p2)
+%t47921 = icmp eq i64 %t47920, 0
+br label %LSL47922
+LSL47922:
+br i1 %t47921, label %LSJ47922, label %LSR47922
+LSR47922:
+%t47923 = icmp eq i64 %p2, 0
+br label %LSJ47922
+LSJ47922:
+%t47924 = phi i1 [ true, %LSL47922 ], [ %t47923, %LSR47922 ]
+br i1 %t47924, label %L16210, label %L16212
+L16210:
+%t47925 = sub nsw i64 0, 1
+%t47926 = call i64 @bl_hdr(i64 0, i64 %t47925, i64 0, i64 4)
+ret i64 %t47926
+L16212:
+%t47927 = call i64 @bl_flat_new(i64 %p2, i64 4)
+%t47928 = add i64 %t47927, 24
+%t47929c = call { i64, i64, i64 } asm sideeffect "rep movsb", "={di},={si},={cx},0,1,2,~{memory},~{dirflag},~{fpsr},~{flags}"(i64 %t47928, i64 %t47920, i64 %p2)
+%t47929 = add i64 0, 0
+%t47930 = call i64 @st64(i64 %t47927, i64 %p2)
+%t47931 = add i64 %t47927, 16
+%t47932 = call i64 @st64(i64 %t47931, i64 %p2)
+%t47933 = add i64 %t47930, %t47932
+%t47934 = sub nsw i64 0, 1
+%t47935 = call i64 @bl_hdr(i64 %p2, i64 %t47934, i64 %t47927, i64 4)
+ret i64 %t47935
 }
 define hidden ptr @resid_foreign_map_get(i64 %a0, i64 %a1, i64 %a2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
@@ -104543,41 +106727,41 @@ ret ptr %rv
 }
 define internal i64 @rt_foreign_map_put(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
 entry:
-%t46910 = call i64 @lcount(i64 %p2)
-%t46911 = call i64 @__mruntime_rt_foreign_resid__map_at(i64 %p0, i64 %p1, i64 %t46910)
-%t46912 = icmp eq i64 %t46911, 0
-br label %LSL46913
-LSL46913:
-br i1 %t46912, label %LSJ46913, label %LSR46913
-LSR46913:
-%t46914 = icmp sgt i64 %t46910, 0
-br label %LSL46915
-LSL46915:
-br i1 %t46914, label %LSR46915, label %LSJ46915
-LSR46915:
-%t46916 = call i1 @lbytes(i64 %p2)
-%t46917 = xor i1 %t46916, true
-br label %LSJ46915
-LSJ46915:
-%t46918 = phi i1 [ false, %LSL46915 ], [ %t46917, %LSR46915 ]
-br label %LSJ46913
-LSJ46913:
-%t46919 = phi i1 [ true, %LSL46913 ], [ %t46918, %LSJ46915 ]
-br i1 %t46919, label %L15874, label %L15876
-L15874:
+%t47936 = call i64 @lcount(i64 %p2)
+%t47937 = call i64 @__mruntime_rt_foreign_resid__map_at(i64 %p0, i64 %p1, i64 %t47936)
+%t47938 = icmp eq i64 %t47937, 0
+br label %LSL47939
+LSL47939:
+br i1 %t47938, label %LSJ47939, label %LSR47939
+LSR47939:
+%t47940 = icmp sgt i64 %t47936, 0
+br label %LSL47941
+LSL47941:
+br i1 %t47940, label %LSR47941, label %LSJ47941
+LSR47941:
+%t47942 = call i1 @lbytes(i64 %p2)
+%t47943 = xor i1 %t47942, true
+br label %LSJ47941
+LSJ47941:
+%t47944 = phi i1 [ false, %LSL47941 ], [ %t47943, %LSR47941 ]
+br label %LSJ47939
+LSJ47939:
+%t47945 = phi i1 [ true, %LSL47939 ], [ %t47944, %LSJ47941 ]
+br i1 %t47945, label %L16213, label %L16215
+L16213:
 ret i64 0
-L15876:
-%t46920 = icmp sgt i64 %t46910, 0
-br i1 %t46920, label %L15877, label %L15878
-L15877:
-%t46921 = call i64 @bl_data(i64 %p2)
-%t46922c = call { i64, i64, i64 } asm sideeffect "rep movsb", "={di},={si},={cx},0,1,2,~{memory},~{dirflag},~{fpsr},~{flags}"(i64 %t46911, i64 %t46921, i64 %t46910)
-%t46922 = add i64 0, 0
-br label %L15879
-L15878:
-br label %L15879
-L15879:
-%t46923 = phi i64 [ %t46922, %L15877 ], [ 0, %L15878 ]
+L16215:
+%t47946 = icmp sgt i64 %t47936, 0
+br i1 %t47946, label %L16216, label %L16217
+L16216:
+%t47947 = call i64 @bl_data(i64 %p2)
+%t47948c = call { i64, i64, i64 } asm sideeffect "rep movsb", "={di},={si},={cx},0,1,2,~{memory},~{dirflag},~{fpsr},~{flags}"(i64 %t47937, i64 %t47947, i64 %t47936)
+%t47948 = add i64 0, 0
+br label %L16218
+L16217:
+br label %L16218
+L16218:
+%t47949 = phi i64 [ %t47948, %L16216 ], [ 0, %L16217 ]
 ret i64 1
 }
 define hidden i8 @resid_foreign_map_put(i64 %a0, i64 %a1, ptr %a2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
@@ -104586,6 +106770,1084 @@ entry:
 %r = call i64 @rt_foreign_map_put(i64 %a0, i64 %a1, i64 %x2i)
 %rv = trunc i64 %r to i8
 ret i8 %rv
+}
+define internal i64 @rt_foreign_enter() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t47950 = call i64 @at_secure()
+%t47951 = call i64 @hs_nodump()
+%t47952 = add i64 %t47950, %t47951
+%t47953 = call i64 @argv_w()
+%t47954 = add i64 %t47953, 8
+%t47955 = call i64 @ld64(i64 %t47954)
+%t47956 = call i64 @argv_w()
+%t47957 = call i64 @ld64(i64 %t47956)
+%t47958 = icmp eq i64 %t47957, 1
+br label %LSL47959
+LSL47959:
+br i1 %t47958, label %LSR47959, label %LSJ47959
+LSR47959:
+%t47960 = icmp ne i64 %t47955, 0
+br label %LSJ47959
+LSJ47959:
+%t47961 = phi i1 [ false, %LSL47959 ], [ %t47960, %LSR47959 ]
+br label %LSL47962
+LSL47962:
+br i1 %t47961, label %LSR47962, label %LSJ47962
+LSR47962:
+%t47963 = call i64 @ld64(i64 %t47955)
+%t47965 = ptrtoint ptr @.s47964 to i64
+%t47966 = call i64 @c_strcmp(i64 %t47963, i64 %t47965)
+%t47967 = icmp eq i64 %t47966, 0
+br label %LSJ47962
+LSJ47962:
+%t47968 = phi i1 [ false, %LSL47962 ], [ %t47967, %LSR47962 ]
+br label %LSL47969
+LSL47969:
+br i1 %t47968, label %LSR47969, label %LSJ47969
+LSR47969:
+%t47970 = call i64 @envp()
+%t47971 = call i1 @gl_env_is(i64 %t47970, i64 0)
+br label %LSJ47969
+LSJ47969:
+%t47972 = phi i1 [ false, %LSL47969 ], [ %t47971, %LSR47969 ]
+%t47973 = xor i1 %t47972, true
+br label %LSL47974
+LSL47974:
+br i1 %t47973, label %LSJ47974, label %LSR47974
+LSR47974:
+%t47975 = call i1 @native_fd3_socket()
+%t47976 = xor i1 %t47975, true
+br label %LSJ47974
+LSJ47974:
+%t47977 = phi i1 [ true, %LSL47974 ], [ %t47976, %LSR47974 ]
+br i1 %t47977, label %L16219, label %L16221
+L16219:
+%t47978 = call i64 @native_child_exit(i64 124)
+ret i64 %t47978
+L16221:
+%t47979 = call i1 @hs_settle()
+%t47980 = xor i1 %t47979, true
+br i1 %t47980, label %L16222, label %L16224
+L16222:
+%t47981 = call i64 @native_child_exit(i64 126)
+ret i64 %t47981
+L16224:
+%t47982 = call i1 @hs_untraced()
+%t47983 = xor i1 %t47982, true
+br i1 %t47983, label %L16225, label %L16227
+L16225:
+%t47984 = call i64 @native_child_exit(i64 124)
+ret i64 %t47984
+L16227:
+%t47985 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 110, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t47986 = call i64 @at_secure()
+%t47987 = icmp eq i64 %t47986, 0
+br label %LSL47988
+LSL47988:
+br i1 %t47987, label %LSR47988, label %LSJ47988
+LSR47988:
+%t47989 = icmp sgt i64 %t47985, 1
+br label %LSJ47988
+LSJ47988:
+%t47990 = phi i1 [ false, %LSL47988 ], [ %t47989, %LSR47988 ]
+br label %LSL47991
+LSL47991:
+br i1 %t47990, label %LSR47991, label %LSJ47991
+LSR47991:
+%t47992 = call i1 @hs_caps_within(i64 %t47985)
+br label %LSJ47991
+LSJ47991:
+%t47993 = phi i1 [ false, %LSL47991 ], [ %t47992, %LSR47991 ]
+br label %LSL47994
+LSL47994:
+br i1 %t47993, label %LSR47994, label %LSJ47994
+LSR47994:
+%t47995 = call i1 @hs_peer_is(i64 %t47985)
+br label %LSJ47994
+LSJ47994:
+%t47996 = phi i1 [ false, %LSL47994 ], [ %t47995, %LSR47994 ]
+br label %LSL47997
+LSL47997:
+br i1 %t47996, label %LSR47997, label %LSJ47997
+LSR47997:
+%t47998 = call i1 @__mruntime_rt_gpu_host_resid__gh_challenge(i64 %t47985)
+br label %LSJ47997
+LSJ47997:
+%t47999 = phi i1 [ false, %LSL47997 ], [ %t47998, %LSR47997 ]
+%t48000 = xor i1 %t47999, true
+br label %LSL48001
+LSL48001:
+br i1 %t48000, label %LSJ48001, label %LSR48001
+LSR48001:
+%t48002 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 110, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t48003 = icmp ne i64 %t48002, %t47985
+br label %LSJ48001
+LSJ48001:
+%t48004 = phi i1 [ true, %LSL48001 ], [ %t48003, %LSR48001 ]
+br i1 %t48004, label %L16228, label %L16230
+L16228:
+%t48005 = call i64 @native_child_exit(i64 124)
+ret i64 %t48005
+L16230:
+%t48006 = call i64 @native_oom_first()
+%t48007 = call i1 @__mruntime_rt_gpu_host_resid__gh_landlock()
+br i1 %t48007, label %L16231, label %L16232
+L16231:
+br label %L16233
+L16232:
+%t48008 = call i64 @native_child_exit(i64 126)
+br label %L16233
+L16233:
+%t48009 = phi i64 [ 0, %L16231 ], [ %t48008, %L16232 ]
+ret i64 %t48009
+}
+define hidden void @resid_foreign_enter() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%r = call i64 @rt_foreign_enter()
+ret void
+}
+define internal i1 @__mruntime_rt_gpu_host_resid__gh_challenge(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48010 = call i64 @xmalloc(i64 32)
+%t48011 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 318, i64 %t48010, i64 16, i64 0, i64 0, i64 0, i64 0)
+%t48012 = icmp eq i64 %t48011, 16
+br label %LSL48013
+LSL48013:
+br i1 %t48012, label %LSR48013, label %LSJ48013
+LSR48013:
+%t48014 = call i1 @native_write(i64 %t48010, i64 0, i64 16)
+br label %LSJ48013
+LSJ48013:
+%t48015 = phi i1 [ false, %LSL48013 ], [ %t48014, %LSR48013 ]
+br i1 %t48015, label %L16234, label %L16235
+L16234:
+%t48016 = add i64 %t48010, 16
+%t48017 = call i64 @__mruntime_rt_gpu_host_resid__gh_recv(i64 %t48016, i64 0, i64 16)
+br label %L16236
+L16235:
+%t48018 = sub nsw i64 0, 1
+br label %L16236
+L16236:
+%t48019 = phi i64 [ %t48017, %L16234 ], [ %t48018, %L16235 ]
+%t48020 = icmp sgt i64 %t48019, 0
+br label %LSL48021
+LSL48021:
+br i1 %t48020, label %LSR48021, label %LSJ48021
+LSR48021:
+%t48022 = icmp ne i64 %t48019, %p0
+br label %LSJ48021
+LSJ48021:
+%t48023 = phi i1 [ false, %LSL48021 ], [ %t48022, %LSR48021 ]
+br label %LSL48024
+LSL48024:
+br i1 %t48023, label %LSR48024, label %LSJ48024
+LSR48024:
+%t48025 = add i64 %t48010, 16
+%t48026 = call i64 @c_memcmp(i64 %t48010, i64 %t48025, i64 16)
+%t48027 = icmp eq i64 %t48026, 0
+br label %LSJ48024
+LSJ48024:
+%t48028 = phi i1 [ false, %LSL48024 ], [ %t48027, %LSR48024 ]
+%t48029 = call i64 @c_free(i64 %t48010)
+%t48030 = mul nsw i64 %t48029, 0
+%t48031 = icmp eq i64 %t48030, 0
+br label %LSL48032
+LSL48032:
+br i1 %t48031, label %LSR48032, label %LSJ48032
+LSR48032:
+br label %LSJ48032
+LSJ48032:
+%t48033 = phi i1 [ false, %LSL48032 ], [ %t48028, %LSR48032 ]
+ret i1 %t48033
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_recv(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48034 = call i64 @__mruntime_rt_gpu_host_resid__gh_recv1(i64 %p0, i64 %p1, i64 %p2, i64 0)
+ret i64 %t48034
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_recv1(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ], [ %p0, %tco.s1 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ], [ %t48073, %tco.s1 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ], [ %p2, %tco.s1 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %p3, %tco.s0 ], [ %t48064, %tco.s1 ]
+%t48035 = icmp sge i64 %p1, %p2
+br i1 %t48035, label %L16237, label %L16239
+L16237:
+ret i64 %p3
+L16239:
+%t48036p = call ptr @llvm.threadlocal.address.p0(ptr @rtg.gh_msg)
+%t48036 = ptrtoint ptr %t48036p to i64
+%t48037p = inttoptr i64 %t48036 to ptr
+%t48037q = trunc i64 0 to i8
+call void @llvm.memset.p0.i64(ptr %t48037p, i8 %t48037q, i64 128, i1 false)
+%t48037 = add i64 0, 0
+%t48038 = add i64 %t48036, 56
+%t48039 = add i64 %p0, %p1
+%t48040 = call i64 @st64(i64 %t48038, i64 %t48039)
+%t48041 = add i64 %t48036, 64
+%t48042 = sub i64 %p2, %p1
+%t48043 = call i64 @st64(i64 %t48041, i64 %t48042)
+%t48044 = add i64 %t48040, %t48043
+%t48045 = add i64 %t48036, 16
+%t48046 = add i64 %t48036, 56
+%t48047 = call i64 @st64(i64 %t48045, i64 %t48046)
+%t48048 = add i64 %t48036, 24
+%t48049 = call i64 @st64(i64 %t48048, i64 1)
+%t48050 = add i64 %t48047, %t48049
+%t48051 = add i64 %t48036, 32
+%t48052 = add i64 %t48036, 72
+%t48053 = call i64 @st64(i64 %t48051, i64 %t48052)
+%t48054 = add i64 %t48050, %t48053
+%t48055 = add i64 %t48036, 40
+%t48056 = call i64 @st64(i64 %t48055, i64 48)
+%t48057 = add i64 %t48054, %t48056
+%t48058 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 47, i64 3, i64 %t48036, i64 1073741824, i64 0, i64 0, i64 0)
+%t48059 = sub nsw i64 0, 4
+%t48060 = icmp eq i64 %t48058, %t48059
+br i1 %t48060, label %L16240, label %L16242
+L16240:
+br label %tco.s0
+tco.s0:
+br label %tco.head
+L16242:
+%t48062 = icmp sle i64 %t48058, 0
+br i1 %t48062, label %L16243, label %L16245
+L16243:
+%t48063 = sub nsw i64 0, 1
+ret i64 %t48063
+L16245:
+%t48064 = call i64 @hs_cred_pid(i64 %t48036)
+%t48065 = icmp sle i64 %t48064, 0
+br label %LSL48066
+LSL48066:
+br i1 %t48065, label %LSJ48066, label %LSR48066
+LSR48066:
+%t48067 = icmp ne i64 %p3, 0
+br label %LSL48068
+LSL48068:
+br i1 %t48067, label %LSR48068, label %LSJ48068
+LSR48068:
+%t48069 = icmp ne i64 %t48064, %p3
+br label %LSJ48068
+LSJ48068:
+%t48070 = phi i1 [ false, %LSL48068 ], [ %t48069, %LSR48068 ]
+br label %LSJ48066
+LSJ48066:
+%t48071 = phi i1 [ true, %LSL48066 ], [ %t48070, %LSJ48068 ]
+br i1 %t48071, label %L16246, label %L16248
+L16246:
+%t48072 = sub nsw i64 0, 1
+ret i64 %t48072
+L16248:
+%t48073 = add i64 %p1, %t48058
+br label %tco.s1
+tco.s1:
+br label %tco.head
+}
+define internal i1 @__mruntime_rt_gpu_host_resid__gh_landlock() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48075 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 444, i64 0, i64 0, i64 1, i64 0, i64 0, i64 0)
+%t48076 = icmp slt i64 %t48075, 1
+br i1 %t48076, label %L16249, label %L16251
+L16249:
+ret i1 false
+L16251:
+%t48077 = icmp sge i64 %t48075, 2
+br i1 %t48077, label %L16252, label %L16253
+L16252:
+br label %L16254
+L16253:
+br label %L16254
+L16254:
+%t48078 = phi i64 [ 8192, %L16252 ], [ 0, %L16253 ]
+%t48079 = or i64 8191, %t48078
+%t48080 = icmp sge i64 %t48075, 3
+br i1 %t48080, label %L16255, label %L16256
+L16255:
+br label %L16257
+L16256:
+br label %L16257
+L16257:
+%t48081 = phi i64 [ 16384, %L16255 ], [ 0, %L16256 ]
+%t48082 = or i64 %t48079, %t48081
+%t48083 = icmp sge i64 %t48075, 5
+br i1 %t48083, label %L16258, label %L16259
+L16258:
+br label %L16260
+L16259:
+br label %L16260
+L16260:
+%t48084 = phi i64 [ 32768, %L16258 ], [ 0, %L16259 ]
+%t48085 = or i64 %t48082, %t48084
+%t48086 = call i64 @xmalloc(i64 24)
+%t48087 = call i64 @st64(i64 %t48086, i64 %t48085)
+%t48088 = add i64 %t48086, 8
+%t48089 = icmp sge i64 %t48075, 4
+br i1 %t48089, label %L16261, label %L16262
+L16261:
+br label %L16263
+L16262:
+br label %L16263
+L16263:
+%t48090 = phi i64 [ 3, %L16261 ], [ 0, %L16262 ]
+%t48091 = call i64 @st64(i64 %t48088, i64 %t48090)
+%t48092 = add i64 %t48087, %t48091
+%t48093 = add i64 %t48086, 16
+%t48094 = icmp sge i64 %t48075, 6
+br i1 %t48094, label %L16264, label %L16265
+L16264:
+br label %L16266
+L16265:
+br label %L16266
+L16266:
+%t48095 = phi i64 [ 3, %L16264 ], [ 0, %L16265 ]
+%t48096 = call i64 @st64(i64 %t48093, i64 %t48095)
+%t48097 = add i64 %t48092, %t48096
+%t48098 = icmp sge i64 %t48075, 6
+br i1 %t48098, label %L16267, label %L16268
+L16267:
+br label %L16269
+L16268:
+%t48099 = icmp sge i64 %t48075, 4
+br i1 %t48099, label %L16270, label %L16271
+L16270:
+br label %L16272
+L16271:
+br label %L16272
+L16272:
+%t48100 = phi i64 [ 16, %L16270 ], [ 8, %L16271 ]
+br label %L16269
+L16269:
+%t48101 = phi i64 [ 24, %L16267 ], [ %t48100, %L16272 ]
+%t48102 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 444, i64 %t48086, i64 %t48101, i64 0, i64 0, i64 0, i64 0)
+%t48103 = icmp slt i64 %t48102, 0
+br i1 %t48103, label %L16273, label %L16275
+L16273:
+ret i1 false
+L16275:
+%t48105 = ptrtoint ptr @.s48104 to i64
+%t48106 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48105, i64 12)
+br label %LSL48107
+LSL48107:
+br i1 %t48106, label %LSR48107, label %LSJ48107
+LSR48107:
+%t48109 = ptrtoint ptr @.s48108 to i64
+%t48110 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48109, i64 12)
+br label %LSJ48107
+LSJ48107:
+%t48111 = phi i1 [ false, %LSL48107 ], [ %t48110, %LSR48107 ]
+br label %LSL48112
+LSL48112:
+br i1 %t48111, label %LSR48112, label %LSJ48112
+LSR48112:
+%t48114 = ptrtoint ptr @.s48113 to i64
+%t48115 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48114, i64 12)
+br label %LSJ48112
+LSJ48112:
+%t48116 = phi i1 [ false, %LSL48112 ], [ %t48115, %LSR48112 ]
+br label %LSL48117
+LSL48117:
+br i1 %t48116, label %LSR48117, label %LSJ48117
+LSR48117:
+%t48119 = ptrtoint ptr @.s48118 to i64
+%t48120 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48119, i64 12)
+br label %LSJ48117
+LSJ48117:
+%t48121 = phi i1 [ false, %LSL48117 ], [ %t48120, %LSR48117 ]
+br label %LSL48122
+LSL48122:
+br i1 %t48121, label %LSR48122, label %LSJ48122
+LSR48122:
+%t48124 = ptrtoint ptr @.s48123 to i64
+%t48125 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48124, i64 12)
+br label %LSJ48122
+LSJ48122:
+%t48126 = phi i1 [ false, %LSL48122 ], [ %t48125, %LSR48122 ]
+br label %LSL48127
+LSL48127:
+br i1 %t48126, label %LSR48127, label %LSJ48127
+LSR48127:
+%t48129 = ptrtoint ptr @.s48128 to i64
+%t48130 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48129, i64 4)
+br label %LSJ48127
+LSJ48127:
+%t48131 = phi i1 [ false, %LSL48127 ], [ %t48130, %LSR48127 ]
+br label %LSL48132
+LSL48132:
+br i1 %t48131, label %LSR48132, label %LSJ48132
+LSR48132:
+%t48134 = ptrtoint ptr @.s48133 to i64
+%t48135 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48134, i64 12)
+br label %LSJ48132
+LSJ48132:
+%t48136 = phi i1 [ false, %LSL48132 ], [ %t48135, %LSR48132 ]
+br label %LSL48137
+LSL48137:
+br i1 %t48136, label %LSR48137, label %LSJ48137
+LSR48137:
+%t48139 = ptrtoint ptr @.s48138 to i64
+%t48140 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48139, i64 12)
+br label %LSJ48137
+LSJ48137:
+%t48141 = phi i1 [ false, %LSL48137 ], [ %t48140, %LSR48137 ]
+br label %LSL48142
+LSL48142:
+br i1 %t48141, label %LSR48142, label %LSJ48142
+LSR48142:
+%t48144 = ptrtoint ptr @.s48143 to i64
+%t48145 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48144, i64 12)
+br label %LSJ48142
+LSJ48142:
+%t48146 = phi i1 [ false, %LSL48142 ], [ %t48145, %LSR48142 ]
+br label %LSL48147
+LSL48147:
+br i1 %t48146, label %LSR48147, label %LSJ48147
+LSR48147:
+%t48149 = ptrtoint ptr @.s48148 to i64
+%t48150 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48149, i64 12)
+br label %LSJ48147
+LSJ48147:
+%t48151 = phi i1 [ false, %LSL48147 ], [ %t48150, %LSR48147 ]
+br label %LSL48152
+LSL48152:
+br i1 %t48151, label %LSR48152, label %LSJ48152
+LSR48152:
+%t48154 = ptrtoint ptr @.s48153 to i64
+%t48155 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48154, i64 12)
+br label %LSJ48152
+LSJ48152:
+%t48156 = phi i1 [ false, %LSL48152 ], [ %t48155, %LSR48152 ]
+br label %LSL48157
+LSL48157:
+br i1 %t48156, label %LSR48157, label %LSJ48157
+LSR48157:
+%t48159 = ptrtoint ptr @.s48158 to i64
+%t48160 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48159, i64 12)
+br label %LSJ48157
+LSJ48157:
+%t48161 = phi i1 [ false, %LSL48157 ], [ %t48160, %LSR48157 ]
+br label %LSL48162
+LSL48162:
+br i1 %t48161, label %LSR48162, label %LSJ48162
+LSR48162:
+%t48164 = ptrtoint ptr @.s48163 to i64
+%t48165 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48164, i64 12)
+br label %LSJ48162
+LSJ48162:
+%t48166 = phi i1 [ false, %LSL48162 ], [ %t48165, %LSR48162 ]
+br label %LSL48167
+LSL48167:
+br i1 %t48166, label %LSR48167, label %LSJ48167
+LSR48167:
+%t48169 = ptrtoint ptr @.s48168 to i64
+%t48170 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48169, i64 12)
+br label %LSJ48167
+LSJ48167:
+%t48171 = phi i1 [ false, %LSL48167 ], [ %t48170, %LSR48167 ]
+br label %LSL48172
+LSL48172:
+br i1 %t48171, label %LSR48172, label %LSJ48172
+LSR48172:
+%t48174 = ptrtoint ptr @.s48173 to i64
+%t48175 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48174, i64 8)
+br label %LSJ48172
+LSJ48172:
+%t48176 = phi i1 [ false, %LSL48172 ], [ %t48175, %LSR48172 ]
+br label %LSL48177
+LSL48177:
+br i1 %t48176, label %LSR48177, label %LSJ48177
+LSR48177:
+%t48179 = ptrtoint ptr @.s48178 to i64
+%t48180 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48179, i64 6)
+br label %LSJ48177
+LSJ48177:
+%t48181 = phi i1 [ false, %LSL48177 ], [ %t48180, %LSR48177 ]
+br label %LSL48182
+LSL48182:
+br i1 %t48181, label %LSR48182, label %LSJ48182
+LSR48182:
+%t48184 = ptrtoint ptr @.s48183 to i64
+%t48185 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %t48102, i64 %t48184, i64 4)
+br label %LSJ48182
+LSJ48182:
+%t48186 = phi i1 [ false, %LSL48182 ], [ %t48185, %LSR48182 ]
+br label %LSL48187
+LSL48187:
+br i1 %t48186, label %LSR48187, label %LSJ48187
+LSR48187:
+%t48188 = or i64 4, 2
+%t48189 = or i64 %t48188, 32768
+%t48190 = and i64 %t48085, %t48189
+%t48191 = call i1 @__mruntime_rt_gpu_host_resid__gh_render(i64 %t48102, i64 %t48190, i64 128)
+br label %LSJ48187
+LSJ48187:
+%t48192 = phi i1 [ false, %LSL48187 ], [ %t48191, %LSR48187 ]
+br label %LSL48193
+LSL48193:
+br i1 %t48192, label %LSR48193, label %LSJ48193
+LSR48193:
+%t48194 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 157, i64 38, i64 1, i64 0, i64 0, i64 0, i64 0)
+%t48195 = icmp eq i64 %t48194, 0
+br label %LSJ48193
+LSJ48193:
+%t48196 = phi i1 [ false, %LSL48193 ], [ %t48195, %LSR48193 ]
+br label %LSL48197
+LSL48197:
+br i1 %t48196, label %LSR48197, label %LSJ48197
+LSR48197:
+%t48198 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 446, i64 %t48102, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t48199 = icmp eq i64 %t48198, 0
+br label %LSJ48197
+LSJ48197:
+%t48200 = phi i1 [ false, %LSL48197 ], [ %t48199, %LSR48197 ]
+%t48201 = call i64 @sys_close(i64 %t48102)
+%t48202 = mul nsw i64 %t48201, 0
+%t48203 = call i64 @c_free(i64 %t48086)
+%t48204 = mul nsw i64 %t48203, 0
+%t48205 = add nsw i64 %t48202, %t48204
+%t48206 = icmp eq i64 %t48205, 0
+br label %LSL48207
+LSL48207:
+br i1 %t48206, label %LSR48207, label %LSJ48207
+LSR48207:
+br label %LSJ48207
+LSJ48207:
+%t48208 = phi i1 [ false, %LSL48207 ], [ %t48200, %LSR48207 ]
+ret i1 %t48208
+}
+define internal i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48209 = or i64 2097152, 524288
+%t48210 = call i64 @sys_open(i64 %p1, i64 %t48209, i64 0)
+%t48211 = icmp slt i64 %t48210, 0
+br i1 %t48211, label %L16276, label %L16278
+L16276:
+ret i1 true
+L16278:
+%t48212 = call i64 @xmalloc(i64 16)
+%t48213 = call i64 @st64(i64 %t48212, i64 %p2)
+%t48214 = add i64 %t48212, 8
+%t48215 = call i64 @st32(i64 %t48214, i64 %t48210)
+%t48216 = add i64 %t48213, %t48215
+%t48217 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 445, i64 %p0, i64 1, i64 %t48212, i64 0, i64 0, i64 0)
+%t48218 = call i64 @sys_close(i64 %t48210)
+%t48219 = mul nsw i64 %t48218, 0
+%t48220 = call i64 @c_free(i64 %t48212)
+%t48221 = mul nsw i64 %t48220, 0
+%t48222 = add nsw i64 %t48219, %t48221
+%t48223 = icmp eq i64 %t48222, 0
+br label %LSL48224
+LSL48224:
+br i1 %t48223, label %LSR48224, label %LSJ48224
+LSR48224:
+%t48225 = icmp eq i64 %t48217, 0
+br label %LSJ48224
+LSJ48224:
+%t48226 = phi i1 [ false, %LSL48224 ], [ %t48225, %LSR48224 ]
+ret i1 %t48226
+}
+define internal i1 @__mruntime_rt_gpu_host_resid__gh_render(i64 %p0, i64 %p1, i64 %p2) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48227 = icmp sge i64 %p2, 192
+br i1 %t48227, label %L16279, label %L16281
+L16279:
+ret i1 true
+L16281:
+%t48228 = call i64 @xmalloc(i64 32)
+%t48230 = ptrtoint ptr @.s48229 to i64
+%t48231 = call i64 @mcopy(i64 %t48228, i64 %t48230, i64 16)
+%t48232 = add i64 %t48228, 16
+%t48233 = sdiv i64 %p2, 100
+%t48234 = add nsw i64 48, %t48233
+%t48235 = call i64 @st8(i64 %t48232, i64 %t48234)
+%t48236 = add i64 %t48228, 17
+%t48237 = sdiv i64 %p2, 10
+%t48238 = srem i64 %t48237, 10
+%t48239 = add nsw i64 48, %t48238
+%t48240 = call i64 @st8(i64 %t48236, i64 %t48239)
+%t48241 = add i64 %t48235, %t48240
+%t48242 = add i64 %t48228, 18
+%t48243 = srem i64 %p2, 10
+%t48244 = add nsw i64 48, %t48243
+%t48245 = call i64 @st8(i64 %t48242, i64 %t48244)
+%t48246 = add i64 %t48241, %t48245
+%t48247 = add i64 %t48228, 19
+%t48248 = call i64 @st8(i64 %t48247, i64 0)
+%t48249 = add i64 %t48246, %t48248
+%t48250 = call i1 @__mruntime_rt_gpu_host_resid__gh_rule(i64 %p0, i64 %t48228, i64 %p1)
+%t48251 = call i64 @c_free(i64 %t48228)
+%t48252 = mul nsw i64 %t48251, 0
+%t48253 = icmp eq i64 %t48252, 0
+br label %LSL48254
+LSL48254:
+br i1 %t48253, label %LSR48254, label %LSJ48254
+LSR48254:
+br label %LSJ48254
+LSJ48254:
+%t48255 = phi i1 [ false, %LSL48254 ], [ %t48250, %LSR48254 ]
+br label %LSL48256
+LSL48256:
+br i1 %t48255, label %LSR48256, label %LSJ48256
+LSR48256:
+%t48257 = add nsw i64 %p2, 1
+%t48258 = call i1 @__mruntime_rt_gpu_host_resid__gh_render(i64 %p0, i64 %p1, i64 %t48257)
+br label %LSJ48256
+LSJ48256:
+%t48259 = phi i1 [ false, %LSL48256 ], [ %t48258, %LSR48256 ]
+ret i1 %t48259
+}
+define internal i64 @rt_foreign_lockdown(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48260 = call i64 @xmalloc(i64 4096)
+%t48261 = icmp ne i64 %p0, 0
+%t48262 = call i64 @__mruntime_rt_gpu_host_resid__gh_filter(i64 %t48260, i1 %t48261)
+%t48263 = call i64 @xmalloc(i64 16)
+%t48264 = call i64 @st64(i64 %t48263, i64 %t48262)
+%t48265 = add i64 %t48263, 8
+%t48266 = call i64 @st64(i64 %t48265, i64 %t48260)
+%t48267 = add i64 %t48264, %t48266
+%t48268 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 317, i64 1, i64 1, i64 %t48263, i64 0, i64 0, i64 0)
+%t48269 = icmp ne i64 %t48268, 0
+br i1 %t48269, label %L16282, label %L16284
+L16282:
+%t48270 = tail call i64 @native_child_exit(i64 126)
+ret i64 %t48270
+L16284:
+%t48271 = call i64 @c_free(i64 %t48260)
+%t48272 = mul nsw i64 %t48271, 0
+%t48273 = call i64 @c_free(i64 %t48263)
+%t48274 = mul nsw i64 %t48273, 0
+%t48275 = add nsw i64 %t48272, %t48274
+%t48276 = add nsw i64 %t48275, 1
+ret i64 %t48276
+}
+define hidden i8 @resid_foreign_lockdown(i64 %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%r = call i64 @rt_foreign_lockdown(i64 %a0)
+%rv = trunc i64 %r to i8
+ret i8 %rv
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_allow() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 2147418112
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_kill() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+ret i64 2147483648
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48277 = or i64 327680, %p0
+ret i64 %t48277
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_filter(i64 %p0, i1 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48278 = call i64 @bpf(i64 %p0, i64 0, i64 32, i64 0, i64 0, i64 4)
+%t48279 = call i1 @on_a64()
+br i1 %t48279, label %L16285, label %L16286
+L16285:
+br label %L16287
+L16286:
+br label %L16287
+L16287:
+%t48280 = phi i64 [ 3221225655, %L16285 ], [ 3221225534, %L16286 ]
+%t48281 = call i64 @bpf(i64 %p0, i64 1, i64 21, i64 1, i64 0, i64 %t48280)
+%t48282 = add i64 %t48278, %t48281
+%t48283 = call i64 @__mruntime_rt_gpu_host_resid__gh_kill()
+%t48284 = call i64 @bpf(i64 %p0, i64 2, i64 6, i64 0, i64 0, i64 %t48283)
+%t48285 = add i64 %t48282, %t48284
+%t48286 = call i64 @bpf(i64 %p0, i64 3, i64 32, i64 0, i64 0, i64 0)
+%t48287 = call i64 @bpf(i64 %p0, i64 4, i64 53, i64 0, i64 1, i64 1073741824)
+%t48288 = add i64 %t48286, %t48287
+%t48289 = call i64 @__mruntime_rt_gpu_host_resid__gh_kill()
+%t48290 = call i64 @bpf(i64 %p0, i64 5, i64 6, i64 0, i64 0, i64 %t48289)
+%t48291 = add i64 %t48288, %t48290
+%t48292 = call i64 @__mruntime_rt_gpu_host_resid__gh_always()
+%t48293 = call i64 @__mruntime_rt_gpu_host_resid__gh_allow()
+%t48294 = call i64 @__mruntime_rt_gpu_host_resid__gh_each(i64 %p0, i64 6, i64 %t48292, i64 0, i64 39, i64 %t48293)
+%t48295 = ptrtoint ptr @rtt.163621 to i64
+%t48296 = call i64 @__mruntime_rt_gpu_host_resid__gh_on3(i64 %p0, i64 %t48294, i64 %t48295, i64 0, i64 6)
+%t48297 = ptrtoint ptr @rtt.163633 to i64
+%t48298 = call i64 @__mruntime_rt_gpu_host_resid__gh_kill()
+%t48299 = call i64 @__mruntime_rt_gpu_host_resid__gh_arg(i64 %p0, i64 %t48296, i64 56, i64 0, i64 %t48297, i64 1, i64 %t48298)
+%t48300 = call i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 38)
+%t48301 = call i64 @__mruntime_rt_gpu_host_resid__gh_one(i64 %p0, i64 %t48299, i64 435, i64 %t48300)
+%t48302 = ptrtoint ptr @rtt.163658 to i64
+%t48303 = call i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 1)
+%t48304 = call i64 @__mruntime_rt_gpu_host_resid__gh_arg(i64 %p0, i64 %t48301, i64 72, i64 1, i64 %t48302, i64 6, i64 %t48303)
+%t48305 = ptrtoint ptr @rtt.163679 to i64
+%t48306 = call i64 @__mruntime_rt_gpu_host_resid__gh_arg(i64 %p0, i64 %t48304, i64 157, i64 0, i64 %t48305, i64 9, i64 0)
+%t48307 = call i64 @__mruntime_rt_gpu_host_resid__gh_self()
+%t48308 = call i64 @__mruntime_rt_gpu_host_resid__gh_kill()
+%t48309 = call i64 @__mruntime_rt_gpu_host_resid__gh_arg(i64 %p0, i64 %t48306, i64 234, i64 0, i64 %t48307, i64 1, i64 %t48308)
+%t48310 = call i64 @__mruntime_rt_gpu_host_resid__gh_exec(i64 %p0, i64 %t48309, i64 9, i1 %p1)
+%t48311 = call i64 @__mruntime_rt_gpu_host_resid__gh_exec(i64 %p0, i64 %t48310, i64 10, i1 %p1)
+br i1 %p1, label %L16288, label %L16289
+L16288:
+br label %L16290
+L16289:
+%t48312 = call i64 @__mruntime_rt_gpu_host_resid__gh_ioctl(i64 %p0, i64 %t48311)
+br label %L16290
+L16290:
+%t48313 = phi i64 [ %t48311, %L16288 ], [ %t48312, %L16289 ]
+%t48314 = call i64 @__mruntime_rt_gpu_host_resid__gh_never()
+%t48315 = call i64 @__mruntime_rt_gpu_host_resid__gh_kill()
+%t48316 = call i64 @__mruntime_rt_gpu_host_resid__gh_each(i64 %p0, i64 %t48313, i64 %t48314, i64 0, i64 69, i64 %t48315)
+%t48317 = call i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 1)
+%t48318 = call i64 @bpf(i64 %p0, i64 %t48316, i64 6, i64 0, i64 0, i64 %t48317)
+%t48319 = mul nsw i64 %t48318, 0
+%t48320 = add nsw i64 %t48319, %t48316
+%t48321 = add i64 %t48320, 1
+ret i64 %t48321
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_always() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48322 = ptrtoint ptr @rtt.163782 to i64
+ret i64 %t48322
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_never() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48323 = ptrtoint ptr @rtt.163857 to i64
+ret i64 %t48323
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_self() "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48324 = call i64 @xmalloc(i64 8)
+%t48325 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 39, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+%t48326 = call i64 @st64(i64 %t48324, i64 %t48325)
+%t48327 = mul nsw i64 %t48326, 0
+%t48328 = add nsw i64 %t48327, %t48324
+ret i64 %t48328
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_nr(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48329 = add i64 0, %p0
+%t48330 = icmp slt i64 %t48329, 0
+br i1 %t48330, label %L16291, label %L16292
+L16291:
+br label %L16293
+L16292:
+br label %L16293
+L16293:
+%t48331 = phi i64 [ 4294967295, %L16291 ], [ %t48329, %L16292 ]
+ret i64 %t48331
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_one(i64 %p0, i64 %p1, i64 %p2, i64 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48332 = call i64 @__mruntime_rt_gpu_host_resid__gh_nr(i64 %p2)
+%t48333 = call i64 @bpf(i64 %p0, i64 %p1, i64 21, i64 0, i64 1, i64 %t48332)
+%t48334 = mul nsw i64 %t48333, 0
+%t48335 = add i64 %p1, 1
+%t48336 = call i64 @bpf(i64 %p0, i64 %t48335, i64 6, i64 0, i64 0, i64 %p3)
+%t48337 = mul nsw i64 %t48336, 0
+%t48338 = add nsw i64 %t48334, %t48337
+%t48339 = add nsw i64 %t48338, %p1
+%t48340 = add i64 %t48339, 2
+ret i64 %t48340
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_each(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in, i64 %p4.in, i64 %p5.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %t48345, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %t48346, %tco.s0 ]
+%p4 = phi i64 [ %p4.in, %entry ], [ %p4, %tco.s0 ]
+%p5 = phi i64 [ %p5.in, %entry ], [ %p5, %tco.s0 ]
+%t48341 = icmp sge i64 %p3, %p4
+br i1 %t48341, label %L16294, label %L16296
+L16294:
+ret i64 %p1
+L16296:
+%t48342 = mul i64 %p3, 8
+%t48343 = add i64 %p2, %t48342
+%t48344 = call i64 @ld64(i64 %t48343)
+%t48345 = call i64 @__mruntime_rt_gpu_host_resid__gh_one(i64 %p0, i64 %p1, i64 %t48344, i64 %p5)
+%t48346 = add nsw i64 %p3, 1
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_on3(i64 %p0.in, i64 %p1.in, i64 %p2.in, i64 %p3.in, i64 %p4.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %t48354, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%p3 = phi i64 [ %p3.in, %entry ], [ %t48355, %tco.s0 ]
+%p4 = phi i64 [ %p4.in, %entry ], [ %p4, %tco.s0 ]
+%t48348 = icmp sge i64 %p3, %p4
+br i1 %t48348, label %L16297, label %L16299
+L16297:
+ret i64 %p1
+L16299:
+%t48349 = mul i64 %p3, 8
+%t48350 = add i64 %p2, %t48349
+%t48351 = call i64 @ld64(i64 %t48350)
+%t48352 = ptrtoint ptr @rtt.164010 to i64
+%t48353 = call i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 1)
+%t48354 = call i64 @__mruntime_rt_gpu_host_resid__gh_arg(i64 %p0, i64 %p1, i64 %t48351, i64 0, i64 %t48352, i64 1, i64 %t48353)
+%t48355 = add nsw i64 %p3, 1
+br label %tco.s0
+tco.s0:
+br label %tco.head
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_arg(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %p5, i64 %p6) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48357 = icmp eq i64 %p6, 0
+br i1 %t48357, label %L16300, label %L16301
+L16300:
+br label %L16302
+L16301:
+br label %L16302
+L16302:
+%t48358 = phi i64 [ 4, %L16300 ], [ 2, %L16301 ]
+%t48359 = add i64 %p5, %t48358
+%t48360 = add i64 %t48359, 1
+%t48361 = call i64 @__mruntime_rt_gpu_host_resid__gh_nr(i64 %p2)
+%t48362 = call i64 @bpf(i64 %p0, i64 %p1, i64 21, i64 0, i64 %t48360, i64 %t48361)
+%t48363 = add i64 %p1, 1
+%t48364 = mul i64 %p3, 8
+%t48365 = add i64 16, %t48364
+%t48366 = call i64 @bpf(i64 %p0, i64 %t48363, i64 32, i64 0, i64 0, i64 %t48365)
+%t48367 = add i64 %t48362, %t48366
+%t48368 = add i64 %p1, 2
+%t48369 = call i64 @__mruntime_rt_gpu_host_resid__gh_vals(i64 %p0, i64 %t48368, i64 %p4, i64 0, i64 %p5, i64 %t48358)
+%t48370 = add i64 %t48367, %t48369
+%t48371 = add i64 %p1, 2
+%t48372 = add i64 %t48371, %p5
+%t48373 = icmp eq i64 %p6, 0
+br i1 %t48373, label %L16303, label %L16304
+L16303:
+%t48374 = call i64 @bpf(i64 %p0, i64 %t48372, i64 21, i64 0, i64 1, i64 1398164801)
+%t48375 = add i64 %t48372, 1
+%t48376 = call i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 1)
+%t48377 = call i64 @bpf(i64 %p0, i64 %t48375, i64 6, i64 0, i64 0, i64 %t48376)
+%t48378 = add i64 %t48374, %t48377
+%t48379 = add i64 %t48372, 2
+%t48380 = call i64 @__mruntime_rt_gpu_host_resid__gh_kill()
+%t48381 = call i64 @bpf(i64 %p0, i64 %t48379, i64 6, i64 0, i64 0, i64 %t48380)
+%t48382 = add i64 %t48378, %t48381
+br label %L16305
+L16304:
+%t48383 = call i64 @bpf(i64 %p0, i64 %t48372, i64 6, i64 0, i64 0, i64 %p6)
+br label %L16305
+L16305:
+%t48384 = phi i64 [ %t48382, %L16303 ], [ %t48383, %L16304 ]
+%t48385 = add i64 %t48372, %t48358
+%t48386 = sub i64 %t48385, 1
+%t48387 = call i64 @__mruntime_rt_gpu_host_resid__gh_allow()
+%t48388 = call i64 @bpf(i64 %p0, i64 %t48386, i64 6, i64 0, i64 0, i64 %t48387)
+%t48389 = mul nsw i64 %t48388, 0
+%t48390 = add nsw i64 %t48389, %t48372
+%t48391 = add i64 %t48390, %t48358
+ret i64 %t48391
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_vals(i64 %p0, i64 %p1, i64 %p2, i64 %p3, i64 %p4, i64 %p5) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48392 = icmp sge i64 %p3, %p4
+br i1 %t48392, label %L16306, label %L16308
+L16306:
+ret i64 0
+L16308:
+%t48393 = add i64 %p1, %p3
+%t48394 = sub i64 %p4, %p3
+%t48395 = sub i64 %t48394, 1
+%t48396 = add i64 %t48395, %p5
+%t48397 = sub i64 %t48396, 1
+%t48398 = mul i64 %p3, 8
+%t48399 = add i64 %p2, %t48398
+%t48400 = call i64 @ld64(i64 %t48399)
+%t48401 = and i64 %t48400, 4294967295
+%t48402 = call i64 @bpf(i64 %p0, i64 %t48393, i64 21, i64 %t48397, i64 0, i64 %t48401)
+%t48403 = add nsw i64 %p3, 1
+%t48404 = call i64 @__mruntime_rt_gpu_host_resid__gh_vals(i64 %p0, i64 %p1, i64 %p2, i64 %t48403, i64 %p4, i64 %p5)
+%t48405 = add i64 %t48402, %t48404
+ret i64 %t48405
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_exec(i64 %p0, i64 %p1, i64 %p2, i1 %p3) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br i1 %p3, label %L16309, label %L16311
+L16309:
+%t48406 = call i64 @__mruntime_rt_gpu_host_resid__gh_allow()
+%t48407 = call i64 @__mruntime_rt_gpu_host_resid__gh_one(i64 %p0, i64 %p1, i64 %p2, i64 %t48406)
+ret i64 %t48407
+L16311:
+%t48408 = call i64 @__mruntime_rt_gpu_host_resid__gh_nr(i64 %p2)
+%t48409 = call i64 @bpf(i64 %p0, i64 %p1, i64 21, i64 0, i64 4, i64 %t48408)
+%t48410 = add i64 %p1, 1
+%t48411 = call i64 @bpf(i64 %p0, i64 %t48410, i64 32, i64 0, i64 0, i64 32)
+%t48412 = add i64 %t48409, %t48411
+%t48413 = add i64 %p1, 2
+%t48414 = call i64 @bpf(i64 %p0, i64 %t48413, i64 69, i64 0, i64 1, i64 4)
+%t48415 = add i64 %t48412, %t48414
+%t48416 = add i64 %p1, 3
+%t48417 = call i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 1)
+%t48418 = call i64 @bpf(i64 %p0, i64 %t48416, i64 6, i64 0, i64 0, i64 %t48417)
+%t48419 = mul nsw i64 %t48418, 0
+%t48420 = add i64 %p1, 4
+%t48421 = call i64 @__mruntime_rt_gpu_host_resid__gh_allow()
+%t48422 = call i64 @bpf(i64 %p0, i64 %t48420, i64 6, i64 0, i64 0, i64 %t48421)
+%t48423 = mul nsw i64 %t48422, 0
+%t48424 = add nsw i64 %t48419, %t48423
+%t48425 = add nsw i64 %t48424, %p1
+%t48426 = add i64 %t48425, 5
+ret i64 %t48426
+}
+define internal i64 @__mruntime_rt_gpu_host_resid__gh_ioctl(i64 %p0, i64 %p1) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48427 = call i64 @__mruntime_rt_gpu_host_resid__gh_nr(i64 16)
+%t48428 = call i64 @bpf(i64 %p0, i64 %p1, i64 21, i64 0, i64 7, i64 %t48427)
+%t48429 = add i64 %p1, 1
+%t48430 = call i64 @bpf(i64 %p0, i64 %t48429, i64 32, i64 0, i64 0, i64 24)
+%t48431 = add i64 %t48428, %t48430
+%t48432 = add i64 %p1, 2
+%t48433 = call i64 @bpf(i64 %p0, i64 %t48432, i64 84, i64 0, i64 0, i64 65280)
+%t48434 = add i64 %t48431, %t48433
+%t48435 = add i64 %p1, 3
+%t48436 = call i64 @bpf(i64 %p0, i64 %t48435, i64 21, i64 3, i64 0, i64 25600)
+%t48437 = add i64 %p1, 4
+%t48438 = call i64 @bpf(i64 %p0, i64 %t48437, i64 21, i64 2, i64 0, i64 25088)
+%t48439 = add i64 %t48436, %t48438
+%t48440 = add i64 %p1, 5
+%t48441 = call i64 @bpf(i64 %p0, i64 %t48440, i64 21, i64 1, i64 0, i64 15872)
+%t48442 = add i64 %t48439, %t48441
+%t48443 = add i64 %p1, 6
+%t48444 = call i64 @__mruntime_rt_gpu_host_resid__gh_errno(i64 1)
+%t48445 = call i64 @bpf(i64 %p0, i64 %t48443, i64 6, i64 0, i64 0, i64 %t48444)
+%t48446 = mul nsw i64 %t48445, 0
+%t48447 = add i64 %p1, 7
+%t48448 = call i64 @__mruntime_rt_gpu_host_resid__gh_allow()
+%t48449 = call i64 @bpf(i64 %p0, i64 %t48447, i64 6, i64 0, i64 0, i64 %t48448)
+%t48450 = mul nsw i64 %t48449, 0
+%t48451 = add nsw i64 %t48446, %t48450
+%t48452 = add nsw i64 %t48451, %p1
+%t48453 = add i64 %t48452, 8
+ret i64 %t48453
+}
+define internal i64 @rt_foreign_recv(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48454 = icmp sle i64 %p0, 0
+br label %LSL48455
+LSL48455:
+br i1 %t48454, label %LSJ48455, label %LSR48455
+LSR48455:
+%t48456 = icmp sgt i64 %p0, 67108864
+br label %LSJ48455
+LSJ48455:
+%t48457 = phi i1 [ true, %LSL48455 ], [ %t48456, %LSR48455 ]
+br i1 %t48457, label %L16312, label %L16314
+L16312:
+%t48458 = sub nsw i64 0, 1
+%t48459 = call i64 @bl_hdr(i64 0, i64 %t48458, i64 0, i64 4)
+ret i64 %t48459
+L16314:
+%t48460 = call i64 @bl_flat_new(i64 %p0, i64 4)
+%t48461 = add i64 %t48460, 24
+%t48462 = call i64 @__mruntime_rt_gpu_host_resid__gh_recv(i64 %t48461, i64 0, i64 %p0)
+%t48463 = icmp sle i64 %t48462, 0
+br i1 %t48463, label %L16315, label %L16317
+L16315:
+%t48464 = sub nsw i64 0, 1
+%t48465 = call i64 @bl_hdr(i64 0, i64 %t48464, i64 0, i64 4)
+ret i64 %t48465
+L16317:
+%t48466 = call i64 @st64(i64 %t48460, i64 %p0)
+%t48467 = add i64 %t48460, 16
+%t48468 = call i64 @st64(i64 %t48467, i64 %p0)
+%t48469 = add i64 %t48466, %t48468
+%t48470 = sub nsw i64 0, 1
+%t48471 = call i64 @bl_hdr(i64 %p0, i64 %t48470, i64 %t48460, i64 4)
+ret i64 %t48471
+}
+define hidden ptr @resid_foreign_recv(i64 %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%r = call i64 @rt_foreign_recv(i64 %a0)
+%rv = inttoptr i64 %r to ptr
+ret ptr %rv
+}
+define internal i64 @rt_foreign_send(i64 %p0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%t48472 = call i64 @lcount(i64 %p0)
+%t48473 = icmp sgt i64 %t48472, 0
+br label %LSL48474
+LSL48474:
+br i1 %t48473, label %LSR48474, label %LSJ48474
+LSR48474:
+%t48475 = call i1 @lbytes(i64 %p0)
+%t48476 = xor i1 %t48475, true
+br label %LSJ48474
+LSJ48474:
+%t48477 = phi i1 [ false, %LSL48474 ], [ %t48476, %LSR48474 ]
+br i1 %t48477, label %L16318, label %L16320
+L16318:
+ret i64 0
+L16320:
+%t48478 = icmp eq i64 %t48472, 0
+br label %LSL48479
+LSL48479:
+br i1 %t48478, label %LSJ48479, label %LSR48479
+LSR48479:
+%t48480 = call i64 @bl_data(i64 %p0)
+%t48481 = call i1 @__mruntime_rt_gpu_host_resid__gh_send(i64 %t48480, i64 0, i64 %t48472)
+br label %LSJ48479
+LSJ48479:
+%t48482 = phi i1 [ true, %LSL48479 ], [ %t48481, %LSR48479 ]
+br i1 %t48482, label %L16321, label %L16322
+L16321:
+br label %L16323
+L16322:
+br label %L16323
+L16323:
+%t48483 = phi i64 [ 1, %L16321 ], [ 0, %L16322 ]
+ret i64 %t48483
+}
+define hidden i8 @resid_foreign_send(ptr %a0) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+%x0i = ptrtoint ptr %a0 to i64
+%r = call i64 @rt_foreign_send(i64 %x0i)
+%rv = trunc i64 %r to i8
+ret i8 %rv
+}
+define internal i1 @__mruntime_rt_gpu_host_resid__gh_send(i64 %p0.in, i64 %p1.in, i64 %p2.in) "target-features"="+aes,+pclmul,+sse2,+ssse3,+sse4.1" "probe-stack"="inline-asm" {
+entry:
+br label %tco.head
+tco.head:
+%p0 = phi i64 [ %p0.in, %entry ], [ %p0, %tco.s0 ]
+%p1 = phi i64 [ %p1.in, %entry ], [ %p1, %tco.s0 ]
+%p2 = phi i64 [ %p2.in, %entry ], [ %p2, %tco.s0 ]
+%t48484 = icmp sge i64 %p1, %p2
+br i1 %t48484, label %L16324, label %L16326
+L16324:
+ret i1 true
+L16326:
+%t48485 = add i64 %p0, %p1
+%t48486 = sub i64 %p2, %p1
+%t48487 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 44, i64 3, i64 %t48485, i64 %t48486, i64 16384, i64 0, i64 0)
+%t48488 = sub nsw i64 0, 4
+%t48489 = icmp eq i64 %t48487, %t48488
+br i1 %t48489, label %L16327, label %L16329
+L16327:
+br label %tco.s0
+tco.s0:
+br label %tco.head
+L16329:
+%t48491 = icmp sgt i64 %t48487, 0
+br label %LSL48492
+LSL48492:
+br i1 %t48491, label %LSR48492, label %LSJ48492
+LSR48492:
+%t48493 = add i64 %p1, %t48487
+%t48494 = call i1 @__mruntime_rt_gpu_host_resid__gh_send(i64 %p0, i64 %t48493, i64 %p2)
+br label %LSJ48492
+LSJ48492:
+%t48495 = phi i1 [ false, %LSL48492 ], [ %t48494, %LSR48492 ]
+ret i1 %t48495
 }
 @rtg.rt_heap = internal thread_local(localexec) global [448 x i8] zeroinitializer, align 16
 @rtg.rt_secret_unlocked = internal global [8 x i8] zeroinitializer, align 16
@@ -105542,6 +108804,22 @@ entry:
 @.s45637 = private unnamed_addr constant [2 x i8] c".\00"
 @rtg.fio_ua = internal thread_local(localexec) global [144 x i8] zeroinitializer, align 16
 @rtg.fio_uc = internal thread_local(localexec) global [144 x i8] zeroinitializer, align 16
+@rtg.rt_gpu_launch = internal global [32 x i8] zeroinitializer, align 16
+@rtg.gl_got = internal thread_local(localexec) global [16 x i8] zeroinitializer, align 16
+@rtg.gl_msg = internal thread_local(localexec) global [160 x i8] zeroinitializer, align 16
+@rtg.gl_out = internal thread_local(localexec) global [96 x i8] zeroinitializer, align 16
+@rtg.gl_sv = internal thread_local(localexec) global [16 x i8] zeroinitializer, align 16
+@.s46093 = private unnamed_addr constant [36 x i8] c"VK_LOADER_LAYERS_DISABLE=~implicit~\00"
+@.s46096 = private unnamed_addr constant [31 x i8] c"MESA_SHADER_CACHE_DISABLE=true\00"
+@.s46098 = private unnamed_addr constant [9 x i8] c"LC_ALL=C\00"
+@.s46183 = private unnamed_addr constant [15 x i8] c"resid-gpu-host\00"
+@.s46192 = private unnamed_addr constant [2 x i8] c"/\00"
+@rtg.gl_poll = internal thread_local(localexec) global [128 x i8] zeroinitializer, align 16
+@.s46396 = private unnamed_addr constant [15 x i8] c"/proc/self/exe\00"
+@.s46406 = private unnamed_addr constant [16 x i8] c"/resid-gpu-host\00"
+@.s46494 = private unnamed_addr constant [15 x i8] c"resid-gpu-host\00"
+@.s46501 = private unnamed_addr constant [15 x i8] c"resid-gpu-host\00"
+@.s46666 = private unnamed_addr constant [1 x i8] c"\00"
 declare i64 @getauxval(i64)
 declare i32 @fork()
 declare i32 @pthread_attr_init(ptr)
@@ -105554,9 +108832,36 @@ declare ptr @dlopen(ptr, i32)
 declare ptr @dlsym(ptr, ptr)
 @rtg.rt_foreign_tab = internal global [16 x i8] zeroinitializer, align 16
 @rtg.rt_foreign = internal global [64 x i8] zeroinitializer, align 16
-@.s46157 = private unnamed_addr constant [13 x i8] c"ptr(ptr,ptr)\00"
-@.s46857 = private unnamed_addr constant [15 x i8] c"resid: abort: \00"
-@.s46864 = private unnamed_addr constant [28 x i8] c" wrote outside its buffers\0A\00"
+@.s47183 = private unnamed_addr constant [13 x i8] c"ptr(ptr,ptr)\00"
+@.s47883 = private unnamed_addr constant [15 x i8] c"resid: abort: \00"
+@.s47890 = private unnamed_addr constant [28 x i8] c" wrote outside its buffers\0A\00"
+@.s47964 = private unnamed_addr constant [15 x i8] c"resid-gpu-host\00"
+@rtg.gh_msg = internal thread_local(localexec) global [128 x i8] zeroinitializer, align 16
+@.s48104 = private unnamed_addr constant [9 x i8] c"/usr/lib\00"
+@.s48108 = private unnamed_addr constant [11 x i8] c"/usr/lib64\00"
+@.s48113 = private unnamed_addr constant [5 x i8] c"/lib\00"
+@.s48118 = private unnamed_addr constant [7 x i8] c"/lib64\00"
+@.s48123 = private unnamed_addr constant [15 x i8] c"/usr/local/lib\00"
+@.s48128 = private unnamed_addr constant [17 x i8] c"/etc/ld.so.cache\00"
+@.s48133 = private unnamed_addr constant [12 x i8] c"/etc/vulkan\00"
+@.s48138 = private unnamed_addr constant [18 x i8] c"/usr/share/vulkan\00"
+@.s48143 = private unnamed_addr constant [24 x i8] c"/usr/local/share/vulkan\00"
+@.s48148 = private unnamed_addr constant [19 x i8] c"/usr/share/drirc.d\00"
+@.s48153 = private unnamed_addr constant [18 x i8] c"/usr/share/libdrm\00"
+@.s48158 = private unnamed_addr constant [13 x i8] c"/sys/devices\00"
+@.s48163 = private unnamed_addr constant [15 x i8] c"/sys/class/drm\00"
+@.s48168 = private unnamed_addr constant [14 x i8] c"/sys/dev/char\00"
+@.s48173 = private unnamed_addr constant [9 x i8] c"/dev/dri\00"
+@.s48178 = private unnamed_addr constant [10 x i8] c"/dev/null\00"
+@.s48183 = private unnamed_addr constant [13 x i8] c"/dev/urandom\00"
+@.s48229 = private unnamed_addr constant [17 x i8] c"/dev/dri/renderD\00"
+@rtt.163621 = private unnamed_addr constant [6 x i64] [i64 0, i64 1, i64 47, i64 46, i64 45, i64 44], align 16
+@rtt.163633 = private unnamed_addr constant [1 x i64] [i64 4001536], align 16
+@rtt.163658 = private unnamed_addr constant [6 x i64] [i64 0, i64 1, i64 2, i64 3, i64 1030, i64 1034], align 16
+@rtt.163679 = private unnamed_addr constant [9 x i64] [i64 2, i64 3, i64 15, i64 16, i64 21, i64 25, i64 30, i64 39, i64 42], align 16
+@rtt.163782 = private unnamed_addr constant [39 x i64] [i64 202, i64 24, i64 28, i64 11, i64 12, i64 25, i64 3, i64 186, i64 39, i64 14, i64 15, i64 13, i64 131, i64 273, i64 334, i64 35, i64 230, i64 228, i64 96, i64 7, i64 271, i64 60, i64 231, i64 77, i64 5, i64 8, i64 204, i64 309, i64 219, i64 99, i64 318, i64 324, i64 449, i64 290, i64 26, i64 102, i64 104, i64 107, i64 108], align 16
+@rtt.163857 = private unnamed_addr constant [69 x i64] [i64 59, i64 322, i64 57, i64 58, i64 101, i64 310, i64 311, i64 62, i64 200, i64 129, i64 297, i64 424, i64 434, i64 438, i64 440, i64 448, i64 41, i64 53, i64 42, i64 49, i64 50, i64 43, i64 288, i64 321, i64 298, i64 323, i64 425, i64 426, i64 427, i64 165, i64 166, i64 155, i64 161, i64 272, i64 308, i64 428, i64 429, i64 430, i64 431, i64 432, i64 433, i64 442, i64 188, i64 189, i64 190, i64 191, i64 192, i64 193, i64 194, i64 195, i64 196, i64 197, i64 198, i64 199, i64 317, i64 126, i64 105, i64 106, i64 113, i64 114, i64 117, i64 119, i64 175, i64 313, i64 176, i64 246, i64 248, i64 249, i64 250], align 16
+@rtt.164010 = private unnamed_addr constant [1 x i64] [i64 3], align 16
 define hidden i32 @resid_setjmp(ptr) naked noinline nounwind {
   call void asm sideeffect "mov %rbx, (%rdi)\0Amov %rbp, 8(%rdi)\0Amov %r12, 16(%rdi)\0Amov %r13, 24(%rdi)\0Amov %r14, 32(%rdi)\0Amov %r15, 40(%rdi)\0Alea 8(%rsp), %rdx\0Amov %rdx, 48(%rdi)\0Amov (%rsp), %rdx\0Amov %rdx, 56(%rdi)\0Axor %eax, %eax\0Aret", "~{memory}"()
   unreachable
