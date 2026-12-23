@@ -4,3 +4,4 @@
 // (hosted.resid) in place of host_none.resid's stand-ins.
 import "rt_all.resid";
 import "hosted.resid";
+import "foreign.resid";

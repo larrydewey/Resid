@@ -1,0 +1,145 @@
+// The generated Vulkan bindings against a real driver: an instance, a
+// device, a buffer the GPU fills and an image it clears, read back through
+// a mapping, and what the bindings refuse.
+import "foreign.resid";
+import "vk_types.resid";
+import "vk_commands.resid";
+
+Str why(ForeignError e) { return e.what + ": " + e.why; }
+Str one(Result(Handle, ForeignError) r) { return match (r) { Ok(_) => "made", Err(e) => why(e) }; }
+
+Int find_type(List(VkMemoryType) ts, Int bits, Int want, Int i) {
+    if (i >= ts.len()) { return -1; }
+    return if (((bits >> i) & 1) == 1 && (ts[i].property_flags & want) == want) { i } else { find_type(ts, bits, want, i + 1) };
+}
+
+VkImageMemoryBarrier2 barrier(Handle image, Int from, Int to) {
+    return VkImageMemoryBarrier2 {.src_stage_mask = vk_pipeline_stage_2_all_commands_bit(), .src_access_mask = vk_access_2_memory_write_bit(), .dst_stage_mask = vk_pipeline_stage_2_all_commands_bit(),
+        .dst_access_mask = vk_access_2_memory_read_bit() | vk_access_2_memory_write_bit(), .old_layout = from, .new_layout = to, .src_queue_family_index = 4294967295, .dst_queue_family_index = 4294967295,
+        .image = image, .subresource_range = whole()};
+}
+
+VkImageSubresourceRange whole() { return VkImageSubresourceRange {.aspect_mask = vk_image_aspect_color_bit(), .base_mip_level = 0, .level_count = 1, .base_array_layer = 0, .layer_count = 1}; }
+
+VkDependencyInfo images(List(VkImageMemoryBarrier2) bs) { return VkDependencyInfo {.dependency_flags = 0, .memory_barriers = [], .buffer_memory_barriers = [], .image_memory_barriers = bs}; }
+
+VkBufferCreateInfo buffer(Int size, Int usage, Int sharing) { return VkBufferCreateInfo {.flags = 0, .size = size, .usage = usage, .sharing_mode = sharing, .queue_family_indices = []}; }
+
+VkDeviceCreateInfo devinfo(List(VkDeviceCreateInfoNext) next) {
+    VkDeviceQueueCreateInfo q = VkDeviceQueueCreateInfo {.flags = 0, .queue_family_index = 0, .queue_priorities = [1.0]};
+    return VkDeviceCreateInfo {.next = next, .flags = 0, .queue_create_infos = [q], .enabled_layer_names = [], .enabled_extension_names = [], .enabled_features = None};
+}
+
+VkImageCreateInfo image(Int format) {
+    return VkImageCreateInfo {.flags = 0, .image_type = vk_image_type_2d(), .format = format, .extent = VkExtent3D {.width = 16, .height = 16, .depth = 1}, .mip_levels = 1, .array_layers = 1,
+        .samples = vk_sample_count_1_bit(), .tiling = vk_image_tiling_optimal(), .usage = vk_image_usage_transfer_src_bit() | vk_image_usage_transfer_dst_bit(), .sharing_mode = vk_sharing_mode_exclusive(), .queue_family_indices = [], .initial_layout = vk_image_layout_undefined()};
+}
+
+VkSemaphoreWaitInfo no_semaphores() { return VkSemaphoreWaitInfo {.flags = 0, .semaphores = [], .values = []}; }
+
+@requires(foreign)
+Result(Handle, ForeignError) wait_for(VkDeviceFns d, Handle dev, VkSemaphoreWaitInfo w) {
+    Int _n = vk_wait_semaphores(d, dev, w, 0)?;
+    return Ok(no_handle());
+}
+
+@requires(foreign)
+Result(Int, ForeignError) run(Str path) {
+    VkGlobalFns g = vk_open(path)?;
+    Int v = vk_enumerate_instance_version(g)?;
+    List(VkExtensionProperties) xs = vk_enumerate_instance_extension_properties(g, "")?;
+    println(f"version 1.3 or later {v >= 4206592}, extensions {xs.len() > 0}, named {str_starts_with(xs[0].extension_name, "VK_")}");
+    VkApplicationInfo app = VkApplicationInfo {.application_name = "resid", .application_version = 1, .engine_name = "", .engine_version = 0, .api_version = 4206592};
+    println(match (vk_create_instance(g, VkInstanceCreateInfo {.flags = 0, .application_info = Some(app), .enabled_layer_names = [], .enabled_extension_names = ["VK_no_such"]})) { Ok(_) => "made", Err(e) => why(e) });
+    Handle inst = vk_create_instance(g, VkInstanceCreateInfo {.flags = 0, .application_info = Some(app), .enabled_layer_names = [], .enabled_extension_names = []})?;
+    VkInstanceFns i = vk_instance_fns(g, inst);
+    List(Handle) ps = vk_enumerate_physical_devices(i, inst)?;
+    Handle p = ps[0];
+    println(f"asked again, the same: {(vk_enumerate_physical_devices(i, inst)?)[0].id == p.id}");
+    VkPhysicalDeviceProperties pp = vk_get_physical_device_properties(i, p)?;
+    println(f"a name {str_len(pp.device_name) > 0}, images of {pp.limits.max_image_dimension2_d >= 4096}, {pp.limits.max_compute_work_group_count.len()} counts");
+    VkGetPhysicalDeviceFeatures2Out f = vk_get_physical_device_features2(i, p)?;
+    println(f"timeline {f.physical_device_vulkan12_features.timeline_semaphore}, sync2 {f.physical_device_vulkan13_features.synchronization2}, robust {f.physical_device_features2.features.robust_buffer_access}");
+    println(f"device extensions {(vk_enumerate_device_extension_properties(i, p, "")?).len() > 10}");
+    List(VkQueueFamilyProperties) qs = vk_get_physical_device_queue_family_properties(i, p)?;
+    println(f"a graphics queue {(qs[0].queue_flags & vk_queue_graphics_bit()) != 0}");
+
+    VkPhysicalDeviceVulkan12Features f12 = physical_device_vulkan12_features_of(["timelineSemaphore"])?;
+    VkPhysicalDeviceVulkan13Features f13 = physical_device_vulkan13_features_of(["synchronization2"])?;
+    println(match (physical_device_vulkan13_features_of(["syncronization2"])) { Ok(_) => "taken", Err(e) => why(e) });
+    println(one(vk_create_device(i, p, devinfo([DeviceCreateInfoWithPhysicalDeviceVulkan13Features(f13), DeviceCreateInfoWithPhysicalDeviceVulkan13Features(f13)]))));
+    Handle dev = vk_create_device(i, p, devinfo([DeviceCreateInfoWithPhysicalDeviceVulkan12Features(f12), DeviceCreateInfoWithPhysicalDeviceVulkan13Features(f13)]))?;
+    VkDeviceFns d = vk_device_fns(i, dev);
+    Handle q = vk_get_device_queue(d, dev, 0, 0)?;
+
+    // Memory the CPU sees, for a buffer; the image has its own.
+    List(VkMemoryType) mts = (vk_get_physical_device_memory_properties(i, p)?).memory_types;
+    Handle buf = vk_create_buffer(d, dev, buffer(4096, vk_buffer_usage_transfer_dst_bit(), vk_sharing_mode_exclusive()))?;
+    VkMemoryRequirements br = vk_get_buffer_memory_requirements(d, dev, buf)?;
+    Int seen = find_type(mts, br.memory_type_bits, vk_memory_property_host_visible_bit() | vk_memory_property_host_coherent_bit(), 0);
+    Handle bm = vk_allocate_memory(d, dev, VkMemoryAllocateInfo {.allocation_size = br.size, .memory_type_index = seen})?;
+    _ = vk_bind_buffer_memory(d, dev, buf, bm, 0)?;
+    Handle img = vk_create_image(d, dev, image(vk_format_r8g8b8a8_unorm()))?;
+    VkMemoryRequirements ir = vk_get_image_memory_requirements(d, dev, img)?;
+    Handle im = vk_allocate_memory(d, dev, VkMemoryAllocateInfo {.allocation_size = ir.size, .memory_type_index = find_type(mts, ir.memory_type_bits, 0, 0)})?;
+    _ = vk_bind_image_memory(d, dev, img, im, 0)?;
+
+    println(one(wait_for(d, dev, no_semaphores())));
+    println(one(vk_create_buffer(d, dev, buffer(4096, 1 << 40, 0))));
+    println(one(vk_create_buffer(d, dev, buffer(4096, 1, 7))));
+    println(one(vk_create_image(d, dev, image(999))));
+    println(match (vk_bind_buffer_memory(d, dev, no_handle(), bm, 0)) { Ok(_) => "bound", Err(e) => why(e) });
+    println(match (vk_bind_buffer_memory(d, dev, img, bm, 0)) { Ok(_) => "bound", Err(e) => why(e) });
+    println(one(vk_map_memory(d, dev, bm, 0, br.size + 1, 0)));
+    println(one(vk_create_shader_module(d, dev, VkShaderModuleCreateInfo {.flags = 0, .code = [3, 2, 35, 7, 0]})));
+    // The smallest SPIR-V module: its header, a capability, a memory model.
+    Handle sh = vk_create_shader_module(d, dev, VkShaderModuleCreateInfo {.flags = 0, .code = [3, 2, 35, 7, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 17, 0, 2, 0, 1, 0, 0, 0, 14, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0]})?;
+    _ = vk_destroy_shader_module(d, dev, sh)?;
+
+    // Fill the buffer's second half; clear the image and copy it to the first.
+    Handle pool = vk_create_command_pool(d, dev, VkCommandPoolCreateInfo {.flags = 0, .queue_family_index = 0})?;
+    List(Handle) cbs = vk_allocate_command_buffers(d, dev, VkCommandBufferAllocateInfo {.command_pool = pool, .level = vk_command_buffer_level_primary(), .command_buffer_count = 2})?;
+    Handle cb = cbs[0];
+    _ = vk_begin_command_buffer(d, cb, VkCommandBufferBeginInfo {.flags = vk_command_buffer_usage_one_time_submit_bit(), .inheritance_info = None})?;
+    _ = vk_cmd_fill_buffer(d, cb, buf, 2048, 2048, 305419896)?;
+    _ = vk_cmd_pipeline_barrier2(d, cb, images([barrier(img, vk_image_layout_undefined(), vk_image_layout_transfer_dst_optimal())]))?;
+    println(match (vk_cmd_clear_color_image(d, cb, img, vk_image_layout_transfer_dst_optimal(), VkClearColorValueFloat32([1.0, 0.0, 0.0]), [whole()])) { Ok(_) => "cleared", Err(e) => why(e) });
+    _ = vk_cmd_clear_color_image(d, cb, img, vk_image_layout_transfer_dst_optimal(), VkClearColorValueFloat32([1.0, 0.0, 0.2, 1.0]), [whole()])?;
+    _ = vk_cmd_pipeline_barrier2(d, cb, images([barrier(img, vk_image_layout_transfer_dst_optimal(), vk_image_layout_transfer_src_optimal())]))?;
+    VkBufferImageCopy copy = VkBufferImageCopy {.buffer_offset = 0, .buffer_row_length = 0, .buffer_image_height = 0, .image_subresource = VkImageSubresourceLayers {.aspect_mask = vk_image_aspect_color_bit(), .mip_level = 0, .base_array_layer = 0, .layer_count = 1},
+        .image_offset = VkOffset3D {.x = 0, .y = 0, .z = 0}, .image_extent = VkExtent3D {.width = 16, .height = 16, .depth = 1}};
+    _ = vk_cmd_copy_image_to_buffer(d, cb, img, vk_image_layout_transfer_src_optimal(), buf, [copy])?;
+    _ = vk_end_command_buffer(d, cb)?;
+
+    // A timeline semaphore says when it is done.
+    Handle sem = vk_create_semaphore(d, dev, VkSemaphoreCreateInfo {.next = Some(VkSemaphoreTypeCreateInfo {.semaphore_type = vk_semaphore_type_timeline(), .initial_value = 0}), .flags = 0})?;
+    VkSemaphoreWaitInfo w = VkSemaphoreWaitInfo {.flags = 0, .semaphores = [sem], .values = [5]};
+    println(f"not yet: {vk_wait_semaphores(d, dev, w, 1000)?}, at {vk_get_semaphore_counter_value(d, dev, sem)?}");
+    println(match (vk_wait_semaphores(d, dev, VkSemaphoreWaitInfo {.flags = 0, .semaphores = [sem], .values = [5, 6]}, 0)) { Ok(_) => "waited", Err(e) => why(e) });
+    VkSemaphoreSubmitInfo done = VkSemaphoreSubmitInfo {.semaphore = sem, .value = 5, .stage_mask = vk_pipeline_stage_2_all_commands_bit(), .device_index = 0};
+    _ = vk_queue_submit2(d, q, [VkSubmitInfo2 {.flags = 0, .wait_semaphore_infos = [], .command_buffer_infos = [VkCommandBufferSubmitInfo {.command_buffer = cb, .device_mask = 0}], .signal_semaphore_infos = [done]}], no_handle())?;
+    println(f"done: {vk_wait_semaphores(d, dev, w, 10000000000)?}, at {vk_get_semaphore_counter_value(d, dev, sem)?}");
+    Handle map = vk_map_memory(d, dev, bm, 0, 4096, 0)?;
+    println(f"the image {mapping_read(map, 1020, 4)?}, the fill {mapping_read(map, 2048, 4)?} {mapping_read(map, 4092, 4)?}");
+    println(one(vk_map_memory(d, dev, bm, 0, 4096, 0)));
+    _ = vk_unmap_memory(d, dev, bm)?;
+    println(match (mapping_read(map, 0, 4)) { Ok(_) => "read", Err(e) => why(e) });
+
+    _ = vk_device_wait_idle(d, dev)?;
+    _ = vk_destroy_command_pool(d, dev, pool)?;
+    println(match (vk_begin_command_buffer(d, cbs[1], VkCommandBufferBeginInfo {.flags = 0, .inheritance_info = None})) { Ok(_) => "begun", Err(e) => why(e) });
+    _ = vk_destroy_semaphore(d, dev, sem)?;
+    _ = vk_destroy_buffer(d, dev, buf)?;
+    _ = vk_destroy_image(d, dev, img)?;
+    _ = vk_free_memory(d, dev, bm)?;
+    _ = vk_free_memory(d, dev, im)?;
+    println(match (vk_free_memory(d, dev, im)) { Ok(_) => "freed", Err(e) => why(e) });
+    _ = vk_destroy_device(d, dev)?;
+    println(match (vk_device_wait_idle(d, dev)) { Ok(_) => "idle", Err(e) => why(e) });
+    _ = vk_destroy_instance(i, inst)?;
+    println(match (vk_enumerate_physical_devices(i, inst)) { Ok(_) => "listed", Err(e) => why(e) });
+    return Ok(0);
+}
+
+@requires(foreign, args)
+Int main() { return match (run(args.get(1))) { Ok(_) => 0, Err(e) => if (println(why(e))) { 1 } else { 1 } }; }

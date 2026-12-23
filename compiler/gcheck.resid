@@ -4569,8 +4569,8 @@ Str gk_unknown_family(List(Str) fs, Int i) {
     if (i >= fs.len()) { return ""; }
     Str f = fs[i];
     Bool native = str_starts_with(f, "native_") && gk_module_name_ok(str_slice(f, 7, str_len(f)), 0);
-    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
-    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, accessibility, declassify, provision, assume, native_<module>)"; }
+    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
+    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
     return gk_unknown_family(fs, i + 1);
 }
 
@@ -7762,8 +7762,16 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     Bool lit = kd == "struct" && op_opaque_decl(k, ty_head(k.g.ns[id].text)) >= 0;
     Bool chal = (kd == "call" || kd == "ref") && (str_starts_with(k.g.ns[id].text, "resid_chal_") || str_starts_with(k.g.ns[id].text, "resid_tr_")) && kg_def(k.rs, id) < 0 && op_chal_home(k.g.ns[id].text) != "";
     Bool prov = kd == "call" && (k.g.ns[id].text == "provisioned_key" || k.g.ns[id].text == "assumed") && kg_def(k.rs, id) < 0;
-    if (!lit && !chal && !prov) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
+    Bool frn = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_foreign_") && kg_def(k.rs, id) < 0;
+    if (!lit && !chal && !prov && !frn) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
     Str p = imp_normalize(gk_src_path(k, id, nls, smap));
+    if (frn) {
+        // Directly in <stdroot>/host/, as lib/dev/ for a device (E0260).
+        Str hd = root + "host/";
+        Bool in = str_starts_with(p, hd) && !str_contains(str_slice(p, str_len(hd), str_len(p)), "/");
+        Bool fb = if (in) { false } else { dv_diag("E0313", "`" + k.g.ns[id].text + "` calls foreign code: only the standard library's lib/host/, the GPU host's own modules, may name it, so what a program can reach outside Resid is reviewed in one place", k.g, id, src, smap) };
+        return op_scan(k, id + 1, nls, src, smap, root, acc || fb);
+    }
     Str n = if (lit) { ty_head(k.g.ns[id].text) } else { k.g.ns[id].text };
     // The standard library relies on a provisioned key only where it loads
     // one (lib/tlskey.resid), passing the reliance to its callers' grant.

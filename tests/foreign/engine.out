@@ -1,0 +1,28 @@
+mix 308 []
+none 0 [] wide -9223372036854775803 []
+numbers 1 [] 11 [] -7 [] same queue true
+a failure makes no handle: 0
+forged refused: a handle is not a live one of the right type
+wrong type refused: a handle is not a live one of the right type
+a function as a handle refused: a handle is not a live one of the right type
+a number as a pointer refused: its arguments do not match its C type
+a pointer as a number refused: its arguments do not match its C type
+too few refused: its arguments do not match its C type
+not a function refused: the library does not have this function, or what it was looked up for is gone
+list 5: [100, 101, 102, 103, 104]
+part 5 [[2, 0, 0, 0], [100, 0, 0, 0, 101, 0, 0, 0]]
+nested 1645 []
+pointers come back blank 1645 [[9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200, 0, 0, 0, 0, 0, 0, 0]]
+bad text refused: argument 1: text longer than 5 bytes, bad number refused: argument 1: 4294967296 does not fit 32 bits
+maps past its memory: the mapping is not inside the memory it is of; the mapping is not inside the memory it is of; the mapping is not inside the memory it is of; the mapping is not inside the memory it is of
+mapped again: the memory is mapped already
+unmapped: not a range of a live mapping; its memory 11 []
+map 2 [90, 90, 1, 2]
+past its end not a range of a live mapping, not a range of a live mapping
+through the getter 11 []
+unknown the library does not have this function, through a function that is no getter 0, absent 0
+destroy 0 []
+after: the thing refused: a handle is not a live one of the right type, its child refused: a handle is not a live one of the right type, its function refused: the library does not have this function, or what it was looked up for is gone, its map not a range of a live mapping
+a new one in its place 1 [], the old one still refused: a handle is not a live one of the right type
+another thread refused: called from a thread that did not open the library
+too much refused: its buffers are over 64 MB together

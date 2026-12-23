@@ -61,3 +61,11 @@ pub Int host_join(Int t) { return hc_join(t, 0); }
 // fork(2) through the C library, whose locks and thread records it puts
 // right in the child.
 pub Int host_fork() { return hc_fork(); }
+
+// For foreign.resid: a shared library's handle, a function's address in
+// it (0: none).
+@import("dlopen", "ptr(ptr,i32)")
+pub Int hc_dlopen(Int path, Int mode) { return 0; }
+
+@import("dlsym", "ptr(ptr,ptr)")
+pub Int hc_dlsym(Int lib, Int name) { return 0; }

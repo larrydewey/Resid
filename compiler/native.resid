@@ -658,6 +658,9 @@ List(Str) nt_call_args(List(Str) ts, Int i, ListBuf(Str) acc) {
 // process is a module's sandboxed host.
 pub List(Str) nt_hook_main(List(Str) ls, Int n) { return nt_hook_at(ls, 0, "  call void @resid_native_host(ptr @resid.native.tab, i64 " + f"{n}" + ")", false, ListBuf()); }
 
+// `call` first in main (compiler/foreign.resid).
+pub List(Str) nt_hook_first(List(Str) ls, Str call) { return nt_hook_at(ls, 0, call, false, ListBuf()); }
+
 // A program that reaches a device verb (spec §49) runs the device host
 // first the same way (runtime/rt/device.resid's resid_device_host).
 pub List(Str) dv_hook_main(List(Str) ls) {
