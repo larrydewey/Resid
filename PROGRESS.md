@@ -27,6 +27,24 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzr. Several threads work on one list: par_rows (2026-12-24)
+
+Phase Q1 of `PLAN-parallel-lists.md` (§10 there has the measurements and the
+one change to the plan). `lib/par.resid`'s `par_rows(cols, air, size, f)`
+runs `f` over fixed pieces of a list of numbers on several threads and writes
+them back where they came from, in place when nothing else holds the list.
+The answer is the same with any number of threads. A failing piece fails the
+caller with its message; `par_rows_try` gives an `Err` and copies the list
+each turn of a loop. 100,000 rows of heavier work: 800 us in a loop, 310 us
+on 4 threads. Light work (two operations a row) is still faster in a loop,
+11 us against 38: phase Q3.
+
+Two compiler changes came with it. The name of a function without type
+parameters is a value (`fv_values`, `compiler/mono.resid`), so a system is
+passed without a lambda, which would end the in-place analysis of the
+function that owns the columns. And closures and spawns capture `Float(16)`,
+`Float(32)` and `Float(128)`, which did not compile.
+
 ### 0zzq. Three plans while the ThinkPad waits (2026-12-23)
 
 G1b waits for January, and P5 waits for G1b (the owner's choice). Written
