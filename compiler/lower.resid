@@ -6409,13 +6409,20 @@ GT lw_chan_put(LW w, Int id, GT base, List(Str) env) {
         GT s2 = lw_step(s, "", "Int", s.lines.concat([g + " = getelementptr i64, ptr " + arr + ", i64 1", x + " = load i64, ptr " + g]), s.tmp + 2);
         return lw_rt1(s2, "i64", "@resid_chan_send(ptr " + h.val + ", i64 " + x + ", ptr null)", "Int");
     }
+    GT s3 = lw_chan_mover(w, id, ty, s);
+    if (s3.err != "") { return s3; }
+    return lw_rt1(s3, "i64", "@resid_chan_send_m(ptr " + h.val + ", ptr " + s3.val + ", ptr " + arr + ")", "Int");
+}
+
+// The helper that copies a message of type ty, whose word is an array's
+// word 1, by the move context it is given: its name in .val.
+GT lw_chan_mover(LW w, Int id, Str ty, GT s) {
     Map(Str, Int) all = {"m": 1};
     List(Str) body = lw_cap_move_lines(w, [ty], ["m"], all, 0, ListBuf()).finish();
-    if (body.len() == 0 || str_contains(body[0], "@resid_spawn_caps_fail")) { return gt_err("E0322: a message of type " + ty + " cannot be sent: the compiler cannot move a value of this type between regions", v); }
+    if (body.len() == 0 || str_contains(body[0], "@resid_spawn_caps_fail")) { return gt_err("E0322: a message of type " + ty + " cannot be sent: the compiler cannot move a value of this type between regions", s); }
     Str hn = f"@chm{w.g.ns[id].sp + 5 - w.base}.{id}";
     Str hl = str_join([f"define internal ptr {hn}(ptr %arr, ptr %c) " + "{", "entry:"].concat(body).concat(["ret ptr null", "}"]), "\n");
-    GT s3 = GT {.pos = s.pos, .val = s.val, .ty = s.ty, .cnt = s.cnt, .err = "", .glines = s.glines.concat([hl]), .lines = s.lines, .tmp = s.tmp, .lbl = s.lbl, .tail = false};
-    return lw_rt1(s3, "i64", "@resid_chan_send_m(ptr " + h.val + ", ptr " + hn + ", ptr " + arr + ")", "Int");
+    return GT {.pos = s.pos, .val = hn, .ty = s.ty, .cnt = s.cnt, .err = "", .glines = s.glines.concat([hl]), .lines = s.lines, .tmp = s.tmp, .lbl = s.lbl, .tail = false};
 }
 
 // The message resid_chan_recv found, from its word.
@@ -6424,7 +6431,11 @@ GT lw_chan_take(LW w, Int id, GT base, List(Str) env) {
     GT h = lw_marg_as(w, id, 0, "File", env, base);
     if (h.err != "") { return h; }
     Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, ty);
-    GT r = lw_rt1(h, "i64", "@resid_chan_take(ptr " + h.val + ")", "Int");
+    Bool num = !is_fixed_type(bt) && cap_block(bt) == 0 && ll_ty(bt) != "ptr";
+    Str arr = f"%t{h.tmp + 1}";
+    GT m = if (num) { h } else { lw_chan_mover(w, id, ty, lw_step(h, "", "Int", h.lines.concat([arr + " = alloca [2 x i64], align 8"]), h.tmp + 1)) };
+    if (m.err != "") { return m; }
+    GT r = lw_rt1(m, "i64", "@resid_chan_take(ptr " + h.val + (if (num) { ", ptr null, ptr null)" } else { ", ptr " + m.val + ", ptr " + arr + ")" }), "Int");
     Str x = f"%t{r.tmp + 1}";
     List(Str) ls = cap_word_lines(bt, r.val, x);
     return lw_step(r, if (ls.len() == 0) { r.val } else { x }, ty, r.lines.concat(ls), r.tmp + 1);

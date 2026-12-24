@@ -509,7 +509,10 @@ pub Int lg_adopt(Int p, Int ctx) {
     Int id = region_of(p);
     if (id == ld64(dst)) { return 2; }
     if (!mv_src(ctx, p)) { return 0; }
-    Int src = rec_of(id);
+    Int own = rec_of(id);
+    // A message's region is on no stack (chan.resid, ch_out).
+    Int far = ld64(mv_far());
+    Int src = if (own == 0 && far != 0 && ld64(far) == id) { far } else { own };
     if (src == 0) { return 0; }
     Int pg = p - lg_hdr();
     Int k = ld64(pg + 8);
@@ -575,11 +578,18 @@ pub Int mv_into_fw(Int ro, Int fw) {
 }
 
 // A move of a whole value into region record dst, wherever its parts lie,
-// what it shares copied once. Depth k of the stack is mv_undo's, should
-// the move abort.
+// what it shares copied once.
 pub Int mv_out(Int dst) { return mv_ctx(mv_into_fw(0, 1), 0 - 1, 9223372036854775807, dst); }
-pub Int mv_depth_now() { return ld64(mv_stack()); }
-pub Int mv_undo(Int k) { return st64(mv_stack(), k); }
+
+// A region record off this thread's stack whose large runs a move may
+// adopt (lg_adopt), or 0.
+pub Int mv_far() { return resid_raw_tls("rg_mv_far", 8); }
+
+// The moves' state at a catch, and put back after an abort in the middle
+// of one (ctl.resid, under_catch): the contexts it left on the stack, and
+// no adoption, which later moves would have gone on with.
+pub Int mv_mark() { return ld64(mv_stack()); }
+pub Int mv_unwind(Int k) { return st64(mv_stack(), k) + st64(resid_raw_tls("rg_compact", 8), 0) + st64(mv_far(), 0); }
 
 // ctx is a context of the stack that forwards everything.
 pub Bool mv_into_fw_on(Int ctx) { return mv_into_fw_mode(ctx) == 1; }

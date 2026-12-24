@@ -1,0 +1,89 @@
+// A loop that must not wait, and a region that reads files for it. The loop
+// asks for a file through one channel, goes on with its own work, and takes
+// the answer from another channel once it is there (lib/chan.resid).
+//
+//   loader FILE...      each file's size, then how the loop fared
+import "chan.resid";
+import "clock.resid";
+
+// What the loop asks for, and what it gets.
+type Ask = { Int id; Str path; };
+type Answer = Loaded(Int, List(UInt(8))) | Missing(Int);
+
+// One file read and sent: 1, or -1 when nobody takes answers any more.
+@requires(channel, filesystem(readonly))
+Int answer(Tx(Answer) answers, Ask a) {
+    Answer reply = if (filesystem.exists(a.path)) { Loaded(a.id, filesystem.read_bytes_u8(a.path)) } else { Missing(a.id) };
+    return match (send_within(answers, reply, 10000)) { Sent => 1, Full(_) => 0 - 1, Gone(_) => 0 - 1 };
+}
+
+// The region: a file for each request, until the loop has closed its end.
+// The self call is a statement of its own, so each step's memory is given
+// back; inside a returned `match` it would be kept until the end.
+@requires(channel, filesystem(readonly))
+Int serve(Rx(Ask) asks, Tx(Answer) answers, Int served) {
+    Int n = match (recv(asks, 1000)) { Got(a) => answer(answers, a), Empty => 0, Closed => 0 - 1 };
+    if (n < 0) { return served; }
+    return serve(asks, answers, served + n);
+}
+
+// The loop's state: the next file to ask for, the answers so far, the steps.
+type Loop = { Int asked; Int got; Int bytes; Int steps; };
+
+@requires(channel)
+Loop ask_next(Tx(Ask) asks, List(Str) paths, Loop s) {
+    if (s.asked == paths.len()) { return s; }
+    return match (send(asks, Ask { .id = s.asked, .path = paths[s.asked] })) {
+        Sent => Loop { .asked = s.asked + 1, .got = s.got, .bytes = s.bytes, .steps = s.steps },
+        Full(_) => s,
+        Gone(_) => s
+    };
+}
+
+@requires(channel)
+Loop take_one(Rx(Answer) answers, List(Str) paths, Loop s) {
+    return match (poll(answers)) {
+        Got(a) => match (a) {
+            Loaded(id, data) => arrived(s, paths[id], f"{data.len()} bytes", data.len()),
+            Missing(id) => arrived(s, paths[id], "not there", 0)
+        },
+        Empty => s,
+        Closed => s
+    };
+}
+
+Loop arrived(Loop s, Str path, Str what, Int n) {
+    println(f"{path}: {what}");
+    return Loop { .asked = s.asked, .got = s.got + 1, .bytes = s.bytes + n, .steps = s.steps };
+}
+
+// One step of the loop: neither send nor poll ever waits.
+@requires(channel, clock)
+Loop run(Tx(Ask) asks, Rx(Answer) answers, List(Str) paths, Loop s) {
+    if (s.got == paths.len()) { return s; }
+    Loop t = take_one(answers, paths, ask_next(asks, paths, s));
+    clock_sleep_ms(1);
+    return run(asks, answers, paths, Loop { .asked = t.asked, .got = t.got, .bytes = t.bytes, .steps = t.steps + 1 });
+}
+
+@requires(args)
+List(Str) given(Int i, List(Str) acc) {
+    if (i == args.count()) { return acc; }
+    return given(i + 1, acc.concat([args.get(i)]));
+}
+
+@requires(args, channel, clock, filesystem(readonly))
+Int main() {
+    List(Str) none = [];
+    List(Str) paths = given(1, none);
+    Ends(Ask) q = chan(64);
+    Ends(Answer) r = chan(4);
+    Rx(Ask) asks = q.rx;
+    Tx(Answer) answers = r.tx;
+    Result(Int, RegionError) job = spawn (channel, filesystem(readonly)) { return serve(asks, answers, 0); };
+    Loop end = run(q.tx, r.rx, paths, Loop { .asked = 0, .got = 0, .bytes = 0, .steps = 0 });
+    _ = close(q.tx);
+    Int served = match (job) { Ok(n) => n, Err(_) => 0 - 1 };
+    println(f"{end.bytes} bytes in {end.got} files, {served} served");
+    return if (served == paths.len()) { 0 } else { 1 };
+}

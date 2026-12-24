@@ -1,6 +1,7 @@
 # Plan: channels between a function and a region
 
-Status: design, nothing built. Phenom's N2 (its DESIGN.md §5.3, §21.1).
+Status: built (C1 to C3); §11 says what was measured and what changed on the way.
+Phenom's N2 (its DESIGN.md §5.3, §21.1).
 
 ## 1. What is missing
 
@@ -26,23 +27,24 @@ import "chan.resid";
 
 type Ask = Load(Int, Int) | Stop;
 
-Ends { tx: ask, rx: asked } = chan(64);    // room for 64 messages
-Ends { tx: give, rx: got } = chan(16);
+Ends(Ask) q = chan(64);                    // room for 64 messages
+Ends(Cell) r = chan(16);
+Rx(Ask) asked = q.rx;
+Tx(Cell) give = r.tx;
 
 Result(Int, RegionError) io = spawn (channel, filesystem(readonly)) {
     return serve(asked, give);
 };
-Int ticks = play(world, ask, got);         // the game's loop
+Int ticks = play(world, q.tx, r.rx);        // the game's loop
 ```
 
-(The exact way to take a pair apart is settled in C2.) The two ends need names
+The two ends need names
 of their own: a spawn that says `pair.rx` captures the whole pair, and the
-parent would lose its end as well. The compiler refuses that with a message
-that says so.
+parent would lose its end as well. A later use of it is then refused.
 
 | Call | Gives |
 |---|---|
-| `send(tx, v)` | `Sent`, `Full(v)` or `Closed(v)`, at once |
+| `send(tx, v)` | `Sent`, `Full(v)` or `Gone(v)`, at once |
 | `send_within(tx, v, ms)` | the same, after waiting up to `ms` for room |
 | `poll(rx)` | `Got(v)`, `Empty` or `Closed`, at once |
 | `recv(rx, ms)` | the same, after waiting up to `ms` |
@@ -68,27 +70,25 @@ that says so.
 
 Nothing is ever shared.
 
-1. `send` copies the message out of the sender's memory into a small region of
-   its own. This is the move a spawn's captures make now.
+1. `send` copies the message out of the sender's memory into a region of the
+   channel's. This is the move a spawn's captures make now.
    One thing differs. A capture may leave behind what its caller owns, since
    the caller outlives the region. A message's reader may outlive every region
    the sender can see, so the copy takes everything that lies in any region
-   (`mv_ctx` from id 1 up). Only the heap and constants stay where they are:
-   nothing there is freed, and it is frozen at the send as at a capture.
+   and the heap and constants as well: a thread's heap values can be freed
+   by that thread.
 2. The queue holds that region. Neither side can reach it.
-3. The receiver adopts the region into its current one, as a join adopts a
-   region's result. This copies nothing.
+3. The receiver copies a small message into its current region. A large one it
+   takes over, pages and all, as a join takes a region's result.
 
-So a message is copied once whatever its size. A number or a Bool travels in
+So a large message is copied once and a small one twice. A number or a Bool travels in
 the queue itself, without a region.
 
 **The limit counts messages, and memory is counted by the budget.** A send
-that the budget refuses is an abort of the sender's, as any allocation is. It
-does not wait: the queue's own content may be what fills the budget.
+that the budget refuses is an abort of the sender's, as any allocation is.
+Like any allocation it waits for room first, where that thread may wait.
 
-**Secrets:** a message of a type with `Secret` in it is wiped in the sender's
-copy, the queue and the unread rest, by the rules regions follow today. Its
-type is kept, so nothing is declassified by sending.
+**Secrets** are refused in this version (E0322), as in a region's result.
 
 ## 4. How it ends, and why it cannot hang
 
@@ -193,3 +193,34 @@ to return the empty region through the queue.
 2. One sender and one receiver for each channel (§9).
 3. A full channel answers `Full` at once and hands the message back; waiting
    up to a given time is a second form (§2).
+
+## 11. What was built, and measured (container, 2026-12-24)
+
+| | Limit | Measured |
+|---|---|---|
+| `poll` on an empty channel | 50 ns | 4 ns |
+| Record of 8 numbers, same thread | 1 us | about 0.1 us |
+| The same, between two threads | 1 us | 0.5 to 0.6 us |
+| Waking a sleeping receiver (round trip) | 1.3 times C | 1.0 to 1.06 times (26.5 us; C 25.0 to 26.6) |
+| 4 MB list, same thread | 1.3 times one `memcpy` to fresh memory (0.53 to 0.57 ms) | 1.2 to 1.5 times (0.69 to 0.78 ms) |
+| The same, between two threads | the same | **missed**: 2.3 to 2.9 times (1.3 to 1.6 ms) |
+| A million messages of mixed sizes, 1 word to 2 MB | flat | 12 MB, under a 40 MB budget |
+
+- **The 4 MB limit** left out what two threads cost. The same handover in C
+  (copy, hand over, free) takes 0.9 to 1.5 ms here, so it misses the limit
+  too; the channel is 1.1 to 1.7 times that, from run to run. It is copied
+  once, as planned.
+- **Batches.** §7 feared a region for each small message, and it was right: a
+  queue of 1024 records ran past the budget. Messages now lie one after
+  another in a region of the channel's, used again once all of it was read.
+  The receiver copies small messages out, so it never holds a pointer into
+  memory the sender writes.
+- **An abort inside a move** left the mover's state behind for the next move
+  on that thread. `under_catch` puts it back now, for every move.
+- **Refused types** beyond the plan's: secrets, and maps whose values are wide
+  integers or 32-bit floats, for which the compiler has no move.
+- **`main` never ends**, so ends it leaves open are never given back: close
+  them. The random trees run in regions of their own where memory is counted.
+- A loop over messages must make its self call in a statement of its own. In
+  a returned `match` it is a recursion, today as before channels, and keeps
+  every step's memory.

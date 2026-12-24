@@ -16,7 +16,7 @@
 //   recv and send_within wait, but always to a limit: a thread cannot hang
 //   at a channel.
 // - Messages arrive in the order they were sent, each a copy: the two sides
-//   share nothing. Taking one out copies nothing more.
+//   share nothing. A large message is copied once, a small one twice.
 // - A message is any value but one that holds an open file, an end, a
 //   closure or a secret (E0322).
 // - An end closes when its region ends, however it ends. When a function

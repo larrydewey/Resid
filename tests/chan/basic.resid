@@ -64,7 +64,7 @@ Int rounds(Tx(Int) t, Rx(Int) r, Int i, Int acc) {
 
 @requires(channel)
 Int aborts(Tx(Int) t) {
-    println(sent(send(t, 7)));
+    _ = send(t, 7);
     List(Int) l = [1];
     return l[send_count(t)];
 }

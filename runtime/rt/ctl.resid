@@ -39,6 +39,7 @@ pub Bool under_catch(Int fn, Int arg) {
     Int sd = ag_scope_depth();
     Int mh = ld64(map_heap_w());
     Int ru = region_uses();
+    Int mm = mv_mark();
     if (resid_raw_catch(catch_slot(), fn, arg) == 0) { return false; }
     // The abort's text may lie in a scope popped below (rt_sb_finish made
     // it there): copied out first, so the catch's owner reads it, not freed
@@ -46,7 +47,7 @@ pub Bool under_catch(Int fn, Int arg) {
     Int m = ld64(catch_msg());
     _ = if (m != 0 && m != catch_keep()) { cstr_copy_utf8(catch_keep(), m, 1024) + st64(catch_msg(), catch_keep()) } else { 0 };
     _ = cap_depth_set(cd);
-    _ = cap_top_reps_set(cr);
+    _ = cap_top_reps_set(cr) + mv_unwind(mm);
     // Unwinding (sp_join_scan): nothing the aborted code held is released
     // by it any more.
     Int uw = resid_raw_tls("rt_unwinding", 8);
@@ -1905,7 +1906,7 @@ pub Int rt_spawn_caps_ctx() { return resid_raw_tls("rg_mv_caps", 24); }
 // free while the job runs).
 @export("resid_spawn_cap_bytes", "ptr(ptr,i64,ptr)")
 pub Int rt_spawn_cap_bytes(Int p, Int n, Int ctx) {
-    Int q = alloc_in(ld64(ctx + 16), n);
+    Int q = mv_alloc(ctx, n);
     return mcopy(q, p, n) * 0 + q;
 }
 

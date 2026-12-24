@@ -123,3 +123,26 @@ Result(T, RegionError) r = spawn (cap1, cap2) {
   (memory budget, or no thread could start); its job did not run`. So is
   a region that failed and whose result nobody read: `resid: a spawn
   whose result nobody read failed: ` and its message.
+
+## Channels
+
+`lib/chan.resid` carries messages between a region and the function that
+started it, or between two regions (`channel` capability, no modes).
+
+| Call | Gives |
+|---|---|
+| `chan(n)` | `Ends(T)`: `tx` and `rx` of a channel with room for `n` messages |
+| `send(tx, v)` | `Sent`, `Full(v)` or `Gone(v)`, at once |
+| `send_within(tx, v, ms)` | the same, after waiting up to `ms` for room |
+| `poll(rx)` | `Got(v)`, `Empty` or `Closed`, at once |
+| `recv(rx, ms)` | the same, after waiting up to `ms` for a message |
+| `close(tx)`, `close_rx(rx)` | whether the end was still open |
+
+- An end moves into a region as an open file does. Using it afterwards is
+  refused, through an alias at run time.
+- Messages arrive in order, each a copy. A type that reaches a file, an end,
+  a closure or a secret is refused (`E0322`).
+- When a thread waits for a region, its ends whose other half went to that
+  region close first.
+- What is taken out is External ([labels](/Resid/reference/labels/)).
+- A channel keeps up to 1 MB for its next messages until it is closed.
