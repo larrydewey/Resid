@@ -535169,9 +535169,9 @@ entry:
 @.s240421 = private unnamed_addr constant [78 x i8] c"x25519.resid=4ae393aa47d5ed7ff504188b888a4c1effa47922798f37042da2a35c12971897\00"
 @.s240422 = private unnamed_addr constant [79 x i8] c"x25519g.resid=37b2a1330996e77a452ab7df621b24a25ccff7227b3502719b9737d35e315fea\00"
 @.s240423 = private unnamed_addr constant [76 x i8] c"x509.resid=177eb4693b09157251d43cc7af6ce83eba8448cd41cec362b27726f1711e4fb7\00"
-@.s240424 = private unnamed_addr constant [71 x i8] c"rt.ll=c622fefe24e412336ef93ad650125a8a0d333bad6ddb479b762a5846024b9a87\00"
-@.s240425 = private unnamed_addr constant [79 x i8] c"rt-aarch64.ll=85550b9d75048f6c33fbb4f84cc55b850ebf92d06e41bcfca9c5802e4bf208e4\00"
-@.s240426 = private unnamed_addr constant [78 x i8] c"rt-hosted.ll=05c11adfed27cbc0e6475148d49a2315b82f867c8f5cda8ac279b17c9d372516\00"
+@.s240424 = private unnamed_addr constant [71 x i8] c"rt.ll=ffc1d378f535c3b3d1759898f902031feec4e64ce0e07a2aa88a3f397de78c63\00"
+@.s240425 = private unnamed_addr constant [79 x i8] c"rt-aarch64.ll=d3a534fc6791a8896fda9301138e138da492990fd9e805703533383111a7dc3b\00"
+@.s240426 = private unnamed_addr constant [78 x i8] c"rt-hosted.ll=08b15e07bdb15adf37d0a7ae2984fe4449edab393515f0710ebfa9a8563ae803\00"
 @.lty240427 = private unnamed_addr constant [10 x i8] c"List(Str)\00"
 @.lc240427 = private global ptr null
 @.lcd240427 = private unnamed_addr constant [87 x ptr] [ptr @.s240340, ptr @.s240341, ptr @.s240342, ptr @.s240343, ptr @.s240344, ptr @.s240345, ptr @.s240346, ptr @.s240347, ptr @.s240348, ptr @.s240349, ptr @.s240350, ptr @.s240351, ptr @.s240352, ptr @.s240353, ptr @.s240354, ptr @.s240355, ptr @.s240356, ptr @.s240357, ptr @.s240358, ptr @.s240359, ptr @.s240360, ptr @.s240361, ptr @.s240362, ptr @.s240363, ptr @.s240364, ptr @.s240365, ptr @.s240366, ptr @.s240367, ptr @.s240368, ptr @.s240369, ptr @.s240370, ptr @.s240371, ptr @.s240372, ptr @.s240373, ptr @.s240374, ptr @.s240375, ptr @.s240376, ptr @.s240377, ptr @.s240378, ptr @.s240379, ptr @.s240380, ptr @.s240381, ptr @.s240382, ptr @.s240383, ptr @.s240384, ptr @.s240385, ptr @.s240386, ptr @.s240387, ptr @.s240388, ptr @.s240389, ptr @.s240390, ptr @.s240391, ptr @.s240392, ptr @.s240393, ptr @.s240394, ptr @.s240395, ptr @.s240396, ptr @.s240397, ptr @.s240398, ptr @.s240399, ptr @.s240400, ptr @.s240401, ptr @.s240402, ptr @.s240403, ptr @.s240404, ptr @.s240405, ptr @.s240406, ptr @.s240407, ptr @.s240408, ptr @.s240409, ptr @.s240410, ptr @.s240411, ptr @.s240412, ptr @.s240413, ptr @.s240414, ptr @.s240415, ptr @.s240416, ptr @.s240417, ptr @.s240418, ptr @.s240419, ptr @.s240420, ptr @.s240421, ptr @.s240422, ptr @.s240423, ptr @.s240424, ptr @.s240425, ptr @.s240426]
@@ -539964,6 +539964,6 @@ define void @_start() naked noinline nounwind {
   unreachable
 }
 @llvm.compiler.used = appending global [2 x ptr] [ptr @main, ptr @resid_start], section "llvm.metadata"
-@resid.gpu.pin = private constant [32 x i8] c"\f8\8d\f3\16\ad\36\53\61\e7\ec\0a\85\42\cc\84\25\19\80\6c\6d\fd\94\62\36\5c\44\e7\00\ab\7b\4b\b1"
+@resid.gpu.pin = private constant [32 x i8] c"\85\91\e5\94\e3\a7\bf\f4\3f\cd\85\6f\38\74\ee\a6\db\68\94\4a\b7\8f\7a\f8\68\ca\05\d7\9e\94\68\73"
 declare void @resid_gpu_launcher(ptr, ptr)
 @resid.gpu.path = unnamed_addr constant [43 x i8] c"/home/user/wt-ch/build/boot/resid-gpu-host\00"
