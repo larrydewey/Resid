@@ -1,0 +1,102 @@
+// Loops over a record of columns get a copy without checks (Lists in a
+// record, compiler/lower.resid). Each shape here is one the copy must take
+// with the right values or leave to the checked loop: columns read only,
+// shorter than the loop, swapped, shared by two fields or by another
+// record, scalars and texts beside them, and a record made at the exit.
+type Pts = { List(Float(32)) x; List(Float(32)) y; List(Int) n; Int steps; Str name; };
+type Two = { List(Int) a; List(Int) b; };
+
+Float(32) f(Float v) { return (Float(32))v; }
+
+Pts walk(Pts p, Float(32) dt, Int i) {
+    if (i >= p.x.len()) { return p; }
+    return walk(Pts { .x = p.x.with(i, p.x[i] + p.y[i] * dt), .y = p.y, .n = p.n.with(i, p.n[i] + i), .steps = p.steps, .name = p.name }, dt, i + 1);
+}
+Pts count(Pts p, Int i) {
+    if (i >= p.n.len()) { return p; }
+    return count(Pts { .x = p.x, .y = p.y, .n = p.n.with(i, p.steps), .steps = p.steps + 1, .name = p.name }, i + 1);
+}
+Pts rename(Pts p, Int i) {
+    if (i >= p.n.len()) { return p; }
+    return rename(Pts { .x = p.x, .y = p.y, .n = p.n.with(i, i), .steps = p.steps, .name = f"{p.name}{i % 10}" }, i + 1);
+}
+Two swap(Two q, Int i) {
+    if (i >= q.a.len()) { return q; }
+    return swap(Two { .a = q.b.with(i, q.a[i] + 1), .b = q.a }, i + 1);
+}
+Two both(Two q, Int i) {
+    if (i >= q.a.len()) { return q; }
+    return both(Two { .a = q.a.with(i, q.b[i] + 1), .b = q.b.with(i, q.a[i] * 2) }, i + 1);
+}
+// The column written is read one row back, so a step sees the step before.
+Two chain(Two q, Int i) {
+    if (i >= q.a.len()) { return q; }
+    return chain(Two { .a = q.a.with(i, q.a[i - 1] + q.b[i]), .b = q.b }, i + 1);
+}
+Two branch(Two q, Int i) {
+    if (i >= q.a.len()) { return q; }
+    if (q.b[i] % 3 == 0) { return branch(Two { .a = q.a.with(i, 0), .b = q.b }, i + 1); }
+    return branch(Two { .a = q.a, .b = q.b.with(i, q.a[i]) }, i + 1);
+}
+Two early(Two q, Int i) {
+    if (i >= q.a.len()) { return Two { .a = q.b, .b = q.a }; }
+    if (q.a[i] > 40) { return Two { .a = q.a, .b = q.a }; }
+    return early(Two { .a = q.a.with(i, q.a[i] + 100), .b = q.b }, i + 1);
+}
+// Two records: one read, one written.
+Two from(Two q, Two r, Int i) {
+    if (i >= q.a.len()) { return q; }
+    return from(Two { .a = q.a.with(i, r.a[i] + r.b[i]), .b = q.b.with(i, r.a[i]) }, r, i + 1);
+}
+// Columns as parameters, returned in a record.
+Two loose(List(Int) a, List(Int) b, List(Int) c, Int i) {
+    if (i >= a.len()) { return Two { .a = a, .b = b }; }
+    return loose(a.with(i, b[i] + c[i]), b.with(i, a[i]), c, i + 1);
+}
+List(Int) add(List(Int) a, List(Int) c, Int i) {
+    if (i >= a.len()) { return a; }
+    return add(a.with(i, a[i] + c[i]), c, i + 1);
+}
+
+List(Int) ints(Int n, Int k) { return ints_at(n, k, 0, ListBuf()); }
+List(Int) ints_at(Int n, Int k, Int i, ListBuf(Int) acc) { return if (i >= n) { acc.finish() } else { ints_at(n, k, i + 1, acc.push(i * k % 17)) }; }
+List(Float(32)) floats(Int n) { return floats_at(n, 0, ListBuf()); }
+List(Float(32)) floats_at(Int n, Int i, ListBuf(Float(32)) acc) { return if (i >= n) { acc.finish() } else { floats_at(n, i + 1, acc.push(f((Float)i * 0.5))) }; }
+Int sum(List(Int) a, Int i, Int s) { return if (i >= a.len()) { s } else { sum(a, i + 1, (s * 31 + a[i]) % 1000003) }; }
+Float(32) sumf(List(Float(32)) a, Int i, Float(32) s) { return if (i >= a.len()) { s } else { sumf(a, i + 1, s * f(0.5) + a[i]) }; }
+Str told(Two q) { return f"{q.a.len()} {q.b.len()} {sum(q.a, 0, 7)} {sum(q.b, 0, 7)}"; }
+Str toldp(Pts p) { return f"{sumf(p.x, 0, f(0.0))} {sumf(p.y, 0, f(0.0))} {sum(p.n, 0, 7)} {p.steps} {p.name.len()}"; }
+
+Str tried(Int kind, Int n, Int m) {
+    Result(Str, RegionError) r = spawn () {
+        if (kind == 0) { return toldp(walk(Pts { .x = floats(n), .y = floats(m), .n = ints(n, 3), .steps = 1, .name = "ab" }, f(0.25), 0)); }
+        if (kind == 1) { return told(both(Two { .a = ints(n, 3), .b = ints(m, 5) }, 0)); }
+        if (kind == 2) { return told(chain(Two { .a = ints(n, 3), .b = ints(m, 5) }, 0)); }
+        return told(loose(ints(n, 3), ints(m, 5), ints(m, 7), 0));
+    };
+    return match r { Ok(s) => s, Err(e) => e.message };
+}
+
+Int main() {
+    for (Int n in [0, 1, 2, 7, 64, 1000, 40000]) {
+        Pts p = Pts { .x = floats(n), .y = floats(n + 3), .n = ints(n, 3), .steps = 5, .name = "p" };
+        println(f"{n} walk {toldp(walk(p, f(0.25), 0))} kept {toldp(p)}");
+        println(f"{n} count {toldp(count(walk(p, f(0.5), 0), 0))}");
+        if (n < 2000) { println(f"{n} rename {toldp(rename(p, 0))}"); }
+        Two q = Two { .a = ints(n, 3), .b = ints(n, 5) };
+        if (n < 2000) { println(f"{n} swap {told(swap(q, 0))}"); }
+        println(f"{n} both {told(both(q, 0))} branch {told(branch(q, 0))} early {told(early(q, 0))}");
+        List(Int) one = ints(n, 11);
+        Two s = Two { .a = one, .b = one };
+        println(f"{n} shared {told(both(s, 0))} {told(branch(both(s, 0), 0))} kept {sum(one, 0, 7)}");
+        println(f"{n} from {told(from(both(q, 0), q, 0))} itself {told(from(q, q, 0))}");
+        println(f"{n} loose {told(loose(ints(n, 3), ints(n, 5), ints(n, 7), 0))} same {told(loose(one, one, one, 0))} kept {sum(one, 0, 7)}");
+        println(f"{n} add {sum(add(ints(n, 3), ints(n, 5), 0), 0, 7)} itself {sum(add(one, one, 0), 0, 7)}");
+    }
+    // A column that ends early fails at its own row, as the checked loop does.
+    for (Int m in [0, 1, 499, 500, 501]) {
+        println(f"{m}: {tried(0, 500, m)} | {tried(1, 500, m)} | {tried(3, 500, m)}");
+    }
+    println(tried(2, 500, 500));
+    return 0;
+}

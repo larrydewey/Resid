@@ -1,0 +1,21 @@
+// A 32 MB column taken through 6 turns under RESID_MEM_LIMIT=180 (run.sh):
+// building it and one copy (main's list is not the loop's own) fit, and a
+// copy a turn does not, so each turn writes the column it was given and
+// copies nothing but the pieces.
+import "../../lib/par.resid";
+
+List(Int) add(List(Int) p, Int k, Int i) { return if (i >= p.len()) { p } else { add(p.with(i, p[i] + k), k, i + 1) }; }
+Piece(List(Int), Int) adds(Int k, Int lo, List(Int) p) { return Piece { .rows = add(p, k, 0), .out = 0 }; }
+List(Int) fresh(Int n, Int i, ListBuf(Int) acc) { return if (i >= n) { acc.finish() } else { fresh(n, i + 1, acc.push(i)) }; }
+
+Str turns(List(Int) xs, Int k) {
+    if (k <= 0) { return f"done {xs[0]} {xs[4000000]}"; }
+    Swept(List(Int), Int) s = par_rows(xs, k, 8192, adds);
+    return turns(s.rows, k - 1);
+}
+
+Int main() {
+    ListBuf(Int) b = ListBuf();
+    println(turns(fresh(4194304, 0, b), 6));
+    return 0;
+}

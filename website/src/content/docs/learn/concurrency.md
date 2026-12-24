@@ -72,3 +72,75 @@ the region failed
 ```
 
 Regions nest: a region can start regions of its own.
+
+## Several threads, one list
+
+`par_rows` from `par.resid` cuts a list of numbers into pieces, gives each
+piece to a thread and puts the results back in place. The answer is the
+same with one thread or sixteen:
+
+```resid
+import "par.resid";
+
+List(Float) step(List(Float) p, Float dt, Int i) {
+    if (i >= p.len()) { return p; }
+    return step(p.with(i, p[i] * dt + 0.25), dt, i + 1);
+}
+
+// The rows from `lo` on, changed, and one more value: how many.
+Piece(List(Float), Int) moved(Float dt, Int lo, List(Float) p) {
+    return Piece { .rows = step(p, dt, 0), .out = p.len() };
+}
+
+Int main() {
+    List(Float) ys = [1.0, 2.0, 3.0, 4.0, 5.0];
+    Swept(List(Float), Int) s = par_rows(ys, 0.5, 2, moved);
+    println(f"{s.rows} {s.outs}");
+    return 0;
+}
+```
+
+```text title="Output"
+[0.75, 1.25, 1.75, 2.25, 2.75] [2, 2, 1]
+```
+
+Data in several columns is a record with a list for each. A piece is then
+the same record, with the same rows of every column:
+
+```resid
+import "par.resid";
+
+type Balls = { List(Float) y; List(Float) speed; List(Bool) resting; };
+
+Balls fall(Balls b, Float dt, Int i) {
+    if (i >= b.y.len()) { return b; }
+    if (b.resting[i]) { return fall(b, dt, i + 1); }
+    Float v = b.speed[i] - 10.0 * dt;
+    return fall(Balls { .y = b.y.with(i, b.y[i] + v * dt), .speed = b.speed.with(i, v), .resting = b.resting }, dt, i + 1);
+}
+
+Piece(Balls, Int) step(Float dt, Int lo, Balls b) {
+    return Piece { .rows = fall(b, dt, 0), .out = lo };
+}
+
+Int main() {
+    Balls b = Balls { .y = [8.0, 4.0, 2.0], .speed = [0.0, 1.0, 0.0], .resting = [false, false, true] };
+    Balls after = par_rows(b, 0.5, 2, step).rows;
+    println(f"{after.y} {after.speed}");
+    return 0;
+}
+```
+
+```text title="Output"
+[5.5, 2, 2] [-5, -4, 0]
+```
+
+- Every field must be a list of numbers or of Bools, and all of one length.
+- The second argument (`0.5` here) is whatever else the function reads.
+- The function runs with no capability, so all it can do is compute.
+- A piece that fails fails the call. `par_rows_try` gives it as an `Err`,
+  but copies the list each time where `par_rows` can write it in place.
+- Each thread copies its piece before it works on it. When a row takes only
+  a few operations, a plain loop over the whole column is faster.
+- Pick a piece that takes tens of microseconds, often a few thousand rows.
+  Threads start only when enough work is left after the first piece.

@@ -28,6 +28,11 @@ A closure type is written `R closure(P1, P2)`, where `R` may be any type
 Int closure(Int, Int) add = lambda(a, b) { a + b };
 ```
 
+- The name of a function without type parameters, where a value is wanted
+  and no variable has the name, is the closure that calls it:
+  `Int closure(Int) f = half;`. It needs what the function `@requires`. A
+  generic function, or one declared in a sandbox block, is called from a
+  lambda instead.
 - A lambda's parameter types come from the expected closure type: a typed
   binding, a parameter, or the enclosing function's return type.
 - A lambda captures the values it names (numbers, strings, lists, maps,

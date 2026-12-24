@@ -27,6 +27,79 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzt. Loops over a record's columns run without checks (2026-12-24)
+
+Phase Q3 of `PLAN-parallel-lists.md` (§12 there has the tables). A tail loop
+over the rows of a record of columns, rebuilt in place each step, gets the
+unchecked copy a loop over one list had: columns only read, columns in a
+record, and lists returned in a new record no longer refuse it. 100,000 rows
+of six columns, light step: 975 us before, 66 to 100 now. This holds for every
+program. `par_rows` runs each piece in a scope of its own when its result is a
+scalar, so the pieces' copies lie in the same memory: heavier step, 4 threads,
+953 us before, 235 now. For light work the plain loop stays the faster one.
+
+New: `tests/own/genrows.py` (`fuzz.sh -l`), the case `own_record_columns`, and
+three checks in `tests/par/run.sh`, one that what a piece writes keeps its
+label.
+
+Checked: fixed point and a clean boot; `tests/own/fuzz.sh` plain, -j, -J, -r
+and -l 400/0 each and -jp 200/0, and -l 1000/0 on the build before the reseed; doc examples
+95/0; par 47/0, conformance 1034/9, own 32/1 (the nine conformance cases
+again), runtime 140/0, crypto 21930/0, ct 108/0, tls 266/0, attest 95/0,
+provenance 70/0, ml 1949/0, gpu 72/0, foreign 30/0, http 6/0, ledger 27/0,
+labels 15/0, reduce 29/0, lsp 20/0, regex, graph 1466/1, pkg 130/1, devgen
+17/1, device 62/20 (7 skipped). The failures are the ones v0.17.0 has in the
+same container. Not checked: ARM hardware, spdm, the ThinkPad.
+
+### 0zzs. Several threads work on records of columns (2026-12-24)
+
+Phase Q2 of `PLAN-parallel-lists.md` (§11 there). `par_rows` takes a record
+whose fields are all lists of numbers or Bools, 32 at most and of one
+length, and cuts every column at the same rows. The compiler writes the
+record's instance of `Rows` as Resid source (`rw_derive`,
+`compiler/mono.resid`); a record that does not fit is refused with the field
+that is in the way.
+
+The first version copied every column each turn of a loop. A slice of a
+record's column no longer counts as holding the record, and lists of
+`Float(32)` move out of a loop's memory: both hold for every program.
+
+Checked: fixed point and a clean boot; par 44/0, `tests/own/fuzz.sh` plain,
+-j, -J and the new -r (random `par_rows` on records) 400/0 each, doc
+examples 95/0, conformance 1033/9, own 32/1 (the nine conformance cases
+again), runtime 140/0, crypto 21930/0, ct 108/0, tls 266/0, attest 95/0,
+provenance 70/0, ml 1949/0, gpu 72/0, foreign 30/0, http 6/0, ledger 27/0,
+labels 15/0, reduce 29/0, lsp 20/0, regex, graph 1465/1, pkg 130/1, devgen
+17/1, device 62/20 (7 skipped). The failures are the ones v0.17.0 has in the
+same container. Not checked: AArch64 hardware, spdm. Speed is phase Q3.
+
+### 0zzr. Several threads work on one list: par_rows (2026-12-24)
+
+Phase Q1 of `PLAN-parallel-lists.md` (§10 there has the measurements and the
+one change to the plan). `lib/par.resid`'s `par_rows(cols, air, size, f)`
+runs `f` over fixed pieces of a list of numbers on several threads and writes
+them back where they came from, in place when nothing else holds the list.
+The answer is the same with any number of threads. A failing piece fails the
+caller with its message; `par_rows_try` gives an `Err` and copies the list
+each turn of a loop. 100,000 rows of heavier work: 800 us in a loop, 310 us
+on 4 threads. Light work (two operations a row) is still faster in a loop,
+11 us against 38: phase Q3.
+
+Two compiler changes came with it. The name of a function without type
+parameters is a value (`fv_values`, `compiler/mono.resid`), so a system is
+passed without a lambda, which would end the in-place analysis of the
+function that owns the columns. And closures and spawns capture `Float(16)`,
+`Float(32)` and `Float(128)`, which did not compile.
+
+### 0zzq. Three plans while the ThinkPad waits (2026-12-23)
+
+G1b waits for January, and P5 waits for G1b (the owner's choice). Written
+meanwhile, nothing built: `PLAN-gpu-present.md` (showing a frame),
+`PLAN-gpu-shaders.md` (our own SPIR-V pass, since LLVM 22's aborts on record
+values and checked addition) and `PLAN-parallel-lists.md` (Phenom's N1).
+`bench/forkjoin/` times a spawn (25 us, three 50) and, in C, what a private
+copy of each piece costs against writing in place.
+
 ### 0zzp. What the GPU host costs: gate G1a (2026-12-23)
 
 `bench/gpu-host/run.sh` measures each step of a frame between a program and

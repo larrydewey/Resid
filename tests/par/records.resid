@@ -1,0 +1,62 @@
+// par_rows on records of columns: every element type in one record, one
+// list in two columns, a record inside
+// another, a field that changes place, and the failures a record can have.
+import "../../lib/par.resid";
+
+type Body = { List(Float(32)) x; List(Float(32)) y; List(Int) id; List(Bool) on; List(UInt(8)) kind; List(Int(32)) hp; List(UInt(32)) seed; List(Float) mass; };
+type World = { Body bodies; Int tick; };
+type Pos = { List(Int) x; List(Int) y; };
+
+List(Float(32)) fall(List(Float(32)) y, Float(32) dt, List(Bool) on, Int i) {
+    if (i >= y.len()) { return y; }
+    return fall(if (on[i]) { y.with(i, y[i] - dt * (Float(32))2.0) } else { y }, dt, on, i + 1);
+}
+List(Int) label(List(Int) p, Int lo, Int i) { return if (i >= p.len()) { p } else { label(p.with(i, lo + i), lo, i + 1) }; }
+List(Int(32)) hurt(List(Int(32)) p, Int i) { return if (i >= p.len()) { p } else { hurt(p.with(i, p[i] - 1), i + 1) }; }
+Piece(Body, Str) step(Float(32) dt, Int lo, Body b) {
+    return Piece { .rows = Body { .x = b.x, .y = fall(b.y, dt, b.on, 0), .id = label(b.id, lo, 0), .on = b.on, .kind = b.kind, .hp = hurt(b.hp, 0), .seed = b.seed, .mass = b.mass }, .out = f"{lo}+{b.x.len()}" };
+}
+Body make() {
+    return Body { .x = [1.0, 2.0, 3.0, 4.0, 5.0], .y = [10.0, 20.0, 30.0, 40.0, 50.0], .id = [0, 0, 0, 0, 0], .on = [true, false, true, true, false],
+        .kind = [(UInt(8))1, (UInt(8))2, (UInt(8))3, (UInt(8))4, (UInt(8))5], .hp = [(Int(32))9, (Int(32))8, (Int(32))7, (Int(32))6, (Int(32))5],
+        .seed = [(UInt(32))11, (UInt(32))12, (UInt(32))13, (UInt(32))14, (UInt(32))15], .mass = [0.5, 1.5, 2.5, 3.5, 4.5] };
+}
+World turn(World w, Int k) {
+    if (k <= 0) { return w; }
+    Swept(Body, Str) s = par_rows(w.bodies, (Float(32))0.5, 2, step);
+    return turn(World { .bodies = s.rows, .tick = w.tick + 1 }, k - 1);
+}
+
+List(Int) add(List(Int) p, Int k, Int i) { return if (i >= p.len()) { p } else { add(p.with(i, p[i] + k), k, i + 1) }; }
+Piece(Pos, Int) move(Int k, Int lo, Pos p) { return Piece { .rows = Pos { .x = add(p.x, k, 0), .y = add(p.y, 10 * k, 0) }, .out = lo }; }
+Piece(Pos, Int) swap(Int k, Int lo, Pos p) { return Piece { .rows = Pos { .x = p.y, .y = p.x }, .out = lo }; }
+Piece(Pos, Int) short(Int k, Int lo, Pos p) { return Piece { .rows = Pos { .x = p.x, .y = p.y[1..p.y.len()] }, .out = lo }; }
+Str why(Pos p, Piece(Pos, Int) closure(Int, Int, Pos) f) {
+    Result(Swept(Pos, Int), RegionError) r = par_rows_try(p, 1, 2, f);
+    return match r { Ok(s) => f"ok {s.rows.x}", Err(e) => e.message };
+}
+Str uneven() {
+    Result(Int, RegionError) r = spawn () { return par_rows(Pos { .x = [1, 2, 3], .y = [1, 2] }, 1, 2, move).outs.len(); };
+    return match r { Ok(n) => "ok", Err(e) => e.message };
+}
+
+@requires(args)
+Int main() {
+    World w = turn(World { .bodies = make(), .tick = args.count() * 0 }, 3);
+    Body b = w.bodies;
+    println(f"{w.tick} {b.x} {b.y} {b.id} {b.on} {b.kind} {b.hp} {b.seed} {b.mass}");
+    println(f"{par_rows(make(), (Float(32))0.0, 4, step).outs}");
+
+    // One list in both columns: each is written on its own.
+    List(Int) one = [1, 2, 3, 4, 5];
+    Pos twice = Pos { .x = one, .y = one };
+    Pos moved = par_rows(twice, 1, 2, move).rows;
+    println(f"{moved.x} {moved.y} {one} {twice.x}");
+    Pos back = par_rows(moved, 0, 3, swap).rows;
+    println(f"{back.x} {back.y} {moved.x}");
+
+    println(uneven());
+    println(why(twice, move));
+    println(why(twice, short));
+    return 0;
+}

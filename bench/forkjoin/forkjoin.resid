@@ -1,0 +1,36 @@
+// What a spawn costs: the same four pieces of work in a row, on four threads,
+// and one spawn joined at once. Input to Phenom's design, 21.1, N3.
+
+Int work(Int i, Int n, Int a) { if (i >= n) { return a; } return work(i + 1, n, wrapping_add(wrapping_mul(a, 1103515245), i)); }
+
+Int got(Result(Int, RegionError) r) { return match (r) { Ok(v) => v, Err(e) => 0 - 1 }; }
+
+Int serial(Int k, Int n, Int seed) { return work(0, n, seed) ^ work(0, n, seed + 1) ^ work(0, n, seed + 2) ^ work(0, n, seed + 3); }
+
+Int forked(Int n, Int seed) {
+    Result(Int, RegionError) a = spawn () { return work(0, n, seed); };
+    Result(Int, RegionError) b = spawn () { return work(0, n, seed + 1); };
+    Result(Int, RegionError) c = spawn () { return work(0, n, seed + 2); };
+    Int d = work(0, n, seed + 3);
+    return got(a) ^ got(b) ^ got(c) ^ d;
+}
+Int one(Int n, Int seed) { Result(Int, RegionError) a = spawn () { return work(0, n, seed); }; return got(a); }
+
+Int loop_f(Int i, Int k, Int n, Int s) { if (i >= k) { return s; } Int x = forked(n, s + i); return loop_f(i + 1, k, n, x & 1048575); }
+Int loop_o(Int i, Int k, Int n, Int s) { if (i >= k) { return s; } Int x = one(n, s + i); return loop_o(i + 1, k, n, x & 1048575); }
+Int loop_s(Int i, Int k, Int n, Int s) { if (i >= k) { return s; } Int x = serial(4, n, s + i); return loop_s(i + 1, k, n, x & 1048575); }
+
+@requires(clock(readonly))
+Int run(Int n, Int k) {
+    Int t0 = clock.monotonic_ns();
+    Int a = loop_s(0, k, n, 7);
+    Int t1 = clock.monotonic_ns();
+    Int b = loop_f(0, k, n, 7);
+    Int t2 = clock.monotonic_ns();
+    Int c = loop_o(0, k, n, 7);
+    Int t3 = clock.monotonic_ns();
+    println(f"n {n}: serial-4 {(t1 - t0) / k} ns, forked-4 {(t2 - t1) / k} ns, one spawn {(t3 - t2) / k} ns, same {a == b} {c}");
+    return 0;
+}
+@requires(clock(readonly))
+Int main() { return run(1, 20000) + run(10000, 20000) + run(100000, 4000) + run(1000000, 500); }

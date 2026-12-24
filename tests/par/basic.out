@@ -1,0 +1,18 @@
+ok 5000 318226805 outs 79 822017240
+agree true true true true
+kept 356616915
+ok 5000 318226805 outs 1 5031 ok 5000 318226805 outs 1 5031
+ok 5000 318226805 outs 5000 302474672
+ok 0 7 outs 0 1
+turns 504754554 356616915
+ok 5000 794839396 outs 50 237335324
+ok 5000 465664081 outs 10 416649076
+err assertion failed: piece at 1300; err assertion failed: piece at 0
+err par_rows: a piece of 100 rows came back with 99; err par_rows: a piece of 100 rows came back with 101
+kept 356616915
+f32 0.25 0.75 1499.75 30 2900
+u8 3 234 ["at 0", "at 300", "at 600", "at 900"]
+bool false true false [[0, 3], [300, 3], [600, 3], [900, 3]]
+i32 1 1000 [0, 300, 600, 900]
+u32 5 994 [0, 300, 600, 900]
+f64 1.5 1498.5 [0, 300, 600, 900]

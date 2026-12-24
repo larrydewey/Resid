@@ -1,0 +1,11 @@
+// A piece runs with no capability, whatever the caller holds: the read
+// fails, and the caller gets the failure.
+import "../../lib/par.resid";
+@requires(filesystem(readonly))
+Piece(List(Int), Bool) peek(Str path, Int lo, List(Int) p) { return Piece { .rows = p, .out = filesystem.exists(path) }; }
+@requires(filesystem(readonly))
+Int main() {
+    List(Int) xs = [1, 2, 3];
+    println(match par_rows_try(xs, "/etc/passwd", 2, peek) { Ok(s) => f"read {s.outs}", Err(e) => "refused: " + e.message });
+    return 0;
+}

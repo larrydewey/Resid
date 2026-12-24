@@ -101,7 +101,7 @@ field z not found in Pt
 type Pt = { Int x; };
 Int main() { Pt p = Pt {.x = 1}; Int y = p.z; return 0; }
 === fnvalue
-undefined variable f
+binding x: expected Int, got Int closure()
 Int f() { return 1; }
 Int main() { Int x = f; return 0; }
 === forit

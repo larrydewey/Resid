@@ -1,0 +1,260 @@
+// par.resid -- several threads work on the same columns.
+//
+// `par_rows` cuts one or more columns of numbers into pieces of a fixed
+// number of rows. Each thread takes the next piece, copies it into small
+// lists of its own, runs the given function on them, and the result is
+// written back to the same rows. The answer does not depend on how many
+// threads there are: the pieces are fixed and what they give beside their
+// rows comes back in piece order.
+//
+//     Piece(List(Float(32)), Int) fall(Float(32) dt, Int lo, List(Float(32)) y) { ... }
+//
+//     Swept(List(Float(32)), Int) s = par_rows(ys, dt, 1024, fall);
+//
+// Several columns are a record with a list for each, which the compiler
+// gives an instance of `Rows` (every field a list of numbers or of Bools,
+// at most 32, all of one length). A piece is then such a record too:
+//
+//     type Move = { List(Float(32)) x; List(Float(32)) y; List(Int) owner; };
+//     Piece(Move, Int) fly(Float(32) dt, Int lo, Move m) { ... }
+//
+// - The function runs with no capability, so it can only compute.
+// - What it reads besides its piece is the second argument, which nothing
+//   changes while the threads run.
+// - A piece that fails, or that comes back with another number of rows,
+//   fails the call, as it would in a loop: the caller aborts with the
+//   failure of the lowest piece that failed. `par_rows_try` gives it as an
+//   `Err` instead. Columns half written are never seen.
+// - The columns are written in place when nothing else holds them, as any
+//   update is, and copied first otherwise. What `par_rows_try` returns is
+//   inside a Result, which counts as held: a loop that hands its columns
+//   from turn to turn through it copies them each turn.
+// - Threads are started only when the first piece took long enough for
+//   that to pay. RESID_PAR_THREADS sets their number instead.
+//
+// PLAN-parallel-lists.md has the reasons and the measurements.
+
+/// What a function of `par_rows` returns for its piece: the piece's rows,
+/// as many as it was given, and anything else it found.
+type Piece(C, R) = { C rows; R out; };
+
+/// What `par_rows` returns: the whole columns, and what each piece gave,
+/// in piece order.
+type Swept(C, R) = { C rows; List(R) outs; };
+
+/// A run in progress, named to the runtime. Only this module makes one.
+@opaque
+type ParRun = { Int id; };
+
+/// Columns `par_rows` can cut: a list of numbers or of Bools, or a record
+/// in which every field is one. The lists' instances are this module's and
+/// a record's is the compiler's; a program declares none (E0320).
+behavior Rows(C) {
+    Int rows_count(C c);
+    C rows_pin(C c, ParRun r);
+    C rows_cut(C c, Int lo, Int hi);
+    Bool rows_put(ParRun r, Int slot, C piece);
+    C rows_done(C c, ParRun r);
+}
+
+Int pr_i64_count(List(Int) c) { return c.len(); }
+List(Int) pr_i64_pin(List(Int) c, ParRun r) { return c.resid_par_pin(r.id); }
+List(Int) pr_i64_cut(List(Int) c, Int lo, Int hi) { return c[lo..hi]; }
+Bool pr_i64_put(ParRun r, Int slot, List(Int) piece) { return resid_par_put(r.id, slot, piece); }
+List(Int) pr_i64_done(List(Int) c, ParRun r) { return c.resid_par_done(r.id); }
+Rows(List(Int)) = { .rows_count = pr_i64_count, .rows_pin = pr_i64_pin, .rows_cut = pr_i64_cut, .rows_put = pr_i64_put, .rows_done = pr_i64_done };
+
+Int pr_f64_count(List(Float) c) { return c.len(); }
+List(Float) pr_f64_pin(List(Float) c, ParRun r) { return c.resid_par_pin(r.id); }
+List(Float) pr_f64_cut(List(Float) c, Int lo, Int hi) { return c[lo..hi]; }
+Bool pr_f64_put(ParRun r, Int slot, List(Float) piece) { return resid_par_put(r.id, slot, piece); }
+List(Float) pr_f64_done(List(Float) c, ParRun r) { return c.resid_par_done(r.id); }
+Rows(List(Float)) = { .rows_count = pr_f64_count, .rows_pin = pr_f64_pin, .rows_cut = pr_f64_cut, .rows_put = pr_f64_put, .rows_done = pr_f64_done };
+
+Int pr_b_count(List(Bool) c) { return c.len(); }
+List(Bool) pr_b_pin(List(Bool) c, ParRun r) { return c.resid_par_pin(r.id); }
+List(Bool) pr_b_cut(List(Bool) c, Int lo, Int hi) { return c[lo..hi]; }
+Bool pr_b_put(ParRun r, Int slot, List(Bool) piece) { return resid_par_put(r.id, slot, piece); }
+List(Bool) pr_b_done(List(Bool) c, ParRun r) { return c.resid_par_done(r.id); }
+Rows(List(Bool)) = { .rows_count = pr_b_count, .rows_pin = pr_b_pin, .rows_cut = pr_b_cut, .rows_put = pr_b_put, .rows_done = pr_b_done };
+
+Int pr_u8_count(List(UInt(8)) c) { return c.len(); }
+List(UInt(8)) pr_u8_pin(List(UInt(8)) c, ParRun r) { return c.resid_par_pin(r.id); }
+List(UInt(8)) pr_u8_cut(List(UInt(8)) c, Int lo, Int hi) { return c[lo..hi]; }
+Bool pr_u8_put(ParRun r, Int slot, List(UInt(8)) piece) { return resid_par_put(r.id, slot, piece); }
+List(UInt(8)) pr_u8_done(List(UInt(8)) c, ParRun r) { return c.resid_par_done(r.id); }
+Rows(List(UInt(8))) = { .rows_count = pr_u8_count, .rows_pin = pr_u8_pin, .rows_cut = pr_u8_cut, .rows_put = pr_u8_put, .rows_done = pr_u8_done };
+
+Int pr_i32_count(List(Int(32)) c) { return c.len(); }
+List(Int(32)) pr_i32_pin(List(Int(32)) c, ParRun r) { return c.resid_par_pin(r.id); }
+List(Int(32)) pr_i32_cut(List(Int(32)) c, Int lo, Int hi) { return c[lo..hi]; }
+Bool pr_i32_put(ParRun r, Int slot, List(Int(32)) piece) { return resid_par_put(r.id, slot, piece); }
+List(Int(32)) pr_i32_done(List(Int(32)) c, ParRun r) { return c.resid_par_done(r.id); }
+Rows(List(Int(32))) = { .rows_count = pr_i32_count, .rows_pin = pr_i32_pin, .rows_cut = pr_i32_cut, .rows_put = pr_i32_put, .rows_done = pr_i32_done };
+
+Int pr_u32_count(List(UInt(32)) c) { return c.len(); }
+List(UInt(32)) pr_u32_pin(List(UInt(32)) c, ParRun r) { return c.resid_par_pin(r.id); }
+List(UInt(32)) pr_u32_cut(List(UInt(32)) c, Int lo, Int hi) { return c[lo..hi]; }
+Bool pr_u32_put(ParRun r, Int slot, List(UInt(32)) piece) { return resid_par_put(r.id, slot, piece); }
+List(UInt(32)) pr_u32_done(List(UInt(32)) c, ParRun r) { return c.resid_par_done(r.id); }
+Rows(List(UInt(32))) = { .rows_count = pr_u32_count, .rows_pin = pr_u32_pin, .rows_cut = pr_u32_cut, .rows_put = pr_u32_put, .rows_done = pr_u32_done };
+
+Int pr_f32_count(List(Float(32)) c) { return c.len(); }
+List(Float(32)) pr_f32_pin(List(Float(32)) c, ParRun r) { return c.resid_par_pin(r.id); }
+List(Float(32)) pr_f32_cut(List(Float(32)) c, Int lo, Int hi) { return c[lo..hi]; }
+Bool pr_f32_put(ParRun r, Int slot, List(Float(32)) piece) { return resid_par_put(r.id, slot, piece); }
+List(Float(32)) pr_f32_done(List(Float(32)) c, ParRun r) { return c.resid_par_done(r.id); }
+Rows(List(Float(32))) = { .rows_count = pr_f32_count, .rows_pin = pr_f32_pin, .rows_cut = pr_f32_cut, .rows_put = pr_f32_put, .rows_done = pr_f32_done };
+
+/// What one piece gave beside its rows.
+type ParOut(R) = { Int piece; R out; };
+
+/// What some of the workers gave: their pieces' results in piece order, or
+/// the failure of the lowest piece that failed (its number, else -1).
+type ParGot(R) = { List(ParOut(R)) outs; Int bad; Option(RegionError) err; };
+
+// Worker `slot`: the next piece, `left` times at most.
+@needs(Rows(C))
+List(ParOut(R)) pr_work(ParRun r, C cols, X air, Int size, Int rows, Piece(C, R) closure(X, Int, C) f, Int slot, Int left, List(ParOut(R)) acc) {
+    if (left <= 0) { return acc; }
+    Int p = resid_par_next(r.id, slot);
+    if (p < 0) { return acc; }
+    Int lo = p * size;
+    Int hi = if (rows - lo < size) { rows } else { lo + size };
+    R out = pr_piece(r, cols, air, f, slot, lo, hi);
+    return pr_work(r, cols, air, size, rows, f, slot, left - 1, acc.concat([ParOut { .piece = p, .out = out }]));
+}
+
+// One piece, cut, worked on and written back. A call of its own: when R is
+// a number or a Bool, what the piece made is freed as it returns, so the
+// next piece's copies lie in the same memory, still in the cache.
+@needs(Rows(C))
+R pr_piece(ParRun r, C cols, X air, Piece(C, R) closure(X, Int, C) f, Int slot, Int lo, Int hi) {
+    Piece(C, R) got = f(air, lo, rows_cut(cols, lo, hi));
+    _ = rows_put(r, slot, got.rows);
+    return got.out;
+}
+
+// Worker 0, on the calling thread: in a region all the same, so a piece
+// that fails there fails as it does on any other thread.
+@needs(Rows(C))
+Result(List(ParOut(R)), RegionError) pr_here(ParRun r, C cols, X air, Int size, Int rows, Piece(C, R) closure(X, Int, C) f, Int left) {
+    _ = resid_par_here();
+    Result(List(ParOut(R)), RegionError) j = spawn () {
+        List(ParOut(R)) none = [];
+        return pr_work(r, cols, air, size, rows, f, 0, left, none);
+    };
+    return j;
+}
+
+// Workers 1 to k on threads of their own, beside worker 0 here. `g` is `f`
+// again: a closure that carried a File would move into the first worker
+// (spec §19), so the checker refuses a later use of the variable a worker
+// captured. None moves here: a File that `f` carries stays the caller's,
+// and a piece that uses it fails (the runtime checks each use).
+@needs(Rows(C))
+ParGot(R) pr_team(ParRun r, C cols, X air, Int size, Int rows, Piece(C, R) closure(X, Int, C) f, Piece(C, R) closure(X, Int, C) g, Int k) {
+    if (k <= 0) { return pr_got(r, 0, pr_here(r, cols, air, size, rows, g, rows)); }
+    Result(List(ParOut(R)), RegionError) j = spawn () {
+        List(ParOut(R)) none = [];
+        return pr_work(r, cols, air, size, rows, f, k, rows, none);
+    };
+    ParGot(R) others = pr_team(r, cols, air, size, rows, g, g, k - 1);
+    return pr_both(others, pr_got(r, k, j));
+}
+
+ParGot(R) pr_got(ParRun r, Int slot, Result(List(ParOut(R)), RegionError) j) {
+    return match j {
+        Ok(v) => ParGot { .outs = v, .bad = -1, .err = None },
+        Err(e) => ParGot { .outs = [], .bad = resid_par_left(r.id, slot), .err = Some(e) }
+    };
+}
+
+// Two workers' results as one. A worker that failed at a piece says more
+// than one that never began (no thread, no memory).
+ParGot(R) pr_both(ParGot(R) a, ParGot(R) b) {
+    Bool first = b.bad < 0 || (a.bad >= 0 && a.bad < b.bad);
+    ListBuf(ParOut(R)) none = ListBuf();
+    return ParGot {
+        .outs = pr_merge(a.outs, b.outs, 0, 0, none),
+        .bad = if (first) { a.bad } else { b.bad },
+        .err = if (first && a.bad >= 0) { a.err } else { pr_either(b.err, a.err) }
+    };
+}
+
+Option(RegionError) pr_either(Option(RegionError) x, Option(RegionError) y) { return match x { Some(e) => Some(e), None => y }; }
+
+List(ParOut(R)) pr_merge(List(ParOut(R)) a, List(ParOut(R)) b, Int i, Int j, ListBuf(ParOut(R)) acc) {
+    if (i >= a.len() && j >= b.len()) { return acc.finish(); }
+    if (j >= b.len() || (i < a.len() && a[i].piece < b[j].piece)) { return pr_merge(a, b, i + 1, j, acc.push(a[i])); }
+    return pr_merge(a, b, i, j + 1, acc.push(b[j]));
+}
+
+List(R) pr_outs(List(ParOut(R)) a, Int i, ListBuf(R) acc) {
+    if (i >= a.len()) { return acc.finish(); }
+    return pr_outs(a, i + 1, acc.push(a[i].out));
+}
+
+// The whole run over pinned columns, which it only reads: the threads
+// write them through the runtime.
+@needs(Rows(C))
+ParGot(R) pr_run(ParRun r, C cols, X air, Int size, Int rows, Piece(C, R) closure(X, Int, C) f) {
+    ParGot(R) one = pr_got(r, 0, pr_here(r, cols, air, size, rows, f, 1));
+    if (one.bad >= 0) { return one; }
+    return pr_both(one, pr_team(r, cols, air, size, rows, f, f, resid_par_helpers(r.id)));
+}
+
+/// `cols` with `f` applied to every piece of `size` rows, on several
+/// threads. `f(air, lo, piece)` gets the rows from `lo` on and returns
+/// them changed; `air` is whatever else it reads. A piece that fails
+/// aborts the caller with its message.
+@needs(Rows(C))
+pub Swept(C, R) par_rows(C cols, X air, Int size, Piece(C, R) closure(X, Int, C) f) {
+    ParRun r = ParRun { .id = resid_par_new(rows_count(cols), size) };
+    C held = rows_pin(cols, r);
+    ParGot(R) got = pr_run(r, held, air, size, rows_count(held), f);
+    if (!resid_par_all(r.id)) { return pr_fail(pr_why(got.err)); }
+    C out = rows_done(held, pr_sealed(r, got.outs));
+    _ = resid_par_end(r.id);
+    ListBuf(R) none = ListBuf();
+    return Swept { .rows = out, .outs = pr_outs(got.outs, 0, none) };
+}
+
+/// `par_rows` with a failing piece's failure as an `Err`.
+@needs(Rows(C))
+pub Result(Swept(C, R), RegionError) par_rows_try(C cols, X air, Int size, Piece(C, R) closure(X, Int, C) f) {
+    ParRun r = ParRun { .id = resid_par_new(rows_count(cols), size) };
+    C held = rows_pin(cols, r);
+    ParGot(R) got = pr_run(r, held, air, size, rows_count(held), f);
+    if (!resid_par_all(r.id)) {
+        _ = resid_par_end(r.id);
+        return pr_err(got.err);
+    }
+    C out = rows_done(held, pr_sealed(r, got.outs));
+    _ = resid_par_end(r.id);
+    ListBuf(R) none = ListBuf();
+    return Ok(Swept { .rows = out, .outs = pr_outs(got.outs, 0, none) });
+}
+
+// The run, once its pieces are written. It takes what the workers gave: the
+// runtime writes the columns, which no expression shows, and this is what
+// ties them, for the labels pass, to the regions that made their rows.
+ParRun pr_sealed(ParRun r, List(ParOut(R)) outs) { return ParRun { .id = if (outs.len() > 0 || r.id > 0) { r.id } else { 0 } }; }
+
+// No worker failed and yet a piece is missing: cannot happen, and is a
+// failure like any other if it does.
+Str pr_unwritten() { return "par_rows: a piece was never written"; }
+Str pr_why(Option(RegionError) e) { return match e { Some(x) => x.message, None => pr_unwritten() }; }
+
+// Aborts the caller; its run ends with the job, or with the program.
+Swept(C, R) pr_fail(Str why) {
+    List(Swept(C, R)) none = [];
+    _ = resid_par_fail(why);
+    return none[0];
+}
+
+Result(Swept(C, R), RegionError) pr_err(Option(RegionError) e) {
+    if (Some(x) = e) { return Err(x); }
+    Result(Swept(C, R), RegionError) j = spawn () { return pr_fail(pr_unwritten()); };
+    return j;
+}

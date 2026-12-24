@@ -1,0 +1,20 @@
+// What a function of par_rows writes into its rows reaches the finished
+// columns, though the runtime writes them: outside data in `air` makes them
+// External even when nothing else the function returns depends on it.
+import "par.resid";
+
+List(Int) put_all(List(Int) p, Int v, Int i) {
+    if (i >= p.len()) { return p; }
+    return put_all(p.with(i, v), v, i + 1);
+}
+Piece(List(Int), Int) stamp(Int air, Int lo, List(Int) p) { return Piece { .rows = put_all(p, air, 0), .out = 1 }; }
+
+@requires(args)
+Int main() {
+    Int from = str_len(args.get(1));
+    List(Int) zeros = put_all([0, 0, 0, 0, 0, 0, 0, 0], 0, 0);
+    Swept(List(Int), Int) dirty = par_rows(zeros, from, 2, stamp);
+    Int seen = dirty.rows[3];
+    println(f"{seen}");
+    return 0;
+}

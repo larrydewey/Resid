@@ -1,0 +1,22 @@
+// 3000 jobs that abort inside a parallel run, in a piece and in a piece of
+// a run inside a piece: each run's place in the table (1024 of them) and
+// its memory come back (run.sh gives it a small budget).
+import "../../lib/par.resid";
+Piece(List(Int), Int) bad(Int at, Int lo, List(Int) p) {
+    if (lo == at) { assert(false, f"bad {lo}"); }
+    return Piece { .rows = p, .out = lo };
+}
+Piece(List(Int), Int) deep(Int at, Int lo, List(Int) p) {
+    Swept(List(Int), Int) s = par_rows(p, at, 2, bad);
+    return Piece { .rows = s.rows, .out = lo };
+}
+Int go(Int k, Int errs) {
+    if (k <= 0) { return errs; }
+    List(Int) xs = [1, 2, 3, 4, 5, 6, 7, 8, k];
+    Result(Int, RegionError) j = spawn () {
+        Swept(List(Int), Int) s = par_rows(xs, k % 3, 4, deep);
+        return s.rows[8];
+    };
+    return go(k - 1, errs + match j { Ok(v) => 0, Err(e) => if (e.message == f"assertion failed: bad {k % 3}") { 1 } else { 1000000 } });
+}
+Int main() { println(f"{go(3000, 0)}"); return 0; }

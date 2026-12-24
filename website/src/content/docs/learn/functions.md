@@ -117,6 +117,10 @@ Int main() {
 21
 ```
 
+A function's own name works too, where no variable has that name:
+`apply_twice(half, 40)` for an `Int half(Int x)`. It stands for the lambda
+that calls it.
+
 Whatever authority a closure's body needs belongs to the function that
 writes it (see [Capabilities](/Resid/learn/capabilities/)).
 

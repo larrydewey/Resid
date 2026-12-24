@@ -42,3 +42,4 @@ import "fsio.resid";
 import "gpu_launch.resid";
 import "gpu_ring.resid";
 import "gpu.resid";
+import "par.resid";

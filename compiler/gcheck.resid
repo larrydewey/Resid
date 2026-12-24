@@ -439,6 +439,7 @@ Str gm_inst_tys(GK k, Str b, List(Str) bvals, Str tys) {
 // The hint of a missing instance: declare one, or, for a type that is or
 // holds an alias (which takes none, E0266), what to do instead.
 Str gm_decl_hint(GK k, Str b, List(Str) args) {
+    if (b == "Rows" && args.len() == 1 && rw_pin_fn(k.g, 0) >= 0) { return gm_rows_hint(k, str_trim(args[0])); }
     Str al = gm_scalar_alias_in(k, args, 0);
     // A constraint type is not given the named type's instances (one could
     // make values its predicate never checked, a decoder's): a record.
@@ -446,6 +447,27 @@ Str gm_decl_hint(GK k, Str b, List(Str) args) {
     if (al != "" && ct_erase_m(k.fs.ctm, pe) != pe) { return " (" + al + " is or holds a constraint type, which takes no instances of its own (E0266) nor those of the type it names, since they could make values its predicate never checked: declare a record such as type Small = { Int value; } and give " + b + " for it)"; }
     if (al != "") { return " (" + al + " is or holds an alias, which takes no instances of its own (E0266): give " + b + " for the type it names, " + ct_erase_m(k.fs.ctm, al) + ", or declare a record such as type Card = { Raw inner; } in place of the alias)"; }
     return " (declare " + b + "(" + list_join(args, 0, ", ", "") + ") = f;)";
+}
+
+// Why lib/par.resid's par_rows cannot cut a t.
+Str gm_rows_hint(GK k, Str t) {
+    Str what = "a list of Int, Int(32), UInt(8), UInt(32), Float, Float(32) or Bool, or a record in which every field is one";
+    Int si = gm_rows_at(k.fs.stn, t, 0);
+    if (si < 0) { return " (par_rows cuts " + what + ")"; }
+    List(Str) ents = str_split(k.fs.stf[si], ",");
+    Str bad = gm_rows_bad(k, ents, 0);
+    if (bad != "") { return " (par_rows cuts " + what + "; field " + bad + " of " + t + " is not)"; }
+    if (ents.len() > rw_max()) { return f" (par_rows cuts a record of at most {rw_max()} columns; {t} has {ents.len()})"; }
+    return " (par_rows cuts " + what + "; " + t + " is @opaque or generic, which it cannot build)";
+}
+
+Int gm_rows_at(List(Str) xs, Str t, Int i) { return if (i >= xs.len()) { -1 } else { if (xs[i] == t) { i } else { gm_rows_at(xs, t, i + 1) } }; }
+
+Str gm_rows_bad(GK k, List(Str) ents, Int i) {
+    if (i >= ents.len()) { return ""; }
+    Int co = str_index_of(ents[i], ":", 0);
+    if (co > 0 && !rw_col(str_slice(ents[i], co + 1, str_len(ents[i])))) { return str_trim(str_slice(ents[i], 0, co)); }
+    return gm_rows_bad(k, ents, i + 1);
 }
 
 Bool gm_builtin_behavior(Str b) { return b == "Show" || b == "Serialize" || b == "Eq" || b == "Ord" || b == "Hash"; }
@@ -1523,6 +1545,9 @@ GKT gk_ref(GK k, Int id) {
     if (ws != "") { return gt(k, ws, id); }
     VOwn vo = gk_find_variant(k, n);
     if (vo.ok && vo.payload == "") { return gt(k, sum_holed(k.fs, vo.sumty), id); }
+    // fv_values (mono.resid) has replaced the names of the others.
+    Int fi = ck_fn_index(k.fs, n);
+    if (fi >= 0) { return gterr(k, "`" + n + "` is a generic function, or one in a sandbox block: its name alone is no value; write a lambda that calls it, bound to a closure type", id); }
     return gterr(k, "undefined variable " + n, id);
 }
 
@@ -2945,6 +2970,14 @@ GKM gk_mcall_r(GK k0, Int id, Str exp) {
     if (m == "with" && ty_is(bt, "List(")) { return gkm(gk_list_with(k, id, bt, na), true); }
     // xs.fill(from, n, x) and xs.grow(n, x): a run of one value (spec §17).
     if ((m == "fill" || m == "grow") && ty_is(bt, "List(")) { return gkm(gk_list_run(k, id, bt, m, na), true); }
+    // A column of a parallel run (lib/par.resid only, E0320).
+    if (m == "resid_par_pin" || m == "resid_par_done") {
+        if (na != 1 || !par_col(bt)) { return gkm(gterr(k, "." + m + "(run) needs a list of numbers or Bools, got " + bt, id), false); }
+        GKT a = gk_expr(k, gk_kid(k, id, 1), "Int");
+        if (a.err != "") { return gkm(a, false); }
+        if (a.ty != "Int") { return gkm(gterr(a.k, "." + m + "(run) needs an Int, got " + a.ty, id), false); }
+        return gkm(gt(a.k, bt, id), true);
+    }
     if (m == "concat") {
         if (!ty_is(bt, "List(") || is_list_fixed(bt)) { return gkm(gterr(k, ".concat() joins two lists, got " + bt + "; use + for text", id), false); }
         GKT a = gk_marg_as(k, id, 0, bt);
@@ -5329,9 +5362,12 @@ Bool gk_auth_at(GK k, List(Int) fnode, List(Str) need, List(Str) decl, List(Str)
     Str all = if (miss == "") { "" } else { gk_uncovered_all(csv_split_or_empty(need[i]), 0, auth, "") };
     Bool own = miss != "" && gk_uncovered([miss], 0, direct[i]) == "";
     Str via = if (miss == "" || own) { "" } else { gk_need_via(k.fs, need, decl, csv_split_or_empty(calls[i]), 0, miss) };
-    Str how = if (via == "") { "uses" } else { "uses (through `" + gk_fn_label(k, fnode, via) + "`)" };
+    Str how = if (via == "") { "uses" } else { "uses (through `" + (if (str_starts_with(via, "__fv_")) { str_slice(via, 5, str_len(via)) } else { gk_fn_label(k, fnode, via) }) + "`)" };
     Str m = if (miss == "") { "" } else { "function `" + k.fs.names[i] + "` " + how + " capability `" + cap_show(miss) + "` but is not granted it: declare @requires(" + all + ") on it (no ambient authority, spec §20)" };
-    Bool printed = if (m != "") { eprintln("error[E0219]: " + m) } else { false };
+    // The closure of a function named as a value (fv_values, mono.resid)
+    // needs what the function does: said once, of the function.
+    Bool fv = str_starts_with(k.fs.names[i], "__fv_");
+    Bool printed = if (m != "" && !fv) { eprintln("error[E0219]: " + m) } else { m != "" };
     return gk_auth_at(k, fnode, need, decl, direct, calls, i + 1, acc || printed);
 }
 
@@ -7754,6 +7790,13 @@ Bool op_home_ok(Str p, Str root, List(Str) homes, Int i) {
     return op_home_ok(p, root, homes, i + 1);
 }
 
+// Whether the program's behavior Rows is lib/par.resid's.
+Bool op_par_rows(GK k, Int id, List(Int) nls, Str smap, Str root) {
+    if (id >= k.g.ns.len()) { return false; }
+    if (k.g.ns[id].kind == "bdecl" && k.g.ns[id].text == "Rows" && imp_normalize(gk_src_path(k, id, nls, smap)) == root + "par.resid") { return true; }
+    return op_par_rows(k, id + 1, nls, smap, root);
+}
+
 Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc) {
     if (id >= k.g.ns.len()) { return acc; }
     Str kd = k.g.ns[id].kind;
@@ -7764,8 +7807,20 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     Bool prov = kd == "call" && (k.g.ns[id].text == "provisioned_key" || k.g.ns[id].text == "assumed") && kg_def(k.rs, id) < 0;
     Bool frn = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_foreign_") && kg_def(k.rs, id) < 0;
     Bool gpu = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_gpu_") && kg_def(k.rs, id) < 0;
-    if (!lit && !chal && !prov && !frn && !gpu) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
+    Bool par = str_starts_with(k.g.ns[id].text, "resid_par_") && (kd == "mcall" || ((kd == "call" || kd == "ref") && kg_def(k.rs, id) < 0));
+    // An instance of lib/par.resid's Rows, whose verbs hand the runtime the
+    // lists several threads write.
+    Bool rows = kd == "behavior" && k.g.ns[id].text == "Rows" && op_par_rows(k, 0, nls, smap, root);
+    if (!lit && !chal && !prov && !frn && !gpu && !par && !rows) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
     Str p = imp_normalize(gk_src_path(k, id, nls, smap));
+    if (rows) {
+        Bool ib = if (p == root + "par.resid") { false } else { dv_diag("E0320", "an instance of lib/par.resid's Rows: what several threads write is that module's to say, so a program declares none", k.g, id, src, smap) };
+        return op_scan(k, id + 1, nls, src, smap, root, acc || ib);
+    }
+    if (par) {
+        Bool rb = if (p == root + "par.resid") { false } else { dv_diag("E0320", "`" + k.g.ns[id].text + "` writes a list several threads share: only the standard library's lib/par.resid calls it, and a program uses that module's par_rows", k.g, id, src, smap) };
+        return op_scan(k, id + 1, nls, src, smap, root, acc || rb);
+    }
     if (gpu) {
         Bool gb = if (p == root + "gpu.resid") { false } else { dv_diag("E0310", "`" + k.g.ns[id].text + "` is the runtime's end of a GPU host: only the standard library's lib/gpu.resid calls it, and a program uses that module", k.g, id, src, smap) };
         return op_scan(k, id + 1, nls, src, smap, root, acc || gb);
