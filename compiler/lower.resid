@@ -10020,11 +10020,17 @@ List(Str) lr_alias_texts(Funcs fs, List(Str) ns, Int i, List(Str) acc) {
     return lr_alias_texts(fs, ns, i + 1, acc.concat([t]));
 }
 
-// The names in ns that are tokens of the text and not yet seen.
+// The names in ns that are tokens of the text and not yet seen. A generic
+// type's instance is named whole (`Held(Int)`) and is no one token: any
+// instance of a generic the text names counts, a few too many at worst.
+// Before, a File in a generic record did not move into the spawn that
+// captured it, and the region's use of it failed (spawn_move_generic).
 List(Str) lr_named_in(List(Str) ns, List(Str) toks, List(Str) seen, Int i, List(Str) acc) {
     if (i >= ns.len()) { return acc; }
     Str n = ns[i];
-    Bool add = toks.contains(n) && !seen.contains(n) && !acc.contains(n);
+    Int br = str_find_char(n, 40, 0);
+    Str head = if (br > 0) { str_slice(n, 0, br) } else { n };
+    Bool add = toks.contains(head) && !seen.contains(n) && !acc.contains(n);
     return lr_named_in(ns, toks, seen, i + 1, if (add) { acc.concat([n]) } else { acc });
 }
 

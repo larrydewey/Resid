@@ -1,0 +1,35 @@
+// A File inside a generic record moves into the region that captures it, as
+// one in a plain record does: through one instance inside another, a
+// generic sum and a list; the spawner's copies no longer own it.
+type Held(T) = { T tag; File h; };
+type Pair(A, B) = { Held(A) one; Held(B) two; };
+type Maybe(T) = Has(Held(T)) | Not(T);
+
+@requires(filesystem(readonly))
+Held(T) hold(T tag) { return Held { .tag = tag, .h = filesystem.open("/etc/passwd") }; }
+@requires(filesystem(readonly))
+Int first(Held(T) x) { return filesystem.read_some(x.h, 5).len(); }
+@requires(filesystem(readonly))
+Bool here(File h) { return filesystem.is_open(h); }
+
+@requires(filesystem(readonly))
+Int main() {
+    Held(Int) a = hold(7);
+    Held(Int) a2 = a;
+    Result(Int, RegionError) r = spawn (filesystem(readonly)) { return first(a) + a.tag; };
+    println(match r { Ok(n) => f"record {n}", Err(e) => e.message });
+    println(f"the spawner's copy: {here(a2.h)}");
+
+    Pair(Int, Str) p = Pair { .one = hold(1), .two = hold("x") };
+    Result(Int, RegionError) q = spawn (filesystem(readonly)) { return first(p.one) + first(p.two); };
+    println(match q { Ok(n) => f"nested {n}", Err(e) => e.message });
+
+    Maybe(Bool) m = Has(hold(true));
+    Result(Int, RegionError) s = spawn (filesystem(readonly)) { return match m { Has(x) => first(x), Not(t) => 0 }; };
+    println(match s { Ok(n) => f"sum {n}", Err(e) => e.message });
+
+    List(Held(Int)) xs = [hold(1), hold(2)];
+    Result(Int, RegionError) l = spawn (filesystem(readonly)) { return first(xs[0]) + first(xs[1]); };
+    println(match l { Ok(n) => f"list {n}", Err(e) => e.message });
+    return 0;
+}

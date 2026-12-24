@@ -48,10 +48,12 @@ that says so.
 | `recv(rx, ms)` | the same, after waiting up to `ms` |
 | `close(tx)` | nothing more will come; what was sent can still be read |
 
-- `Tx(T)` and `Rx(T)` are opaque, made only by `lib/chan.resid`. Inside they
-  are a number and a generation, checked at every call, as `Gpu` is.
-- **An end belongs to one region**, as a `File` does. Capturing it in a spawn
-  moves it, and a use by anyone else fails.
+- `Tx(T)` and `Rx(T)` are opaque, made only by `lib/chan.resid`. Inside, each
+  holds a `File` box marked as a channel's end, with no descriptor in it, so
+  no file verb can act on it. What Resid already proves of files then holds of
+  ends with no new rule: **an end belongs to one region**, a capture moves it,
+  a later use is refused at compile time and through an alias at run time, a
+  region cannot return one, and a message cannot carry one.
 - **There is no wait without a limit.** The game's loop uses only `send` and
   `poll`, which never wait.
 - **Order:** messages arrive in the order they were sent. Between two channels
@@ -100,8 +102,12 @@ its parent will never send, both would wait for ever. Three rules prevent it:
 3. Every wait has a limit, so two regions that wait for each other go on when
    it passes. This is slow, but never stuck.
 
-Rule 2 covers a region that passed its end on to a region of its own. It
-closes ends to *any* region below the one waited for.
+Rule 2 covers a region that passed its end on to a region of its own. Ends
+only ever move from a region to one it starts, so an end keeps the list of
+regions it moved through. Waiting for region J closes this thread's ends whose
+other half has J in its list, and leaves every other channel alone: the game's
+loop waits for `par_rows` each tick, and that must not end the IO region.
+What is already in the queue can still be read afterwards.
 
 A region can still refuse to end: one that loops for ever without looking at
 `Closed` keeps its parent waiting, as one without channels does today.
@@ -131,11 +137,19 @@ may have come from a file. Channels add these risks:
 | An abort in the middle of a send | The message's region is dropped by the catch; the queue changes only in the last step | A refusal forced at each step |
 
 **The pool's memory rules** (reference, Concurrency) know two reasons to
-wait: for memory and for a region's end. A thread waiting at a channel is a
-third. It has to count as able to give memory back, unless its limit is the
-only thing that can end the wait. Getting this wrong brings back the ten-second
-stalls of the RB-33 work, so it gets its own tests and is settled in C1, not
-at the end.
+wait: for memory and for a region's end. A thread asleep at a channel is a
+third.
+
+- Its cached memory: it sleeps on the same word as a thread waiting for a
+  region, so whoever needs memory wakes it and it gives its caches back.
+- When everything is stuck, the newest waiter gives up at once rather than
+  after ten seconds. A sleeper whose limit is shorter than those ten seconds
+  counts as running, since it may free something when it wakes. One with a
+  longer limit counts as stuck: the waiter would have given up before it woke,
+  so this changes only how soon.
+
+Getting this wrong brings back the ten-second stalls of the RB-33 work, so it
+gets its own tests and is settled in C1, not at the end.
 
 ## 7. Limits to meet
 
