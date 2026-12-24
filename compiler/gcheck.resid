@@ -1143,18 +1143,34 @@ GK gm_synth_inst(GK k, Str b, Str t0) {
     List(Str) ts = [t];
     Int n = gm_find_inst(k, b, ts);
     if (n < 0 || gm_inst_level(k, n) <= 1) { return k; }
-    Str f = kg_part(k.g.ns[n].aux, 2);
+    GSy y = gm_synth_fns(k, str_split(kg_part(k.g.ns[n].aux, 2), ","), t, 0, GSy {.k = k, .ok = true, .fns = [], .any = false});
+    if (!y.ok || !y.any) { return k; }
+    GK k1 = gk_log(y.k, f"B|{n}|" + b + "|" + t + "|" + str_join(y.fns, ","));
+    // An instance at t alone (Show(Box(Int)) = shown) leaves the program,
+    // so what is found at t is the one with the copy.
+    return if (gm_has_var(gm_inst_types(k.g, n)[0])) { k1 } else { gk_log(k1, f"X|{n}") };
+}
+
+// An instance's functions at type t ("f", or "verb=f" for each verb): each
+// generic one replaced by its copy, which is logged. ok: every one that is
+// generic fits t; any: at least one is.
+type GSy = { GK k; Bool ok; List(Str) fns; Bool any; };
+
+GSy gm_synth_fns(GK k, List(Str) es, Str t, Int i, GSy y) {
+    if (i >= es.len() || !y.ok) { return y; }
+    Int eq = str_index_of(es[i], "=", 0);
+    Str f = str_trim(str_slice(es[i], eq + 1, str_len(es[i])));
     Int fi = ck_fn_index(k.fs, f);
-    if (fi < 0 || !gm_generic_fn_k(k, fi)) { return k; }
+    if (fi < 0 || !gm_generic_fn_k(k, fi)) { return gm_synth_fns(k, es, t, i + 1, GSy {.k = y.k, .ok = true, .fns = y.fns.concat([es[i]]), .any = y.any}); }
     List(Str) fp = split_type_list(k.fs.pts[fi], 0, 0, 0, "", gk_nopts());
-    if (fp.len() == 0) { return k; }
+    if (fp.len() == 0) { return GSy {.k = k, .ok = false, .fns = [], .any = false}; }
     GU u = gm_unify(fp[0], t, gu_new());
     List(Str) vars = gm_sig_vars(k.fs, fi);
     List(Str) vals = gm_vals(vars, u, 0, ListBuf());
-    if (!u.ok || variant_index_at(vals, "", 0) >= 0) { return k; }
+    if (!u.ok || variant_index_at(vals, "", 0) >= 0) { return GSy {.k = k, .ok = false, .fns = [], .any = false}; }
     Str inst = gm_inst_name(f, vals, 0, f + "__g");
-    GK k1 = gk_log(k, "I|" + f + "|" + inst + "|" + list_join(vars, 0, ",", "") + "|" + list_join(vals, 0, gm_rs(), ""));
-    return gk_log(k1, f"B|{n}|" + b + "|" + t + "|" + inst);
+    GK k1 = gk_log(y.k, "I|" + f + "|" + inst + "|" + list_join(vars, 0, ",", "") + "|" + list_join(vals, 0, gm_rs(), ""));
+    return gm_synth_fns(k, es, t, i + 1, GSy {.k = k1, .ok = true, .fns = y.fns.concat([str_slice(es[i], 0, eq + 1) + inst]), .any = true});
 }
 
 Int gm_inst_level(GK k, Int n) {
@@ -2034,14 +2050,25 @@ GKT gk_sort(GK k0, Int id) {
         if (kg.gx.log.len() != k.gx.log.len()) { return gt(kg, v.ty, id); }
         Int oi = ck_b_index(k.fs, "Ord", elem);
         if (oi >= 0) {
-            Int ofi = ck_fn_index(k.fs, gm_bfn_for(k.fs, oi, "compare"));
-            if (ofi < 0 || k.fs.pts[ofi] != elem + "," + elem || k.fs.rets[ofi] != "Int") { return gterr(k, "behavior Ord(" + elem + "): impl must have signature (" + elem + ", " + elem + ") -> Int", id); }
+            if (!gm_compares(k, oi, elem)) { return gterr(k, "behavior Ord(" + elem + "): impl must have signature (" + elem + ", " + elem + ") -> Int", id); }
             return gt(k, v.ty, id);
         }
         return gterr(k, "sort(xs) of " + elem + " needs a behavior: sort(xs, using = Ord(" + elem + "))", id);
     }
     if (g.ns[u].kind != "named" || g.ns[u].text != "using") { return gterr(k, "sort requires a behavior: sort(xs, using = Ord(T))", id); }
     return gk_sort_inst(k, id, v.ty, elem, gk_inst(g, kg_kid(g, u, 0)));
+}
+
+// Instance bi's compare is (t, t) -> Int, or a generic function that is at
+// t (its copy, which gm_inst_copies logged, is what is called).
+Bool gm_compares(GK k, Int bi, Str t) {
+    Int f = ck_fn_index(k.fs, gm_bfn_for(k.fs, bi, "compare"));
+    if (f < 0 || k.fs.rets[f] != "Int") { return false; }
+    if (!gm_generic_fn_k(k, f)) { return k.fs.pts[f] == t + "," + t; }
+    List(Str) ps = split_type_list(k.fs.pts[f], 0, 0, 0, "", gk_nopts());
+    if (ps.len() != 2) { return false; }
+    GU u = gm_unify(ps[0], t, gu_new());
+    return u.ok && gm_subst(ps[0], u) == t && gm_subst(ps[1], u) == t;
 }
 
 // `sort(xs, using = O)` for instance text O (Ord(T), Reverse(..), or f).
@@ -2069,8 +2096,7 @@ GKT gk_sort_inst(GK k, Int id, Str lty, Str elem, Str o) {
     }
     if (bi < 0) { return gterr(k, "no behavior instance " + head + "(" + param + ") is defined", id); }
     if (!ty_same(param, elem)) { return gterr(k, "behavior " + head + "(" + param + ") orders " + param + ", but the list holds " + elem, id); }
-    Int fidx = ck_fn_index(k.fs, gm_bfn_for(k.fs, bi, "compare"));
-    if (fidx < 0 || k.fs.pts[fidx] != param + "," + param || k.fs.rets[fidx] != "Int") {
+    if (!gm_compares(k, bi, param)) {
         return gterr(k, "behavior " + head + "(" + param + "): impl must have signature (" + param + ", " + param + ") -> Int", id);
     }
     return gt(k, v.ty, id);

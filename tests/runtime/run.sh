@@ -1324,6 +1324,15 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_with.resid -o "$W/list_with
 else
     fail=$((fail + 1)); echo "FAIL owned updates of a frozen list: $(tail -1 "$W/list_with.out" "$W/list_with.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# A list shortened where it lies (compiler/shorten.resid): a copy a step
+# would be 24 GB.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_shorten.resid -o "$W/list_shorten") > "$W/list_shorten.log" 2>&1 \
+    && RESID_MEM_LIMIT=16 timeout 120 "$W/list_shorten" > "$W/list_shorten.out" 2>&1 \
+    && [ "$(cat "$W/list_shorten.out")" = "50000 1 1 49998 10000 9999" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL owned lists shortened in place: $(tail -1 "$W/list_shorten.out" "$W/list_shorten.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # xs.grow shares its buffer's tip as an append does (map.resid,
 # list_grow), so a run of grows is amortized and leaves no copies behind.
 # Measured: 30 MB; before, every grow copied the list (over 13 GB here).

@@ -31,6 +31,8 @@ Int sum(List(Int) p, Int i, Int a) {{
     return sum(p, i + 1, (a * 7 + p[i]) % 1000003);
 }}
 Box bbox(Box b, Int d) {{ return Box {{.xs = bump(b.xs, 0, d), .n = b.n + d}}; }}
+List(Int) chop(List(Int) p, Int k) {{ return if (k <= 0 || p.len() <= 3) {{ p }} else {{ chop(p[..p.len() - 1], k - 1) }}; }}
+Box trim(Box b, Int k) {{ return Box {{.xs = b.xs[0..max(b.xs.len() - k, 3)], .n = b.n - k}}; }}
 Pair swap(Pair p) {{ return Pair {{.l = Box {{.xs = p.r, .n = p.l.n + 1}}, .r = p.l.xs}}; }}
 List(Int) pick(List(Int) a, List(Int) b, Int k) {{ return if (k % 2 == 0) {{ a }} else {{ b }}; }}
 List(Int) mk(Int n, Int s) {{ List(Int) z = []; return bump(z.grow(n, s), 0, s); }}
@@ -85,14 +87,15 @@ class Gen:
     def lst(self):
         """An expression of type List(Int) that may update what it names."""
         r = self.r
-        k, d, l, m = r.randint(0, 14), r.randint(1, 9), r.choice(self.lists), r.choice(self.lists)
+        k, d, l, m = r.randint(0, 17), r.randint(1, 9), r.choice(self.lists), r.choice(self.lists)
         b, q = r.choice(self.boxes), r.choice(self.pairs)
         return [f'bump({l}, 0, {d})', f'{l}.with({r.randint(0, 2)}, {d})', l, f'{b}.xs',
                 f'slow({b}.xs, {d % 3 + 1})', f'{q}.r', f'{q}.l.xs', f'bump({q}.r, 0, {d})',
                 f'pick({l}, {m}, k)', f'{l}.concat([{d}])', f'bump({l}.with(1, {d}), 0, {d})',
                 f'job({l}, {d % 3 + 1})',
                 f'look({b}, {l}).xs', f'relay({l}, {m}, {d % 3 + 1})',
-                f'{l}.with(0, peek({m}, {d}))'][k]
+                f'{l}.with(0, peek({m}, {d}))',
+                f'chop({l}, {d})', f'trim({b}, {d}).xs', f'chop({l}.concat([{d}]), 1).concat([{d}])'][k]
 
     def step(self):
         r = self.r

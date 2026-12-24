@@ -27,6 +27,24 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzw. A list shortened where it lies (2026-12-24)
+
+`xs[0..n]` copies n elements, so Phenom's structure step copied every column
+of a table to take one row off its end (1.3 ms at 100,000 rows; 1.1 us now).
+`compiler/shorten.resid` turns such a slice into the update `resid_list_first`
+where a value is rebuilt with one of its own fields shortened, or a function
+calls itself with one of its own parameters shortened, for lists of numbers
+and Bools. Ownership treats it as it does `with`; the runtime sets the count
+when only this list holds its buffer, and copies otherwise. Any other slice
+is a read, as before. As with every owned list, it needs a program that uses
+`with` or `fill` somewhere. The three generators of `tests/own` make such
+programs. Tests: `list_shorten` (conformance, runtime memory).
+
+Found beside it: a generic function named by an instance at one concrete type
+(`Show(Box(Int)) = shown` with `Str shown(Box(T) b)`) failed inside the
+compiler, and `Ord` was refused. The instance now uses the function's copy
+(`gm_synth_fns`, `gm_compares`). Test: `generic_inst_concrete`.
+
 ### 0zzv. No frame where nothing can ask for one (2026-12-24)
 
 A module imported with `@requires()` ran four times slower than the same
