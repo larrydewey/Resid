@@ -27,6 +27,28 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzs. Several threads work on records of columns (2026-12-24)
+
+Phase Q2 of `PLAN-parallel-lists.md` (§11 there). `par_rows` takes a record
+whose fields are all lists of numbers or Bools, 32 at most and of one
+length, and cuts every column at the same rows. The compiler writes the
+record's instance of `Rows` as Resid source (`rw_derive`,
+`compiler/mono.resid`); a record that does not fit is refused with the field
+that is in the way.
+
+The first version copied every column each turn of a loop. A slice of a
+record's column no longer counts as holding the record, and lists of
+`Float(32)` move out of a loop's memory: both hold for every program.
+
+Checked: fixed point and a clean boot; par 44/0, `tests/own/fuzz.sh` plain,
+-j, -J and the new -r (random `par_rows` on records) 400/0 each, doc
+examples 95/0, conformance 1033/9, own 32/1 (the nine conformance cases
+again), runtime 140/0, crypto 21930/0, ct 108/0, tls 266/0, attest 95/0,
+provenance 70/0, ml 1949/0, gpu 72/0, foreign 30/0, http 6/0, ledger 27/0,
+labels 15/0, reduce 29/0, lsp 20/0, regex, graph 1465/1, pkg 130/1, devgen
+17/1, device 62/20 (7 skipped). The failures are the ones v0.17.0 has in the
+same container. Not checked: AArch64 hardware, spdm. Speed is phase Q3.
+
 ### 0zzr. Several threads work on one list: par_rows (2026-12-24)
 
 Phase Q1 of `PLAN-parallel-lists.md` (§10 there has the measurements and the
