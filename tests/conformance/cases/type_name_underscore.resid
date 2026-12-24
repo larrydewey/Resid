@@ -1,0 +1,25 @@
+// An underscore in a type's name is no hole: a record named with one, and a
+// type renamed because two modules declare its name, go through generic
+// variants, records, lists, maps and results as any other type.
+import "_hole_name_a.resid";
+import "_hole_name_b.resid";
+type My_rec = { Int z; };
+type Rr(T) = Gg(T) | Ee;
+type Two(T) = Tt(T, List(T)) | Zz;
+type In_box(T) = { T it; Option(T) more; };
+Rr(T) give(T v, Int n) { return if (n > 0) { Gg(v) } else { Ee }; }
+Two(T) both(T v) { return Tt(v, [v, v]); }
+In_box(T) boxed(T v) { return In_box { .it = v, .more = None }; }
+Result(T, Str) tried(T v, Bool ok) { return if (ok) { Ok(v) } else { Err("no") }; }
+Map(Int, T) mapped(T v) { Map(Int, T) m = {}; return m.insert(3, v); }
+List(T) twice(T v) { List(T) none = []; return none.concat([v]).concat([v]); }
+Int main() {
+    My_rec m = My_rec { .z = 3 + kept_a() };
+    println(f"{match give(m, 1) { Gg(k) => k.z, Ee => 0 }} {match give(kept_b(5), 1) { Gg(k) => k.z, Ee => 0 }}");
+    println(f"{match both(m) { Tt(a, l) => a.z + l.len(), Zz => 0 }} {match both(kept_b(6)) { Tt(a, l) => a.z + l[1].z, Zz => 0 }}");
+    println(f"{boxed(m)} {boxed(kept_b(7)).it.z}");
+    println(f"{tried(m, true)} {match tried(kept_b(8), false) { Ok(k) => "ok", Err(e) => e }}");
+    println(f"{mapped(m)} {mapped(kept_b(9)).get(3)}");
+    println(f"{twice(m)} {twice(kept_b(10)).len()}");
+    return 0;
+}

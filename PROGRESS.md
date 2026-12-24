@@ -2699,6 +2699,13 @@ yield 0. Handle types: `with (Type h = expr) { … }` RAII.
 
 ---
 
+**A hole is a whole word.** The checker, the reducer and the folder asked
+whether a type still had an open part by looking for `_` anywhere in its text.
+A record named `My_rec`, and every type renamed because two modules declare its
+name (`Kept__ns_...`), so passed for unknown: `Rr(T) give(T v) { return Gg(v); }`
+was refused for them ("variant Gg expects T"). They ask for the word `_` now
+(`ty_names`). Test: `type_name_underscore`.
+
 ## 0d. A TLS server, in Resid (2026-10-03)
 
 **The server side of TLS 1.3**, so a registry can be served over HTTPS by

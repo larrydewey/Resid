@@ -1930,7 +1930,7 @@ GKT gk_variant_call(GK k, Int id, Str n, VOwn vo, Str exp) {
     Bool gpat = ps.len() > 0 && !gparam && gm_has_var_list(pays, 0);
     // With the sum's arguments expected (`Wrap(Str(4)) w = W("ab")`), each
     // payload is checked against its declared type under them.
-    List(Str) want = if ((gparam || gpat) && ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !str_contains(exp, "_")) { sum_subst_all(pays, 0, ps, ty_args(exp), ListBuf()) } else { pays };
+    List(Str) want = if ((gparam || gpat) && ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !ty_names(exp, "_")) { sum_subst_all(pays, 0, ps, ty_args(exp), ListBuf()) } else { pays };
     GKV v = gk_variant_args(k, id, n, want, 0, gu_new());
     if (v.err != "") { return gterr(v.k, v.err, id); }
     if (gparam) { return gt(v.k, vo.sumty + "(" + sum_fill(ps, 0, vo.payload, v.first, "") + ")", id); }
@@ -1938,7 +1938,7 @@ GKT gk_variant_call(GK k, Int id, Str n, VOwn vo, Str exp) {
     if (ps.len() == 0) { return gt(v.k, vo.sumty, id); }
     // A payload that names no parameter (`Whole(Reply)` in `Out(K)`) takes
     // the sum's arguments from the expected type, else leaves them holes.
-    Bool fits = ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !str_contains(exp, "_");
+    Bool fits = ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !ty_names(exp, "_");
     return gt(v.k, if (fits) { exp } else { vo.sumty + "(" + gk_sum_args(ps, gu_new(), 0, "") + ")" }, id);
 }
 
@@ -1955,7 +1955,7 @@ GKV gk_variant_args(GK k, Int id, Str n, List(Str) pays, Int i, GU u) {
     Bool exact = ty_same(v.ty, want);
     Bool intok = is_num(v.ty) && is_num(want) && int_adopt_ok(v.ty, want, "");
     // A payload with holes (`None`, `[]`) fits a declared type it unifies with.
-    Bool holes = str_contains(v.ty, "_") || ty_names(v.ty, "Unknown");
+    Bool holes = ty_names(v.ty, "_") || ty_names(v.ty, "Unknown");
     Bool hok = !exact && holes && gk_unify(want, v.ty) != "";
     // The position only matters when there is more than one to confuse.
     Str pos = if (pays.len() > 1) { " in position " + gk_pos(i) } else { "" };
@@ -2162,7 +2162,7 @@ GKT gk_struct_seen(GK k, Int id, Str ty, Int i, Str seen) {
     Bool vempty = v.ty == "List(Unknown)";
     Bool fok = is_num(ft) && is_num(v.ty) && int_adopt_ok(v.ty, ft, "");
     // A value with holes (`None`, `Ok(x)`) fits a field it unifies with.
-    Bool hok = !ty_same(v.ty, ft) && (str_contains(v.ty, "_") || ty_names(v.ty, "Unknown")) && gk_unify(ft, v.ty) != "";
+    Bool hok = !ty_same(v.ty, ft) && (ty_names(v.ty, "_") || ty_names(v.ty, "Unknown")) && gk_unify(ft, v.ty) != "";
     if (!vempty && !fok && !hok && !ty_same(v.ty, ft)) { return gterr(v.k, "field " + f + ": expected " + ft + ", got " + v.ty, fi); }
     return gk_struct_seen(gk_mem(v.k, fi, gk_sfield(k, ty, f)), id, ty, i + 1, gs_add_field(seen, f));
 }
@@ -2216,7 +2216,7 @@ Bool gs_same_at(Str seen, Str f, Int at, Int i) {
 GKT gk_list(GK k, Int id, Str exp) {
     if (gv_is(exp)) { return gv_list(k, id, exp, 0); }
     // An empty literal takes the expected list type when there is one.
-    Bool heap_exp = ty_is(exp, "List(") && !gm_has_var(exp) && !str_contains(exp, "_");
+    Bool heap_exp = ty_is(exp, "List(") && !gm_has_var(exp) && !ty_names(exp, "_");
     // ... and so does a fixed list, zero-filled (its capacity may be a
     // type parameter in a generic body).
     Bool fixed_exp = is_list_fixed(exp) || (ty_is(exp, "List(") && ty_args(exp).len() == 2);
@@ -2281,7 +2281,7 @@ GKT gk_emptyb(GK k, Int id, Str exp) {
 // container with concrete arguments ("" otherwise, and for a plain number
 // type, so literals keep their default spelling).
 Str gk_arg_exp(Str exp, Str head, Int i) {
-    if (ty_head(exp) != head || gm_has_var(exp) || str_contains(exp, "_") || ty_names(exp, "Unknown")) { return ""; }
+    if (ty_head(exp) != head || gm_has_var(exp) || ty_names(exp, "_") || ty_names(exp, "Unknown")) { return ""; }
     List(Str) as = ty_args(exp);
     if (i >= as.len()) { return ""; }
     Str a = str_trim(as[i]);
@@ -2745,7 +2745,7 @@ GKT gk_lambda(GK k, Int id, Str exp) {
     Str ret = fn_ret(exp);
     Bool num_adopt = is_num(body.ty) && is_num(ret) && int_adopt_ok(body.ty, ret, "");
     // A body with holes (`Whole(r)` of an `Out(K)`) fits a result it unifies with.
-    Bool holes = str_contains(body.ty, "_") && gk_unify(ret, body.ty) != "";
+    Bool holes = ty_names(body.ty, "_") && gk_unify(ret, body.ty) != "";
     // A Void closure runs its body for effect and discards its value.
     if (!ty_same(body.ty, ret) && !num_adopt && !holes && ret != "Void") { return gterr(kb, "closure body returns " + body.ty + ", expected " + ret, id); }
     if (np != pl.len()) { return gterr(kb, f"closure has {np} parameter(s), expected {pl.len()}", id); }
@@ -2844,7 +2844,7 @@ GKT gk_marg_as(GK k, Int id, Int i, Str want) {
 // `t` as the expected type of a part when fully known, else "" (a plain
 // number type is left to the literal).
 Str gk_part_exp(Str t) {
-    if (gm_has_var(t) || str_contains(t, "_") || ty_names(t, "Unknown")) { return ""; }
+    if (gm_has_var(t) || ty_names(t, "_") || ty_names(t, "Unknown")) { return ""; }
     Bool plain = is_num(t) && num_norm(t) != t;
     return if (plain) { "" } else { t };
 }
@@ -3050,7 +3050,7 @@ Str gk_list_join(Str bt, Str at) {
     Bool wvar = gm_has_var(be) && ((is_int_ty(be) && is_int_ty(ae)) || (is_float_ty(be) && is_float_ty(ae)));
     Str u = if (u0 == "" && wvar) { bt } else { u0 };
     if (u == "" || !ty_is(u, "List(")) { return ""; }
-    Bool open = gm_has_var(bt) || str_contains(bt, "_") || ty_names(bt, "Unknown");
+    Bool open = gm_has_var(bt) || ty_names(bt, "_") || ty_names(bt, "Unknown");
     if (!open) { return if (ty_same(u, bt)) { bt } else { "" }; }
     return u;
 }
@@ -5587,7 +5587,9 @@ Bool gk_case_all(Kg g, Int id, Str src, Str smap, Bool acc) {
 
 // Whether type text t names w as a whole identifier: the hole `Unknown`
 // in `List(Unknown)`, never a record named UnknownRec (a substring test
-// took one for a hole, and a map keyed by it compared keys by address).
+// took one for a hole, and a map keyed by it compared keys by address). The
+// hole `_` likewise: `My_rec` and every name renamed because two modules
+// declare it (`Kept__ns_...`) hold an underscore and no hole.
 pub Bool ty_names(Str t, Str w) { return ty_names_at(t, w, 0); }
 
 Bool ty_names_at(Str t, Str w, Int i) {
@@ -7265,7 +7267,7 @@ List(Str) gk_ty_idents(Str t, Int i, Int b, List(Str) acc) {
     return gk_ty_idents(t, i + 1, i + 1, a2);
 }
 
-Bool key_unresolved(Str t) { return t == "_" || ty_names(t, "Unknown") || str_contains(t, "(_") || str_contains(t, "_)") || str_contains(t, " _"); }
+Bool key_unresolved(Str t) { return ty_names(t, "_") || ty_names(t, "Unknown"); }
 
 Int key_index(List(Str) ns, Str h, Int i) {
     if (i >= ns.len()) { return 0 - 1; }
