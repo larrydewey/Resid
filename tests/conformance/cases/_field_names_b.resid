@@ -1,0 +1,1 @@
+pub Int shared(Int n) { return n * 2; }

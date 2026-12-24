@@ -935,7 +935,7 @@ Str imp_hy_rename(List(Str) lines, HySeg sg, Int i, Int k, Str hidden, StrBuf ou
     Bool isl = imp_hy_lib(sg, k2, i + 1);
     Int j = imp_hy_run_end(lines, sg, i + 1, k2, isl);
     Str chunk = str_join(lines[i..j], "\n");
-    Str done = if (isl) { chunk } else { str_sb_finish(imp_rename(chunk, 0, hidden, "__app__", str_sb_new(), 0, "")) };
+    Str done = if (isl) { chunk } else { str_sb_finish(imp_rename(chunk, 0, hidden, "__app__", str_sb_new(), 0, "", 0)) };
     StrBuf o2 = if (i == 0) { out.push(done) } else { out.push("\n").push(done) };
     return imp_hy_rename(lines, sg, j, k2, hidden, o2);
 }
@@ -1060,21 +1060,39 @@ pub Str imp_mangle_at(Str p, Int i, Str acc) {
     return imp_mangle_at(p, i + 1, acc + ch);
 }
 
-// Rename every hidden identifier (not a field access `.name`).
-pub Str imp_rename(Str s, Int pos, Str hidden, Str prefix, Str sb, Int copied, Str prev) {
+// Where the fields of the record end whose declaration's `type` ends at
+// `pos`; `was` when no record is declared there.
+Int imp_fields_end(Str s, Int pos, Int was) {
+    Tok nm = lex_tok(s, pos);
+    if (nm.kind != "ident") { return was; }
+    Tok o = lex_tok(s, nm.pos);
+    Tok eq = if (o.text == "(") { lex_tok(s, imp_close_paren(s, o.pos, 0)) } else { o };
+    if (eq.text != "=" || lex_tok(s, eq.pos).text != "{") { return was; }
+    return skip_decl(s, eq.pos, 0);
+}
+
+// Whether the token t is a field's name in a record's declaration, whose
+// fields end at `fields`: it stays as it is, as `.name` does at every use.
+Bool imp_field_name(Str s, Tok t, Int fields) {
+    return t.pos < fields && lex_tok(s, t.pos).text == ";";
+}
+
+// Rename every hidden identifier (not a field: `.name`, or its declaration).
+pub Str imp_rename(Str s, Int pos, Str hidden, Str prefix, Str sb, Int copied, Str prev, Int fields) {
     Tok t = lex_tok(s, pos);
     if (t.kind == "eof") { return str_sb_append(sb, str_slice(s, copied, str_len(s))); }
-    if (t.kind == "ident" && prev != "." && str_contains(hidden, "," + t.text + ",")) {
+    if (t.text == "type" && t.pos > fields) { return imp_rename(s, t.pos, hidden, prefix, sb, copied, t.text, imp_fields_end(s, t.pos, fields)); }
+    if (t.kind == "ident" && prev != "." && str_contains(hidden, "," + t.text + ",") && !imp_field_name(s, t, fields)) {
         Int st = t.pos - str_len(t.text);
         Str sb2 = str_sb_append(str_sb_append(sb, str_slice(s, copied, st)), prefix + t.text);
-        return imp_rename(s, t.pos, hidden, prefix, sb2, t.pos, t.text);
+        return imp_rename(s, t.pos, hidden, prefix, sb2, t.pos, t.text, fields);
     }
     if (t.kind == "fstring" && str_contains(t.text, "{")) {
         Int fs = t.pos - str_len(t.text);
         Str sb3 = str_sb_append(str_sb_append(sb, str_slice(s, copied, fs)), imp_rename_holes(t.text, 0, hidden, prefix, ""));
-        return imp_rename(s, t.pos, hidden, prefix, sb3, t.pos, t.text);
+        return imp_rename(s, t.pos, hidden, prefix, sb3, t.pos, t.text, fields);
     }
-    return imp_rename(s, t.pos, hidden, prefix, sb, copied, t.text);
+    return imp_rename(s, t.pos, hidden, prefix, sb, copied, t.text, fields);
 }
 
 // An f-string token with hidden identifiers in its holes renamed.
@@ -1086,7 +1104,7 @@ pub Str imp_rename_holes(Str t, Int i, Str hidden, Str prefix, Str acc) {
     if (c != 123) { return imp_rename_holes(t, i + 1, hidden, prefix, acc + str_from_code(c)); }
     Int e = fstring_hole_end(t, i + 1, n, 1);
     if (e < 0) { return acc + str_slice(t, i, n); }
-    Str hole = str_sb_finish(imp_rename(str_slice(t, i + 1, e), 0, hidden, prefix, str_sb_new(), 0, ""));
+    Str hole = str_sb_finish(imp_rename(str_slice(t, i + 1, e), 0, hidden, prefix, str_sb_new(), 0, "", 0));
     return imp_rename_holes(t, e + 1, hidden, prefix, acc + "{" + hole + "}");
 }
 
@@ -1095,7 +1113,7 @@ pub Str imp_apply_vis(Str src, Str vis, Str path) {
     Str hidden = imp_hidden(str_split(decls, ","), 0, vis, ",");
     if (hidden == ",") { return src; }
     Str prefix = "__m" + imp_mangle(path) + "__";
-    return str_sb_finish(imp_rename(src, 0, hidden, prefix, str_sb_new(), 0, ""));
+    return str_sb_finish(imp_rename(src, 0, hidden, prefix, str_sb_new(), 0, "", 0));
 }
 
 // ─── Module namespaces (spec §22) ───────────────────────────────
@@ -1391,32 +1409,33 @@ pub Map(Str, Str) imp_ns_qual(List(Str) ims, Int i, Str owners, Str n, Str root,
 // qualifier is gone), then unqualified names (not after `.`).
 pub Str imp_ns_apply(Str s, INs ns) {
     if (ns.plain.len() == 0 && ns.qual.len() == 0) { return s; }
-    return str_sb_finish(imp_ns_walk(s, 0, ns, str_sb_new(), 0, ""));
+    return str_sb_finish(imp_ns_walk(s, 0, ns, str_sb_new(), 0, "", 0));
 }
 
-pub Str imp_ns_walk(Str s, Int pos, INs ns, Str sb, Int copied, Str prev) {
+pub Str imp_ns_walk(Str s, Int pos, INs ns, Str sb, Int copied, Str prev, Int fields) {
     Tok t = lex_tok(s, pos);
     if (t.kind == "eof") { return str_sb_append(sb, str_slice(s, copied, str_len(s))); }
+    if (t.text == "type" && t.pos > fields) { return imp_ns_walk(s, t.pos, ns, sb, copied, t.text, imp_fields_end(s, t.pos, fields)); }
     Int st = t.pos - str_len(t.text);
-    if (t.kind == "ident" && prev != ".") {
+    if (t.kind == "ident" && prev != "." && !imp_field_name(s, t, fields)) {
         Tok dot = lex_tok(s, t.pos);
         Tok nm = lex_tok(s, dot.pos);
         Str q = if (dot.text == "." && nm.kind == "ident") { ns.qual.get(t.text + "." + nm.text) else { "" } } else { "" };
         if (q != "") {
             Str sb2 = str_sb_append(str_sb_append(sb, str_slice(s, copied, st)), q);
-            return imp_ns_walk(s, nm.pos, ns, sb2, nm.pos, nm.text);
+            return imp_ns_walk(s, nm.pos, ns, sb2, nm.pos, nm.text, fields);
         }
         Str r = ns.plain.get(t.text) else { "" };
         if (r != "") {
             Str sb3 = str_sb_append(str_sb_append(sb, str_slice(s, copied, st)), r);
-            return imp_ns_walk(s, t.pos, ns, sb3, t.pos, t.text);
+            return imp_ns_walk(s, t.pos, ns, sb3, t.pos, t.text, fields);
         }
     }
     if (t.kind == "fstring" && str_contains(t.text, "{")) {
         Str sb4 = str_sb_append(str_sb_append(sb, str_slice(s, copied, st)), imp_ns_holes(t.text, 0, ns, ""));
-        return imp_ns_walk(s, t.pos, ns, sb4, t.pos, t.text);
+        return imp_ns_walk(s, t.pos, ns, sb4, t.pos, t.text, fields);
     }
-    return imp_ns_walk(s, t.pos, ns, sb, copied, t.text);
+    return imp_ns_walk(s, t.pos, ns, sb, copied, t.text, fields);
 }
 
 pub Str imp_ns_holes(Str t, Int i, INs ns, Str acc) {
