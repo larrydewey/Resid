@@ -112,7 +112,7 @@ pub Result(Cert, VerifyError) sp_chain(List(List(UInt(8))) given, List(List(UInt
     List(List(Int)) g = sp_ints(given, 0, []);
     if (g.len() == 0 || g.len() > 8) { return Err(BadChain("the device chain is 1 to 8 certificates")); }
     List(List(Int)) chain = if (eq_list(g[g.len() - 1], root.der)) { g } else { g.concat([root.der]) };
-    Cert top = sp_cert(root.der, "root")?;
+    Cert top = evidence_cert(root.der, "root")?;
     if (!chain_verify_parsed(top, top, t.at)) { return Err(BadChain("the root is not a current self-signed CA")); }
     Cert leaf = sp_link(chain, chain.len() - 2, top, t)?;
     // NVIDIA's leaf is the GPU firmware's alias key, certified by the
@@ -124,17 +124,13 @@ pub Result(Cert, VerifyError) sp_chain(List(List(UInt(8))) given, List(List(UInt
 }
 
 Result(Cert, VerifyError) sp_link(List(List(Int)) chain, Int i, Cert issuer, EvidenceTime t) {
-    Cert c = sp_cert(chain[i], f"certificate {i}")?;
+    Cert c = evidence_cert(chain[i], f"certificate {i}")?;
     if (i == 0) {
-        if (!eq_list(c.issuer, issuer.subject) || !cert_valid_at(c, t.at) || !cert_valid_at(issuer, t.at) || !cert_is_ca(issuer) || !cert_key_usage(issuer, 5) || !sig_verify(c.signed.alg, issuer.key, c.signed.tbs, c.signed.sig)) { return Err(BadChain("the device's certificate is not signed by the one above it, or one is not current")); }
+        if (!chain_verify_parsed(c, issuer, t.at)) { return Err(BadChain("the device's certificate is not signed by the one above it, or one is not current")); }
         return Ok(c);
     }
     if (!chain_verify_parsed(c, issuer, t.at)) { return Err(BadChain(f"certificate {i} is not signed by the one above it, or one is not current")); }
     return sp_link(chain, i - 1, c, t);
-}
-
-Result(Cert, VerifyError) sp_cert(List(Int) der, Str what) {
-    return match (x509_parse(der)) { Ok(c) => Ok(c), Err(e) => Err(BadChain(what + ": " + e)) };
 }
 
 // Every certificate below the anchor (index i, issued by i + 1) answered
@@ -447,7 +443,7 @@ List(SpdmMeasurement) sp_blocks_at(Claims c, List(Measurement) ms, Int i, List(S
 // is read, for its key and validity.
 Result(SpOk, VerifyError) sp_endorsed_check(SpdmRecord rec, Cand k, EvidenceTime t) {
     if (rec.certs.len() == 0) { return Err(BadChain("the record carries no device certificate")); }
-    Cert leaf = sp_cert(chal_ints(rec.certs[0]), "the device certificate")?;
+    Cert leaf = evidence_cert(chal_ints(rec.certs[0]), "the device certificate")?;
     if (!cert_valid_at(leaf, t.at)) { return Err(BadChain("the device certificate is not current")); }
     return sp_check_leaf(rec, leaf, k.a, "SPDM");
 }

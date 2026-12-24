@@ -195,34 +195,23 @@ pub Result(NsmDocument, VerifyError) nsm_check(List(UInt(8)) doc, Anchor root, E
     if (m.alg != 0 - 35) { return Err(Refused("AWS Nitro Enclaves", "the document is not signed with ES384")); }
     NsmDocument d = nsm_payload(m.payload)?;
     if (!eq_ints(d.cabundle[0], root.der)) { return Err(BadChain("the bundle does not start at the anchor's certificate")); }
-    Cert top = nsm_cert(root.der, "root")?;
+    Cert top = evidence_cert(root.der, "root")?;
     if (!chain_verify_parsed(top, top, t.at)) { return Err(BadChain("the root is not a current self-signed CA")); }
     Cert last = nsm_chain(d.cabundle, 1, top, t)?;
-    Cert leaf = nsm_cert(d.certificate, "certificate")?;
-    if (!nsm_signs_leaf(leaf, last, t.at)) { return Err(BadChain("the bundle's last CA did not sign the certificate, or one is not current")); }
+    Cert leaf = evidence_cert(d.certificate, "certificate")?;
+    if (!chain_verify_parsed(leaf, last, t.at)) { return Err(BadChain("the bundle's last CA did not sign the certificate, or one is not current")); }
     if (leaf.key.kind != pubkey_ec() || curve_bytes(leaf.key.curve) != 48) { return Err(BadChain("the signing key is not P-384")); }
     if (!cose_sign1_verify(m, leaf.key, [])) { return Err(BadSignature("the certificate's key did not sign this document")); }
     return Ok(d);
 }
 
-Result(Cert, VerifyError) nsm_cert(List(Int) der, Str what) {
-    return match (x509_parse(der)) { Ok(c) => Ok(c), Err(e) => Err(BadChain(what + ": " + e)) };
-}
-
 // Each bundle entry from i on, signed by the one before; the last CA.
 Result(Cert, VerifyError) nsm_chain(List(List(Int)) ca, Int i, Cert prev, EvidenceTime t) {
     if (i >= ca.len()) { return Ok(prev); }
-    Cert c = nsm_cert(ca[i], f"cabundle[{i}]")?;
+    Cert c = evidence_cert(ca[i], f"cabundle[{i}]")?;
     if (!chain_verify_parsed(c, prev, t.at)) { return Err(BadChain(f"cabundle[{i}] is not signed by the one before it, or one is not current")); }
     if (!cert_is_ca(c)) { return Err(BadChain(f"cabundle[{i}] is not a CA")); }
     return nsm_chain(ca, i + 1, c, t);
-}
-
-Bool nsm_signs_leaf(Cert c, Cert i, Instant now) {
-    if (!eq_list(c.issuer, i.subject)) { return false; }
-    if (!cert_valid_at(c, now) || !cert_valid_at(i, now)) { return false; }
-    if (!cert_is_ca(i) || !cert_key_usage(i, 5)) { return false; }
-    return sig_verify(c.signed.alg, i.key, c.signed.tbs, c.signed.sig);
 }
 
 /// Returns the value of PCR `idx` in `d`, or an empty list when absent.

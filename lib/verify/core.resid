@@ -23,6 +23,7 @@ import "../hpkeg.resid";
 import "../word.resid";
 import "../sha256g.resid";
 import "../tls.resid";
+import "../x509.resid";
 import "../clock.resid";
 import "../challenge.resid";
 
@@ -121,6 +122,13 @@ pub Bool anchor_fp_ok(Str fp, List(Int) der) {
     if (str_starts_with(fp, "sha256:")) { return str_to_lower(str_slice(fp, 7, str_len(fp))) == hex_encode(sha256_bytes(der)); }
     if (str_starts_with(fp, "sha384:")) { return str_to_lower(str_slice(fp, 7, str_len(fp))) == hex_encode(sha384_bytes(der)); }
     return false;
+}
+
+/// The certificate `der`, called `what` in the error when it does not parse.
+/// Parsing is not trust: `chain_verify_parsed` checks a link.
+@verify_internal
+pub Result(Cert, VerifyError) evidence_cert(List(Int) der, Str what) {
+    return match (x509_parse(der)) { Ok(c) => Ok(c), Err(e) => Err(BadChain(what + ": " + e)) };
 }
 
 /// Whether the list `xs` contains `x`.

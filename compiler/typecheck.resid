@@ -1,461 +1,10 @@
-/// typecheck.resid — the type algebra the graph checker
-/// (compiler/gcheck.resid) is built on: signature tables (Sigs), operator
-/// and builtin typing (bin_type, check_builtin), numeric widening,
-/// constraint and fixed-capacity types, and capability lists. The part
-/// after the lexer is fused into compiler/driver.resid by
-/// tools/merge_driver.py (colliding names become ck_*); the lexer lets the
-/// file be read on its own.
-
-// ─── Character classification (M4 lexer primitives) ────────────
-Bool is_ws(Int c) {
-    if (c == 32) { return true; }
-    if (c == 9) { return true; }
-    if (c == 13) { return true; }
-    if (c == 10) { return true; }
-    return false;
-}
-
-Bool is_alpha(Int c) {
-    if (c >= 65) {
-        if (c <= 90) { return true; }
-    }
-    if (c >= 97) {
-        if (c <= 122) { return true; }
-    }
-    if (c >= 128) { return true; }
-    return false;
-}
-
-Bool is_digit(Int c) {
-    if (c >= 48) {
-        if (c <= 57) { return true; }
-    }
-    return false;
-}
-
-Bool is_alnum(Int c) {
-    if (is_alpha(c)) { return true; }
-    if (is_digit(c)) { return true; }
-    if (c == 95) { return true; }
-    return false;
-}
-
-Bool is_hex(Int c) {
-    if (is_digit(c)) { return true; }
-    if (c >= 65) {
-        if (c <= 70) { return true; }
-    }
-    if (c >= 97) {
-        if (c <= 102) { return true; }
-    }
-    return false;
-}
-
-Bool is_oct(Int c) {
-    if (c >= 48) {
-        if (c <= 55) { return true; }
-    }
-    return false;
-}
-
-Int char_at(Str s, Int i) {
-    return str_char_at(s, i);
-}
-
-Int char_next(Str s, Int i) {
-    Int k = i + 1;
-    return str_char_at(s, k);
-}
-
-Int char_next2(Str s, Int i) {
-    Int k = i + 1;
-    Int m = i + 2;
-    return str_char_at(s, m);
-}
-
-Int str_len_1(Str s) {
-    return str_len(s);
-}
-
-Int skip_ws(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (is_ws(c)) {
-        Int k = i + 1;
-        return skip_ws(s, k, n);
-    }
-    return i;
-}
-
-Int skip_line_comment(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (c == 10) { return i; }
-    Int k = i + 1;
-    return skip_line_comment(s, k, n);
-}
-
-Int skip_block_comment(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (c == 42) {
-        Int c2 = char_next(s, i);
-        if (c2 == 47) {
-            Int k = i + 2;
-            return k;
-        }
-    }
-    Int k = i + 1;
-    return skip_block_comment(s, k, n);
-}
-
-Int skip_all(Str s, Int i, Int n) {
-    Int j = skip_ws(s, i, n);
-    if (j >= n) { return j; }
-    Int c = char_at(s, j);
-    if (c == 47) {
-        Int c2 = char_next(s, j);
-        if (c2 == 47) {
-            Int k = j + 2;
-            Int e = skip_line_comment(s, k, n);
-            return skip_all(s, e, n);
-        }
-        if (c2 == 42) {
-            Int k = j + 2;
-            Int e = skip_block_comment(s, k, n);
-            return skip_all(s, e, n);
-        }
-    }
-    return j;
-}
-
-Int scan_ident(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (is_alnum(c)) {
-        Int k = i + 1;
-        return scan_ident(s, k, n);
-    }
-    return i;
-}
-
-Int scan_digits(Str s, Int i, Int n, Int base) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (base == 2) {
-        if (c == 48) { Int k = i + 1; return scan_digits(s, k, n, base); }
-        if (c == 49) { Int k = i + 1; return scan_digits(s, k, n, base); }
-        return i;
-    }
-    if (base == 8) {
-        if (is_oct(c)) { Int k = i + 1; return scan_digits(s, k, n, base); }
-        return i;
-    }
-    if (base == 10) {
-        if (is_digit(c)) { Int k = i + 1; return scan_digits(s, k, n, base); }
-        return i;
-    }
-    if (base == 16) {
-        if (is_hex(c)) { Int k = i + 1; return scan_digits(s, k, n, base); }
-        return i;
-    }
-    return i;
-}
-
-Int scan_string(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (c == 34) {
-        Int k = i + 1;
-        return k;
-    }
-    if (c == 92) {
-        Int k = i + 2;
-        return scan_string(s, k, n);
-    }
-    Int k = i + 1;
-    return scan_string(s, k, n);
-}
-
-Int scan_fstring(Str s, Int i, Int n, Int depth) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (c == 92) { Int k = i + 1; Int m = i + 2; return scan_fstring(s, m, n, depth); }
-    // `{{` and `}}` are literal braces (spec §14): neither opens or closes
-    // a hole, so the scan passes over the pair.
-    if (c == 123 || c == 125) {
-        if (str_char_at(s, i + 1) == c) { Int m = i + 2; return scan_fstring(s, m, n, depth); }
-    }
-    if (c == 123) { Int k = i + 1; Int d = depth + 1; return scan_fstring(s, k, n, d); }
-    if (c == 125) { Int k = i + 1; return scan_fstring(s, k, n, 0); }
-    if (c == 34) {
-        if (depth == 0) {
-            Int k = i + 1;
-            return k;
-        }
-    }
-    Int k = i + 1;
-    return scan_fstring(s, k, n, depth);
-}
-
-// ─── Token model ────────────────────────────────────────────────
-
-type Tok = { Int pos; Str text; Str kind; };
-
-Tok lex_op2(Str s, Int pos, Int n) {
-    Int c = char_at(s, pos);
-    Int c2 = char_next(s, pos);
-    Int c3 = char_next2(s, pos);
-    if (c == 46) {
-        if (c2 == 46) {
-            if (c3 == 61) {
-                Int k = pos + 3;
-                return Tok {.pos = k, .text = "..=", .kind = "op"};
-            }
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "..", .kind = "op"};
-        }
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = ".", .kind = "op"};
-    }
-    if (c == 60) {
-        if (c2 == 60) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "<<", .kind = "op"};
-        }
-        if (c2 == 61) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "<=", .kind = "op"};
-        }
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "<", .kind = "op"};
-    }
-    if (c == 62) {
-        if (c2 == 62) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = ">>", .kind = "op"};
-        }
-        if (c2 == 61) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = ">=", .kind = "op"};
-        }
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = ">", .kind = "op"};
-    }
-    if (c == 61) {
-        if (c2 == 61) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "==", .kind = "op"};
-        }
-        if (c2 == 62) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "=>", .kind = "op"};
-        }
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "=", .kind = "op"};
-    }
-    if (c == 33) {
-        if (c2 == 61) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "!=", .kind = "op"};
-        }
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "!", .kind = "op"};
-    }
-    if (c == 38) {
-        if (c2 == 38) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "&&", .kind = "op"};
-        }
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "&", .kind = "op"};
-    }
-    if (c == 124) {
-        if (c2 == 124) {
-            Int k = pos + 2;
-            return Tok {.pos = k, .text = "||", .kind = "op"};
-        }
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "|", .kind = "op"};
-    }
-    if (c == 43) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "+", .kind = "op"};
-    }
-    if (c == 45) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "-", .kind = "op"};
-    }
-    if (c == 42) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "*", .kind = "op"};
-    }
-    if (c == 47) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "/", .kind = "op"};
-    }
-    if (c == 37) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "%", .kind = "op"};
-    }
-    if (c == 126) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "~", .kind = "op"};
-    }
-    if (c == 94) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "^", .kind = "op"};
-    }
-    if (c == 63) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "?", .kind = "op"};
-    }
-    if (c == 58) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = ":", .kind = "op"};
-    }
-    if (c == 44) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = ",", .kind = "op"};
-    }
-    if (c == 59) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = ";", .kind = "op"};
-    }
-    if (c == 40) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "(", .kind = "op"};
-    }
-    if (c == 41) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = ")", .kind = "op"};
-    }
-    if (c == 123) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "{", .kind = "op"};
-    }
-    if (c == 125) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "}", .kind = "op"};
-    }
-    if (c == 91) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "[", .kind = "op"};
-    }
-    if (c == 93) {
-        Int k = pos + 1;
-        return Tok {.pos = k, .text = "]", .kind = "op"};
-    }
-    Int k = pos + 1;
-    return Tok {.pos = k, .text = "", .kind = "op"};
-}
-
-Tok lex_tok(Str s, Int pos) {
-    Int n = str_len_1(s);
-    Int j = skip_all(s, pos, n);
-    if (j >= n) {
-        return Tok {.pos = j, .text = "", .kind = "eof"};
-    }
-    Int c = char_at(s, j);
-    Int c2 = char_next(s, j);
-    if (c == 102) {
-        if (c2 == 34) {
-            Int k = j + 2;
-            Int end = scan_fstring(s, k, n, 0);
-            Str text = str_slice(s, j, end);
-            return Tok {.pos = end, .text = text, .kind = "fstring"};
-        }
-    }
-    if (c == 114) {
-        if (c2 == 34) {
-            Int k = j + 2;
-            Int end = scan_string(s, k, n);
-            Str text = str_slice(s, j, end);
-            return Tok {.pos = end, .text = text, .kind = "raw"};
-        }
-    }
-    if (c == 98) {
-        if (c2 == 34) {
-            Int k = j + 2;
-            Int end = scan_string(s, k, n);
-            Str text = str_slice(s, j, end);
-            return Tok {.pos = end, .text = text, .kind = "bytes"};
-        }
-    }
-    if (c == 34) {
-        Int k = j + 1;
-        Int end = scan_string(s, k, n);
-        Str text = str_slice(s, j, end);
-        return Tok {.pos = end, .text = text, .kind = "str"};
-    }
-    if (c == 39) {
-        // 'a' or an escaped '\n'.
-        Int k = if (c2 == 92) { j + 4 } else { j + 3 };
-        Str text = str_slice(s, j, k);
-        return Tok {.pos = k, .text = text, .kind = "char"};
-    }
-    if (is_digit(c)) {
-        if (c == 48) {
-            if (c2 == 120) {
-                Int k = j + 2;
-                Int e = scan_digits(s, k, n, 16);
-                Str text = str_slice(s, j, e);
-                return Tok {.pos = e, .text = text, .kind = "int"};
-            }
-            if (c2 == 98) {
-                Int k = j + 2;
-                Int e = scan_digits(s, k, n, 2);
-                Str text = str_slice(s, j, e);
-                return Tok {.pos = e, .text = text, .kind = "int"};
-            }
-            if (c2 == 111) {
-                Int k = j + 2;
-                Int e = scan_digits(s, k, n, 8);
-                Str text = str_slice(s, j, e);
-                return Tok {.pos = e, .text = text, .kind = "int"};
-            }
-        }
-        Int e = scan_digits(s, j, n, 10);
-        Int cdot = char_at(s, e);
-        Int cdot2 = char_next(s, e);
-        if (cdot == 46) {
-            if (cdot2 != 46) {
-                Int k = e + 1;
-                Int ef = scan_digits(s, k, n, 10);
-                Str text = str_slice(s, j, ef);
-                // `1.5m`: a decimal literal (spec §6.6a).
-                if (char_at(s, ef) == 109 && !is_alnum(char_at(s, ef + 1))) {
-                    return Tok {.pos = ef + 1, .text = str_slice(s, j, ef + 1), .kind = "dec"};
-                }
-                return Tok {.pos = ef, .text = text, .kind = "float"};
-            }
-        }
-        Str text = str_slice(s, j, e);
-        if (char_at(s, e) == 109 && !is_alnum(char_at(s, e + 1))) {
-            return Tok {.pos = e + 1, .text = str_slice(s, j, e + 1), .kind = "dec"};
-        }
-        return Tok {.pos = e, .text = text, .kind = "int"};
-    }
-    if (is_alpha(c)) {
-        Int e = scan_ident(s, j, n);
-        Str text = str_slice(s, j, e);
-        return Tok {.pos = e, .text = text, .kind = "ident"};
-    }
-    if (c == 95) {
-        Int e = scan_ident(s, j, n);
-        Str text = str_slice(s, j, e);
-        return Tok {.pos = e, .text = text, .kind = "ident"};
-    }
-    if (c == 35) {
-        Int k = j + 8;
-        return Tok {.pos = k, .text = "#location", .kind = "op"};
-    }
-    if (c == 64) {
-        Int k = j + 1;
-        return Tok {.pos = k, .text = "@", .kind = "op"};
-    }
-    return lex_op2(s, j, n);
-}
+// typecheck.resid — the type algebra the graph checker
+// (compiler/gcheck.resid) is built on: signature tables (Sigs), operator
+// and builtin typing (bin_type, check_builtin), numeric widening,
+// constraint and fixed-capacity types, and capability lists. Not a program
+// of its own: tools/merge_driver.py appends it to codegen.resid in
+// compiler/driver.resid (colliding names become ck_*), so it uses that
+// file's lexer, parse results and type predicates, and holds no copy of them.
 
 // ─── Environment: List(Str) of "name:type" entries ─────────────
 
@@ -1566,14 +1115,6 @@ RRes imp_resolve_file_vis(Str path, Str done, Int depth, Str depmap, Str vis, In
     return imp_resolve_lines(lines, 0, n, dir, sb0, done2, depth, depmap, path, ml);
 }
 
-Int str_find_char(Str s, Int c, Int i) {
-    Int n = str_len(s);
-    if (i >= n) { return -1; }
-    Int ch = str_char_at(s, i);
-    if (ch == c) { return i; }
-    Int k = i + 1;
-    return str_find_char(s, c, k);
-}
 
 Bool str_has_prefix(Str s, Str p) {
     Int ns = str_len(s);
@@ -1718,46 +1259,11 @@ Funcs funcs_empty() {
 }
 
 // Build a "funcname:paramidx" lookup key for the `growable` map.
-Str growable_key(Str fname, Int paramidx) {
-    return fname + f":{paramidx}";
-}
 
 // Behavior declaration probe: `Ord(Point) = by_y;` starting at an ident
 // token. Shared with the codegen half (deduped by tools/merge_driver.py).
 type BRes = { Int pos; Str name; Str param; Str impl; Str err; };
 
-BRes behavior_decl_at(Str s, Int pos) {
-    Tok head = lex_tok(s, pos);
-    if (head.kind != "ident") {
-        return BRes {.pos = pos, .name = "", .param = "", .impl = "", .err = "not ident"};
-    }
-    Tok open = lex_tok(s, head.pos);
-    if (open.text != "(") {
-        return BRes {.pos = head.pos, .name = "", .param = "", .impl = "", .err = "no paren"};
-    }
-    // The instance's type: a name or a parameterized type (Int(32)).
-    PRes p1 = parse_type(s, open.pos);
-    if (p1.err != "" || p1.ty == "") {
-        return BRes {.pos = open.pos, .name = "", .param = "", .impl = "", .err = "no param"};
-    }
-    Tok close = lex_tok(s, p1.pos);
-    if (close.text != ")") {
-        return BRes {.pos = close.pos, .name = "", .param = "", .impl = "", .err = "no close"};
-    }
-    Tok eq = lex_tok(s, close.pos);
-    if (eq.text != "=") {
-        return BRes {.pos = eq.pos, .name = "", .param = "", .impl = "", .err = "no equals"};
-    }
-    Tok fnt = lex_tok(s, eq.pos);
-    if (fnt.kind != "ident") {
-        return BRes {.pos = fnt.pos, .name = "", .param = "", .impl = "", .err = "no impl"};
-    }
-    Tok semi = lex_tok(s, fnt.pos);
-    if (semi.text != ";") {
-        return BRes {.pos = semi.pos, .name = "", .param = "", .impl = "", .err = "no semi"};
-    }
-    return BRes {.pos = semi.pos, .name = head.text, .param = p1.ty, .impl = fnt.text, .err = ""};
-}
 
 // Index of behavior instance (head, param) in the tables; -1 when absent.
 Int b_index_at(Funcs fs, Str head, Str param, Int i) {
@@ -1776,32 +1282,12 @@ Int b_index(Funcs fs, Str head, Str param) {
 // ─── Constraint-type lookup (spec §12) ─────────────────────────
 // Shared names with the codegen half (deduped by tools/merge_driver.py).
 
-Int ct_rank_at(List(Str) names, Str ty, Int i) {
-    if (i >= names.len()) { return -1; }
-    if (names[i] == ty) { return i; }
-    Int k = i + 1;
-    return ct_rank_at(names, ty, k);
-}
 
-Int ct_rank(List(Str) ctn, Str ty) {
-    return ct_rank_at(ctn, ty, 0);
-}
 
 // The base a constraint-type alias erases to; `ty` itself when unknown.
-Str ct_base_of(List(Str) ctn, List(Str) ctb, Str ty) {
-    Int i = ct_rank(ctn, ty);
-    if (i < 0) { return ty; }
-    return ctb[i];
-}
 
 // Scan the flat token stream (as the refiner lexes it) to the closing
 // `]`; returns that token (its `.pos` is just past the bracket).
-Tok find_sqclose_d(Str s, Int pos) {
-    Tok t = lex_tok(s, pos);
-    if (t.kind == "eof") { return t; }
-    if (t.text == "]") { return t; }
-    return find_sqclose_d(s, t.pos);
-}
 
 // Constraint-expression reduction. The refiner's constraint grammar is a
 // small arithmetic/boolean language over the implicit variable `value`
@@ -1852,79 +1338,12 @@ type PRes = { Int pos; Str ty; Str err; };
 
 // A single type-parameter: an integer literal (Int(64), Str(8), List(Int, 8)'s
 // capacity) or a nested type (List(Str), Option(Int)).
-PRes parse_type_arg(Str s, Int pos) {
-    Tok in1 = lex_tok(s, pos);
-    if (in1.kind == "int") {
-        return PRes {.pos = in1.pos, .ty = in1.text, .err = ""};
-    }
-    return parse_type(s, pos);
-}
 
 // Comma-separated tail of a type's parameter list, e.g. the ", 8" in
 // List(Int, 8). Recursive — no reassignment.
-PRes parse_type_args_rest(Str s, Int pos, Str acc) {
-    Tok t = lex_tok(s, pos);
-    if (t.text == ")") {
-        return PRes {.pos = t.pos, .ty = acc, .err = ""};
-    }
-    if (t.text == ",") {
-        PRes arg = parse_type_arg(s, t.pos);
-        if (arg.err != "") { return arg; }
-        return parse_type_args_rest(s, arg.pos, acc + ", " + arg.ty);
-    }
-    return PRes {.pos = t.pos, .ty = "", .err = "expected, or ) in type"};
-}
 
-PRes parse_type(Str s, Int pos) {
-    Tok t = lex_tok(s, pos);
-    if (t.kind != "ident") {
-        return PRes {.pos = t.pos, .ty = "", .err = "expected a type name"};
-    }
-    Tok t2 = lex_tok(s, t.pos);
-    if (t2.text == "(") {
-        // Width-parameterized numerics: Int(64), UInt(8), Float(128),
-        // Dec(34); fixed-capacity Str(8), Bytes(4); nested/multi-arg
-        // constructors: List(Int), List(Int, 8), Option(Int).
-        PRes first = parse_type_arg(s, t2.pos);
-        if (first.err != "") {
-            return PRes {.pos = first.pos, .ty = "", .err = "bad type parameter"};
-        }
-        PRes rest = parse_type_args_rest(s, first.pos, first.ty);
-        if (rest.err != "") { return rest; }
-        Str ty = t.text + "(" + rest.ty + ")";
-        // A constructed return type: `List(Str) closure(Str)`.
-        Tok after = lex_tok(s, rest.pos);
-        if (after.text == "closure") { return parse_closure_tail(s, ty, after.pos); }
-        return PRes {.pos = rest.pos, .ty = ty, .err = ""};
-    }
-    if (t2.text == "closure") { return parse_closure_tail(s, t.text, t2.pos); }
-    return PRes {.pos = t.pos, .ty = t.text, .err = ""};
-}
 
 // Closure type `Ret closure(Param1, Param2, ...)` from just after `closure`.
-PRes parse_closure_tail(Str s, Str ret, Int pos) {
-    Tok t3 = lex_tok(s, pos);
-    if (t3.text != "(") {
-        return PRes {.pos = t3.pos, .ty = "", .err = "expected ( after closure"};
-    }
-    // `Void closure()` — no parameter types at all.
-    Tok empty = lex_tok(s, t3.pos);
-    if (empty.text == ")") {
-        return PRes {.pos = empty.pos, .ty = ret + " closure()", .err = ""};
-    }
-    PRes first = parse_type_arg(s, t3.pos);
-    if (first.err != "") { return first; }
-    // `parse_type_args_rest` consumes the closing `)` itself and hands
-    // back the position AFTER it, exactly as the generic `Name(...)`
-    // branch above relies on — so there is no separate `)` to lex here.
-    // Re-lexing one produced "expected ) in closure parameter list" for
-    // every well-formed closure type, which in turn left the parameter
-    // TYPE list one entry short of the parameter NAME list.
-    PRes rest = parse_type_args_rest(s, first.pos, first.ty);
-    if (rest.err != "") { return rest; }
-    Str ty = ret + " closure(" + rest.ty + ")";
-    return PRes {.pos = rest.pos, .ty = ty, .err = ""};
-}
 
 // ─── Expression checking ────────────────────────────────────────
 
@@ -2260,37 +1679,15 @@ Bool is_opt_ty(Str t) {
 // The test framework's Expect container (SPEC-testing.md §5): a builtin
 // generic value holder, `Expect(T)` — analogous to Option(T). Defined in
 // both halves; tools/merge_driver.py keeps the codegen (base) copy.
-Bool is_expect_type(Str t) {
-    return ty_is(t, "Expect(");
-}
 
 // "Expect(X)" -> "X" (element type of a concrete Expect container).
-Str expect_elem(Str t) {
-    Str head = "Expect(";
-    Int h = str_len(head);
-    if (str_has_prefix(t, head)) {
-        Int n = str_len(t);
-        Int inner_len = n - h - 1;
-        Int hn = h + inner_len;
-        return str_trim(str_slice(t, h, hn));
-    }
-    return t;
-}
 
 // ─── Fn(...)->R function values (SPEC-testing.md §1.2) ──────────────
 // `Fn(A, B) -> R` is a first-class value type: a closure literal `|a, b| e`
 // conforms when a Fn(...)->R type is expected, and a Fn-typed value is
 // callable via an indirect call (closure struct = { fn ptr; captured slots }).
-Bool is_fn_type(Str t) {
-    return str_contains(t, " closure(");
-}
 
 // "Int closure(A, B)" -> "Int" (return type before " closure(").
-Str fn_ret(Str t) {
-    Int i = str_find(t, " closure(");
-    if (i < 0) { return ""; }
-    return str_trim(str_slice(t, 0, i));
-}
 
 // "Int closure(A, B)" -> "A, B" (the text between "closure(" and ")").
 // `parse_type` builds a closure type as `<ret> closure(<params>)`, so the
@@ -2298,23 +1695,8 @@ Str fn_ret(Str t) {
 // ")" instead would stop inside a nested type like `List(Str)` — and the call
 // that did so passed four arguments to the five-parameter `str_find_at`, which
 // simply reported "not found" and left every closure with no parameters.
-Str fn_inner(Str t) {
-    Int i = str_find(t, " closure(");
-    if (i < 0) { return ""; }
-    Int start = i + 9;
-    Int end = str_len(t) - 1;
-    if (end < start) { return ""; }
-    return str_slice(t, start, end);
-}
 
 // Parameter types of a Fn type as a list (empty for `Fn() -> R`).
-List(Str) fn_param_list(Str fnty) {
-    Str inner = fn_inner(fnty);
-    if (inner == "") { return nil_list(); }
-    List(Str) parts = split_type_list(inner, 0, 0, 0, "", nil_list());
-    Int n = parts.len();
-    return if (parts[n - 1] == "") { re_drop_last(parts, 0, n - 1, nil_list()) } else { parts };
-}
 
 // Result type helpers.
 Str res_elem_ok(Str t) {
@@ -2350,59 +1732,8 @@ Bool is_map_type(Str t) {
 // Fixed-capacity type predicates (recursive, no while loops).
 // Fixed-capacity predicates. typecheck.resid's own parse_type formats
 // Str(8) -> "Str(8)", Bytes(4) -> "Bytes(4)", List(Int, 8) -> "List(Int, 8)".
-Bool is_str_fixed(Str t) {
-    return ty_is(t, "Str(");
-}
-Bool is_bytes_fixed(Str t) {
-    return ty_is(t, "Bytes(");
-}
 
 // Recursive helper: is substring [i,n) all digits?
-Bool _all_digits(Str t, Int i) {
-    Int n = str_len(t);
-    if (i >= n) { return true; }
-    Int c = str_char_at(t, i);
-    if (c < 48 || c > 57) { return false; }
-    return _all_digits(t, i + 1);
-}
-Bool is_list_fixed(Str t) {
-    if (!ty_is(t, "List(")) { return false; }
-    Int comma = _find_comma_at_depth(t, 5, 0, 0);
-    if (comma < 0) { return false; }
-    Int sp = _skip_ws(t, comma + 1);
-    Int n = str_len(t);
-    // closing ')' is always the last char
-    Int rparen = n - 1;
-    if (rparen <= sp) { return false; }
-    Str cap = str_trim(str_slice(t, sp, rparen));
-    return _all_digits(cap, 0);
-}
-Str fixed_elem(Str t) {
-    if (!ty_is(t, "List(")) { return ""; }
-    Int comma = _find_comma_at_depth(t, 5, 0, 0);
-    if (comma < 0) { return ""; }
-    return str_trim(str_slice(t, 5, comma));
-}
-Int fixed_cap(Str t) {
-    Int n = str_len(t);
-    Int rparen = n - 1;  // trailing ')'
-    if (ty_is(t, "Str(")) {
-        return str_parse_int(str_trim(str_slice(t, 4, rparen)));
-    }
-    if (ty_is(t, "Bytes(")) {
-        return str_parse_int(str_trim(str_slice(t, 6, rparen)));
-    }
-    if (ty_is(t, "List(")) {
-        Int comma = _find_comma_at_depth(t, 5, 0, 0);
-        if (comma < 0) { return 0; }
-        Int sp = _skip_ws(t, comma + 1);
-        return str_parse_int(str_trim(str_slice(t, sp, rparen)));
-    }
-    return 0;
-}
-Bool is_fixed_type(Str t) {
-    return is_str_fixed(t) || is_bytes_fixed(t) || is_list_fixed(t);
-}
 
 // Recursive helper to find comma at given depth
 Int _find_comma_at_depth(Str t, Int i, Int target_depth, Int current_depth) {
@@ -3576,14 +2907,6 @@ pub Bool params_accept(Str pts, Str argtys, Int n) {
 }
 
 // Strip leading Reverse(...) wrappers: ty=inner text, pos=layer count.
-PRes strip_reverse(Str s, Int depth) {
-    if (!str_has_prefix(s, "Reverse(")) {
-        return PRes {.pos = depth, .ty = s, .err = ""};
-    }
-    Str inner = str_slice(s, 8, str_len(s) - 1);
-    Int d2 = depth + 1;
-    return strip_reverse(inner, d2);
-}
 
 // UTF-8 byte length of a string literal: the extent Str(N) bounds (§44).
 Int str_literal_bytes(Str text) {
@@ -3828,28 +3151,7 @@ Int validate_behavior(Funcs fs, BRes bh) {
 
 // ─── Program walk ───────────────────────────────────────────────
 
-Int skip_decl(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
-    if (t.kind == "eof") { return t.pos; }
-    if (t.text == "{") {
-        Int d = depth + 1;
-        return skip_decl(s, t.pos, d);
-    }
-    if (t.text == "}") {
-        if (depth <= 1) { return t.pos; }
-        Int d = depth - 1;
-        return skip_decl(s, t.pos, d);
-    }
-    if (t.text == ";") {
-        if (depth == 0) { return t.pos; }
-        return skip_decl(s, t.pos, depth);
-    }
-    return skip_decl(s, t.pos, depth);
-}
 
-Int skip_body(Str s, Int pos) {
-    return skip_decl(s, pos, 0);
-}
 
 // ─── Capability helpers (spec §21.3) ────────────────────────────
 // Encoded capability strings ride as comma-joined `Str` lanes on Funcs
@@ -3944,44 +3246,10 @@ Str ceil_enter(Str outer, Str caps) {
 // error. `modes`=false (an `@requires(...)` list) only accepts bare
 // family idents — a moded entry is silently dropped (spec: `@requires`
 // params are Id-only; mirrors the Rust parser's Id filter).
-PRes cap_list_at(Str s, Int pos, Bool modes, Str acc) {
-    Tok fam = lex_tok(s, pos);
-    if (fam.text == ")") { return PRes {.pos = fam.pos, .ty = acc, .err = ""}; }
-    Tok nx = lex_tok(s, fam.pos);
-    if (nx.text == "(") {
-        Tok mo = lex_tok(s, nx.pos);
-        Tok close = lex_tok(s, mo.pos);
-        Tok after = lex_tok(s, close.pos);
-        if (modes) {
-            Bool ro = mo.text == "readonly";
-            Bool rw = mo.text == "readwrite";
-            if (!ro && !rw) {
-                Str msg = "unknown capability mode `" + mo.text + "` on `" + fam.text + "`; supported modes are `readonly` and `readwrite`";
-                return PRes {.pos = mo.pos, .ty = "", .err = msg};
-            }
-            Str enc = if (ro) { fam.text + ":ro" } else { fam.text };
-            Str sep = if (acc == "") { "" } else { "," };
-            Str acc2 = acc + sep + enc;
-            if (after.text == ")") { return PRes {.pos = after.pos, .ty = acc2, .err = ""}; }
-            return cap_list_at(s, after.pos, modes, acc2);
-        }
-        if (after.text == ")") { return PRes {.pos = after.pos, .ty = acc, .err = ""}; }
-        return cap_list_at(s, after.pos, modes, acc);
-    }
-    Str sep2 = if (acc == "") { "" } else { "," };
-    Str acc3 = acc + sep2 + fam.text;
-    if (nx.text == ")") { return PRes {.pos = nx.pos, .ty = acc3, .err = ""}; }
-    return cap_list_at(s, nx.pos, modes, acc3);
-}
 
 // Concatenate two comma-joined cap lanes (nested sandboxes accumulate
 // their ceilings; duplicates are harmless for containment/readonly
 // checks). Empty operands are neutral.
-Str ceil_join(Str a, Str b) {
-    if (a == "") { return b; }
-    if (b == "") { return a; }
-    return a + "," + b;
-}
 
 // ─── General sum-type declarations (spec §12) ───────────────────
 // `type Name = Variant1(T1) | Variant2 | Variant3(T3);` — a genuine gap

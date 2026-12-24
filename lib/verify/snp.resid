@@ -163,13 +163,13 @@ pub Result(SnpReport, VerifyError) snp_check(List(UInt(8)) report, Anchor root, 
     Int sk = snp_signing_key(r);
     if (sk != (if (vcek_kind) { 0 } else { 1 })) { return Err(Refused("AMD SEV-SNP", f"the report's SIGNING_KEY is {sk}, the anchor's kind " + root.kind)); }
     if (r.version >= (UInt(32)) 3 && (Int) r.cpuid_fam_id != snp_family(root.product)) { return Err(Refused("AMD SEV-SNP", f"the report's CPUID family {r.cpuid_fam_id} is not " + root.product + "'s")); }
-    Cert ark = snp_cert(root.der, "ARK")?;
-    Cert ask = snp_cert(chal_ints(col.ask_der), "ASK")?;
-    Cert vcek = snp_cert(chal_ints(col.vcek_der), "VCEK")?;
+    Cert ark = evidence_cert(root.der, "ARK")?;
+    Cert ask = evidence_cert(chal_ints(col.ask_der), "ASK")?;
+    Cert vcek = evidence_cert(chal_ints(col.vcek_der), "VCEK")?;
     if (!snp_pss384(ark) || !snp_pss384(ask) || !snp_pss384(vcek)) { return Err(BadChain("a certificate is not signed with RSASSA-PSS SHA-384")); }
     if (!chain_verify_parsed(ark, ark, t.at)) { return Err(BadChain("the ARK is not a current self-signed CA")); }
     if (!chain_verify_parsed(ask, ark, t.at)) { return Err(BadChain("the ARK did not sign the ASK, or one is not current")); }
-    if (!snp_signs_leaf(vcek, ask, t.at)) { return Err(BadChain("the ASK did not sign the VCEK, or one is not current")); }
+    if (!chain_verify_parsed(vcek, ask, t.at)) { return Err(BadChain("the ASK did not sign the VCEK, or one is not current")); }
     List(Int) crl = chal_ints(col.crl_der);
     if (!crl_usable(crl, root.der, t.at)) { return Err(Stale("the ARK's CRL is missing, not current, or not signed by the ARK")); }
     if (crl_revokes(crl, ask.der)) { return Err(BadChain("the ASK is revoked")); }
@@ -186,20 +186,7 @@ Result(SnpReport, VerifyError) snp_parse(List(UInt(8)) report) {
     return match (snp_report_parse(report)) { Ok(x) => Ok(x), Err(e) => Err(BadLayout(device_error_text(e))) };
 }
 
-Result(Cert, VerifyError) snp_cert(List(Int) der, Str what) {
-    return match (x509_parse(der)) { Ok(c) => Ok(c), Err(e) => Err(BadChain(what + ": " + e)) };
-}
-
 Bool snp_pss384(Cert c) { return c.signed.alg.kind == sigalg_pss() && hash_len(c.signed.alg.hash) == 48 && hash_len(c.signed.alg.mgf) == 48; }
-
-// A leaf link (the VCEK is not a CA): names, validity, the issuer a CA
-// that signs certificates, and its signature.
-Bool snp_signs_leaf(Cert c, Cert i, Instant now) {
-    if (!eq_list(c.issuer, i.subject)) { return false; }
-    if (!cert_valid_at(c, now) || !cert_valid_at(i, now)) { return false; }
-    if (!cert_is_ca(i) || !cert_key_usage(i, 5)) { return false; }
-    return sig_verify(c.signed.alg, i.key, c.signed.tbs, c.signed.sig);
-}
 
 // r and s are 72 bytes little-endian, of which only the low 48 may be
 // nonzero; ecdsa_verify_raw takes r ‖ s big-endian, 48 bytes each.
@@ -337,7 +324,7 @@ Result(PfChecked, VerifyError) snp_under(Cmw ev, List(CmwRec) col, Cand k, Evide
     if (anchor_expired(k.a, t)) { return Err(Stale("the anchor expired " + k.a.expires)); }
     List(UInt(8)) report = chal_bytes(rep);
     SnpReport r = snp_parse(report)?;
-    Cert ark = snp_cert(k.a.der, "ARK")?;
+    Cert ark = evidence_cert(k.a.der, "ARK")?;
     List(Int) crl = snp_best_crl(pf_collateral(col, mt_crl()), ark.der, t, 0, [], 0 - 1);
     if (crl.len() == 0) { return Err(Stale("the collateral holds no current CRL signed by the " + k.a.product + " ARK")); }
     List(Cert) certs = snp_certs_of(pf_collateral(col, mt_cert()), 0, []);
@@ -389,7 +376,7 @@ List(List(Int)) snp_pairs_at(List(Cert) certs, List(Cert) cas, EvidenceTime t, I
 
 List(List(Int)) snp_leaves(List(Cert) certs, Cert ca, EvidenceTime t, Int i, List(List(Int)) acc) {
     if (i >= certs.len()) { return acc; }
-    Bool hit = !cert_is_ca(certs[i]) && eq_list(certs[i].issuer, ca.subject) && snp_signs_leaf(certs[i], ca, t.at);
+    Bool hit = !cert_is_ca(certs[i]) && eq_list(certs[i].issuer, ca.subject) && chain_verify_parsed(certs[i], ca, t.at);
     return snp_leaves(certs, ca, t, i + 1, if (hit) { acc.concat([ca.der, certs[i].der]) } else { acc });
 }
 

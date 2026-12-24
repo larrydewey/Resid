@@ -260,16 +260,12 @@ List(UInt(8)) tk_credential(ChallengeRecord c, List(Int) name, List(Int) ek_spki
     return challenge_derive(c, "resid.tpm.activate_credential.v1", chal_u32(name.len()).concat(name).concat(sha256_bytes(ek_spki)));
 }
 
-Result(Cert, VerifyError) tk_cert(List(Int) der, Str what) {
-    return match (x509_parse(der)) { Ok(c) => Ok(c), Err(e) => Err(BadChain(what + ": " + e)) };
-}
-
 /// Makes the credential to send to the attester's TPM (step 1).
 /// Use it as tpm_activate_credential(ecc, blob, secret), ecc as the
 /// certificate's key. Nothing is trusted yet: a wrong certificate or AK
 /// only makes activation fail, or tpm_verify_ak refuse.
 pub Result(TpmCredential, VerifyError) tpm_ak_challenge(List(UInt(8)) ek_cert, List(UInt(8)) ak_public, ChallengeRecord c) {
-    Cert ek = tk_cert(chal_ints(ek_cert), "the EK certificate")?;
+    Cert ek = evidence_cert(chal_ints(ek_cert), "the EK certificate")?;
     TkAk ak = tk_ak(ak_public)?;
     List(Int) cred = chal_ints(tk_credential(c, ak.name, ek.spki));
     if (ek.key.kind == pubkey_rsa() && ek.key.n.len() == 256) {
@@ -292,7 +288,7 @@ Result(Cert, VerifyError) tk_chain(List(List(UInt(8))) given, List(List(UInt(8))
     List(List(Int)) g = tk_ints(given, 0, []);
     if (g.len() == 0 || g.len() > 6) { return Err(BadChain("the EK chain is 1 to 6 certificates")); }
     List(List(Int)) chain = if (eq_ints(g[g.len() - 1], root.der)) { g } else { g.concat([root.der]) };
-    Cert top = tk_cert(root.der, "the root")?;
+    Cert top = evidence_cert(root.der, "the root")?;
     // The anchor is pinned by its fingerprint, so its own signature adds
     // nothing (several manufacturers' roots self-sign with SHA-1): it must
     // be a current CA allowed to sign certificates.
@@ -304,7 +300,7 @@ Result(Cert, VerifyError) tk_chain(List(List(UInt(8))) given, List(List(UInt(8))
 }
 
 Result(Cert, VerifyError) tk_link(List(List(Int)) chain, Int i, Cert issuer, EvidenceTime t) {
-    Cert c = tk_cert(chain[i], f"certificate {i}")?;
+    Cert c = evidence_cert(chain[i], f"certificate {i}")?;
     if (i == 0) {
         if (!eq_ints(c.issuer, issuer.subject) || !cert_valid_at(c, t.at) || !cert_valid_at(issuer, t.at) || !cert_is_ca(issuer) || !cert_key_usage(issuer, 5) || !sig_verify(c.signed.alg, issuer.key, c.signed.tbs, c.signed.sig)) { return Err(BadChain("the EK certificate is not signed by the one above it, or one is not current")); }
         return Ok(c);

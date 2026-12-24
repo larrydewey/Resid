@@ -36,76 +36,10 @@
 ///
 /// Usage: ./resid-fmt <file> [-w | --check]
 
-// ─── Lexer (self-contained copy, extended to surface `///` doc comments
-// as a "doc" token kind instead of silently discarding them like ordinary
-// `//`/`/* */` comments — the Rust original preserves doc comments
-// immediately preceding a function/type; this is the token-level
-// equivalent) ────────
+import "../compiler/lex.resid";
 
-Bool is_ws(Int c) {
-    if (c == 32) { return true; }
-    if (c == 9) { return true; }
-    if (c == 13) { return true; }
-    if (c == 10) { return true; }
-    return false;
-}
-
-Bool is_alpha(Int c) {
-    if (c >= 65) { if (c <= 90) { return true; } }
-    if (c >= 97) { if (c <= 122) { return true; } }
-    if (c >= 128) { return true; }
-    return false;
-}
-
-Bool is_digit(Int c) {
-    if (c >= 48) { if (c <= 57) { return true; } }
-    return false;
-}
-
-Bool is_alnum(Int c) {
-    if (is_alpha(c)) { return true; }
-    if (is_digit(c)) { return true; }
-    if (c == 95) { return true; }
-    return false;
-}
-
-Bool is_hex(Int c) {
-    if (is_digit(c)) { return true; }
-    if (c >= 65) { if (c <= 70) { return true; } }
-    if (c >= 97) { if (c <= 102) { return true; } }
-    return false;
-}
-
-Bool is_oct(Int c) {
-    if (c >= 48) { if (c <= 55) { return true; } }
-    return false;
-}
-
-Int char_at(Str s, Int i) { return str_char_at(s, i); }
-Int char_next(Str s, Int i) { Int k = i + 1; return str_char_at(s, k); }
-Int char_next2(Str s, Int i) { Int m = i + 2; return str_char_at(s, m); }
-Int str_len_1(Str s) { return str_len(s); }
-
-Int skip_ws(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    if (is_ws(str_char_at(s, i))) { return skip_ws(s, i + 1, n); }
-    return i;
-}
-
-Int skip_line_comment(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    if (str_char_at(s, i) == 10) { return i; }
-    return skip_line_comment(s, i + 1, n);
-}
-
-Int skip_block_comment(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (c == 42) {
-        if (char_next(s, i) == 47) { return i + 2; }
-    }
-    return skip_block_comment(s, i + 1, n);
-}
+// ─── Tokens: the compiler's (compiler/lex.resid), and `///` doc comments
+// as a "doc" token instead of space, so they are printed again ────────
 
 // True when `s[i..]` starts with exactly three slashes (a doc comment),
 // not four-or-more (a plain divider comment like `////////`).
@@ -122,7 +56,7 @@ Bool is_doc3(Str s, Int i, Int n) {
     return true;
 }
 
-Int skip_all(Str s, Int i, Int n) {
+Int fmt_skip(Str s, Int i, Int n) {
     Int j = skip_ws(s, i, n);
     if (j >= n) { return j; }
     Int c = char_at(s, j);
@@ -130,141 +64,21 @@ Int skip_all(Str s, Int i, Int n) {
         Int c2 = char_next(s, j);
         if (c2 == 47) {
             if (is_doc3(s, j, n)) { return j; }
-            return skip_all(s, skip_line_comment(s, j + 2, n), n);
+            return fmt_skip(s, skip_line_comment(s, j + 2, n), n);
         }
-        if (c2 == 42) { return skip_all(s, skip_block_comment(s, j + 2, n), n); }
+        if (c2 == 42) { return fmt_skip(s, skip_block_comment(s, j + 2, n), n); }
     }
     return j;
 }
 
-Int scan_ident(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    if (is_alnum(str_char_at(s, i))) { return scan_ident(s, i + 1, n); }
-    return i;
-}
-
-Int scan_digits(Str s, Int i, Int n, Int base) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (base == 2) { if (c == 48) { return scan_digits(s, i + 1, n, base); } if (c == 49) { return scan_digits(s, i + 1, n, base); } return i; }
-    if (base == 8) { if (is_oct(c)) { return scan_digits(s, i + 1, n, base); } return i; }
-    if (base == 10) { if (is_digit(c)) { return scan_digits(s, i + 1, n, base); } return i; }
-    if (base == 16) { if (is_hex(c)) { return scan_digits(s, i + 1, n, base); } return i; }
-    return i;
-}
-
-Int scan_string(Str s, Int i, Int n) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (c == 34) { return i + 1; }
-    if (c == 92) { return scan_string(s, i + 2, n); }
-    return scan_string(s, i + 1, n);
-}
-
-Int scan_fstring(Str s, Int i, Int n, Int depth) {
-    if (i >= n) { return i; }
-    Int c = str_char_at(s, i);
-    if (c == 92) { return scan_fstring(s, i + 2, n, depth); }
-    if (c == 123) { return scan_fstring(s, i + 1, n, depth + 1); }
-    if (c == 125) { return scan_fstring(s, i + 1, n, 0); }
-    if (c == 34) { if (depth == 0) { return i + 1; } }
-    return scan_fstring(s, i + 1, n, depth);
-}
-
-// ─── Token model ────────────────────────────────────────────────
-
-type Tok = { Int pos; Str text; Str kind; };
-
-Tok lex_op2(Str s, Int pos, Int n) {
-    Int c = char_at(s, pos);
-    Int c2 = char_next(s, pos);
-    Int c3 = char_next2(s, pos);
-    if (c == 46) {
-        if (c2 == 46) {
-            if (c3 == 61) { return Tok {.pos = pos + 3, .text = "..=", .kind = "op"}; }
-            return Tok {.pos = pos + 2, .text = "..", .kind = "op"};
-        }
-        return Tok {.pos = pos + 1, .text = ".", .kind = "op"};
-    }
-    if (c == 60) {
-        if (c2 == 60) { return Tok {.pos = pos + 2, .text = "<<", .kind = "op"}; }
-        if (c2 == 61) { return Tok {.pos = pos + 2, .text = "<=", .kind = "op"}; }
-        return Tok {.pos = pos + 1, .text = "<", .kind = "op"};
-    }
-    if (c == 62) {
-        if (c2 == 62) { return Tok {.pos = pos + 2, .text = ">>", .kind = "op"}; }
-        if (c2 == 61) { return Tok {.pos = pos + 2, .text = ">=", .kind = "op"}; }
-        return Tok {.pos = pos + 1, .text = ">", .kind = "op"};
-    }
-    if (c == 61) {
-        if (c2 == 61) { return Tok {.pos = pos + 2, .text = "==", .kind = "op"}; }
-        if (c2 == 62) { return Tok {.pos = pos + 2, .text = "=>", .kind = "op"}; }
-        return Tok {.pos = pos + 1, .text = "=", .kind = "op"};
-    }
-    if (c == 33) {
-        if (c2 == 61) { return Tok {.pos = pos + 2, .text = "!=", .kind = "op"}; }
-        return Tok {.pos = pos + 1, .text = "!", .kind = "op"};
-    }
-    if (c == 38) {
-        if (c2 == 38) { return Tok {.pos = pos + 2, .text = "&&", .kind = "op"}; }
-        return Tok {.pos = pos + 1, .text = "&", .kind = "op"};
-    }
-    if (c == 124) {
-        if (c2 == 124) { return Tok {.pos = pos + 2, .text = "||", .kind = "op"}; }
-        return Tok {.pos = pos + 1, .text = "|", .kind = "op"};
-    }
-    if (c == 43) { return Tok {.pos = pos + 1, .text = "+", .kind = "op"}; }
-    if (c == 45) { return Tok {.pos = pos + 1, .text = "-", .kind = "op"}; }
-    if (c == 42) { return Tok {.pos = pos + 1, .text = "*", .kind = "op"}; }
-    if (c == 47) { return Tok {.pos = pos + 1, .text = "/", .kind = "op"}; }
-    if (c == 37) { return Tok {.pos = pos + 1, .text = "%", .kind = "op"}; }
-    if (c == 126) { return Tok {.pos = pos + 1, .text = "~", .kind = "op"}; }
-    if (c == 94) { return Tok {.pos = pos + 1, .text = "^", .kind = "op"}; }
-    if (c == 63) { return Tok {.pos = pos + 1, .text = "?", .kind = "op"}; }
-    if (c == 58) { return Tok {.pos = pos + 1, .text = ":", .kind = "op"}; }
-    if (c == 44) { return Tok {.pos = pos + 1, .text = ",", .kind = "op"}; }
-    if (c == 59) { return Tok {.pos = pos + 1, .text = ";", .kind = "op"}; }
-    if (c == 40) { return Tok {.pos = pos + 1, .text = "(", .kind = "op"}; }
-    if (c == 41) { return Tok {.pos = pos + 1, .text = ")", .kind = "op"}; }
-    if (c == 123) { return Tok {.pos = pos + 1, .text = "{", .kind = "op"}; }
-    if (c == 125) { return Tok {.pos = pos + 1, .text = "}", .kind = "op"}; }
-    if (c == 91) { return Tok {.pos = pos + 1, .text = "[", .kind = "op"}; }
-    if (c == 93) { return Tok {.pos = pos + 1, .text = "]", .kind = "op"}; }
-    if (c == 64) { return Tok {.pos = pos + 1, .text = "@", .kind = "op"}; }
-    return Tok {.pos = pos + 1, .text = "", .kind = "op"};
-}
-
-Tok lex_tok(Str s, Int pos) {
+Tok fmt_tok(Str s, Int pos) {
     Int n = str_len_1(s);
-    Int j = skip_all(s, pos, n);
-    if (j >= n) { return Tok {.pos = j, .text = "", .kind = "eof"}; }
-    Int c = char_at(s, j);
-    Int c2 = char_next(s, j);
-    if (c == 47) {
-        if (is_doc3(s, j, n)) {
-            Int e = skip_line_comment(s, j, n);
-            return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "doc"};
-        }
+    Int j = fmt_skip(s, pos, n);
+    if (is_doc3(s, j, n)) {
+        Int e = skip_line_comment(s, j, n);
+        return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "doc"};
     }
-    if (c == 102) { if (c2 == 34) { Int e = scan_fstring(s, j + 2, n, 0); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "fstring"}; } }
-    if (c == 114) { if (c2 == 34) { Int e = scan_string(s, j + 2, n); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "raw"}; } }
-    if (c == 98) { if (c2 == 34) { Int e = scan_string(s, j + 2, n); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "bytes"}; } }
-    if (c == 34) { Int e = scan_string(s, j + 1, n); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "str"}; }
-    if (c == 39) { Int k = j + 3; return Tok {.pos = k, .text = str_slice(s, j, k), .kind = "char"}; }
-    if (is_digit(c)) {
-        if (c == 48) {
-            if (c2 == 120) { Int e = scan_digits(s, j + 2, n, 16); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "int"}; }
-            if (c2 == 98) { Int e = scan_digits(s, j + 2, n, 2); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "int"}; }
-            if (c2 == 111) { Int e = scan_digits(s, j + 2, n, 8); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "int"}; }
-        }
-        Int e = scan_digits(s, j, n, 10);
-        if (char_at(s, e) == 46) { if (char_next(s, e) != 46) { Int ef = scan_digits(s, e + 1, n, 10); return Tok {.pos = ef, .text = str_slice(s, j, ef), .kind = "float"}; } }
-        return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "int"};
-    }
-    if (is_alpha(c)) { Int e = scan_ident(s, j, n); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "ident"}; }
-    if (c == 95) { Int e = scan_ident(s, j, n); return Tok {.pos = e, .text = str_slice(s, j, e), .kind = "ident"}; }
-    if (c == 35) { return Tok {.pos = j + 8, .text = "#location", .kind = "op"}; }
-    return lex_op2(s, j, n);
+    return lex_at(s, j, n);
 }
 
 // ─── Indentation helpers ─────────────────────────────────────────
@@ -347,9 +161,9 @@ Bool is_known_type_fmt(Str ty) {
 type FR = { Int pos; Str text; Str err; };
 
 FR fmt_type(Str s, Int pos) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.kind != "ident") { return FR {.pos = t.pos, .text = "", .err = "expected a type name"}; }
-    Tok t2 = lex_tok(s, t.pos);
+    Tok t2 = fmt_tok(s, t.pos);
     if (t2.text == "(") {
         FR first = fmt_type_arg(s, t2.pos);
         if (first.err != "") { return FR {.pos = first.pos, .text = "", .err = "bad type parameter"}; }
@@ -361,13 +175,13 @@ FR fmt_type(Str s, Int pos) {
 }
 
 FR fmt_type_arg(Str s, Int pos) {
-    Tok in1 = lex_tok(s, pos);
+    Tok in1 = fmt_tok(s, pos);
     if (in1.kind == "int") { return FR {.pos = in1.pos, .text = in1.text, .err = ""}; }
     return fmt_type(s, pos);
 }
 
 FR fmt_type_args_rest(Str s, Int pos, Str acc) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == ")") { return FR {.pos = t.pos, .text = acc, .err = ""}; }
     if (t.text == ",") {
         FR arg = fmt_type_arg(s, t.pos);
@@ -390,17 +204,17 @@ FR fmt_expr(Str s, Int pos, Int depth) {
 
 FR fmt_bin_rest(Str s, FR lhs, Int depth) {
     if (lhs.err != "") { return lhs; }
-    Tok t = lex_tok(s, lhs.pos);
+    Tok t = fmt_tok(s, lhs.pos);
     Str op = t.text;
     if (op == "?") {
         return fmt_bin_rest(s, FR {.pos = t.pos, .text = lhs.text + "?", .err = ""}, depth);
     }
     if (op == "else") {
-        Tok open = lex_tok(s, t.pos);
+        Tok open = fmt_tok(s, t.pos);
         if (open.text != "{") { return FR {.pos = open.pos, .text = "", .err = "expected { after else"}; }
         FR fv = fmt_expr(s, open.pos, depth);
         if (fv.err != "") { return fv; }
-        Tok close = lex_tok(s, fv.pos);
+        Tok close = fmt_tok(s, fv.pos);
         if (close.text != "}") { return FR {.pos = close.pos, .text = "", .err = "expected } at end of else block"}; }
         Str txt = lhs.text + " else { " + fv.text + " }";
         return fmt_bin_rest(s, FR {.pos = close.pos, .text = txt, .err = ""}, depth);
@@ -414,11 +228,11 @@ FR fmt_bin_rest(Str s, FR lhs, Int depth) {
 }
 
 FR fmt_unary(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "(") {
         FR pty = fmt_type(s, t.pos);
         if (pty.err == "") {
-            Tok close = lex_tok(s, pty.pos);
+            Tok close = fmt_tok(s, pty.pos);
             if (close.text == ")") {
                 if (is_known_type_fmt(pty.text)) {
                     FR inner = fmt_unary(s, close.pos, depth);
@@ -447,26 +261,26 @@ FR fmt_unary(Str s, Int pos, Int depth) {
 
 FR fmt_postfix(Str s, FR base, Int depth) {
     if (base.err != "") { return base; }
-    Tok t = lex_tok(s, base.pos);
+    Tok t = fmt_tok(s, base.pos);
     if (t.text == "[") {
-        Tok t2 = lex_tok(s, t.pos);
+        Tok t2 = fmt_tok(s, t.pos);
         if (t2.text == "..") {
             FR end = fmt_expr(s, t2.pos, depth);
             if (end.err != "") { return end; }
-            Tok close = lex_tok(s, end.pos);
+            Tok close = fmt_tok(s, end.pos);
             if (close.text != "]") { return FR {.pos = close.pos, .text = "", .err = "expected ]"}; }
             return fmt_postfix(s, FR {.pos = close.pos, .text = base.text + "[.." + end.text + "]", .err = ""}, depth);
         }
         FR idx = fmt_expr(s, t.pos, depth);
         if (idx.err != "") { return idx; }
-        Tok close = lex_tok(s, idx.pos);
+        Tok close = fmt_tok(s, idx.pos);
         if (close.text != "]") { return FR {.pos = close.pos, .text = "", .err = "expected ]"}; }
         return fmt_postfix(s, FR {.pos = close.pos, .text = base.text + "[" + idx.text + "]", .err = ""}, depth);
     }
     if (t.text == ".") {
-        Tok f = lex_tok(s, t.pos);
+        Tok f = fmt_tok(s, t.pos);
         if (f.kind != "ident") { return FR {.pos = f.pos, .text = "", .err = "expected a field/method name after ."}; }
-        Tok p = lex_tok(s, f.pos);
+        Tok p = fmt_tok(s, f.pos);
         if (p.text == "(") {
             FR args = fmt_call_args(s, p.pos, depth);
             if (args.err != "") { return args; }
@@ -478,7 +292,7 @@ FR fmt_postfix(Str s, FR base, Int depth) {
 }
 
 FR fmt_call_args(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == ")") { return FR {.pos = t.pos, .text = "", .err = ""}; }
     return fmt_call_args_rest(s, pos, "", depth);
 }
@@ -488,7 +302,7 @@ FR fmt_call_args_rest(Str s, Int pos, Str acc, Int depth) {
     if (a.err != "") { return a; }
     Str sep = if (acc == "") { "" } else { ", " };
     Str acc2 = acc + sep + a.text;
-    Tok t = lex_tok(s, a.pos);
+    Tok t = fmt_tok(s, a.pos);
     if (t.text == ",") { return fmt_call_args_rest(s, t.pos, acc2, depth); }
     if (t.text == ")") { return FR {.pos = t.pos, .text = acc2, .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or ) in argument list"};
@@ -505,18 +319,18 @@ FR fmt_call(Str s, Int pos, Str name, Int depth) {
 // (the un-exercised Rust resid-fmt printed `field: value`, which fails
 // to reparse — fixed separately, see tools/resid-fmt/src/lib.rs).
 FR fmt_struct_lit_rest(Str s, Int pos, Str acc, Int depth) {
-    Tok dot = lex_tok(s, pos);
+    Tok dot = fmt_tok(s, pos);
     if (dot.text == "}") { return FR {.pos = dot.pos, .text = acc, .err = ""}; }
     if (dot.text != ".") { return FR {.pos = dot.pos, .text = "", .err = "expected . in struct literal"}; }
-    Tok f = lex_tok(s, dot.pos);
+    Tok f = fmt_tok(s, dot.pos);
     if (f.kind != "ident") { return FR {.pos = f.pos, .text = "", .err = "expected field name in struct literal"}; }
-    Tok eq = lex_tok(s, f.pos);
+    Tok eq = fmt_tok(s, f.pos);
     if (eq.text != "=") { return FR {.pos = eq.pos, .text = "", .err = "expected = in struct literal"}; }
     FR v = fmt_expr(s, eq.pos, depth);
     if (v.err != "") { return v; }
     Str sep = if (acc == "") { "" } else { ", " };
     Str acc2 = acc + sep + "." + f.text + " = " + v.text;
-    Tok t = lex_tok(s, v.pos);
+    Tok t = fmt_tok(s, v.pos);
     if (t.text == ",") { return fmt_struct_lit_rest(s, t.pos, acc2, depth); }
     if (t.text == "}") { return FR {.pos = t.pos, .text = acc2, .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or } in struct literal"};
@@ -534,10 +348,10 @@ FR fmt_list_lit_rest(Str s, Int pos, Str acc, Int depth) {
     if (e.err != "") { return e; }
     Str sep = if (acc == "") { "" } else { ", " };
     Str acc2 = acc + sep + e.text;
-    Tok t = lex_tok(s, e.pos);
+    Tok t = fmt_tok(s, e.pos);
     if (t.text == "]") { return FR {.pos = t.pos, .text = acc2, .err = ""}; }
     if (t.text == ",") {
-        Tok nx = lex_tok(s, t.pos);
+        Tok nx = fmt_tok(s, t.pos);
         if (nx.text == "]") { return FR {.pos = nx.pos, .text = acc2, .err = ""}; }
         return fmt_list_lit_rest(s, t.pos, acc2, depth);
     }
@@ -548,7 +362,7 @@ FR fmt_list_lit_rest(Str s, Int pos, Str acc, Int depth) {
 }
 
 FR fmt_list_lit(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "]") { return FR {.pos = t.pos, .text = "[]", .err = ""}; }
     FR items = fmt_list_lit_rest(s, pos, "", depth);
     if (items.err != "") { return items; }
@@ -558,12 +372,12 @@ FR fmt_list_lit(Str s, Int pos, Int depth) {
 FR fmt_map_lit_rest(Str s, Int pos, Str acc, Int depth) {
     FR k = fmt_expr(s, pos, depth);
     if (k.err != "") { return k; }
-    Tok colon = lex_tok(s, k.pos);
+    Tok colon = fmt_tok(s, k.pos);
     if (colon.text != ":") { return FR {.pos = colon.pos, .text = "", .err = "expected : in map literal"}; }
     FR v = fmt_expr(s, colon.pos, depth);
     if (v.err != "") { return v; }
     Str acc2 = acc + ", " + k.text + ": " + v.text;
-    Tok t = lex_tok(s, v.pos);
+    Tok t = fmt_tok(s, v.pos);
     if (t.text == ",") { return fmt_map_lit_rest(s, t.pos, acc2, depth); }
     if (t.text == "}") { return FR {.pos = t.pos, .text = "{" + acc2 + "}", .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or } in map literal"};
@@ -573,23 +387,23 @@ FR fmt_set_lit_rest(Str s, Int pos, Str acc, Int depth) {
     FR e = fmt_expr(s, pos, depth);
     if (e.err != "") { return e; }
     Str acc2 = acc + ", " + e.text;
-    Tok t = lex_tok(s, e.pos);
+    Tok t = fmt_tok(s, e.pos);
     if (t.text == ",") { return fmt_set_lit_rest(s, t.pos, acc2, depth); }
     if (t.text == "}") { return FR {.pos = t.pos, .text = "{" + acc2 + "}", .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or } in set literal"};
 }
 
 FR fmt_map_or_set_lit(Str s, Int pos, Int depth) {
-    Tok probe = lex_tok(s, pos);
+    Tok probe = fmt_tok(s, pos);
     if (probe.text == "}") { return FR {.pos = probe.pos, .text = "{}", .err = ""}; }
     FR first = fmt_expr(s, pos, depth);
     if (first.err != "") { return first; }
-    Tok after = lex_tok(s, first.pos);
+    Tok after = fmt_tok(s, first.pos);
     if (after.text == ":") {
         FR v = fmt_expr(s, after.pos, depth);
         if (v.err != "") { return v; }
         Str acc0 = first.text + ": " + v.text;
-        Tok t2 = lex_tok(s, v.pos);
+        Tok t2 = fmt_tok(s, v.pos);
         if (t2.text == ",") { return fmt_map_lit_rest(s, t2.pos, acc0, depth); }
         if (t2.text == "}") { return FR {.pos = t2.pos, .text = "{" + acc0 + "}", .err = ""}; }
         return FR {.pos = t2.pos, .text = "", .err = "expected , or } in map literal"};
@@ -600,7 +414,7 @@ FR fmt_map_or_set_lit(Str s, Int pos, Int depth) {
 }
 
 FR fmt_primary(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.kind == "int") { return FR {.pos = t.pos, .text = t.text, .err = ""}; }
     if (t.kind == "float") { return FR {.pos = t.pos, .text = t.text, .err = ""}; }
     if (t.kind == "str") { return FR {.pos = t.pos, .text = t.text, .err = ""}; }
@@ -613,7 +427,7 @@ FR fmt_primary(Str s, Int pos, Int depth) {
     if (t.text == "if") { return fmt_if_expr(s, t.pos, depth); }
     if (t.text == "match") { return fmt_match_expr(s, t.pos, depth); }
     if (t.kind == "ident") {
-        Tok t2 = lex_tok(s, t.pos);
+        Tok t2 = fmt_tok(s, t.pos);
         if (t2.text == "(") { return fmt_call(s, t2.pos, t.text, depth); }
         if (t2.text == "{") { return fmt_struct_lit(s, t2.pos, t.text, depth); }
         if (t.text == "None" && t2.text != ".") { return FR {.pos = t.pos, .text = "None", .err = ""}; }
@@ -622,7 +436,7 @@ FR fmt_primary(Str s, Int pos, Int depth) {
     if (t.text == "(") {
         FR e = fmt_expr(s, t.pos, depth);
         if (e.err != "") { return e; }
-        Tok close = lex_tok(s, e.pos);
+        Tok close = fmt_tok(s, e.pos);
         if (close.text != ")") { return FR {.pos = close.pos, .text = "", .err = "expected )"}; }
         return FR {.pos = close.pos, .text = "(" + e.text + ")", .err = ""};
     }
@@ -637,15 +451,15 @@ FR fmt_primary(Str s, Int pos, Int depth) {
 // Deliberately does not support the rarer fixed-size-type binding form
 // `Type[N] name = expr;` inside an expression block (zero real usage).
 FR fmt_expr_block(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.kind == "ident") {
-        Tok t2 = lex_tok(s, t.pos);
+        Tok t2 = fmt_tok(s, t.pos);
         if (t2.kind == "ident") {
-            Tok t3 = lex_tok(s, t2.pos);
+            Tok t3 = fmt_tok(s, t2.pos);
             if (t3.text == "=") {
                 FR v = fmt_expr(s, t3.pos, depth);
                 if (v.err != "") { return v; }
-                Tok semi = lex_tok(s, v.pos);
+                Tok semi = fmt_tok(s, v.pos);
                 if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after binding"}; }
                 Str line = indent(depth) + t.text + " " + t2.text + " = " + v.text + ";\n";
                 FR rest = fmt_expr_block(s, semi.pos, depth);
@@ -656,12 +470,12 @@ FR fmt_expr_block(Str s, Int pos, Int depth) {
         if (t2.text == "(") {
             FR ty = fmt_type(s, pos);
             if (ty.err == "") {
-                Tok name = lex_tok(s, ty.pos);
-                Tok eq = lex_tok(s, name.pos);
+                Tok name = fmt_tok(s, ty.pos);
+                Tok eq = fmt_tok(s, name.pos);
                 if (eq.text == "=" && name.kind == "ident") {
                     FR v = fmt_expr(s, eq.pos, depth);
                     if (v.err != "") { return v; }
-                    Tok semi = lex_tok(s, v.pos);
+                    Tok semi = fmt_tok(s, v.pos);
                     if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after binding"}; }
                     Str line = indent(depth) + ty.text + " " + name.text + " = " + v.text + ";\n";
                     FR rest = fmt_expr_block(s, semi.pos, depth);
@@ -677,30 +491,30 @@ FR fmt_expr_block(Str s, Int pos, Int depth) {
 }
 
 FR fmt_if_expr(Str s, Int pos, Int depth) {
-    Tok open = lex_tok(s, pos);
+    Tok open = fmt_tok(s, pos);
     FR cond = fmt_expr(s, open.pos, depth);
     if (cond.err != "") { return cond; }
-    Tok cpar = lex_tok(s, cond.pos);
-    Tok brace = lex_tok(s, cpar.pos);
+    Tok cpar = fmt_tok(s, cond.pos);
+    Tok brace = fmt_tok(s, cpar.pos);
     if (brace.text != "{") { return FR {.pos = brace.pos, .text = "", .err = "expected { in if expression"}; }
     FR then_e = fmt_expr_block(s, brace.pos, depth + 1);
     if (then_e.err != "") { return then_e; }
-    Tok close = lex_tok(s, then_e.pos);
+    Tok close = fmt_tok(s, then_e.pos);
     if (close.text != "}") { return FR {.pos = close.pos, .text = "", .err = "expected } in if expression"}; }
     Str head = "if (" + cond.text + ") {\n" + then_e.text + "\n" + indent(depth) + "}";
-    Tok kw = lex_tok(s, close.pos);
+    Tok kw = fmt_tok(s, close.pos);
     if (kw.text != "else") { return FR {.pos = kw.pos, .text = "", .err = "if expression requires else"}; }
-    Tok peek_if = lex_tok(s, kw.pos);
+    Tok peek_if = fmt_tok(s, kw.pos);
     if (peek_if.text == "if") {
         FR else_e2 = fmt_if_expr(s, peek_if.pos, depth);
         if (else_e2.err != "") { return else_e2; }
         return FR {.pos = else_e2.pos, .text = head + " else " + else_e2.text, .err = ""};
     }
-    Tok brace2 = lex_tok(s, kw.pos);
+    Tok brace2 = fmt_tok(s, kw.pos);
     if (brace2.text != "{") { return FR {.pos = brace2.pos, .text = "", .err = "expected { after else"}; }
     FR else_e = fmt_expr_block(s, brace2.pos, depth + 1);
     if (else_e.err != "") { return else_e; }
-    Tok close2 = lex_tok(s, else_e.pos);
+    Tok close2 = fmt_tok(s, else_e.pos);
     if (close2.text != "}") { return FR {.pos = close2.pos, .text = "", .err = "expected } in if expression"}; }
     Str full = head + " else {\n" + else_e.text + "\n" + indent(depth) + "}";
     return FR {.pos = close2.pos, .text = full, .err = ""};
@@ -710,16 +524,16 @@ FR fmt_if_expr(Str s, Int pos, Int depth) {
 // literal in the ordinary expression grammar, so a full fmt_expr would
 // swallow the match's own opening brace.
 FR fmt_match_sc(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "(") {
         FR e = fmt_expr(s, t.pos, depth);
         if (e.err != "") { return e; }
-        Tok close = lex_tok(s, e.pos);
+        Tok close = fmt_tok(s, e.pos);
         if (close.text != ")") { return FR {.pos = close.pos, .text = "", .err = "expected ) in match scrutinee"}; }
         return FR {.pos = close.pos, .text = "(" + e.text + ")", .err = ""};
     }
     if (t.kind == "ident") {
-        Tok t2 = lex_tok(s, t.pos);
+        Tok t2 = fmt_tok(s, t.pos);
         if (t2.text == "(") { return fmt_call(s, t2.pos, t.text, depth); }
         return FR {.pos = t.pos, .text = t.text, .err = ""};
     }
@@ -737,9 +551,9 @@ FR fmt_match_sc(Str s, Int pos, Int depth) {
 // (spec §12, PLAN-resid-only.md A.9) uniformly, since resid-fmt never
 // needs to know which sum type owns a variant, only its syntax.
 FR fmt_match_arm(Str s, Int pos, Int depth) {
-    Tok a = lex_tok(s, pos);
+    Tok a = fmt_tok(s, pos);
     if (a.text == "_") {
-        Tok ar = lex_tok(s, a.pos);
+        Tok ar = fmt_tok(s, a.pos);
         if (ar.text != "=>") { return FR {.pos = ar.pos, .text = "", .err = "expected => after _ arm pattern"}; }
         FR body = fmt_expr(s, ar.pos, depth + 1);
         if (body.err != "") { return body; }
@@ -747,18 +561,18 @@ FR fmt_match_arm(Str s, Int pos, Int depth) {
         return FR {.pos = body.pos, .text = line, .err = ""};
     }
     if (a.kind != "ident") { return FR {.pos = a.pos, .text = "", .err = "match arm pattern must be a variant name or _"}; }
-    Tok nxt = lex_tok(s, a.pos);
+    Tok nxt = fmt_tok(s, a.pos);
     if (nxt.text == "(") {
         FR bs = fmt_arm_bindings(s, nxt.pos, "");
         if (bs.err != "") { return bs; }
-        Tok ar = lex_tok(s, bs.pos);
+        Tok ar = fmt_tok(s, bs.pos);
         if (ar.text != "=>") { return FR {.pos = ar.pos, .text = "", .err = "expected => after arm pattern"}; }
         FR body = fmt_expr(s, ar.pos, depth + 1);
         if (body.err != "") { return body; }
         Str line = indent(depth + 1) + a.text + "(" + bs.text + ") => " + body.text + ",\n";
         return FR {.pos = body.pos, .text = line, .err = ""};
     }
-    Tok ar2 = lex_tok(s, a.pos);
+    Tok ar2 = fmt_tok(s, a.pos);
     if (ar2.text != "=>") { return FR {.pos = ar2.pos, .text = "", .err = "expected => after arm pattern"}; }
     FR body2 = fmt_expr(s, ar2.pos, depth + 1);
     if (body2.err != "") { return body2; }
@@ -768,21 +582,21 @@ FR fmt_match_arm(Str s, Int pos, Int depth) {
 
 // `(n)`, `(n, m)`, ... -> "n, m" — one binding per payload position.
 FR fmt_arm_bindings(Str s, Int pos, Str acc) {
-    Tok nm = lex_tok(s, pos);
+    Tok nm = fmt_tok(s, pos);
     if (nm.kind != "ident") { return FR {.pos = nm.pos, .text = "", .err = "expected a binding name in match arm pattern"}; }
     Str acc2 = if (acc == "") { nm.text } else { acc + ", " + nm.text };
-    Tok t = lex_tok(s, nm.pos);
+    Tok t = fmt_tok(s, nm.pos);
     if (t.text == ",") { return fmt_arm_bindings(s, t.pos, acc2); }
     if (t.text == ")") { return FR {.pos = t.pos, .text = acc2, .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or ) in match arm pattern"};
 }
 
 FR fmt_match_arms(Str s, Int pos, Int depth, Str acc) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "}") { return FR {.pos = t.pos, .text = acc, .err = ""}; }
     FR arm = fmt_match_arm(s, pos, depth);
     if (arm.err != "") { return arm; }
-    Tok sep = lex_tok(s, arm.pos);
+    Tok sep = fmt_tok(s, arm.pos);
     if (sep.text != "," && sep.text != "}") { return FR {.pos = sep.pos, .text = "", .err = "expected , or } after match arm"}; }
     Str acc2 = acc + arm.text;
     if (sep.text == "}") { return FR {.pos = sep.pos, .text = acc2, .err = ""}; }
@@ -792,7 +606,7 @@ FR fmt_match_arms(Str s, Int pos, Int depth, Str acc) {
 FR fmt_match_expr(Str s, Int pos, Int depth) {
     FR sc = fmt_match_sc(s, pos, depth);
     if (sc.err != "") { return sc; }
-    Tok brace = lex_tok(s, sc.pos);
+    Tok brace = fmt_tok(s, sc.pos);
     if (brace.text != "{") { return FR {.pos = brace.pos, .text = "", .err = "expected { in match expression"}; }
     FR arms = fmt_match_arms(s, brace.pos, depth, "");
     if (arms.err != "") { return arms; }
@@ -809,7 +623,7 @@ FR fmt_match_expr(Str s, Int pos, Int depth) {
 // statement — this requires a literal `{` rather than falling back to a
 // bare-statement body.
 FR fmt_brace_block(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text != "{") { return FR {.pos = t.pos, .text = "", .err = "expected {"}; }
     FR body = fmt_block_body(s, t.pos, depth + 1);
     if (body.err != "") { return body; }
@@ -821,7 +635,7 @@ FR fmt_brace_block(Str s, Int pos, Int depth) {
 // statement lines (no closing brace), so the caller supplies its own
 // `indent(depth) + "}"` at the outer depth.
 FR fmt_block_body(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "}") { return FR {.pos = t.pos, .text = "", .err = ""}; }
     FR st = fmt_stmt(s, pos, depth);
     if (st.err != "") { return st; }
@@ -831,15 +645,15 @@ FR fmt_block_body(Str s, Int pos, Int depth) {
 }
 
 FR fmt_if_stmt(Str s, Int pos, Int depth) {
-    Tok open = lex_tok(s, pos);
+    Tok open = fmt_tok(s, pos);
     FR cond = fmt_expr(s, open.pos, depth);
     if (cond.err != "") { return cond; }
-    Tok cpar = lex_tok(s, cond.pos);
+    Tok cpar = fmt_tok(s, cond.pos);
     FR then = fmt_brace_block(s, cpar.pos, depth);
     if (then.err != "") { return then; }
-    Tok t = lex_tok(s, then.pos);
+    Tok t = fmt_tok(s, then.pos);
     if (t.text == "else") {
-        Tok peek = lex_tok(s, t.pos);
+        Tok peek = fmt_tok(s, t.pos);
         if (peek.text == "if") {
             FR elif = fmt_if_stmt(s, peek.pos, depth);
             if (elif.err != "") { return elif; }
@@ -857,10 +671,10 @@ FR fmt_if_stmt(Str s, Int pos, Int depth) {
 }
 
 FR fmt_while_stmt(Str s, Int pos, Int depth) {
-    Tok open = lex_tok(s, pos);
+    Tok open = fmt_tok(s, pos);
     FR cond = fmt_expr(s, open.pos, depth);
     if (cond.err != "") { return cond; }
-    Tok cpar = lex_tok(s, cond.pos);
+    Tok cpar = fmt_tok(s, cond.pos);
     FR body = fmt_brace_block(s, cpar.pos, depth);
     if (body.err != "") { return body; }
     Str txt = indent(depth) + "while (" + cond.text + ") " + body.text + "\n";
@@ -868,14 +682,14 @@ FR fmt_while_stmt(Str s, Int pos, Int depth) {
 }
 
 FR fmt_for_stmt(Str s, Int pos, Int depth) {
-    Tok open = lex_tok(s, pos);
-    Tok ty = lex_tok(s, open.pos);
-    Tok nm = lex_tok(s, ty.pos);
-    Tok in_kw = lex_tok(s, nm.pos);
+    Tok open = fmt_tok(s, pos);
+    Tok ty = fmt_tok(s, open.pos);
+    Tok nm = fmt_tok(s, ty.pos);
+    Tok in_kw = fmt_tok(s, nm.pos);
     if (in_kw.text != "in") { return FR {.pos = in_kw.pos, .text = "", .err = "expected in in for statement"}; }
     FR col = fmt_expr(s, in_kw.pos, depth);
     if (col.err != "") { return col; }
-    Tok cpar = lex_tok(s, col.pos);
+    Tok cpar = fmt_tok(s, col.pos);
     FR body = fmt_brace_block(s, cpar.pos, depth);
     if (body.err != "") { return body; }
     Str txt = indent(depth) + "for (" + ty.text + " " + nm.text + " in " + col.text + ") " + body.text + "\n";
@@ -887,22 +701,22 @@ FR fmt_for_stmt(Str s, Int pos, Int depth) {
 // there either) and the rare `Type[N] name = expr;` fixed-size binding
 // form (zero real usage, see file header).
 FR fmt_stmt(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "return") {
-        Tok e = lex_tok(s, t.pos);
+        Tok e = fmt_tok(s, t.pos);
         if (e.text == ";") { return FR {.pos = e.pos, .text = indent(depth) + "return;\n", .err = ""}; }
         FR v = fmt_expr(s, t.pos, depth);
         if (v.err != "") { return v; }
-        Tok semi = lex_tok(s, v.pos);
+        Tok semi = fmt_tok(s, v.pos);
         if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after return"}; }
         return FR {.pos = semi.pos, .text = indent(depth) + "return " + v.text + ";\n", .err = ""};
     }
     if (t.text == "break") {
-        Tok semi = lex_tok(s, t.pos);
+        Tok semi = fmt_tok(s, t.pos);
         return FR {.pos = semi.pos, .text = indent(depth) + "break;\n", .err = ""};
     }
     if (t.text == "continue") {
-        Tok semi = lex_tok(s, t.pos);
+        Tok semi = fmt_tok(s, t.pos);
         return FR {.pos = semi.pos, .text = indent(depth) + "continue;\n", .err = ""};
     }
     if (t.text == "if") { return fmt_if_stmt(s, t.pos, depth); }
@@ -915,22 +729,22 @@ FR fmt_stmt(Str s, Int pos, Int depth) {
     }
     if (t.kind == "ident") {
         if (t.text == "_") {
-            Tok eq = lex_tok(s, t.pos);
+            Tok eq = fmt_tok(s, t.pos);
             if (eq.text == "=") {
                 FR v = fmt_expr(s, eq.pos, depth);
                 if (v.err != "") { return v; }
-                Tok semi = lex_tok(s, v.pos);
+                Tok semi = fmt_tok(s, v.pos);
                 if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ;"}; }
                 return FR {.pos = semi.pos, .text = indent(depth) + "_ = " + v.text + ";\n", .err = ""};
             }
         }
-        Tok t2 = lex_tok(s, t.pos);
+        Tok t2 = fmt_tok(s, t.pos);
         if (t2.kind == "ident") {
-            Tok t3 = lex_tok(s, t2.pos);
+            Tok t3 = fmt_tok(s, t2.pos);
             if (t3.text == "=") {
                 FR v = fmt_expr(s, t3.pos, depth);
                 if (v.err != "") { return v; }
-                Tok semi = lex_tok(s, v.pos);
+                Tok semi = fmt_tok(s, v.pos);
                 if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ;"}; }
                 return FR {.pos = semi.pos, .text = indent(depth) + t.text + " " + t2.text + " = " + v.text + ";\n", .err = ""};
             }
@@ -938,12 +752,12 @@ FR fmt_stmt(Str s, Int pos, Int depth) {
         if (t2.text == "(") {
             FR ty = fmt_type(s, pos);
             if (ty.err == "") {
-                Tok name = lex_tok(s, ty.pos);
-                Tok eq = lex_tok(s, name.pos);
+                Tok name = fmt_tok(s, ty.pos);
+                Tok eq = fmt_tok(s, name.pos);
                 if (eq.text == "=" && name.kind == "ident") {
                     FR v = fmt_expr(s, eq.pos, depth);
                     if (v.err != "") { return v; }
-                    Tok semi = lex_tok(s, v.pos);
+                    Tok semi = fmt_tok(s, v.pos);
                     if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ;"}; }
                     return FR {.pos = semi.pos, .text = indent(depth) + ty.text + " " + name.text + " = " + v.text + ";\n", .err = ""};
                 }
@@ -952,7 +766,7 @@ FR fmt_stmt(Str s, Int pos, Int depth) {
     }
     FR e = fmt_expr(s, pos, depth);
     if (e.err != "") { return e; }
-    Tok semi = lex_tok(s, e.pos);
+    Tok semi = fmt_tok(s, e.pos);
     if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after expression statement"}; }
     return FR {.pos = semi.pos, .text = indent(depth) + e.text + ";\n", .err = ""};
 }
@@ -962,7 +776,7 @@ FR fmt_stmt(Str s, Int pos, Int depth) {
 type DocRes = { List(Str) lines; Int pos; };
 
 DocRes collect_docs(Str s, Int pos) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.kind == "doc") {
         DocRes rest = collect_docs(s, t.pos);
         List(Str) one = [t.text];
@@ -990,18 +804,18 @@ Str fmt_doc_lines(List(Str) docs, Int depth) {
 FR fmt_params_rest(Str s, Int pos, Str acc) {
     FR ty = fmt_type(s, pos);
     if (ty.err != "") { return ty; }
-    Tok nm = lex_tok(s, ty.pos);
+    Tok nm = fmt_tok(s, ty.pos);
     if (nm.kind != "ident") { return FR {.pos = nm.pos, .text = "", .err = "expected parameter name"}; }
     Str sep = if (acc == "") { "" } else { ", " };
     Str acc2 = acc + sep + ty.text + " " + nm.text;
-    Tok t = lex_tok(s, nm.pos);
+    Tok t = fmt_tok(s, nm.pos);
     if (t.text == ",") { return fmt_params_rest(s, t.pos, acc2); }
     if (t.text == ")") { return FR {.pos = t.pos, .text = acc2, .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or ) in parameter list"};
 }
 
 FR fmt_params(Str s, Int pos) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == ")") { return FR {.pos = t.pos, .text = "", .err = ""}; }
     return fmt_params_rest(s, pos, "");
 }
@@ -1009,13 +823,13 @@ FR fmt_params(Str s, Int pos) {
 FR fmt_func(Str s, Int pos, Bool pubk, List(Str) docs, Int depth) {
     FR rty = fmt_type(s, pos);
     if (rty.err != "") { return rty; }
-    Tok name = lex_tok(s, rty.pos);
+    Tok name = fmt_tok(s, rty.pos);
     if (name.kind != "ident") { return FR {.pos = name.pos, .text = "", .err = "expected function name"}; }
-    Tok open = lex_tok(s, name.pos);
+    Tok open = fmt_tok(s, name.pos);
     if (open.text != "(") { return FR {.pos = open.pos, .text = "", .err = "expected ( after function name"}; }
     FR params = fmt_params(s, open.pos);
     if (params.err != "") { return params; }
-    Tok brace = lex_tok(s, params.pos);
+    Tok brace = fmt_tok(s, params.pos);
     if (brace.text != "{") { return FR {.pos = brace.pos, .text = "", .err = "expected { to start function body"}; }
     FR body = fmt_block_body(s, brace.pos, depth + 1);
     if (body.err != "") { return body; }
@@ -1032,9 +846,9 @@ type VER = { Bool ok; Str text; Int pos; };
 
 // A variant: `V` or `V(T1, T2, ... Tn)` — zero or more payload types.
 VER fmt_one_variant(Str s, Int pos) {
-    Tok nm = lex_tok(s, pos);
+    Tok nm = fmt_tok(s, pos);
     if (nm.kind != "ident") { return VER {.ok = false, .text = "", .pos = pos}; }
-    Tok nxt = lex_tok(s, nm.pos);
+    Tok nxt = fmt_tok(s, nm.pos);
     if (nxt.text != "(") { return VER {.ok = true, .text = nm.text, .pos = nm.pos}; }
     FR p = fmt_variant_payload(s, nxt.pos, "");
     if (p.err != "") { return VER {.ok = false, .text = "", .pos = pos}; }
@@ -1045,7 +859,7 @@ FR fmt_variant_payload(Str s, Int pos, Str acc) {
     FR pty = fmt_type(s, pos);
     if (pty.err != "") { return pty; }
     Str acc2 = if (acc == "") { pty.text } else { acc + ", " + pty.text };
-    Tok t = lex_tok(s, pty.pos);
+    Tok t = fmt_tok(s, pty.pos);
     if (t.text == ",") { return fmt_variant_payload(s, t.pos, acc2); }
     if (t.text == ")") { return FR {.pos = t.pos, .text = acc2, .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or ) in variant payload"};
@@ -1061,7 +875,7 @@ FR fmt_variant_list(Str s, Int pos, Str acc, Int nseen) {
     if (!v.ok) { return FR {.pos = pos, .text = "", .err = "not a variant"}; }
     Str sep = if (acc == "") { "" } else { " | " };
     Str acc2 = acc + sep + v.text;
-    Tok pipe = lex_tok(s, v.pos);
+    Tok pipe = fmt_tok(s, v.pos);
     if (pipe.text == "|") { return fmt_variant_list(s, pipe.pos, acc2, nseen + 1); }
     if (pipe.text == ";") {
         if (nseen < 1) { return FR {.pos = pos, .text = "", .err = "not a variant"}; }
@@ -1071,13 +885,13 @@ FR fmt_variant_list(Str s, Int pos, Str acc, Int nseen) {
 }
 
 FR fmt_product_fields(Str s, Int pos, Str acc) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "}") { return FR {.pos = pos, .text = acc, .err = ""}; }
     FR ty = fmt_type(s, pos);
     if (ty.err != "") { return ty; }
-    Tok name = lex_tok(s, ty.pos);
+    Tok name = fmt_tok(s, ty.pos);
     if (name.kind != "ident") { return FR {.pos = name.pos, .text = "", .err = "expected field name"}; }
-    Tok semi = lex_tok(s, name.pos);
+    Tok semi = fmt_tok(s, name.pos);
     if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after field"}; }
     Str sep = if (acc == "") { "" } else { " " };
     Str acc2 = acc + sep + ty.text + " " + name.text + ";";
@@ -1085,25 +899,25 @@ FR fmt_product_fields(Str s, Int pos, Str acc) {
 }
 
 FR fmt_type_product(Str s, Int pos, Str name, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "}") {
-        Tok semi = lex_tok(s, t.pos);
+        Tok semi = fmt_tok(s, t.pos);
         if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after type declaration"}; }
         Str txt = indent(depth) + "type " + name + " = {};\n\n";
         return FR {.pos = semi.pos, .text = txt, .err = ""};
     }
     FR fields = fmt_product_fields(s, pos, "");
     if (fields.err != "") { return fields; }
-    Tok close = lex_tok(s, fields.pos);
+    Tok close = fmt_tok(s, fields.pos);
     if (close.text != "}") { return FR {.pos = close.pos, .text = "", .err = "expected } to close type declaration"}; }
-    Tok semi = lex_tok(s, close.pos);
+    Tok semi = fmt_tok(s, close.pos);
     if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after type declaration"}; }
     Str txt = indent(depth) + "type " + name + " = { " + fields.text + " };\n\n";
     return FR {.pos = semi.pos, .text = txt, .err = ""};
 }
 
 FR fmt_type_decl(Str s, Int pos, Str name, Int depth) {
-    Tok tbrace = lex_tok(s, pos);
+    Tok tbrace = fmt_tok(s, pos);
     if (tbrace.text == "{") { return fmt_type_product(s, tbrace.pos, name, depth); }
     FR vl = fmt_variant_list(s, pos, "", 0);
     if (vl.err == "") {
@@ -1112,13 +926,13 @@ FR fmt_type_decl(Str s, Int pos, Str name, Int depth) {
     }
     FR bt = fmt_type(s, pos);
     if (bt.err != "") { return bt; }
-    Tok after = lex_tok(s, bt.pos);
+    Tok after = fmt_tok(s, bt.pos);
     if (after.text == "[") {
         FR ce = fmt_expr(s, after.pos, depth);
         if (ce.err != "") { return ce; }
-        Tok close = lex_tok(s, ce.pos);
+        Tok close = fmt_tok(s, ce.pos);
         if (close.text != "]") { return FR {.pos = close.pos, .text = "", .err = "expected ] in constraint type"}; }
-        Tok semi = lex_tok(s, close.pos);
+        Tok semi = fmt_tok(s, close.pos);
         if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after type declaration"}; }
         Str txt = indent(depth) + "type " + name + " = " + bt.text + "[" + ce.text + "];\n\n";
         return FR {.pos = semi.pos, .text = txt, .err = ""};
@@ -1126,7 +940,7 @@ FR fmt_type_decl(Str s, Int pos, Str name, Int depth) {
     if (after.text == "where") {
         FR ce = fmt_expr(s, after.pos, depth);
         if (ce.err != "") { return ce; }
-        Tok semi = lex_tok(s, ce.pos);
+        Tok semi = fmt_tok(s, ce.pos);
         if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after type declaration"}; }
         Str txt = indent(depth) + "type " + name + " = " + bt.text + " where " + ce.text + ";\n\n";
         return FR {.pos = semi.pos, .text = txt, .err = ""};
@@ -1146,19 +960,19 @@ FR fmt_type_decl(Str s, Int pos, Str name, Int depth) {
 type BDRes = { Bool ok; Str name; Str param; Str impl; Int pos; };
 
 BDRes fmt_behavior_probe(Str s, Int pos) {
-    Tok head = lex_tok(s, pos);
+    Tok head = fmt_tok(s, pos);
     if (head.kind != "ident") { return BDRes {.ok = false, .name = "", .param = "", .impl = "", .pos = pos}; }
-    Tok open = lex_tok(s, head.pos);
+    Tok open = fmt_tok(s, head.pos);
     if (open.text != "(") { return BDRes {.ok = false, .name = "", .param = "", .impl = "", .pos = pos}; }
-    Tok p1 = lex_tok(s, open.pos);
+    Tok p1 = fmt_tok(s, open.pos);
     if (p1.kind != "ident") { return BDRes {.ok = false, .name = "", .param = "", .impl = "", .pos = pos}; }
-    Tok close = lex_tok(s, p1.pos);
+    Tok close = fmt_tok(s, p1.pos);
     if (close.text != ")") { return BDRes {.ok = false, .name = "", .param = "", .impl = "", .pos = pos}; }
-    Tok eq = lex_tok(s, close.pos);
+    Tok eq = fmt_tok(s, close.pos);
     if (eq.text != "=") { return BDRes {.ok = false, .name = "", .param = "", .impl = "", .pos = pos}; }
-    Tok fnt = lex_tok(s, eq.pos);
+    Tok fnt = fmt_tok(s, eq.pos);
     if (fnt.kind != "ident") { return BDRes {.ok = false, .name = "", .param = "", .impl = "", .pos = pos}; }
-    Tok semi = lex_tok(s, fnt.pos);
+    Tok semi = fmt_tok(s, fnt.pos);
     if (semi.text != ";") { return BDRes {.ok = false, .name = "", .param = "", .impl = "", .pos = pos}; }
     return BDRes {.ok = true, .name = head.text, .param = p1.text, .impl = fnt.text, .pos = semi.pos};
 }
@@ -1166,24 +980,24 @@ BDRes fmt_behavior_probe(Str s, Int pos) {
 // ─── Imports ────────────────────────────────────────────────────────
 
 FR fmt_import_names(Str s, Int pos, Str acc) {
-    Tok nm = lex_tok(s, pos);
+    Tok nm = fmt_tok(s, pos);
     if (nm.kind != "ident") { return FR {.pos = nm.pos, .text = "", .err = "expected an identifier in import list"}; }
     Str sep = if (acc == "") { "" } else { ", " };
     Str acc2 = acc + sep + nm.text;
-    Tok t = lex_tok(s, nm.pos);
+    Tok t = fmt_tok(s, nm.pos);
     if (t.text == ",") { return fmt_import_names(s, t.pos, acc2); }
     if (t.text == ")") { return FR {.pos = t.pos, .text = acc2, .err = ""}; }
     return FR {.pos = t.pos, .text = "", .err = "expected , or ) in import list"};
 }
 
 FR fmt_import(Str s, Int pos) {
-    Tok pathTok = lex_tok(s, pos);
+    Tok pathTok = fmt_tok(s, pos);
     if (pathTok.kind != "str") { return FR {.pos = pathTok.pos, .text = "", .err = "expected a quoted path after import"}; }
-    Tok nxt = lex_tok(s, pathTok.pos);
+    Tok nxt = fmt_tok(s, pathTok.pos);
     if (nxt.text == "as") {
-        Tok alias = lex_tok(s, nxt.pos);
+        Tok alias = fmt_tok(s, nxt.pos);
         if (alias.kind != "ident") { return FR {.pos = alias.pos, .text = "", .err = "expected an alias identifier"}; }
-        Tok semi = lex_tok(s, alias.pos);
+        Tok semi = fmt_tok(s, alias.pos);
         if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after import"}; }
         Str txt = "import " + pathTok.text + " as " + alias.text + ";\n";
         return FR {.pos = semi.pos, .text = txt, .err = ""};
@@ -1191,7 +1005,7 @@ FR fmt_import(Str s, Int pos) {
     if (nxt.text == "(") {
         FR names = fmt_import_names(s, nxt.pos, "");
         if (names.err != "") { return names; }
-        Tok semi = lex_tok(s, names.pos);
+        Tok semi = fmt_tok(s, names.pos);
         if (semi.text != ";") { return FR {.pos = semi.pos, .text = "", .err = "expected ; after import"}; }
         Str txt = "import " + pathTok.text + " (" + names.text + ");\n";
         return FR {.pos = semi.pos, .text = txt, .err = ""};
@@ -1202,7 +1016,7 @@ FR fmt_import(Str s, Int pos) {
 }
 
 FR fmt_imports(Str s, Int pos) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text != "import") { return FR {.pos = pos, .text = "", .err = ""}; }
     FR one = fmt_import(s, t.pos);
     if (one.err != "") { return one; }
@@ -1220,7 +1034,7 @@ FR fmt_imports(Str s, Int pos) {
 // byte-exact, never dropped or mangled.
 
 Int scan_balanced_parens(Str s, Int pos, Int depth) {
-    Tok t = lex_tok(s, pos);
+    Tok t = fmt_tok(s, pos);
     if (t.text == "(") { return scan_balanced_parens(s, t.pos, depth + 1); }
     if (t.text == ")") {
         if (depth <= 1) { return t.pos; }
@@ -1247,13 +1061,13 @@ FR fmt_decl_after_pub(Str s, Int startPos, List(Str) docs, Int depth, Bool pubk)
 
 FR fmt_decls(Str s, Int pos, Int depth) {
     DocRes docs = collect_docs(s, pos);
-    Tok t = lex_tok(s, docs.pos);
+    Tok t = fmt_tok(s, docs.pos);
     if (t.kind == "eof") { return FR {.pos = t.pos, .text = "", .err = ""}; }
     if (t.text == "}") { return FR {.pos = pos, .text = "", .err = ""}; }
     if (t.text == "@") {
-        Tok an = lex_tok(s, t.pos);
+        Tok an = fmt_tok(s, t.pos);
         if (an.text != "requires") { return FR {.pos = an.pos, .text = "", .err = "unsupported annotation @" + an.text}; }
-        Tok lp = lex_tok(s, an.pos);
+        Tok lp = fmt_tok(s, an.pos);
         if (lp.text != "(") { return FR {.pos = lp.pos, .text = "", .err = "expected ( after @requires"}; }
         Int closeAt = scan_balanced_parens(s, lp.pos, 1);
         Int atStart = t.pos - 1;
@@ -1264,15 +1078,15 @@ FR fmt_decls(Str s, Int pos, Int depth) {
         return FR {.pos = rest.pos, .text = txt, .err = ""};
     }
     if (t.text == "sandbox") {
-        Tok lp = lex_tok(s, t.pos);
+        Tok lp = fmt_tok(s, t.pos);
         if (lp.text != "(") { return FR {.pos = lp.pos, .text = "", .err = "expected ( after sandbox"}; }
         Int closeAt = scan_balanced_parens(s, lp.pos, 1);
         Str caps = str_trim(str_slice(s, lp.pos, closeAt - 1));
-        Tok lb = lex_tok(s, closeAt);
+        Tok lb = fmt_tok(s, closeAt);
         if (lb.text != "{") { return FR {.pos = lb.pos, .text = "", .err = "expected { after sandbox capabilities"}; }
         FR inner = fmt_decls(s, lb.pos, depth + 1);
         if (inner.err != "") { return inner; }
-        Tok close = lex_tok(s, inner.pos);
+        Tok close = fmt_tok(s, inner.pos);
         if (close.text != "}") { return FR {.pos = close.pos, .text = "", .err = "expected } to close sandbox block"}; }
         FR rest = fmt_decls(s, close.pos, depth);
         if (rest.err != "") { return rest; }
@@ -1281,9 +1095,9 @@ FR fmt_decls(Str s, Int pos, Int depth) {
         return FR {.pos = rest.pos, .text = txt, .err = ""};
     }
     if (t.text == "type") {
-        Tok tname = lex_tok(s, t.pos);
+        Tok tname = fmt_tok(s, t.pos);
         if (tname.kind != "ident") { return FR {.pos = tname.pos, .text = "", .err = "expected type name"}; }
-        Tok teq = lex_tok(s, tname.pos);
+        Tok teq = fmt_tok(s, tname.pos);
         if (teq.text != "=") { return FR {.pos = teq.pos, .text = "", .err = "expected = after type name"}; }
         FR decl = fmt_type_decl(s, teq.pos, tname.text, depth);
         if (decl.err != "") { return decl; }
@@ -1296,7 +1110,7 @@ FR fmt_decls(Str s, Int pos, Int depth) {
         return FR {.pos = t.pos, .text = "", .err = "import must appear before any declaration"};
     }
     if (t.text == "pub") {
-        Tok t2 = lex_tok(s, t.pos);
+        Tok t2 = fmt_tok(s, t.pos);
         if (t2.kind != "ident") { return FR {.pos = t2.pos, .text = "", .err = "expected a declaration after pub"}; }
         return fmt_decl_after_pub(s, t.pos, docs.lines, depth, true);
     }
@@ -1316,7 +1130,7 @@ Str fmt_program(Str s) {
     // doc comment, left untouched for fmt_decls's own collect_docs to pick
     // up (its normal, already-correct path).
     DocRes headDocs = collect_docs(s, 0);
-    Tok afterDocs = lex_tok(s, headDocs.pos);
+    Tok afterDocs = fmt_tok(s, headDocs.pos);
     Bool moduleHeader = afterDocs.text == "import";
     Int importsStart = if (moduleHeader) { headDocs.pos } else { 0 };
     FR imports = fmt_imports(s, importsStart);
