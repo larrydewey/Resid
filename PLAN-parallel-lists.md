@@ -214,3 +214,51 @@ the cache**: 10,000 rows of the light step take 5 us in a loop and 23 through
 `par_rows`, whose copies cost more than the work. At 100,000 rows of the
 heavier step four threads win by a quarter. A schedule should send a system
 to `par_rows` by its measured time, not by its row count.
+
+## 13. A whole tick, and whether starts need to be cheaper (2026-12-24)
+
+Phenom's N3 asked for cheaper thread starts, unmeasured.
+`bench/forkjoin/tick.resid` is a small world's tick: walkers choose where to
+go, are sorted into a grid (one thread), keep clear of each other and move.
+10,000 walkers, eight columns, pieces of 256, the cloud container's 4
+processors, microseconds, the middle of 800 ticks:
+
+| | think | grid | avoid | move | tick |
+|---|---:|---:|---:|---:|---:|
+| plain calls, one thread | 246 | 251 | 817 | 30 | 1,346 |
+| `par_rows`, 1 thread | 275 | 255 | 861 | 87 | 1,481 |
+| 2 | 244 | 258 | 662 | 128 | 1,299 |
+| 4 | 207 | 255 | 466 | 132 | 1,074 |
+
+The world was the same on 1, 2, 4 and 8 threads and in plain calls.
+
+Where `avoid`'s 466 goes, when a quarter of 817 is 204:
+
+- **Starting and joining: about 80 us a call.** The caller spends 29 us
+  waking three threads one after another, they begin 47 to 65 us in, and the
+  join takes 18 more. A C pool that sleeps between jobs
+  (`bench/forkjoin/pool.c`) loses about 67. What is left to win without
+  spinning is some 12 us a call.
+- **Memory: about 70 us.** The same rows took 1,084 us of work on four
+  threads and 812 on one: each reads positions another processor wrote.
+- The rest is the private copies, the first piece running alone, and the last
+  pieces ending unevenly; these were not timed apart.
+
+Tried:
+
+- **Each thread wakes the next**, so that the caller wakes one: slower, 1,400
+  to 1,450 us a tick against 1,160 to 1,210. Not kept.
+- **Threads that spin before they sleep**, in the C pool: 50 us of spinning
+  took 7% off the tick for 28% more processor time; spinning the whole tick
+  took 21% off for five times the processor time. Not worth it for a game
+  that also has a GPU to feed, and a battery.
+- **Rows kept in the grid's order**, sorted again every 64 ticks: `avoid` on
+  four threads 10% faster at 10,000 walkers, 26% at 40,000. That is the
+  engine's to do, and needs nothing from the language.
+
+So starts stay as they are. What a schedule should do instead: call light
+systems plainly (`move`: 30 us, or 130 through `par_rows`), give several
+threads only to systems worth about 0.2 ms or more, and use pieces of 256 to
+512 rows for heavy ones. Waking a sleeping processor costs more in a virtual
+machine than on a real one, so the ThinkPad's numbers decide whether this is
+looked at again.
