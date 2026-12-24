@@ -60,7 +60,7 @@ pub Bool under_catch(Int fn, Int arg) {
 
 // Inside a catch the abort unwinds to it; at top level it prints
 // `resid: abort: msg [(at)]` and aborts the process.
-Int rt_fail(Int msg, Int at) {
+pub Int rt_fail(Int msg, Int at) {
     Int jb = ld64(catch_slot());
     if (jb != 0) {
         _ = st64(catch_msg(), if (msg != 0) { msg } else { resid_raw_addr("region abort") });
@@ -1351,7 +1351,7 @@ Bool sp_region_unused(Int c) {
 
 // A detached region record's pages and large runs given back, and the
 // record emptied (no region ever adopted it).
-Int sp_drop_region(Int c) {
+pub Int sp_drop_region(Int c) {
     if (ld64(c) == 0) { return 0; }
     _ = if (ld64(c + 8) != 0) { pages_free(ld64(c + 8), 0, ld64(c + 16)) } else { 0 };
     _ = if (ld64(c + 56) != 0) { lg_free(ld64(c + 56), 0) } else { 0 };
@@ -1525,6 +1525,7 @@ Int sp_rl_done(Int a) {
 // it waits RESID_FAULT_EVERY ms before it looks whether anyone waits;
 // point 8 for a thread that waits at a channel (chan.resid, ch_doze): it
 // waits so long between saying that it sleeps and sleeping.
+// Point 9 is a message's copy into its own region (chan.resid, ch_move_in).
 pub Int rt_fault(Int k) {
     if (!rt_fault_hit(k)) { return 0; }
     return rt_fail(resid_raw_addr("memory budget exceeded (RESID_FAULT)"), 0);

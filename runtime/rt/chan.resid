@@ -12,7 +12,10 @@
 //      counts as blocked), or 0     48 the same for room
 //   56 the sending end's box         64 the receiving end's
 //   72 its stops (below), newest first     80 the next record to free
-//  128 the messages, a word each
+//  128 the messages, two words each: a value's word (a number itself, or
+//      where it lies) and the record of the region that holds it, or 0.
+//      The region holds nothing but the message, its record included, and
+//      nothing in it points out: neither thread can reach it on the way
 // A stop says that one end of a channel was made in a region, or moved into
 // it. The table finds a region's stops by its number, so what a region's
 // end or a wait for it costs follows its own channels, not everybody's:
@@ -26,8 +29,10 @@ import "abi.resid";
 import "alloc.resid";
 import "ctl.resid";
 import "libc.resid";
+import "map.resid";
 import "malloc.resid";
 import "mem.resid";
+import "region.resid";
 import "sys.resid";
 import "text.resid";
 import "time.resid";
@@ -68,7 +73,7 @@ pub Int rt_chan_new(Int cap0) {
     // Before the first end can move, close or be left behind.
     _ = sr64(resid_raw_global("rt_chan_hook", 8), resid_raw_fn("ch_hook"));
     Int cap = clamp(cap0, 1, ch_most());
-    Int c = xmalloc(128 + cap * 8);
+    Int c = xmalloc(128 + cap * 16);
     _ = resid_raw_fill(c, 0, 128) + st64(c + 8, cap);
     Int tx = ch_box(c, 0);
     Int rx = ch_box(c, 1);
@@ -111,23 +116,72 @@ Int ch_ready(Int c, Int s) {
     return if (n < ld64(c + 8)) { 0 } else { 1 };
 }
 
-// Sends v: 0 sent, 1 no room (within ms), 2 closed.
-@export("resid_chan_send", "i64(ptr,i64,i64)")
-pub Int rt_chan_send(Int h, Int v, Int ms) {
+// Whether this end may send now: 0 yes, 1 no room (within ms), 2 closed.
+@export("resid_chan_room", "i64(ptr,i64)")
+pub Int rt_chan_room(Int h, Int ms) {
     Int c = ch_of(h, 0);
     if (c == 0) { return 2; }
+    // Only this end moves word 24.
+    Int st = la64(c + 32);
+    if ((st & 3) == 0 && ld64(c + 24) - la64(c + 16) < ld64(c + 8)) { return 0; }
+    Int w = if ((st & 3) != 0) { 2 } else { if (ms <= 0) { 1 } else { ch_wait(c, 0, ch_until(ms)) } };
+    return if (w == 2) { ch_spent(h) } else { w };
+}
+
+// Sends v, held in region record r (or 0): 0 sent, else as resid_chan_room,
+// and the message is dropped.
+@export("resid_chan_send", "i64(ptr,i64,ptr)")
+pub Int rt_chan_send(Int h, Int v, Int r) {
+    Int c = ch_of(h, 0);
+    if (c == 0) { return ch_drop(r) * 0 + 2; }
     _ = fx_lock(c);
-    Int r = ch_ready(c, 0);
-    if (r != 0) {
-        _ = fx_unlock(c);
-        Int w = if (r == 2 || ms <= 0) { r } else { ch_wait(c, 0, ch_until(ms)) };
-        return if (w == 0) { rt_chan_send(h, v, 0) } else { if (w == 2) { ch_spent(h) } else { w } };
-    }
+    Int k = ch_ready(c, 0);
+    if (k != 0) { return fx_unlock(c) * 0 + ch_drop(r) * 0 + k; }
     Int n = ld64(c + 24);
-    _ = st64(c + 128 + n % ld64(c + 8) * 8, v);
+    Int at = ch_slot(c, n);
+    _ = st64(at, v) + st64(at + 8, r);
     _ = sr64(c + 24, n + 1);
     Int e = ch_claim(c, 1);
     return fx_unlock(c) * 0 + ch_wake(e);
+}
+
+Int ch_slot(Int c, Int n) { return c + 128 + n % ld64(c + 8) * 16; }
+
+// A message's region freed; r lies in it. 0.
+Int ch_drop(Int r) {
+    if (r == 0) { return 0; }
+    Int t = resid_raw_tls("rt_chan_rec", 64);
+    _ = mcopy(t, r, 64);
+    return sp_drop_region(t) * 0;
+}
+
+// Sends the value whose word lies in arr's word 1: the compiler's helper
+// for its type moves it, all of it, into a region of its own. An abort in
+// the middle (the budget) drops that region and goes on up; the queue has
+// not changed.
+@export("resid_chan_send_m", "i64(ptr,ptr,ptr)")
+pub Int rt_chan_send_m(Int h, Int helper, Int arr) {
+    Int t = resid_raw_tls("rt_chan_rec", 64);
+    Int g = resid_raw_tls("rt_chan_h", 32);
+    Int k = mv_depth_now();
+    _ = rec_init(t, new_region_id()) + st64(g, helper) + st64(g + 8, arr) + st64(g + 16, 0);
+    _ = st64(resid_raw_tls("rg_compact", 8), 0) + fwd_reset() + st64(mv_fail_word(), 0);
+    if (under_catch(resid_raw_fn("ch_move_in"), g)) {
+        _ = mv_undo(k) + sp_drop_region(t) + fwd_reset() + st64(mv_fail_word(), 0) + st64(resid_raw_tls("rg_mv_depth", 8), 0);
+        return rt_fail(resid_raw_addr("a message could not be copied (memory budget exceeded)"), 0);
+    }
+    _ = fwd_reset();
+    return rt_chan_send(h, ld64(arr + 8), ld64(g + 16));
+}
+
+pub Int ch_move_in(Int g) {
+    _ = rt_fault(9);
+    Int t = resid_raw_tls("rt_chan_rec", 64);
+    Int r = alloc_in(t, 64);
+    _ = resid_raw_call2(ld64(g), ld64(g + 8), mv_out(t)) * 0 + mv_done(0);
+    _ = if (mv_failed()) { rt_abort("a message of a type that cannot be sent") } else { 0 };
+    // Last: the moves above change it.
+    return mcopy(r, t, 64) + st64(g + 16, r);
 }
 
 // Whether a message is here for this end: 0 yes (resid_chan_take gives
@@ -149,6 +203,8 @@ pub Int rt_chan_recv(Int h, Int ms) {
 @cold
 Int ch_spent(Int h) { return rt_chan_close(h) * 0 + 2; }
 
+// The message resid_chan_recv found: its word. Its region becomes part of
+// the running one, as a joined region's result does.
 @export("resid_chan_take", "i64(ptr)")
 pub Int rt_chan_take(Int h) {
     Int c = ch_of(h, 1);
@@ -156,10 +212,21 @@ pub Int rt_chan_take(Int h) {
     _ = fx_lock(c);
     Int n = ld64(c + 16);
     if (ld64(c + 24) == n) { return fx_unlock(c) * 0 + rt_abort("no message to take"); }
-    Int v = ld64(c + 128 + n % ld64(c + 8) * 8);
-    _ = st64(c + 16, n + 1);
+    Int at = ch_slot(c, n);
+    Int v = ld64(at);
+    Int r = ld64(at + 8);
+    _ = sr64(c + 16, n + 1);
     Int e = ch_claim(c, 0);
-    return fx_unlock(c) * 0 + ch_wake(e) * 0 + v;
+    _ = fx_unlock(c) + ch_wake(e);
+    return (if (r != 0) { ch_adopt(r) } else { 0 }) * 0 + v;
+}
+
+Int ch_adopt(Int r) {
+    Int t = resid_raw_tls("rt_chan_rec", 64);
+    _ = mcopy(t, r, 64);
+    Int d = ag_scope_depth();
+    // Outside every region it stays for good, as a joined result does.
+    return if (d > 0) { region_adopt_detached(t, rec_at(d - 1)) } else { region_abandon(t) };
 }
 
 // ─── Waiting ─────────────────────────────────────────────────────────
@@ -238,8 +305,15 @@ Bool ch_shut(Int c, Int s, Bool gone) {
     Int e0 = ch_claim(c, 0);
     Int e1 = ch_claim(c, 1);
     _ = if (gone) { st64(ld64(c + 56 + s * 8) + 32, 0) } else { 0 };
+    // Nobody will read what is still in the queue.
+    _ = if (gone && s == 1) { ch_empty(c, ld64(c + 16)) } else { 0 };
     _ = fx_unlock(c) + ch_wake(e0) + ch_wake(e1);
     return (st & 12) == 12;
+}
+
+Int ch_empty(Int c, Int n) {
+    if (n == ld64(c + 24)) { return st64(c + 16, n); }
+    return ch_drop(ld64(ch_slot(c, n) + 8)) + ch_empty(c, n + 1);
 }
 
 // The records from c on, and their stops. The table's lock is held.

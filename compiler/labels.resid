@@ -395,6 +395,9 @@ LbE lb_mcall(LbC c, Int id, LbV pc, LbT t) {
         LbE a = lb_kids(c, id, 1, n.nk, pc, lv_in(), t);
         return lb_source(c, id, rn.text + "." + n.text, a.t);
     }
+    // What another region sent (lib/chan.resid): it may be anything that
+    // region read, so it is no less than outside data.
+    if (n.text == "resid_chan_take") { return lb_source(c, id, "a channel", lb_kids(c, id, 0, n.nk, pc, lv_in(), t).t); }
     LbE iv = lb_implicit(c, id, "mcall", n.text, t);
     return lb_kids(c, id, 0, n.nk, pc, iv.v, iv.t);
 }

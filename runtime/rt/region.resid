@@ -523,10 +523,14 @@ pub Int lg_adopt(Int p, Int ctx) {
 // A move context names what moves and where to: the values in a region
 // whose id lies in [lo, hi] move into region `dst` (a record; 0, the
 // heap). The map runtime's moves (map.resid, Moving values) take one.
+// What lies in no region (the heap, constants) stays, but with lo -1: a
+// message to another thread (chan.resid) must share nothing with a sender
+// that may write it in place afterwards.
 
 pub Bool mv_src(Int ctx, Int p) {
     Int id = region_of(p);
-    return id != 0 && id >= ld64(ctx) && id <= ld64(ctx + 8);
+    if (id == 0) { return ld64(ctx) < 0; }
+    return id >= ld64(ctx) && id <= ld64(ctx + 8);
 }
 
 // Inline: the movers call it for every object they copy (left to LLVM,
@@ -569,6 +573,13 @@ pub Int mv_into_fw(Int ro, Int fw) {
     Int c = st + 8 + k * 32;
     return st64(c + 24, fw) * 0 + mv_ctx(c, lo, 9223372036854775807, dst);
 }
+
+// A move of a whole value into region record dst, wherever its parts lie,
+// what it shares copied once. Depth k of the stack is mv_undo's, should
+// the move abort.
+pub Int mv_out(Int dst) { return mv_ctx(mv_into_fw(0, 1), 0 - 1, 9223372036854775807, dst); }
+pub Int mv_depth_now() { return ld64(mv_stack()); }
+pub Int mv_undo(Int k) { return st64(mv_stack(), k); }
 
 // ctx is a context of the stack that forwards everything.
 pub Bool mv_into_fw_on(Int ctx) { return mv_into_fw_mode(ctx) == 1; }

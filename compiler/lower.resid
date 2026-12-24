@@ -1820,6 +1820,8 @@ GT lw_mcall(LW w, Int id, List(Str) env, GT c) {
     if (m == "len") { return lw_rt1(base, "i64", "@resid_list_len(ptr " + base.val + ")", "Int"); }
     if (m == "with" && is_list_fixed(base.ty)) { return lw_fixed_with(w, id, base, env); }
     if (m == "with" && ty_is(strip_owned_cg(base.ty), "List(")) { return lw_list_with(w, id, base, env); }
+    if (m == "resid_chan_put") { return lw_chan_put(w, id, base, env); }
+    if (m == "resid_chan_take") { return lw_chan_take(w, id, base, env); }
     if (m == "resid_par_pin" || m == "resid_par_done") {
         GT ra = lw_run_int(w, lw_kid(w, id, 1), env, base);
         if (ra.err != "") { return ra; }
@@ -6378,6 +6380,54 @@ ListBuf(Str) lw_cap_move_lines(LW w, List(Str) tys, List(Str) ids, Map(Str, Int)
     List(Str) st = [f"%n{i} = ptrtoint ptr " + m + " to i64", f"store i64 %n{i}, ptr " + g];
     List(Str) one = if (!use || (!fixed && !wide && !ptr)) { nil_list() } else { if (nb > 0) { ld.concat([m + " = call ptr @resid_spawn_cap_bytes(ptr " + v + f", i64 {nb}, ptr %c)"]).concat(st) } else { if (mvt != "") { ld.concat([m + " = call ptr " + lr_call(mvt, v, "%c")]).concat(st) } else { ["call void @resid_spawn_caps_fail()"] } } };
     return lw_cap_move_lines(w, tys, ids, used, i + 1, lw_push_all(acc, one, 0));
+}
+
+// A message put into a channel (lib/chan.resid; runtime/rt/chan.resid). A
+// number or Bool goes as a word. Anything else is staged as a spawn's
+// capture is, one word in an array, and moved by a helper of its own (its
+// type's move, or its bytes) into the message's region, which the runtime
+// makes. A type with no move cannot be sent.
+GT lw_chan_put(LW w, Int id, GT base, List(Str) env) {
+    Str ty = elem_type(strip_owned_cg(base.ty));
+    GT h = lw_marg_as(w, id, 0, "File", env, base);
+    if (h.err != "") { return h; }
+    GT v = lw_marg_as(w, id, 1, ty, env, h);
+    if (v.err != "") { return v; }
+    Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, ty);
+    Bool wide = !is_fixed_type(bt) && cap_block(bt) > 0;
+    Str arr = f"%t{v.tmp + 1}";
+    // The frame holds a wide integer until it is copied: the heap block a
+    // capture stages it in would never be freed.
+    Str sl = f"%t{v.tmp + 2}";
+    List(Str) st = if (wide) {
+        [sl + " = alloca " + ll_ty(bt) + ", align 8", "store " + ll_ty(bt) + " " + v.val + ", ptr " + sl + ", align 8", f"%t{v.tmp + 3} = ptrtoint ptr " + sl + " to i64", f"%t{v.tmp + 4} = getelementptr i64, ptr " + arr + ", i64 1", f"store i64 %t{v.tmp + 3}, ptr %t{v.tmp + 4}"]
+    } else { clos_store_lines([v.val], [bt], 1, 0, arr, v.tmp + 2, nil_list()) };
+    GT s = lw_step(v, "", "Int", v.lines.concat([arr + " = alloca [2 x i64], align 8"]).concat(st), v.tmp + 5);
+    if (!is_fixed_type(bt) && !wide && ll_ty(bt) != "ptr") {
+        Str g = f"%t{s.tmp + 1}";
+        Str x = f"%t{s.tmp + 2}";
+        GT s2 = lw_step(s, "", "Int", s.lines.concat([g + " = getelementptr i64, ptr " + arr + ", i64 1", x + " = load i64, ptr " + g]), s.tmp + 2);
+        return lw_rt1(s2, "i64", "@resid_chan_send(ptr " + h.val + ", i64 " + x + ", ptr null)", "Int");
+    }
+    Map(Str, Int) all = {"m": 1};
+    List(Str) body = lw_cap_move_lines(w, [ty], ["m"], all, 0, ListBuf()).finish();
+    if (body.len() == 0 || str_contains(body[0], "@resid_spawn_caps_fail")) { return gt_err("E0322: a message of type " + ty + " cannot be sent: the compiler cannot move a value of this type between regions", v); }
+    Str hn = f"@chm{w.g.ns[id].sp + 5 - w.base}.{id}";
+    Str hl = str_join([f"define internal ptr {hn}(ptr %arr, ptr %c) " + "{", "entry:"].concat(body).concat(["ret ptr null", "}"]), "\n");
+    GT s3 = GT {.pos = s.pos, .val = s.val, .ty = s.ty, .cnt = s.cnt, .err = "", .glines = s.glines.concat([hl]), .lines = s.lines, .tmp = s.tmp, .lbl = s.lbl, .tail = false};
+    return lw_rt1(s3, "i64", "@resid_chan_send_m(ptr " + h.val + ", ptr " + hn + ", ptr " + arr + ")", "Int");
+}
+
+// The message resid_chan_recv found, from its word.
+GT lw_chan_take(LW w, Int id, GT base, List(Str) env) {
+    Str ty = elem_type(strip_owned_cg(base.ty));
+    GT h = lw_marg_as(w, id, 0, "File", env, base);
+    if (h.err != "") { return h; }
+    Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, ty);
+    GT r = lw_rt1(h, "i64", "@resid_chan_take(ptr " + h.val + ")", "Int");
+    Str x = f"%t{r.tmp + 1}";
+    List(Str) ls = cap_word_lines(bt, r.val, x);
+    return lw_step(r, if (ls.len() == 0) { r.val } else { x }, ty, r.lines.concat(ls), r.tmp + 1);
 }
 
 Map(Str, Int) lw_nowords() { Map(Str, Int) m = {}; return m; }

@@ -26,7 +26,7 @@ Int bits(Int g, Int acc) {
 }
 
 @requires(channel)
-Int hoard(Tx said, Rx go) {
+Int hoard(Tx(Int) said, Rx(Int) go) {
     Int w = bits(60, 0);
     _ = send(said, w);
     return match (recv(go, 9000)) { Got(v) => v, Empty => 0 - 1, Closed => 0 - 2 };
@@ -34,10 +34,10 @@ Int hoard(Tx said, Rx go) {
 
 @requires(channel, clock(readonly))
 Int caches() {
-    Ends a = chan(1);
-    Ends b = chan(1);
-    Tx said = a.tx;
-    Rx go = b.rx;
+    Ends(Int) a = chan(1);
+    Ends(Int) b = chan(1);
+    Tx(Int) said = a.tx;
+    Rx(Int) go = b.rx;
     Result(Int, RegionError) j = spawn (channel) { return hoard(said, go); };
     Int w = match (recv(a.rx, 9000)) { Got(v) => v, Empty => 0, Closed => 0 };
     Int t = ms();
@@ -48,18 +48,18 @@ Int caches() {
 }
 
 @requires(channel)
-Int asks(Tx t, Int mb, Int i) {
+Int asks(Tx(Int) t, Int mb, Int i) {
     Int w = weigh(big(mb));
-    return match (send(t, w + i)) { Sent => 0, Full(_) => 1, Shut(_) => 2 };
+    return match (send(t, w + i)) { Sent => 0, Full(_) => 1, Gone(_) => 2 };
 }
 
 // A loop whose step starts the region that waits for memory, then sleeps.
 @requires(channel, clock(readonly))
 Int steps(List(Int) held, Int limit, Int i, Int acc) {
     if (i == 2) { return acc + weigh(held); }
-    Ends e = chan(1);
-    Tx tx = e.tx;
-    Rx rx = e.rx;
+    Ends(Int) e = chan(1);
+    Tx(Int) tx = e.tx;
+    Rx(Int) rx = e.rx;
     Int t = ms();
     Result(Int, RegionError) j = spawn (channel) { return asks(tx, 20, i); };
     Str s = match (recv(rx, limit)) { Got(v) => "a message", Empty => "nothing", Closed => "closed" };
@@ -69,7 +69,7 @@ Int steps(List(Int) held, Int limit, Int i, Int acc) {
 }
 
 @requires(channel)
-Int messages(Tx t, Rx r, Int i, Int n, Int acc) {
+Int messages(Tx(Int) t, Rx(Int) r, Int i, Int n, Int acc) {
     if (i == n) { return acc; }
     _ = send(t, i);
     return messages(t, r, i + 1, n, acc + match (poll(r)) { Got(v) => v, Empty => 0, Closed => 0 });
@@ -78,7 +78,7 @@ Int messages(Tx t, Rx r, Int i, Int n, Int acc) {
 @requires(channel)
 Int channels(Int i, Int n, Int acc) {
     if (i == n) { return acc; }
-    Ends e = chan(1000);
+    Ends(Int) e = chan(1000);
     Int k = messages(e.tx, e.rx, 0, 3, 0);
     _ = close(e.tx);
     _ = close_rx(e.rx);
@@ -92,7 +92,7 @@ Int main() {
     if (m == "jam") { println(f"{steps(big(16), 60000, 0, 0)}"); }
     if (m == "short") { println(f"{steps(big(16), 2000, 1, 0)}"); }
     if (m == "many") {
-        Ends e = chan(64);
+        Ends(Int) e = chan(64);
         println(f"{messages(e.tx, e.rx, 0, 1000000, 0)} {channels(0, str_parse_int(args.get(2)), 0)}");
     }
     return 0;
