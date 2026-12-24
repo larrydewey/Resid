@@ -695,7 +695,15 @@ Bool fv_any(Kg g, Int i, Map(Str, Int) fns) {
 Map(Int, Int) fv_unless(Kg g, Int i, Map(Int, Int) acc) {
     if (i >= g.ns.len()) { return acc; }
     Bool u = g.ns[i].kind == "named" && g.ns[i].text == "using" && g.ns[i].nk > 0;
-    return fv_unless(g, i + 1, if (u) { acc.insert(kg_kid(g, i, 0), 1) } else { acc });
+    return fv_unless(g, i + 1, if (u) { fv_under(g, kg_kid(g, i, 0), acc) } else { acc });
+}
+
+// Node i and all under it: `Reverse(by_y)` names a comparator too.
+Map(Int, Int) fv_under(Kg g, Int i, Map(Int, Int) acc) { return fv_under_kids(g, i, 0, acc.insert(i, 1)); }
+
+Map(Int, Int) fv_under_kids(Kg g, Int i, Int k, Map(Int, Int) acc) {
+    if (k >= g.ns[i].nk) { return acc; }
+    return fv_under_kids(g, i, k + 1, fv_under(g, kg_kid(g, i, k), acc));
 }
 
 FvS fv_walk(RS rs, Map(Int, Int) no, Map(Str, Int) fns, Int i, Int n, FvS s) {

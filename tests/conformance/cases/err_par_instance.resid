@@ -1,4 +1,4 @@
-import "../../../lib/par.resid";
+import "par.resid";
 type Two = { List(Int) a; List(Int) b; };
 Int two_count(Two t) { return t.a.len(); }
 Two two_pin(Two t, ParRun r) { return t; }
