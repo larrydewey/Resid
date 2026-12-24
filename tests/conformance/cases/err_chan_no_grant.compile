@@ -1,1 +1,1 @@
-error[E0276]: a `Gpu` literal outside
+error[E0219]

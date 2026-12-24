@@ -1,1 +1,1 @@
-filesystem, environment, args, process, network, terminal, clock, device, display, gpu, foreign, accessibility, declassify, provision, assume, native_<module>)
+filesystem, environment, args, process, network, terminal, clock, device, display, gpu, channel, foreign, accessibility, declassify, provision, assume, native_<module>)

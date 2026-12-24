@@ -1,1 +1,1 @@
-error[E0276]: a `Gpu` literal outside
+error[E0322]: a message cannot hold a closure
