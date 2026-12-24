@@ -22,7 +22,7 @@ type GA = { Kg g; Int unit; Str made; Bool changed; Str dv; };
 // lowering) see what they name (gk_resolve_hidden).
 pub GMO gm_run(KP p0, Str src, Str smap, Bool cols) {
     if (p0.err != "") { return GMO {.kp = p0, .c = gk_run_cols(p0, src, smap, cols), .dv = ""}; }
-    KP p = fv_values(gk_resolve_hidden(p0));
+    KP p = fv_values(rw_derive(gk_resolve_hidden(p0)));
     return gm_round(p.g, p.id, src, smap, cols, 0, ",", "", "", gk_newlines(src, 0, ListBuf()));
 }
 
@@ -755,4 +755,107 @@ Str fv_requires(Str aux) {
     Int a = str_find(aux, "@requires(");
     if (a < 0) { return ""; }
     return str_slice(aux, a, imp_close_paren(aux, a + 10, 0));
+}
+
+// ─── Rows for records of columns (PLAN-parallel-lists.md §6) ──────────
+// lib/par.resid's par_rows takes a list of numbers or a record whose every
+// field is one. The record's instance of Rows is written here, as the text
+// lib/par.resid would hold, and stands at that file's behavior: its verbs
+// name `resid_par_*`, which only that file may (E0320). A module of a
+// program's own that declares a Rows and a pr_i64_pin gets the same text,
+// at its own place, and is refused by that rule.
+//
+// An @opaque record gets none (its file alone builds one), nor one with an
+// instance of its own, which E0320 refuses.
+pub KP rw_derive(KP p) {
+    if (p.err != "") { return p; }
+    Int b = rw_find(p.g, 0, "bdecl", "Rows");
+    if (b < 0) { return p; }
+    Int f = rw_pin_fn(p.g, 0);
+    if (f < 0) { return p; }
+    Str home = str_slice(p.g.ns[f].text, 0, str_len(p.g.ns[f].text) - str_len("pr_i64_pin"));
+    Str text = rw_text(p.g, home, 0, ",", StrBuf());
+    if (text == "") { return p; }
+    Int n0 = p.g.ns.len();
+    KL ds = kg_decls(text, p.g, 0, "", ListBuf());
+    if (ds.err != "") { return KP {.g = p.g, .id = p.id, .pos = p.g.ns[b].sp, .err = "internal compiler error: Rows of a record: " + ds.err}; }
+    Kg g = Kg {.ns = rw_at(ds.g.ns, n0, p.g.ns[b].sp), .kids = ds.g.kids, .docs = ds.g.docs};
+    KN u = g.ns[p.id];
+    KP r = kg_add(g, "unit", "", "", g.kids[u.a0..u.a0 + u.nk].concat(ds.ids), u.sp, u.ep);
+    return KP {.g = r.g, .id = r.id, .pos = p.pos, .err = ""};
+}
+
+Int rw_find(Kg g, Int i, Str kind, Str text) {
+    if (i >= g.ns.len()) { return -1; }
+    if (g.ns[i].kind == kind && g.ns[i].text == text) { return i; }
+    return rw_find(g, i + 1, kind, text);
+}
+
+pub Int rw_pin_fn(Kg g, Int i) {
+    if (i >= g.ns.len()) { return -1; }
+    if (g.ns[i].kind == "fn" && str_ends_with(g.ns[i].text, "pr_i64_pin")) { return i; }
+    return rw_pin_fn(g, i + 1);
+}
+
+// The nodes from n0 on, all placed at sp.
+List(KN) rw_at(List(KN) ns, Int i, Int sp) {
+    if (i >= ns.len()) { return ns; }
+    KN n = ns[i];
+    return rw_at(ns.with(i, KN {.kind = n.kind, .text = n.text, .aux = n.aux, .a0 = n.a0, .nk = n.nk, .sp = sp, .ep = sp, .kc = n.kc}), i + 1, sp);
+}
+
+// Whether type t, as it is written, is a column's. An alias of one is not:
+// a list's verbs do not take it.
+pub Bool rw_col(Str t0) {
+    Str t = str_replace(t0, " ", "");
+    return t == "List(Int)" || t == "List(Int(64))" || t == "List(Float)" || t == "List(Float(64))" || t == "List(Bool)" || t == "List(UInt(8))" || t == "List(Int(32))" || t == "List(UInt(32))" || t == "List(Float(32))";
+}
+
+pub Int rw_max() { return 32; }
+
+// The instances' text, for each record type once (seen: ",A,B,").
+Str rw_text(Kg g, Str home, Int i, Str seen, StrBuf acc) {
+    if (i >= g.ns.len()) { return acc.finish(); }
+    KN n = g.ns[i];
+    Bool rec = n.kind == "struct_t" && n.nk > 0 && n.nk <= rw_max() && !str_contains(n.aux, "(") && !str_contains(n.aux, "@opaque") && !str_contains(seen, "," + n.text + ",");
+    if (!rec || !rw_all(g, i, 0) || rw_has(g, 0, n.text)) { return rw_text(g, home, i + 1, seen, acc); }
+    return rw_text(g, home, i + 1, seen + n.text + ",", acc.push(rw_inst(g, i, home, n.text)));
+}
+
+Bool rw_all(Kg g, Int d, Int i) {
+    if (i >= g.ns[d].nk) { return true; }
+    return rw_col(g.ns[kg_kid(g, kg_kid(g, d, i), 0)].text) && rw_all(g, d, i + 1);
+}
+
+// Whether a program's own instance Rows(t) is there.
+Bool rw_has(Kg g, Int i, Str t) {
+    if (i >= g.ns.len()) { return false; }
+    if (g.ns[i].kind == "behavior" && g.ns[i].text == "Rows" && str_contains(g.ns[i].aux, "|" + t + "|")) { return true; }
+    return rw_has(g, i + 1, t);
+}
+
+// The piece is named before it is returned: a function returning a literal
+// of its parameter's type may reuse the parameter's record (lo_item), so a
+// call of it would not be a read, and the columns would be frozen.
+Str rw_inst(Kg g, Int d, Str home, Str t) {
+    Str f = home + "pr_rec_" + t;
+    Str c0 = g.ns[kg_kid(g, d, 0)].text;
+    return "Int " + f + "_count(" + t + " c) { return c." + c0 + ".len(); }\n"
+        + t + " " + f + "_pin(" + t + " c, ParRun r) { return " + t + " { " + rw_each(g, d, 0, ".resid_par_pin(r.id)", "") + " }; }\n"
+        + t + " " + f + "_cut(" + t + " c, Int lo, Int hi) { " + t + " p = " + t + " { " + rw_each(g, d, 0, "[lo..hi]", "") + " }; return p; }\n"
+        + "Bool " + f + "_put(ParRun r, Int slot, " + t + " c) { return " + rw_puts(g, d, 0, "") + "; }\n"
+        + t + " " + f + "_done(" + t + " c, ParRun r) { return " + t + " { " + rw_each(g, d, 0, ".resid_par_done(r.id)", "") + " }; }\n"
+        + "Rows(" + t + ") = { .rows_count = " + f + "_count, .rows_pin = " + f + "_pin, .rows_cut = " + f + "_cut, .rows_put = " + f + "_put, .rows_done = " + f + "_done };\n";
+}
+
+Str rw_each(Kg g, Int d, Int i, Str op, Str acc) {
+    if (i >= g.ns[d].nk) { return acc; }
+    Str n = g.ns[kg_kid(g, d, i)].text;
+    return rw_each(g, d, i + 1, op, acc + (if (i > 0) { ", " } else { "" }) + "." + n + " = c." + n + op);
+}
+
+// Column after column, in the order they were pinned in.
+Str rw_puts(Kg g, Int d, Int i, Str acc) {
+    if (i >= g.ns[d].nk) { return acc; }
+    return rw_puts(g, d, i + 1, acc + (if (i > 0) { " && " } else { "" }) + "resid_par_put(r.id, slot, c." + g.ns[kg_kid(g, d, i)].text + ")");
 }

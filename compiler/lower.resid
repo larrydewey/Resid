@@ -9399,7 +9399,7 @@ Str lr_lost_err(List(Str) ls, Int i) {
 Bool lr_list_wide(Str t) {
     if (!lr_wraps(t, "List(") || is_list_fixed(t)) { return false; }
     Str e = str_slice(t, 5, str_len(t) - 1);
-    return !ty_wraps(e, "Secret(") && !lr_word_ty(e) && lst_raw(e) == 1;
+    return !ty_wraps(e, "Secret(") && !lr_word_ty(e) && (lst_raw(e) == 1 || lst_raw(e) == 2);
 }
 
 Bool lr_fx_flat(Str t) {
@@ -12162,7 +12162,24 @@ Map(Str, Int) cf_params(Kg g, Int d, Int i, Int np, Funcs fs, Map(Str, Int) acc)
     Str pt = lo_pty(g, d, i, fs);
     Bool es = lo_is_list(pt) && scal_ll(ll_ty(ct_erase_f(fs, elem_type(pt))));
     Str p = lo_pname(g, d, i);
-    return cf_params(g, d, i + 1, np, fs, acc.insert(if (es) { "\x03" + p } else { p }, 1 << i));
+    Map(Str, Int) a1 = cf_cols(fs, strip_owned_cg(pt), p, acc);
+    return cf_params(g, d, i + 1, np, fs, a1.insert(if (es) { "\x03" + p } else { p }, 1 << i));
+}
+
+// Record parameter p's fields that are lists of scalars, as "\x03p.f": an
+// element or a slice of one carries nothing of the record.
+Map(Str, Int) cf_cols(Funcs fs, Str t, Str p, Map(Str, Int) acc) {
+    Int k = lr_index(fs.stn, t, 0);
+    if (k < 0 || k >= fs.stf.len()) { return acc; }
+    Map(Str, Str) m = lo_ftypes_of(fs, t, fs.stf[k], 0, lo_nomap());
+    return cf_cols_in(fs, m, m.keys(), str_len(t), p, 0, acc);
+}
+
+Map(Str, Int) cf_cols_in(Funcs fs, Map(Str, Str) m, List(Str) ks, Int tl, Str p, Int i, Map(Str, Int) acc) {
+    if (i >= ks.len()) { return acc; }
+    Str ft = ct_erase_f(fs, strip_owned_cg(m.get(ks[i]) else { "" }));
+    Bool es = lo_is_list(ft) && scal_ll(ll_ty(ct_erase_f(fs, elem_type(ft))));
+    return cf_cols_in(fs, m, ks, tl, p, i + 1, if (es) { acc.insert("\x03" + p + str_slice(ks[i], tl, str_len(ks[i])), 1) } else { acc });
 }
 
 Str cf_bits(Int m, Int i, Int np, Str acc) {
@@ -12224,6 +12241,11 @@ Int cf_expr(Kg g, Int id, Map(Str, Int) al, Funcs fs, Map(Str, Str) cm) {
     if (k == "index" && g.ns[id].nk > 0) {
         Int b = lo_unparen(g, kg_kid(g, id, 0));
         if (g.ns[b].kind == "ref" && al.contains("\x03" + g.ns[b].text)) { return cf_kids(g, id, 1, al, fs, cm); }
+        // `c.x[i]` and `c.x[lo..hi]` of a record parameter's list of scalars.
+        if (g.ns[b].kind == "field" && g.ns[b].nk > 0) {
+            Int o = lo_unparen(g, kg_kid(g, b, 0));
+            if (g.ns[o].kind == "ref" && al.contains("\x03" + g.ns[o].text + "." + g.ns[b].text)) { return cf_kids(g, id, 1, al, fs, cm); }
+        }
     }
     if (k == "ifx") { return cf_kids(g, id, 1, al, fs, cm); }
     if (k == "bexpr") { return cf_bexpr(g, id, 0, al, fs, cm); }

@@ -104,7 +104,7 @@ A spawn joined at once costs about 25 us here and three about 50
 ## 6. The columns and `air`
 
 - `Rows(C)` is a behavior the compiler derives for a list of numbers and for a
-  record whose fields are all such lists. Anything else is refused, naming the
+  record whose fields are all such lists, 32 at most. Anything else is refused, naming the
   field. Lists of different lengths abort, naming both.
 - `air` is a parameter rather than something a lambda captures because a
   function containing a lambda is left out of the in-place analysis today, so
@@ -162,3 +162,19 @@ Two things were needed that the plan did not name. A function's name is now a
 value, because a lambda in the function that owns the columns would end the
 in-place analysis there. And a closure or spawn could not capture a
 `Float(32)`, an old gap that a system's time step would have met at once.
+
+## 11. Q2 as built
+
+The compiler writes the instance of `Rows` for each record of columns as
+Resid source and adds it to the program (`rw_derive`, `compiler/mono.resid`),
+so it is checked like any other code. A field's type has to be written as the
+list it is: a list's own verbs refuse an alias of one, so a derived instance
+over aliases would not compile either.
+
+The first version was right and slow: each turn copied every column. Three
+separate gaps in the ownership analysis did it, none of them about threads.
+Reading a slice of a record's column counted as holding the record. Lists of
+`Float(32)` had no way to move out of a loop's memory. And a function that
+returns a record literal of its parameter's type was taken as one that may
+rewrite the parameter. The first two are fixed for every program; the derived
+code avoids the third by naming its piece. A test holds the bound.

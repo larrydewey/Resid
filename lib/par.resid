@@ -11,6 +11,13 @@
 //
 //     Swept(List(Float(32)), Int) s = par_rows(ys, dt, 1024, fall);
 //
+// Several columns are a record with a list for each, which the compiler
+// gives an instance of `Rows` (every field a list of numbers or of Bools,
+// at most 32, all of one length). A piece is then such a record too:
+//
+//     type Move = { List(Float(32)) x; List(Float(32)) y; List(Int) owner; };
+//     Piece(Move, Int) fly(Float(32) dt, Int lo, Move m) { ... }
+//
 // - The function runs with no capability, so it can only compute.
 // - What it reads besides its piece is the second argument, which nothing
 //   changes while the threads run.
@@ -39,8 +46,9 @@ type Swept(C, R) = { C rows; List(R) outs; };
 @opaque
 type ParRun = { Int id; };
 
-/// Columns `par_rows` can cut: a list of numbers or of Bools. The
-/// instances are this module's; a program declares none (E0320).
+/// Columns `par_rows` can cut: a list of numbers or of Bools, or a record
+/// in which every field is one. The lists' instances are this module's and
+/// a record's is the compiler's; a program declares none (E0320).
 behavior Rows(C) {
     Int rows_count(C c);
     C rows_pin(C c, ParRun r);

@@ -439,6 +439,7 @@ Str gm_inst_tys(GK k, Str b, List(Str) bvals, Str tys) {
 // The hint of a missing instance: declare one, or, for a type that is or
 // holds an alias (which takes none, E0266), what to do instead.
 Str gm_decl_hint(GK k, Str b, List(Str) args) {
+    if (b == "Rows" && args.len() == 1 && rw_pin_fn(k.g, 0) >= 0) { return gm_rows_hint(k, str_trim(args[0])); }
     Str al = gm_scalar_alias_in(k, args, 0);
     // A constraint type is not given the named type's instances (one could
     // make values its predicate never checked, a decoder's): a record.
@@ -446,6 +447,27 @@ Str gm_decl_hint(GK k, Str b, List(Str) args) {
     if (al != "" && ct_erase_m(k.fs.ctm, pe) != pe) { return " (" + al + " is or holds a constraint type, which takes no instances of its own (E0266) nor those of the type it names, since they could make values its predicate never checked: declare a record such as type Small = { Int value; } and give " + b + " for it)"; }
     if (al != "") { return " (" + al + " is or holds an alias, which takes no instances of its own (E0266): give " + b + " for the type it names, " + ct_erase_m(k.fs.ctm, al) + ", or declare a record such as type Card = { Raw inner; } in place of the alias)"; }
     return " (declare " + b + "(" + list_join(args, 0, ", ", "") + ") = f;)";
+}
+
+// Why lib/par.resid's par_rows cannot cut a t.
+Str gm_rows_hint(GK k, Str t) {
+    Str what = "a list of Int, Int(32), UInt(8), UInt(32), Float, Float(32) or Bool, or a record in which every field is one";
+    Int si = gm_rows_at(k.fs.stn, t, 0);
+    if (si < 0) { return " (par_rows cuts " + what + ")"; }
+    List(Str) ents = str_split(k.fs.stf[si], ",");
+    Str bad = gm_rows_bad(k, ents, 0);
+    if (bad != "") { return " (par_rows cuts " + what + "; field " + bad + " of " + t + " is not)"; }
+    if (ents.len() > rw_max()) { return f" (par_rows cuts a record of at most {rw_max()} columns; {t} has {ents.len()})"; }
+    return " (par_rows cuts " + what + "; " + t + " is @opaque or generic, which it cannot build)";
+}
+
+Int gm_rows_at(List(Str) xs, Str t, Int i) { return if (i >= xs.len()) { -1 } else { if (xs[i] == t) { i } else { gm_rows_at(xs, t, i + 1) } }; }
+
+Str gm_rows_bad(GK k, List(Str) ents, Int i) {
+    if (i >= ents.len()) { return ""; }
+    Int co = str_index_of(ents[i], ":", 0);
+    if (co > 0 && !rw_col(str_slice(ents[i], co + 1, str_len(ents[i])))) { return str_trim(str_slice(ents[i], 0, co)); }
+    return gm_rows_bad(k, ents, i + 1);
 }
 
 Bool gm_builtin_behavior(Str b) { return b == "Show" || b == "Serialize" || b == "Eq" || b == "Ord" || b == "Hash"; }

@@ -1,0 +1,10 @@
+// An @opaque record gets no derived Rows: it would build one outside its module.
+import "par.resid";
+@opaque
+type Body = { List(Int) a; };
+Piece(Body, Int) same(Int k, Int lo, Body p) { return Piece { .rows = p, .out = lo }; }
+Int main() {
+    Swept(Body, Int) s = par_rows(Body { .a = [1, 2, 3] }, 0, 2, same);
+    println(f"{s.outs}");
+    return 0;
+}

@@ -1,0 +1,9 @@
+// A record with a field that is no column has no Rows, and the message
+// names the field.
+import "par.resid";
+type Body = { List(Int) x; List(Str) name; };
+Piece(Body, Int) same(Int k, Int lo, Body p) { return Piece { .rows = p, .out = lo }; }
+Int main() {
+    Swept(Body, Int) s = par_rows(Body { .x = [1], .name = ["a"] }, 0, 2, same);
+    return s.outs.len();
+}

@@ -1,0 +1,9 @@
+// A record of 33 columns: 32 is the most one run can hold.
+import "par.resid";
+type Body = { List(Int) c0; List(Int) c1; List(Int) c2; List(Int) c3; List(Int) c4; List(Int) c5; List(Int) c6; List(Int) c7; List(Int) c8; List(Int) c9; List(Int) c10; List(Int) c11; List(Int) c12; List(Int) c13; List(Int) c14; List(Int) c15; List(Int) c16; List(Int) c17; List(Int) c18; List(Int) c19; List(Int) c20; List(Int) c21; List(Int) c22; List(Int) c23; List(Int) c24; List(Int) c25; List(Int) c26; List(Int) c27; List(Int) c28; List(Int) c29; List(Int) c30; List(Int) c31; List(Int) c32; };
+Piece(Body, Int) same(Int k, Int lo, Body p) { return Piece { .rows = p, .out = lo }; }
+Int main() {
+    Swept(Body, Int) s = par_rows(Body { .c0 = [1, 2, 3], .c1 = [1, 2, 3], .c2 = [1, 2, 3], .c3 = [1, 2, 3], .c4 = [1, 2, 3], .c5 = [1, 2, 3], .c6 = [1, 2, 3], .c7 = [1, 2, 3], .c8 = [1, 2, 3], .c9 = [1, 2, 3], .c10 = [1, 2, 3], .c11 = [1, 2, 3], .c12 = [1, 2, 3], .c13 = [1, 2, 3], .c14 = [1, 2, 3], .c15 = [1, 2, 3], .c16 = [1, 2, 3], .c17 = [1, 2, 3], .c18 = [1, 2, 3], .c19 = [1, 2, 3], .c20 = [1, 2, 3], .c21 = [1, 2, 3], .c22 = [1, 2, 3], .c23 = [1, 2, 3], .c24 = [1, 2, 3], .c25 = [1, 2, 3], .c26 = [1, 2, 3], .c27 = [1, 2, 3], .c28 = [1, 2, 3], .c29 = [1, 2, 3], .c30 = [1, 2, 3], .c31 = [1, 2, 3], .c32 = [1, 2, 3] }, 0, 2, same);
+    println(f"{s.outs}");
+    return 0;
+}

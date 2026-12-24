@@ -363,7 +363,7 @@ LsA ls_analyze(Str path, Str text, Bool check) {
         RS rs = kg_resolve(p.g, p.id);
         return LsA {.path = path, .flines = lines.len(), .src = src, .smap = rr.map, .nls = nls, .g = p.g, .unit = p.id, .parsed = true, .ty = es, .def = rs.def, .diag = ls_cap_end()};
     }
-    KP pv = fv_values(p);
+    KP pv = fv_values(rw_derive(p));
     GKR r = gk_analyze(pv.g, pv.id, src, rr.map, true);
     // A failed check has no columns: fall back to the resolver's edges.
     List(Int) def = if (r.def.len() > 0) { r.def } else { r.rs.def };

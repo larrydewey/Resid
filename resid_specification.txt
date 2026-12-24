@@ -1460,11 +1460,18 @@ Rules:
 --------------------------------------------------
 
 The standard library's lib/par.resid applies a function to
-the pieces of a list of numbers or Bools on several threads:
+the pieces of a list of numbers or Bools, or of a record of
+such lists (its columns), on several threads:
 
   Swept(C, R) s = par_rows(cols, air, size, f);
   // f: Piece(C, R) closure(X, Int, C)
 
+  - The compiler derives Rows(T) for a record T of 1 to 32
+    fields, each written as a List of Int, Int(32), UInt(8),
+    UInt(32), Float, Float(32) or Bool. An @opaque or generic
+    record has none, nor one with another field: E0226, which
+    names the field. A piece of a T is a T of the same rows of
+    every column. Columns of different lengths fail the call.
   - The column is cut into pieces of `size` rows, the last
     one shorter. f gets `air`, a piece's first row and the
     piece, a list of its own, and returns the piece's rows

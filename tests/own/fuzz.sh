@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ownership differential fuzzing: tests/own/fuzz.sh [-c COMPILER] [-j | -J] [-p] FROM TO
+# Ownership differential fuzzing: tests/own/fuzz.sh [-c COMPILER] [-j | -J | -r] [-p] FROM TO
 # Each seed's program (tests/own/gen.py; -j: tests/own/genjobs.py, which mixes
 # spawn regions with in-place updates; -J: the same without the spawns) is built three ways: with
 # --no-ownership --no-reuse (every update copies: the reference), with
@@ -7,18 +7,21 @@
 # on), the last as a debug build too, whose graph differs (it can show a
 # wrong update a release build's reduction hides); all outputs must agree.
 # -p (with -j or -J): every list holds Int(32) or Float(32), four bytes an
-# element, and the reference is the same program with lists of Int. Prints each
-# disagreeing seed and a summary.
+# element, and the reference is the same program with lists of Int.
+# -r (tests/own/genpar.py): records of columns through par_rows; the
+# reference runs on one thread, the others on 1 to 4 by the seed.
+# Prints each disagreeing seed and a summary.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COMPILER="$ROOT/build/boot/stage2.bin"
 GEN="gen.py"
 GENARG=""
 PACKED=""
-while getopts "c:jJp" opt; do
+while getopts "c:jJrp" opt; do
     case "$opt" in
         j) GEN="genjobs.py" ;;
         J) GEN="genjobs.py"; GENARG="--no-spawn" ;;
+        r) GEN="genpar.py" ;;
         p) PACKED="--packed" ;;
         c) COMPILER="$(realpath "$OPTARG")" ;;
         *) exit 2 ;;
@@ -43,7 +46,8 @@ one() {
     if ! "$COMPILER" "$d/p.resid" -o "$d/off" --no-ownership > "$d/off.log" 2>&1; then echo "FAIL $s (reuse build fails)"; return; fi
     if ! "$COMPILER" "$d/p.resid" -o "$d/on" > "$d/on.log" 2>&1; then echo "FAIL $s (ownership build fails)"; return; fi
     if ! "$COMPILER" "$d/p.resid" -o "$d/dbg" --profile debug > "$d/dbg.log" 2>&1; then echo "FAIL $s (debug build fails)"; return; fi
-    "$d/ref" > "$d/ref.out" 2>&1
+    RESID_PAR_THREADS=1 "$d/ref" > "$d/ref.out" 2>&1
+    export RESID_PAR_THREADS=$((s % 4 + 1))
     "$d/dbg" > "$d/dbg.out" 2>&1
     "$d/off" > "$d/off.out" 2>&1
     "$d/on" > "$d/on.out" 2>&1

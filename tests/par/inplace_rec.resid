@@ -1,0 +1,20 @@
+// inplace.resid for a record: 48 MB of columns through 6 turns under
+// RESID_MEM_LIMIT=220 (run.sh). A copy of the columns a turn needs 440 or
+// more, with or without the memory being given back between turns.
+import "../../lib/par.resid";
+type Two = { List(Int) a; List(Float(32)) b; };
+List(Int) addi(List(Int) p, Int k, Int i) { return if (i >= p.len()) { p } else { addi(p.with(i, p[i] + k), k, i + 1) }; }
+Piece(Two, Int) adds(Int k, Int lo, Two p) { return Piece { .rows = Two { .a = addi(p.a, k, 0), .b = p.b }, .out = 0 }; }
+List(Int) fresh(Int n, Int i, ListBuf(Int) acc) { return if (i >= n) { acc.finish() } else { fresh(n, i + 1, acc.push(i)) }; }
+List(Float(32)) freshf(Int n, Int i, ListBuf(Float(32)) acc) { return if (i >= n) { acc.finish() } else { freshf(n, i + 1, acc.push(1.5)) }; }
+Str turns(Two xs, Int k) {
+    if (k <= 0) { return f"done {xs.a[0]} {xs.a[4000000]} {xs.b[7]}"; }
+    Swept(Two, Int) s = par_rows(xs, k, 8192, adds);
+    return turns(s.rows, k - 1);
+}
+Int main() {
+    ListBuf(Int) b = ListBuf();
+    ListBuf(Float(32)) c = ListBuf();
+    println(turns(Two { .a = fresh(4194304, 0, b), .b = freshf(4194304, 0, c) }, 6));
+    return 0;
+}

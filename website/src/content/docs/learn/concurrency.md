@@ -104,6 +104,38 @@ Int main() {
 [0.75, 1.25, 1.75, 2.25, 2.75] [2, 2, 1]
 ```
 
+Data in several columns is a record with a list for each. A piece is then
+the same record, with the same rows of every column:
+
+```resid
+import "par.resid";
+
+type Balls = { List(Float) y; List(Float) speed; List(Bool) resting; };
+
+Balls fall(Balls b, Float dt, Int i) {
+    if (i >= b.y.len()) { return b; }
+    if (b.resting[i]) { return fall(b, dt, i + 1); }
+    Float v = b.speed[i] - 10.0 * dt;
+    return fall(Balls { .y = b.y.with(i, b.y[i] + v * dt), .speed = b.speed.with(i, v), .resting = b.resting }, dt, i + 1);
+}
+
+Piece(Balls, Int) step(Float dt, Int lo, Balls b) {
+    return Piece { .rows = fall(b, dt, 0), .out = lo };
+}
+
+Int main() {
+    Balls b = Balls { .y = [8.0, 4.0, 2.0], .speed = [0.0, 1.0, 0.0], .resting = [false, false, true] };
+    Balls after = par_rows(b, 0.5, 2, step).rows;
+    println(f"{after.y} {after.speed}");
+    return 0;
+}
+```
+
+```text title="Output"
+[5.5, 2, 2] [-5, -4, 0]
+```
+
+- Every field must be a list of numbers or of Bools, and all of one length.
 - The second argument (`0.5` here) is whatever else the function reads.
 - The function runs with no capability, so all it can do is compute.
 - A piece that fails fails the call. `par_rows_try` gives it as an `Err`,
