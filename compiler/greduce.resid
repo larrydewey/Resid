@@ -826,8 +826,8 @@ Bool gx_fit_all(List(Str) pts, List(Str) vs, List(Str) ts, Int i) {
     if (i >= pts.len()) { return true; }
     // A payload of a parameter no payload fixed is itself not fully typed
     // (an empty list, a None, a generic variant of its own).
-    Bool open = str_contains(pts[i], "_");
-    Bool ok = if (open) { str_contains(ts[i], "_") || str_contains(ts[i], "?") } else { rd_coerce_v(ts[i], pts[i], vs[i]) != "" };
+    Bool open = ty_names(pts[i], "_");
+    Bool ok = if (open) { ty_names(ts[i], "_") || str_contains(ts[i], "?") } else { rd_coerce_v(ts[i], pts[i], vs[i]) != "" };
     return ok && gx_fit_all(pts, vs, ts, i + 1);
 }
 
@@ -1203,7 +1203,7 @@ SV sem_map(Str name, Str bt, Str bv, List(Str) vs, List(Str) ts) {
     Int sc = str_len(bv);
     if (name == "len" && n == 0) { return sv_scan(rd_itoa(items.len() / stride), "Int", sc); }
     if (emp && name != "insert") { return sv_no(); }
-    if (str_contains(kt, "?") || str_contains(kt, "_") || str_contains(vt, "?") || str_contains(vt, "_")) { return sv_no(); }
+    if (str_contains(kt, "?") || ty_names(kt, "_") || str_contains(vt, "?") || ty_names(vt, "_")) { return sv_no(); }
     Str mty = if (isset) { "Set(" + kt + ")" } else { "Map(" + kt + ", " + vt + ")" };
     if (name == "keys" && n == 0 && !isset) { return sv_scan(rd_enc(rd_every(items, 0, 2, 0, ListBuf())), "List(" + kt + ")", sc); }
     if (name == "values" && n == 0 && !isset) { return sv_scan(rd_enc(rd_every(items, 1, 2, 0, ListBuf())), "List(" + vt + ")", sc); }
@@ -1238,7 +1238,7 @@ SV sem_builder(Str name, Str bt, Str bv, List(Str) vs, List(Str) ts) {
     if (name != "push" || n != 1) { return sv_no(); }
     // The first push of an untyped builder gives it the item's type.
     Str it = rd_norm_ty(ts[0]);
-    Str et2 = if (et == "?") { if (str_contains(it, "?") || str_contains(it, "_")) { "" } else { it } } else { rd_coerce_v(it, et, vs[0]) };
+    Str et2 = if (et == "?") { if (str_contains(it, "?") || ty_names(it, "_")) { "" } else { it } } else { rd_coerce_v(it, et, vs[0]) };
     if (et2 == "") { return sv_no(); }
     Str nt = if (et == "?") { et2 } else { et };
     return sv_of(rd_push(bv, vs[0]), "ListBuf(" + nt + ")");

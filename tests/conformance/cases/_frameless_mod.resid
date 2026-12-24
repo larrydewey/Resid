@@ -1,0 +1,20 @@
+// Imported with @requires() by frameless.resid: each function reaches a
+// closure or an instance it was handed in another way.
+type Held = { Int closure(Int) go; };
+type Tagged = { Int n; };
+
+Int inner(Int closure(Int) f, Int x) { return f(x) + 1; }
+Int around(Int closure(Int) f, Int x, Int depth) { return if (depth <= 0) { inner(f, x) } else { around(f, x, depth - 1) }; }
+
+pub Int by_name(Int closure(Int) f, Int x) { return f(x); }
+pub Int by_depth(Int closure(Int) f, Int x) { return around(f, x, 3); }
+pub Int by_field(Held h, Int x) { Int closure(Int) g = h.go; return g(x); }
+pub Int by_list(List(Int closure(Int)) fs, Int x) { Int closure(Int) g = fs[0]; return g(x); }
+pub Int by_spawn(Int closure(Int) f, Int x) {
+    Result(Int, RegionError) r = spawn () { return f(x); };
+    return match r { Ok(v) => v, Err(e) => -1 };
+}
+
+// These need no frame.
+Int weigh(Tagged t, Int w) { return t.n * w; }
+pub Int total(List(Int) xs, Int i, Int acc) { return if (i >= xs.len()) { acc } else { total(xs, i + 1, acc + weigh(Tagged { .n = xs[i] }, i)) }; }

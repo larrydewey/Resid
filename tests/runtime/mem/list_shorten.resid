@@ -1,0 +1,25 @@
+// A row taken off the end of a table and one put back, 40,000 times over
+// 50,000 rows of two columns (compiler/shorten.resid). The loop is written
+// `return if ... else { loop(...) }`, which gets no loop region, so a copy
+// a step would stay: 24 GB. run.sh sets RESID_MEM_LIMIT=16.
+type Rows = { List(Int) a; List(Int(32)) b; };
+
+List(Int) ints(Int n, Int i, ListBuf(Int) o) { if (i >= n) { return o.finish(); } return ints(n, i + 1, o.push(i)); }
+List(Int(32)) words(Int n, Int i, ListBuf(Int(32)) o) { if (i >= n) { return o.finish(); } return words(n, i + 1, o.push((Int(32))i)); }
+Rows cut(Rows r, Int n) { return Rows { .a = r.a[0..n], .b = r.b[0..n] }; }
+Rows put(Rows r, Int v) { return Rows { .a = r.a.concat([v]), .b = r.b.concat([(Int(32))v]) }; }
+Rows set(Rows r, Int k) { return Rows { .a = r.a.with(k, k + 1), .b = r.b }; }
+Rows churn(Rows r, Int k) { return if (k <= 0) { r } else { churn(set(put(cut(r, r.a.len() - 1), k), k), k - 1) }; }
+List(Int) eaten(List(Int) xs, Int k) { return if (k <= 0) { xs } else { eaten(xs[..xs.len() - 1], k - 1) }; }
+
+@requires(args)
+Int main() {
+    Int n = args.count() * 50000;
+    ListBuf(Int) a = ListBuf();
+    ListBuf(Int(32)) b = ListBuf();
+    Rows r = churn(Rows { .a = ints(n, 0, a), .b = words(n, 0, b) }, 40000);
+    ListBuf(Int) c = ListBuf();
+    List(Int) e = eaten(ints(n, 0, c), 40000);
+    println(f"{r.a.len()} {r.a[n - 1]} {r.b[n - 1]} {r.a[n - 2]} {e.len()} {e[e.len() - 1]}");
+    return 0;
+}

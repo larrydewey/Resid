@@ -1450,7 +1450,10 @@ Str ow_path_ty(OX x, ORS r, Int id) {
     return p.ty;
 }
 
-Bool ow_write_method(Str m) { return m == "with" || m == "concat" || m == "push" || m == "insert" || m == "remove" || m == "put" || m == "del"; }
+Bool ow_write_method(Str m) { return m == "with" || m == "concat" || m == "push" || m == "insert" || m == "remove" || m == "put" || m == "del" || m == "resid_list_first"; }
+
+// A write method that stores nothing.
+Bool ow_drop_method(Str m) { return m == "remove" || m == "del" || m == "resid_list_first"; }
 
 // A method call: a writing method on a tracked path is a write candidate;
 // its result is the receiver's object (owned when the receiver is).
@@ -1462,7 +1465,7 @@ OV ow_mcall(OX x, ORS r, OS s, Int id, OF f) {
     // A write method's stored value (its last argument) is evaluated on its
     // own, so its ownership is known (ow_store_dup).
     Int nk = x.g.ns[id].nk;
-    Bool sv = ow_write_method(m) && nk >= 2;
+    Bool sv = ow_write_method(m) && nk >= 2 && m != "resid_list_first";
     OV av0 = ow_branches_lim(x, r, s, id, 1, if (sv) { nk - 1 } else { nk }, ow_ov([], true, rv.f));
     OV lv = if (sv) { ow_val(x, r, s, kg_kid(x.g, id, nk - 1), av0.f) } else { av0 };
     OV av = if (sv) { ow_ovc(av0.es.concat(lv.es), av0.owned && lv.owned, av0.cur && lv.cur, lv.f) } else { av0 };
@@ -1483,7 +1486,7 @@ OV ow_mcall(OX x, ORS r, OS s, Int id, OF f) {
     // object twice passes that on (a slice may hold both).
     if (!ow_write_method(m)) { return ow_ov(if (ow_has_twice(rv.es, 0)) { [ow_twice()] } else { [] }, false, f2); }
     // The stored path's own location stays among the entries, moved or not.
-    List(OE) aid = if (x.g.ns[id].nk >= 2 && m != "remove" && m != "del") { ow_with_ident(x, r, kg_kid(x.g, id, x.g.ns[id].nk - 1), av) } else { av.es };
+    List(OE) aid = if (x.g.ns[id].nk >= 2 && !ow_drop_method(m)) { ow_with_ident(x, r, kg_kid(x.g, id, x.g.ns[id].nk - 1), av) } else { av.es };
     return ow_mark_twice(ow_ov(rv.es.concat(ow_under(aid, ow_any(), 0, ListBuf())), rv.owned, f2), dup || ow_has_twice(rv.es, 0) || ow_has_twice(av.es, 0));
 }
 
@@ -1493,7 +1496,7 @@ OV ow_mcall(OX x, ORS r, OS s, Int id, OF f) {
 Bool ow_store_dup(OX x, ORS r, OS s, Int id, OP p, OV rv, OV av, OV lv) {
     Int n = x.g.ns[id].nk;
     Str m = x.g.ns[id].text;
-    if (n < 2 || m == "remove" || m == "del") { return false; }
+    if (n < 2 || ow_drop_method(m)) { return false; }
     Int e = kg_kid(x.g, id, n - 1);
     OP vp = ow_path(x, r, e);
     // Every location the stored value reaches (concat: its elements and
