@@ -35,7 +35,7 @@ type GK = { Kg g; RS rs; Sigs fs; Map(Int, Str) tys; TL tl; Map(Str, Int) sd; Li
 // `wslots` holds the current function's width parameters and the slot
 // each one names (",N=Int(N),"), the value a width parameter denotes in
 // a value position (spec §12).
-type GX = { Map(Str, Str) needs; Map(Str, Int) bdecls; Map(Str, Int) verbs; List(Int) insts; List(Int) ilev; Str ctx; Str cvars; Str wslots; List(Str) log; Str uses; Str ret; Bool copy; };
+type GX = { Map(Str, Str) needs; Map(Str, Int) bdecls; Map(Str, Int) verbs; List(Int) insts; List(Int) ilev; Str ctx; Str cvars; Str wslots; List(Str) log; Str uses; Str ret; Bool copy; Str opn; };
 // An expression's type, or an error at node `at`, with the state after it.
 type GKT = { Str ty; Str err; Int at; GK k; };
 // A statement's result: the state after it (binder types included).
@@ -75,12 +75,12 @@ GK gk_bind(GK k, Int id, Str ty) { return GK {.g = k.g, .rs = k.rs, .fs = k.fs, 
 GK gk_log(GK k, Str e) {
     GX x = k.gx;
     if (x.log.contains(e)) { return k; }
-    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = x.ctx, .cvars = x.cvars, .wslots = x.wslots, .log = x.log.concat([e]), .uses = x.uses, .ret = x.ret, .copy = x.copy});
+    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = x.ctx, .cvars = x.cvars, .wslots = x.wslots, .log = x.log.concat([e]), .uses = x.uses, .ret = x.ret, .copy = x.copy, .opn = x.opn});
 }
 
 GK gk_ctx(GK k, Str ctx, Str cvars, Str wslots, Str uses, Str ret, Bool copy) {
     GX x = k.gx;
-    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = ctx, .cvars = cvars, .wslots = wslots, .log = x.log, .uses = uses, .ret = ret, .copy = copy});
+    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = ctx, .cvars = cvars, .wslots = wslots, .log = x.log, .uses = uses, .ret = ret, .copy = copy, .opn = x.opn});
 }
 
 // The override a copy was made with for behavior b (`using =` at the
@@ -587,8 +587,19 @@ Bool gm_needs_open_ok(GK k, List(Str) ns, Int i, GU ui, Int depth) {
     if (ns[i] == "") { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
     Str nd = gm_norm(gm_subst(ns[i], ui));
     if (gm_has_var(nd)) { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
-    if (gm_need_err(k, nd) == "") { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
+    // A need asked for while it is being met is met (Ord(Task) = { .least =
+    // lo, .. }, where lo's copy at Task needs Ord(Task): the verb it calls
+    // is this instance's own); asking again would never end.
+    if (str_contains(k.gx.opn, "|" + nd + "|")) { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
+    if (gm_need_err(gk_opening(k, nd), nd) == "") { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
     return false;
+}
+
+// k while need nd is being met (GX.opn, "|need|need|").
+GK gk_opening(GK k, Str nd) {
+    GX x = k.gx;
+    Str opn = if (x.opn == "") { "|" + nd + "|" } else { x.opn + nd + "|" };
+    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = x.ctx, .cvars = x.cvars, .wslots = x.wslots, .log = x.log, .uses = x.uses, .ret = x.ret, .copy = x.copy, .opn = opn});
 }
 
 // Why no instance applies: the highest-level match, and the need inside
@@ -599,7 +610,7 @@ Str gm_inst_reject(GK k, Str b, List(Str) args) {
     Int blev = 0;
     Int bi = gm_inst_best_at(k, b, args, 0, best, blev);
     if (bi < 0) { return ""; }
-    Str r = gm_inst_reject_need(k, bi, args, b, 0);
+    Str r = gm_inst_reject_need(gk_opening(k, gm_norm(b + "(" + list_join(args, 0, ",", "") + ")")), bi, args, b, 0);
     if (r == "") { return ""; }
     return "; the instance " + b + "(" + list_join(gm_inst_types(k.g, bi), 0, ", ", "") + ") needs " + r;
 }
@@ -632,7 +643,7 @@ Str gm_open_need_at(GK k, List(Str) ns, Int i, GU ui, Int depth) {
     if (ns[i] == "") { return gm_open_need_at(k, ns, i + 1, ui, depth); }
     Str nd = gm_norm(gm_subst(ns[i], ui));
     if (gm_has_var(nd)) { return gm_open_need_at(k, ns, i + 1, ui, depth); }
-    if (gm_need_err(k, nd) == "") { return gm_open_need_at(k, ns, i + 1, ui, depth); }
+    if (str_contains(k.gx.opn, "|" + nd + "|") || gm_need_err(gk_opening(k, nd), nd) == "") { return gm_open_need_at(k, ns, i + 1, ui, depth); }
     return nd;
 }
 
@@ -837,11 +848,11 @@ GX gm_gx_init(Kg g, Int unit, GKSig sg, Str src, Str smap, List(Int) nls) {
     Map(Str, Str) ms = {};
     Map(Str, Str) needs = gm_needs_map(g, sg.fnode, 0, ms);
     List(Str) e = [];
-    if (w.insts.len() == 0) { return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = ni, .ilev = ni, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false}; }
+    if (w.insts.len() == 0) { return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = ni, .ilev = ni, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false, .opn = ""}; }
     Int prel = gm_prelude_pos(src);
     List(Int) lev0 = gm_levels(g, w.insts, 0, nls, gm_smap(smap), prel, gm_pk(smap), ListBuf());
     List(Int) lev = gm_replace(g, w.insts, lev0, 0, ListBuf());
-    return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = w.insts, .ilev = lev, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false};
+    return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = w.insts, .ilev = lev, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false, .opn = ""};
 }
 
 // A replaced instance (level 0) leaves the program ("X|n"), so every use,

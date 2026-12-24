@@ -207,7 +207,8 @@ def packed(src, ty):
         elif r:
             o = i + r.end() - 1
             e = close(src, o)
-            out += 'rd(' + src[i:o + 1] + packed(src[o + 1:e], '') + '])'
+            cut = '..' in src[o + 1:e]  # a slice: a list, not an element
+            out += ('' if cut else 'rd(') + src[i:o + 1] + packed(src[o + 1:e], '') + (']' if cut else '])')
             i = e + 1
         else:
             out += src[i]

@@ -45,6 +45,22 @@ Found beside it: a generic function named by an instance at one concrete type
 compiler, and `Ord` was refused. The instance now uses the function's copy
 (`gm_synth_fns`, `gm_compares`). Test: `generic_inst_concrete`.
 
+**A hole is a whole word.** The checker, the reducer and the folder asked
+whether a type still had an open part by looking for `_` anywhere in its text.
+A record named `My_rec`, and every type renamed because two modules declare its
+name (`Kept__ns_...`), so passed for unknown: `Rr(T) give(T v) { return Gg(v); }`
+was refused for them ("variant Gg expects T"). They ask for the word `_` now
+(`ty_names`). Test: `type_name_underscore`.
+
+**A need asked for while it is being met is met.** A copy of a generic
+function states its needs at its own type, so `least = lo` in `Ord(Task)`
+(`lo` needs `Ord(T)`) has an instance whose function needs the instance:
+checking it asked for itself until the memory budget ran out (four
+examples of the website's behavior pages). `GX.opn` in `gcheck.resid`
+holds the needs being met, by their text, so `Ord(Bx(T))` still follows
+`Ord(T)`. Cases `instance_self_need`, `err_instance_self_need`. Found by
+`tools/check_doc_examples.py`, not by a suite.
+
 ### 0zzv. No frame where nothing can ask for one (2026-12-24)
 
 A module imported with `@requires()` ran four times slower than the same
@@ -2698,13 +2714,6 @@ yield 0. Handle types: `with (Type h = expr) { … }` RAII.
   identically through both pipelines.
 
 ---
-
-**A hole is a whole word.** The checker, the reducer and the folder asked
-whether a type still had an open part by looking for `_` anywhere in its text.
-A record named `My_rec`, and every type renamed because two modules declare its
-name (`Kept__ns_...`), so passed for unknown: `Rr(T) give(T v) { return Gg(v); }`
-was refused for them ("variant Gg expects T"). They ask for the word `_` now
-(`ty_names`). Test: `type_name_underscore`.
 
 ## 0d. A TLS server, in Resid (2026-10-03)
 
