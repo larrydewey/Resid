@@ -68,6 +68,11 @@ Nothing is ever shared.
 
 1. `send` copies the message out of the sender's memory into a small region of
    its own. This is the move a spawn's captures make now.
+   One thing differs. A capture may leave behind what its caller owns, since
+   the caller outlives the region. A message's reader may outlive every region
+   the sender can see, so the copy takes everything that lies in any region
+   (`mv_ctx` from id 1 up). Only the heap and constants stay where they are:
+   nothing there is freed, and it is frozen at the send as at a capture.
 2. The queue holds that region. Neither side can reach it.
 3. The receiver adopts the region into its current one, as a join adopts a
    region's result. This copies nothing.
