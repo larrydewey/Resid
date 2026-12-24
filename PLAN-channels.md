@@ -103,7 +103,7 @@ A region can still refuse to end: one that loops for ever without looking at
 
 ## 5. What a program may do with it
 
-**Proposed: a capability, `channel`.** Whether a message has come yet depends
+**A capability, `channel`.** Whether a message has come yet depends
 on the machine's timing. A game's systems must not see that, or two machines
 would disagree. `par_rows` runs its function with no capability, so with a
 `channel` family no system can read a channel, and the compiler proves it. The
@@ -168,9 +168,9 @@ to return the empty region through the queue.
   that at the tick: ground and things enter at a fixed distance, waiting if
   they must, and the replay writes down what entered when.
 
-## 10. For the owner
+## 10. Decided by the owner, 2026-12-24
 
-1. A capability `channel` (§5), or none.
-2. One sender and one receiver for each channel (§9), or several.
-3. A full channel answers `Full` at once and hands the message back (§2),
-   rather than waiting on its own.
+1. A capability, `channel` (§5).
+2. One sender and one receiver for each channel (§9).
+3. A full channel answers `Full` at once and hands the message back; waiting
+   up to a given time is a second form (§2).
