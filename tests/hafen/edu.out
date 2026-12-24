@@ -1,0 +1,12 @@
+<blocked read 0xf52a0>
+<blocked read 0xf52a0>
+check 1: device reads the ACPI RSDP at physical 0xf52a0 before any DMA window exists -> got nothing (blocked by the IOMMU, as expected)
+check 2: same read with an empty DMA window from root -> got nothing (blocked, as expected)
+check 3: mapped A read-only and B writable (OK OK), device copies A to B -> copy arrived in B
+<blocked write 0x200000>
+check 4: device writes to read-only page A -> A untouched; writable mapping of my read-only frame cap -> E_RIGHTS
+<blocked write 0x201000>
+check 5: unmapped B (OK) -> device write blocked, B untouched
+<blocked write 0x201000>
+check 6: B mapped again (OK, copy arrived); after root took my window back: window E_BAD_CAP, device write blocked, B untouched
+<exit>

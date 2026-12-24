@@ -1,0 +1,11 @@
+// A driver's process on Linux is started for one session, which ends with
+// it: it opens and ends none itself (drv_call in device.resid). hafen.resid
+// holds the same names for the Hafen target, where it does.
+pub Int drv_session(Int buf, Int n) { return dev_err_reply(de_refused(), 78); }
+
+// Which of the session's resources an accessor names (dv_here in
+// lib/dev/device.resid): its one session is number 1, which adds nothing.
+pub Int drv_res(Int map) { return map; }
+
+// Whether a message is of the open session: there is only one.
+pub Bool drv_current(Int id) { return true; }

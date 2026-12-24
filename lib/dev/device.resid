@@ -1159,6 +1159,12 @@ pub DvReq dv_prep_session_access(Int id, Int map, Bool store, Int off, Int bytes
     return DvReq {.err = "", .req = dv_u(dv_u64(b, value, 8), map, 1).finish(), .outs = outs};
 }
 
+/// Resource `map` of session `key`, as the runtime's in-place accessors
+/// take it: the session's number, from 1, above the resource's (0 to 255).
+/// In a driver's host on Linux there is one session, number 1. On Hafen
+/// they are counted, and one that ended names no resource.
+pub Int dv_here(Int map, SessionKey key) { return map ^ ((key.v - 1) << 8); }
+
 /// Loads `bytes` bytes at `off` of the window of `len` bytes at `base`
 /// in resource number `map` of session `id`: the word as OutNum. Err(BadInput) for an access
 /// outside the window or a session that has ended. `name` labels errors.
@@ -1169,8 +1175,8 @@ pub Result(List(DevOut), DeviceError) device_session_load(Str name, SessionKey k
     // In a driver's host the device is this process's own: the load is
     // made here, with no request.
     if (resid_device_drv_can(0, 0, 0, 0) == 1) {
-        if (resid_device_drv_can(map, base + off, bytes, 1) != 1) { return Err(BadInput(name, "the session's host refused the access")); }
-        return Ok([OutNum(resid_device_drv_load(map, base + off, bytes))]);
+        if (resid_device_drv_can(dv_here(map, key), base + off, bytes, 1) != 1) { return Err(BadInput(name, "the session's host refused the access")); }
+        return Ok([OutNum(resid_device_drv_load(dv_here(map, key), base + off, bytes))]);
     }
     DvReq r = dv_prep_session_access(key.v, map, false, base + off, bytes, 0);
     if (r.err != "") { return Err(BadInput(name, r.err)); }
@@ -1185,7 +1191,7 @@ pub Result(List(DevOut), DeviceError) device_session_load(Str name, SessionKey k
 @requires(device(readonly))
 pub Result(Int, DeviceError) device_session_word(Str name, SessionKey key, Int map, Int base, Int len, Int off, Int bytes) {
     if (!dv_window_ok(map, base, len) || off < 0 || off + bytes > len) { return Err(BadInput(name, "the access is not inside the window")); }
-    if (resid_device_drv_can(map, base + off, bytes, 1) == 1) { return Ok(resid_device_drv_load(map, base + off, bytes)); }
+    if (resid_device_drv_can(dv_here(map, key), base + off, bytes, 1) == 1) { return Ok(resid_device_drv_load(dv_here(map, key), base + off, bytes)); }
     if (resid_device_drv_can(0, 0, 0, 0) == 1) { return Err(BadInput(name, "the session's host refused the access")); }
     DvReq r = dv_prep_session_access(key.v, map, false, base + off, bytes, 0);
     if (r.err != "") { return Err(BadInput(name, r.err)); }
@@ -1224,6 +1230,9 @@ Str dv_session_why(Str why) {
     if (str_ends_with(why, "request (76)")) { return "the batch is not 1 to 256 whole operations within 64 KiB, with 64 KiB of answers at most"; }
     if (str_contains(why, "request (1")) { return "the session's host refused an operation of the batch; those before it were made"; }
     if (str_ends_with(why, "request (74)")) { return "a wait is at most 60000 milliseconds"; }
+    if (str_ends_with(why, "request (78)")) { return "a driver reaches its own device only"; }
+    if (str_ends_with(why, "request (81)")) { return "a session is open already: a Hafen program has one at a time"; }
+    if (str_ends_with(why, "request (82)")) { return "the device does not fit where a Hafen program finds it: 16 MB of a resource, 2 MB of shared memory"; }
     if (str_ends_with(why, "request (75)")) { return "the session has no interrupt to wait for"; }
     return why;
 }
