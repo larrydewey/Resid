@@ -1,0 +1,29 @@
+// A generic function given as a behavior at one concrete type: the instance
+// uses the function's copy at that type (gm_synth_inst). Show failed inside
+// the compiler, and Ord was refused.
+type Bx(T) = { T v; };
+type Pt = { Int x; };
+behavior Big(T) { Int big(T t); }
+
+Str shown(Bx(T) s) { return "a box"; }
+Str anything(T s) { return "anything"; }
+Bool same(Bx(T) a, Bx(T) b) { return true; }
+Int bigly(Bx(T) a) { return 7; }
+Int never(Bx(T) a, Bx(T) b) { return 0; }
+Bx(T) first(Bx(T) a, Bx(T) b) { return a; }
+
+Show(Bx(Int)) = shown;
+Show(Pt) = anything;
+Eq(Bx(Int)) = same;
+Big(Bx(Int)) = bigly;
+Ord(Bx(Int)) = { .compare = never, .least = first, .greatest = first };
+Ord(Bx(Str)) = { .compare = never, .least = first, .greatest = first };
+
+Int main() {
+    Bx(Int) b = Bx { .v = 3 };
+    Bx(Int) c = Bx { .v = 4 };
+    Bx(Str) s = Bx { .v = "s" };
+    println(f"{b} {[b, c]} {Pt { .x = 1 }} {b == c} {big(b)}");
+    println(f"{sort([c, b])[0].v} {sort([b, c], using = Ord(Bx(Int)))[0].v} {sort([s, s]).len()}");
+    return 0;
+}

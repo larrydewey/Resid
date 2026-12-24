@@ -1,0 +1,12 @@
+// A generic Show and an Ord that call a closure keep the frames of whoever
+// makes text of a value or sorts a list (compiler/frameless.resid).
+import "_frameless_sort_mod.resid" @requires();
+Str said(Result(Str, RegionError) r) { return match r { Ok(v) => f"ran: {v}", Err(e) => e.message }; }
+@requires(clock(readonly))
+Int main() {
+    Int closure(Int) f = lambda(a) { if (clock.monotonic_ns() > 0) { a } else { 0 } };
+    Result(Str, RegionError) a = spawn (clock(readonly)) { return text(Bx { .go = f, .v = 3 }); };
+    Result(Str, RegionError) b = spawn (clock(readonly)) { return f"{least_of([Rk { .go = f, .n = 3 }, Rk { .go = f, .n = 2 }])}"; };
+    println(said(a)); println(said(b)); println(f"{alone(2)}");
+    return 0;
+}

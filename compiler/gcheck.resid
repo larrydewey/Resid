@@ -35,7 +35,7 @@ type GK = { Kg g; RS rs; Sigs fs; Map(Int, Str) tys; TL tl; Map(Str, Int) sd; Li
 // `wslots` holds the current function's width parameters and the slot
 // each one names (",N=Int(N),"), the value a width parameter denotes in
 // a value position (spec §12).
-type GX = { Map(Str, Str) needs; Map(Str, Int) bdecls; Map(Str, Int) verbs; List(Int) insts; List(Int) ilev; Str ctx; Str cvars; Str wslots; List(Str) log; Str uses; Str ret; Bool copy; };
+type GX = { Map(Str, Str) needs; Map(Str, Int) bdecls; Map(Str, Int) verbs; List(Int) insts; List(Int) ilev; Str ctx; Str cvars; Str wslots; List(Str) log; Str uses; Str ret; Bool copy; Str opn; };
 // An expression's type, or an error at node `at`, with the state after it.
 type GKT = { Str ty; Str err; Int at; GK k; };
 // A statement's result: the state after it (binder types included).
@@ -75,12 +75,12 @@ GK gk_bind(GK k, Int id, Str ty) { return GK {.g = k.g, .rs = k.rs, .fs = k.fs, 
 GK gk_log(GK k, Str e) {
     GX x = k.gx;
     if (x.log.contains(e)) { return k; }
-    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = x.ctx, .cvars = x.cvars, .wslots = x.wslots, .log = x.log.concat([e]), .uses = x.uses, .ret = x.ret, .copy = x.copy});
+    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = x.ctx, .cvars = x.cvars, .wslots = x.wslots, .log = x.log.concat([e]), .uses = x.uses, .ret = x.ret, .copy = x.copy, .opn = x.opn});
 }
 
 GK gk_ctx(GK k, Str ctx, Str cvars, Str wslots, Str uses, Str ret, Bool copy) {
     GX x = k.gx;
-    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = ctx, .cvars = cvars, .wslots = wslots, .log = x.log, .uses = uses, .ret = ret, .copy = copy});
+    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = ctx, .cvars = cvars, .wslots = wslots, .log = x.log, .uses = uses, .ret = ret, .copy = copy, .opn = x.opn});
 }
 
 // The override a copy was made with for behavior b (`using =` at the
@@ -587,8 +587,19 @@ Bool gm_needs_open_ok(GK k, List(Str) ns, Int i, GU ui, Int depth) {
     if (ns[i] == "") { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
     Str nd = gm_norm(gm_subst(ns[i], ui));
     if (gm_has_var(nd)) { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
-    if (gm_need_err(k, nd) == "") { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
+    // A need asked for while it is being met is met (Ord(Task) = { .least =
+    // lo, .. }, where lo's copy at Task needs Ord(Task): the verb it calls
+    // is this instance's own); asking again would never end.
+    if (str_contains(k.gx.opn, "|" + nd + "|")) { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
+    if (gm_need_err(gk_opening(k, nd), nd) == "") { return gm_needs_open_ok(k, ns, i + 1, ui, depth); }
     return false;
+}
+
+// k while need nd is being met (GX.opn, "|need|need|").
+GK gk_opening(GK k, Str nd) {
+    GX x = k.gx;
+    Str opn = if (x.opn == "") { "|" + nd + "|" } else { x.opn + nd + "|" };
+    return gk_gx(k, GX {.needs = x.needs, .bdecls = x.bdecls, .verbs = x.verbs, .insts = x.insts, .ilev = x.ilev, .ctx = x.ctx, .cvars = x.cvars, .wslots = x.wslots, .log = x.log, .uses = x.uses, .ret = x.ret, .copy = x.copy, .opn = opn});
 }
 
 // Why no instance applies: the highest-level match, and the need inside
@@ -599,7 +610,7 @@ Str gm_inst_reject(GK k, Str b, List(Str) args) {
     Int blev = 0;
     Int bi = gm_inst_best_at(k, b, args, 0, best, blev);
     if (bi < 0) { return ""; }
-    Str r = gm_inst_reject_need(k, bi, args, b, 0);
+    Str r = gm_inst_reject_need(gk_opening(k, gm_norm(b + "(" + list_join(args, 0, ",", "") + ")")), bi, args, b, 0);
     if (r == "") { return ""; }
     return "; the instance " + b + "(" + list_join(gm_inst_types(k.g, bi), 0, ", ", "") + ") needs " + r;
 }
@@ -632,7 +643,7 @@ Str gm_open_need_at(GK k, List(Str) ns, Int i, GU ui, Int depth) {
     if (ns[i] == "") { return gm_open_need_at(k, ns, i + 1, ui, depth); }
     Str nd = gm_norm(gm_subst(ns[i], ui));
     if (gm_has_var(nd)) { return gm_open_need_at(k, ns, i + 1, ui, depth); }
-    if (gm_need_err(k, nd) == "") { return gm_open_need_at(k, ns, i + 1, ui, depth); }
+    if (str_contains(k.gx.opn, "|" + nd + "|") || gm_need_err(gk_opening(k, nd), nd) == "") { return gm_open_need_at(k, ns, i + 1, ui, depth); }
     return nd;
 }
 
@@ -837,11 +848,11 @@ GX gm_gx_init(Kg g, Int unit, GKSig sg, Str src, Str smap, List(Int) nls) {
     Map(Str, Str) ms = {};
     Map(Str, Str) needs = gm_needs_map(g, sg.fnode, 0, ms);
     List(Str) e = [];
-    if (w.insts.len() == 0) { return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = ni, .ilev = ni, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false}; }
+    if (w.insts.len() == 0) { return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = ni, .ilev = ni, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false, .opn = ""}; }
     Int prel = gm_prelude_pos(src);
     List(Int) lev0 = gm_levels(g, w.insts, 0, nls, gm_smap(smap), prel, gm_pk(smap), ListBuf());
     List(Int) lev = gm_replace(g, w.insts, lev0, 0, ListBuf());
-    return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = w.insts, .ilev = lev, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false};
+    return GX {.needs = needs, .bdecls = w.bdecls, .verbs = w.verbs, .insts = w.insts, .ilev = lev, .ctx = "", .cvars = "", .wslots = ",", .log = e, .uses = "", .ret = "", .copy = false, .opn = ""};
 }
 
 // A replaced instance (level 0) leaves the program ("X|n"), so every use,
@@ -1143,18 +1154,34 @@ GK gm_synth_inst(GK k, Str b, Str t0) {
     List(Str) ts = [t];
     Int n = gm_find_inst(k, b, ts);
     if (n < 0 || gm_inst_level(k, n) <= 1) { return k; }
-    Str f = kg_part(k.g.ns[n].aux, 2);
+    GSy y = gm_synth_fns(k, str_split(kg_part(k.g.ns[n].aux, 2), ","), t, 0, GSy {.k = k, .ok = true, .fns = [], .any = false});
+    if (!y.ok || !y.any) { return k; }
+    GK k1 = gk_log(y.k, f"B|{n}|" + b + "|" + t + "|" + str_join(y.fns, ","));
+    // An instance at t alone (Show(Box(Int)) = shown) leaves the program,
+    // so what is found at t is the one with the copy.
+    return if (gm_has_var(gm_inst_types(k.g, n)[0])) { k1 } else { gk_log(k1, f"X|{n}") };
+}
+
+// An instance's functions at type t ("f", or "verb=f" for each verb): each
+// generic one replaced by its copy, which is logged. ok: every one that is
+// generic fits t; any: at least one is.
+type GSy = { GK k; Bool ok; List(Str) fns; Bool any; };
+
+GSy gm_synth_fns(GK k, List(Str) es, Str t, Int i, GSy y) {
+    if (i >= es.len() || !y.ok) { return y; }
+    Int eq = str_index_of(es[i], "=", 0);
+    Str f = str_trim(str_slice(es[i], eq + 1, str_len(es[i])));
     Int fi = ck_fn_index(k.fs, f);
-    if (fi < 0 || !gm_generic_fn_k(k, fi)) { return k; }
+    if (fi < 0 || !gm_generic_fn_k(k, fi)) { return gm_synth_fns(k, es, t, i + 1, GSy {.k = y.k, .ok = true, .fns = y.fns.concat([es[i]]), .any = y.any}); }
     List(Str) fp = split_type_list(k.fs.pts[fi], 0, 0, 0, "", gk_nopts());
-    if (fp.len() == 0) { return k; }
+    if (fp.len() == 0) { return GSy {.k = k, .ok = false, .fns = [], .any = false}; }
     GU u = gm_unify(fp[0], t, gu_new());
     List(Str) vars = gm_sig_vars(k.fs, fi);
     List(Str) vals = gm_vals(vars, u, 0, ListBuf());
-    if (!u.ok || variant_index_at(vals, "", 0) >= 0) { return k; }
+    if (!u.ok || variant_index_at(vals, "", 0) >= 0) { return GSy {.k = k, .ok = false, .fns = [], .any = false}; }
     Str inst = gm_inst_name(f, vals, 0, f + "__g");
-    GK k1 = gk_log(k, "I|" + f + "|" + inst + "|" + list_join(vars, 0, ",", "") + "|" + list_join(vals, 0, gm_rs(), ""));
-    return gk_log(k1, f"B|{n}|" + b + "|" + t + "|" + inst);
+    GK k1 = gk_log(y.k, "I|" + f + "|" + inst + "|" + list_join(vars, 0, ",", "") + "|" + list_join(vals, 0, gm_rs(), ""));
+    return gm_synth_fns(k, es, t, i + 1, GSy {.k = k1, .ok = true, .fns = y.fns.concat([str_slice(es[i], 0, eq + 1) + inst]), .any = true});
 }
 
 Int gm_inst_level(GK k, Int n) {
@@ -1914,7 +1941,7 @@ GKT gk_variant_call(GK k, Int id, Str n, VOwn vo, Str exp) {
     Bool gpat = ps.len() > 0 && !gparam && gm_has_var_list(pays, 0);
     // With the sum's arguments expected (`Wrap(Str(4)) w = W("ab")`), each
     // payload is checked against its declared type under them.
-    List(Str) want = if ((gparam || gpat) && ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !str_contains(exp, "_")) { sum_subst_all(pays, 0, ps, ty_args(exp), ListBuf()) } else { pays };
+    List(Str) want = if ((gparam || gpat) && ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !ty_names(exp, "_")) { sum_subst_all(pays, 0, ps, ty_args(exp), ListBuf()) } else { pays };
     GKV v = gk_variant_args(k, id, n, want, 0, gu_new());
     if (v.err != "") { return gterr(v.k, v.err, id); }
     if (gparam) { return gt(v.k, vo.sumty + "(" + sum_fill(ps, 0, vo.payload, v.first, "") + ")", id); }
@@ -1922,7 +1949,7 @@ GKT gk_variant_call(GK k, Int id, Str n, VOwn vo, Str exp) {
     if (ps.len() == 0) { return gt(v.k, vo.sumty, id); }
     // A payload that names no parameter (`Whole(Reply)` in `Out(K)`) takes
     // the sum's arguments from the expected type, else leaves them holes.
-    Bool fits = ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !str_contains(exp, "_");
+    Bool fits = ty_head(exp) == ty_head(vo.sumty) && !gm_has_var(exp) && !ty_names(exp, "_");
     return gt(v.k, if (fits) { exp } else { vo.sumty + "(" + gk_sum_args(ps, gu_new(), 0, "") + ")" }, id);
 }
 
@@ -1939,7 +1966,7 @@ GKV gk_variant_args(GK k, Int id, Str n, List(Str) pays, Int i, GU u) {
     Bool exact = ty_same(v.ty, want);
     Bool intok = is_num(v.ty) && is_num(want) && int_adopt_ok(v.ty, want, "");
     // A payload with holes (`None`, `[]`) fits a declared type it unifies with.
-    Bool holes = str_contains(v.ty, "_") || ty_names(v.ty, "Unknown");
+    Bool holes = ty_names(v.ty, "_") || ty_names(v.ty, "Unknown");
     Bool hok = !exact && holes && gk_unify(want, v.ty) != "";
     // The position only matters when there is more than one to confuse.
     Str pos = if (pays.len() > 1) { " in position " + gk_pos(i) } else { "" };
@@ -2034,14 +2061,25 @@ GKT gk_sort(GK k0, Int id) {
         if (kg.gx.log.len() != k.gx.log.len()) { return gt(kg, v.ty, id); }
         Int oi = ck_b_index(k.fs, "Ord", elem);
         if (oi >= 0) {
-            Int ofi = ck_fn_index(k.fs, gm_bfn_for(k.fs, oi, "compare"));
-            if (ofi < 0 || k.fs.pts[ofi] != elem + "," + elem || k.fs.rets[ofi] != "Int") { return gterr(k, "behavior Ord(" + elem + "): impl must have signature (" + elem + ", " + elem + ") -> Int", id); }
+            if (!gm_compares(k, oi, elem)) { return gterr(k, "behavior Ord(" + elem + "): impl must have signature (" + elem + ", " + elem + ") -> Int", id); }
             return gt(k, v.ty, id);
         }
         return gterr(k, "sort(xs) of " + elem + " needs a behavior: sort(xs, using = Ord(" + elem + "))", id);
     }
     if (g.ns[u].kind != "named" || g.ns[u].text != "using") { return gterr(k, "sort requires a behavior: sort(xs, using = Ord(T))", id); }
     return gk_sort_inst(k, id, v.ty, elem, gk_inst(g, kg_kid(g, u, 0)));
+}
+
+// Instance bi's compare is (t, t) -> Int, or a generic function that is at
+// t (its copy, which gm_inst_copies logged, is what is called).
+Bool gm_compares(GK k, Int bi, Str t) {
+    Int f = ck_fn_index(k.fs, gm_bfn_for(k.fs, bi, "compare"));
+    if (f < 0 || k.fs.rets[f] != "Int") { return false; }
+    if (!gm_generic_fn_k(k, f)) { return k.fs.pts[f] == t + "," + t; }
+    List(Str) ps = split_type_list(k.fs.pts[f], 0, 0, 0, "", gk_nopts());
+    if (ps.len() != 2) { return false; }
+    GU u = gm_unify(ps[0], t, gu_new());
+    return u.ok && gm_subst(ps[0], u) == t && gm_subst(ps[1], u) == t;
 }
 
 // `sort(xs, using = O)` for instance text O (Ord(T), Reverse(..), or f).
@@ -2069,8 +2107,7 @@ GKT gk_sort_inst(GK k, Int id, Str lty, Str elem, Str o) {
     }
     if (bi < 0) { return gterr(k, "no behavior instance " + head + "(" + param + ") is defined", id); }
     if (!ty_same(param, elem)) { return gterr(k, "behavior " + head + "(" + param + ") orders " + param + ", but the list holds " + elem, id); }
-    Int fidx = ck_fn_index(k.fs, gm_bfn_for(k.fs, bi, "compare"));
-    if (fidx < 0 || k.fs.pts[fidx] != param + "," + param || k.fs.rets[fidx] != "Int") {
+    if (!gm_compares(k, bi, param)) {
         return gterr(k, "behavior " + head + "(" + param + "): impl must have signature (" + param + ", " + param + ") -> Int", id);
     }
     return gt(k, v.ty, id);
@@ -2136,7 +2173,7 @@ GKT gk_struct_seen(GK k, Int id, Str ty, Int i, Str seen) {
     Bool vempty = v.ty == "List(Unknown)";
     Bool fok = is_num(ft) && is_num(v.ty) && int_adopt_ok(v.ty, ft, "");
     // A value with holes (`None`, `Ok(x)`) fits a field it unifies with.
-    Bool hok = !ty_same(v.ty, ft) && (str_contains(v.ty, "_") || ty_names(v.ty, "Unknown")) && gk_unify(ft, v.ty) != "";
+    Bool hok = !ty_same(v.ty, ft) && (ty_names(v.ty, "_") || ty_names(v.ty, "Unknown")) && gk_unify(ft, v.ty) != "";
     if (!vempty && !fok && !hok && !ty_same(v.ty, ft)) { return gterr(v.k, "field " + f + ": expected " + ft + ", got " + v.ty, fi); }
     return gk_struct_seen(gk_mem(v.k, fi, gk_sfield(k, ty, f)), id, ty, i + 1, gs_add_field(seen, f));
 }
@@ -2190,7 +2227,7 @@ Bool gs_same_at(Str seen, Str f, Int at, Int i) {
 GKT gk_list(GK k, Int id, Str exp) {
     if (gv_is(exp)) { return gv_list(k, id, exp, 0); }
     // An empty literal takes the expected list type when there is one.
-    Bool heap_exp = ty_is(exp, "List(") && !gm_has_var(exp) && !str_contains(exp, "_");
+    Bool heap_exp = ty_is(exp, "List(") && !gm_has_var(exp) && !ty_names(exp, "_");
     // ... and so does a fixed list, zero-filled (its capacity may be a
     // type parameter in a generic body).
     Bool fixed_exp = is_list_fixed(exp) || (ty_is(exp, "List(") && ty_args(exp).len() == 2);
@@ -2255,7 +2292,7 @@ GKT gk_emptyb(GK k, Int id, Str exp) {
 // container with concrete arguments ("" otherwise, and for a plain number
 // type, so literals keep their default spelling).
 Str gk_arg_exp(Str exp, Str head, Int i) {
-    if (ty_head(exp) != head || gm_has_var(exp) || str_contains(exp, "_") || ty_names(exp, "Unknown")) { return ""; }
+    if (ty_head(exp) != head || gm_has_var(exp) || ty_names(exp, "_") || ty_names(exp, "Unknown")) { return ""; }
     List(Str) as = ty_args(exp);
     if (i >= as.len()) { return ""; }
     Str a = str_trim(as[i]);
@@ -2719,7 +2756,7 @@ GKT gk_lambda(GK k, Int id, Str exp) {
     Str ret = fn_ret(exp);
     Bool num_adopt = is_num(body.ty) && is_num(ret) && int_adopt_ok(body.ty, ret, "");
     // A body with holes (`Whole(r)` of an `Out(K)`) fits a result it unifies with.
-    Bool holes = str_contains(body.ty, "_") && gk_unify(ret, body.ty) != "";
+    Bool holes = ty_names(body.ty, "_") && gk_unify(ret, body.ty) != "";
     // A Void closure runs its body for effect and discards its value.
     if (!ty_same(body.ty, ret) && !num_adopt && !holes && ret != "Void") { return gterr(kb, "closure body returns " + body.ty + ", expected " + ret, id); }
     if (np != pl.len()) { return gterr(kb, f"closure has {np} parameter(s), expected {pl.len()}", id); }
@@ -2818,7 +2855,7 @@ GKT gk_marg_as(GK k, Int id, Int i, Str want) {
 // `t` as the expected type of a part when fully known, else "" (a plain
 // number type is left to the literal).
 Str gk_part_exp(Str t) {
-    if (gm_has_var(t) || str_contains(t, "_") || ty_names(t, "Unknown")) { return ""; }
+    if (gm_has_var(t) || ty_names(t, "_") || ty_names(t, "Unknown")) { return ""; }
     Bool plain = is_num(t) && num_norm(t) != t;
     return if (plain) { "" } else { t };
 }
@@ -3024,7 +3061,7 @@ Str gk_list_join(Str bt, Str at) {
     Bool wvar = gm_has_var(be) && ((is_int_ty(be) && is_int_ty(ae)) || (is_float_ty(be) && is_float_ty(ae)));
     Str u = if (u0 == "" && wvar) { bt } else { u0 };
     if (u == "" || !ty_is(u, "List(")) { return ""; }
-    Bool open = gm_has_var(bt) || str_contains(bt, "_") || ty_names(bt, "Unknown");
+    Bool open = gm_has_var(bt) || ty_names(bt, "_") || ty_names(bt, "Unknown");
     if (!open) { return if (ty_same(u, bt)) { bt } else { "" }; }
     return u;
 }
@@ -5561,7 +5598,9 @@ Bool gk_case_all(Kg g, Int id, Str src, Str smap, Bool acc) {
 
 // Whether type text t names w as a whole identifier: the hole `Unknown`
 // in `List(Unknown)`, never a record named UnknownRec (a substring test
-// took one for a hole, and a map keyed by it compared keys by address).
+// took one for a hole, and a map keyed by it compared keys by address). The
+// hole `_` likewise: `My_rec` and every name renamed because two modules
+// declare it (`Kept__ns_...`) hold an underscore and no hole.
 pub Bool ty_names(Str t, Str w) { return ty_names_at(t, w, 0); }
 
 Bool ty_names_at(Str t, Str w, Int i) {
@@ -7239,7 +7278,7 @@ List(Str) gk_ty_idents(Str t, Int i, Int b, List(Str) acc) {
     return gk_ty_idents(t, i + 1, i + 1, a2);
 }
 
-Bool key_unresolved(Str t) { return t == "_" || ty_names(t, "Unknown") || str_contains(t, "(_") || str_contains(t, "_)") || str_contains(t, " _"); }
+Bool key_unresolved(Str t) { return ty_names(t, "_") || ty_names(t, "Unknown"); }
 
 Int key_index(List(Str) ns, Str h, Int i) {
     if (i >= ns.len()) { return 0 - 1; }

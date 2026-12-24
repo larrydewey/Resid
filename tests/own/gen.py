@@ -174,6 +174,21 @@ Pa pa_bump(Pa p) { return Pa {.x = p.x + 1, .y = p.y}; }
 Pa pa_keep(Pa p) { return p; }
 Pa pa_pick(Pa p, Pa q, Int c) { return if (c > 2) { p } else { q }; }
 Pb pb_push(Pb b, Int v) { return Pb {.x = b.x + v, .xs = b.xs.concat([v])}; }
+Pb pb_cut(Pb b, Int n) { return Pb {.x = b.x, .xs = b.xs[0..max(n, 1)]}; }
+List(Int) l_chop(List(Int) xs, Int n) { return if (n <= 0 || xs.len() <= 1) { xs } else { l_chop(xs[..xs.len() - 1], n - 1) }; }
+Pb pb_churn(Pb b, Int n) {
+    if (n <= 0) { return b; }
+    Pb c = pb_push(pb_set(pb_cut(b, b.xs.len() - 1), n), n * 3);
+    return pb_churn(if (n % 3 == 0) { pb_push(c, n) } else { c }, n - 1);
+}
+Int pb_cutold(Pb b, Int n) {
+    Pb c = pb_push(pb_cut(b, n), n);
+    return (lsum(b.xs, 0, 0) * 31 + lsum(c.xs, 0, 0)) % 1000003;
+}
+Pb pb_cuttwice(Pb b, Int n) {
+    Pb c = Pb {.x = b.xs.len(), .xs = b.xs[..max(n, 1)]};
+    return Pb {.x = c.x + b.xs.len(), .xs = c.xs.concat(b.xs)};
+}
 Pb pb_set(Pb b, Int v) { return Pb {.x = b.x, .xs = b.xs.with(0, v)}; }
 Pc pc_bump(Pc c) { return Pc {.a = pa_bump(c.a), .n = c.n + 1}; }
 Pc pc_swap(Pc c, Pa a) { return Pc {.a = a, .n = c.n}; }
@@ -426,6 +441,12 @@ OPS = [
     ("Pa", ["Pd"], "pd_get({0}, {i})"),
     ("Pb", ["Pb"], "pb_push({0}, {i})"),
     ("Pb", ["Pb"], "pb_set({0}, {i})"),
+    ("Pb", ["Pb"], "pb_cut({0}, {i})"),
+    ("Pb", ["Pb"], "pb_churn({0}, {i} * 4)"),
+    ("Pb", ["Pb"], "pb_cuttwice({0}, {i})"),
+    ("Pb", ["Pb"], "Pb {{.x = {i}, .xs = l_chop({0}.xs, {i})}}"),
+    ("Pb", ["Pb"], "Pb {{.x = {0}.x, .xs = {0}.xs[0..{i} + 1]}}"),
+    ("Int", ["Pb"], "pb_cutold({0}, {i})"),
     ("Pb", ["Pb"], "Pb {{.x = {0}.x * 2, .xs = {0}.xs}}"),
     ("Pc", ["Pc"], "pc_bump({0})"),
     ("Pc", ["Pc", "Pa"], "pc_swap({0}, {1})"),

@@ -1,0 +1,4 @@
+Cols { id: [5, 1, 2, 3, 4, 5, 6], x: [5, 1, 2, 3, 4, 5, 6], y: [0, 1, 2, 3, 4, 5, 6], up: [true, false, true, false, true, false, true], name: ["0", "1", "2", "3", "4", "5", "6"] } Cols { id: [5, 1, 2, 3, 9], x: [5, 1, 2, 3, 9], y: [0, 1, 2, 3, 9], up: [true, false, true, false, true], name: ["0", "1", "2", "3", "g"] }
+Cols { id: [5, 1, 2, 3, 9], x: [5, 1, 2, 3, 9], y: [0, 1, 2, 3, 9], up: [true, false, true, false, true], name: ["0", "1", "2", "3", "g"] } Cols { id: [], x: [], y: [], up: [], name: [] } Cols { id: [5, 1, 2, 3, 9], x: [5, 1, 2, 3, 9], y: [0, 1, 2, 3, 9], up: [true, false, true, false, true], name: ["0", "1", "2", "3", "g"] } Cols { id: [], x: [], y: [], up: [], name: [] } Cols { id: [1], x: [1], y: [1], up: [true], name: ["g"] }
+4950 [1, 1, 2, 3, 4, 5, 1]
+710 [2, 1, 2, 3, 4, 5, 6] [2, 1]

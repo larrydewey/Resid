@@ -73,6 +73,12 @@ publishes a secret fails inside a spawn or sandbox that dropped
 `declassify`. A
 handle may enter a sandbox only when every capability it requires fits.
 
+A function that can reach no such call pays nothing for its sandbox: the
+compiler proves it from the function's body and everything it calls, and
+leaves the check out. So importing a module with `@requires()`, to have the
+compiler prove that it only computes, does not make it slower. A function
+that calls a closure it was given, starts a `spawn` or prints keeps the check.
+
 ### Closures
 
 A closure carries no authority of its own. Its lambda's needs count

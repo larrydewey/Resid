@@ -27,6 +27,54 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzw. A list shortened where it lies (2026-12-24)
+
+`xs[0..n]` copies n elements, so Phenom's structure step copied every column
+of a table to take one row off its end (1.3 ms at 100,000 rows; 1.1 us now).
+`compiler/shorten.resid` turns such a slice into the update `resid_list_first`
+where a value is rebuilt with one of its own fields shortened, or a function
+calls itself with one of its own parameters shortened, for lists of numbers
+and Bools. Ownership treats it as it does `with`; the runtime sets the count
+when only this list holds its buffer, and copies otherwise. Any other slice
+is a read, as before. As with every owned list, it needs a program that uses
+`with` or `fill` somewhere. The three generators of `tests/own` make such
+programs. Tests: `list_shorten` (conformance, runtime memory).
+
+Found beside it: a generic function named by an instance at one concrete type
+(`Show(Box(Int)) = shown` with `Str shown(Box(T) b)`) failed inside the
+compiler, and `Ord` was refused. The instance now uses the function's copy
+(`gm_synth_fns`, `gm_compares`). Test: `generic_inst_concrete`.
+
+**A hole is a whole word.** The checker, the reducer and the folder asked
+whether a type still had an open part by looking for `_` anywhere in its text.
+A record named `My_rec`, and every type renamed because two modules declare its
+name (`Kept__ns_...`), so passed for unknown: `Rr(T) give(T v) { return Gg(v); }`
+was refused for them ("variant Gg expects T"). They ask for the word `_` now
+(`ty_names`). Test: `type_name_underscore`.
+
+**A need asked for while it is being met is met.** A copy of a generic
+function states its needs at its own type, so `least = lo` in `Ord(Task)`
+(`lo` needs `Ord(T)`) has an instance whose function needs the instance:
+checking it asked for itself until the memory budget ran out (four
+examples of the website's behavior pages). `GX.opn` in `gcheck.resid`
+holds the needs being met, by their text, so `Ord(Bx(T))` still follows
+`Ord(T)`. Cases `instance_self_need`, `err_instance_self_need`. Found by
+`tools/check_doc_examples.py`, not by a suite.
+
+### 0zzv. No frame where nothing can ask for one (2026-12-24)
+
+A module imported with `@requires()` ran four times slower than the same
+module imported plainly: each of its functions was a wrapper that enters and
+leaves a capability frame around a body that is never inlined. Phenom's world
+step found it, whose design imports every system that way (10 ms a tick, 2.6
+after). `compiler/frameless.resid` moves a function out of its sandbox once
+the program is checked and reduced, when its body and all it calls hold only
+what a list of harmless kinds, builtins and methods names; a closure called, a
+spawn, a provider, an annotation or an unknown name keeps the frame, and an
+instance or a predicate that the language calls by itself and that needs one
+keeps every frame. Tests: `frameless`, `frameless_show`, and the runtime
+suite looks at the IR.
+
 ### 0zzu. Channels between regions (2026-12-24)
 
 `PLAN-channels.md`, C1 to C3 (§11 there has the table). `lib/chan.resid`:

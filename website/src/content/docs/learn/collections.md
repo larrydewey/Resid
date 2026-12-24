@@ -56,6 +56,12 @@ The index is checked like `xs[i]`. When the old list is never read again
 (here `zs` is, so the first update copies it), the compiler replaces the
 element where it is, as it does for a map's `insert`.
 
+Taking elements off the end works the same way for lists of numbers and
+`Bool`: a record rebuilt with one of its own lists cut, as in
+`Table { .id = t.id[0..n], .x = t.x[0..n] }`, or a function that calls itself
+with its own list cut, keeps the list where it is when nothing else reads
+the longer one.
+
 `xs.fill(from, n, x)` replaces the `n` elements from index `from` with `x`,
 and `xs.grow(n, x)` appends `n` copies of `x`. They work on lists of
 integers (up to 64 bits), `Float`, `Bool` and `Str`, and cost one store per

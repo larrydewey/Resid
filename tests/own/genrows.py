@@ -117,6 +117,17 @@ def main():
         b += ls + [f"    return loop{k}({l}, {rest}i + {r.choice([1, 1, 1, 2])});", "}"]
         out += b
         loops.append((k, other))
+    # Rows taken off the end: some columns or all, one at a time, and new
+    # ones added where the old ones were.
+    def cut(v, m, all_of=True):
+        return {f: (f"{v}.{f}[{r.choice(['0', ''])}..{m}]" if f[0] == "c" and (all_of or r.random() < 0.7) else f"{v}.{f}") for f, _ in fields}
+    out.append(f"Rows cut(Rows v, Int m) {{ return {lit(cut('v', 'm', r.random() < 0.6))}; }}")
+    out.append(f"Rows eat(Rows v, Int k) {{ if (k <= 0) {{ return v; }} return eat({lit(cut('v', 'v.c0.len() - 1'))}, k - 1); }}")
+    more = {f: f"v.{f}" for f, _ in fields}
+    for c in range(n):
+        more[f"c{c}"] = f"v.c{c}.concat([{TYPES[cols[c]][0].format(e=f'k * {c + 3}')}])"
+    out.append(f"Rows churn(Rows v, Int k) {{ if (k <= 0) {{ return v; }} Rows w = cut(v, v.c0.len() - k % 3); return churn(added(w, k), k - 1); }}")
+    out.append(f"Rows added(Rows v, Int k) {{ return {lit(more)}; }}")
     # The same over columns as parameters, returned in a record.
     ps = ", ".join(f"List({t}) c{i}" for i, t in enumerate(cols))
     args = []
@@ -165,6 +176,9 @@ def main():
             body.append(f"    Rows v{n_v} = {lit(over)};")
         elif k < 0.3:
             body.append(f"    Rows v{n_v} = flat({', '.join(f'v{a}.c{c}' for c in range(n))}, 0);")
+        elif k < 0.5:
+            m = r.choice(["0", "1", "5", "n - 1", "n / 2", "n + 4"])
+            body.append(f"    Rows v{n_v} = " + r.choice([f"cut(v{a}, {m})", f"added(cut(v{a}, {m}), 3)", f"eat(v{a}, {r.randint(1, 9)})", f"churn(v{a}, {r.randint(1, 30)})"]) + ";")
         else:
             j, other = r.choice(loops)
             inner = f"loop{j}(v{a}, {f'v{q}, ' if other else ''}{r.choice([0, 0, 0, 1])})"

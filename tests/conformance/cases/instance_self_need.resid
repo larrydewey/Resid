@@ -1,0 +1,42 @@
+// Functions of an instance that need the instance itself, or two instances
+// that need each other: a need is met while it is being met. Checking one
+// for a function's copy asked for it again without end.
+type Task = { Str name; Int p; };
+type Bx(T) = { T v; };
+type Pt = { Int x; };
+
+Int by_p(Task a, Task b) { return a.p - b.p; }
+@needs(Ord(T))
+T lo(T a, T b) { return if (compare(a, b) <= 0) { a } else { b }; }
+@needs(Ord(T))
+T hi(T a, T b) { return if (compare(a, b) >= 0) { a } else { b }; }
+@needs(Ord(T))
+Bool eq_from_ord(T a, T b) { return compare(a, b) == 0; }
+@needs(Eq(T))
+T first_if_same(T a, T b) { return if (a == b) { a } else { b }; }
+
+Ord(Task) = { .compare = by_p, .least = lo, .greatest = hi };
+Eq(Task) = eq_from_ord;
+
+// Ord(Pt) asks for Eq(Pt), whose function asks for Ord(Pt).
+Int by_x(Pt a, Pt b) { return a.x - b.x; }
+Ord(Pt) = { .compare = by_x, .least = first_if_same, .greatest = hi };
+Eq(Pt) = eq_from_ord;
+
+// A need of the same behavior at a smaller type is still followed.
+@needs(Ord(T))
+Int by_v(Bx(T) a, Bx(T) b) { return compare(a.v, b.v); }
+Ord(Bx(T)) = { .compare = by_v, .least = lo, .greatest = hi };
+
+Int main() {
+    Task a = Task { .name = "a", .p = 1 };
+    Task b = Task { .name = "b", .p = 2 };
+    println(f"{a == b} {a < b} {least(a, b).name} {greatest(a, b).name}");
+    Pt p = Pt { .x = 1 };
+    Pt q = Pt { .x = 2 };
+    println(f"{p == p} {p < q} {least(p, q).x} {greatest(p, q).x}");
+    Bx(Bx(Int)) m = Bx { .v = Bx { .v = 3 } };
+    Bx(Bx(Int)) n = Bx { .v = Bx { .v = 4 } };
+    println(f"{m < n} {least(n, m).v.v} {greatest(n, m).v.v}");
+    return 0;
+}

@@ -1,0 +1,17 @@
+// The language calls a Show instance without the program naming it: a
+// function whose text of a value reaches a closure keeps its frame.
+import "_frameless_show_mod.resid" @requires();
+
+Str said(Result(Str, RegionError) r) { return match r { Ok(v) => f"ran: {v}", Err(e) => e.message }; }
+
+@requires(clock(readonly))
+Int main() {
+    Int closure(Int) reads = lambda(x) { if (clock.monotonic_ns() >= 0) { x } else { 0 } };
+    Int closure(Int) adds = lambda(x) { x + 1 };
+    Result(Str, RegionError) a = spawn (clock(readonly)) { return by_text(Shown { .go = reads }); };
+    Result(Str, RegionError) b = spawn (clock(readonly)) { return by_list([Shown { .go = reads }]); };
+    println(said(a));
+    println(said(b));
+    println(f"{by_text(Shown { .go = adds })} {by_list([Shown { .go = adds }])}");
+    return 0;
+}
