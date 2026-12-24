@@ -1,0 +1,51 @@
+// What a driver on Hafen cannot do with its device: have two sessions, reach
+// outside a block or the shared memory, wait for an interrupt there is none
+// of yet, or use any other device verb.
+import "hafen.resid";
+import "dev/qemu_edu.resid";
+import "dev/virtio_pci.resid";
+
+@word(32) type Id = { UInt(32) v; };
+@registers(size = 0x100, session = device)
+type Regs = { @at(0) Id id; };
+@device(dma = qemu_edu)
+type Edu = { Regs regs; };
+
+EduWindows mine() { return EduWindows {.regs = qemu_edu_given()}; }
+
+Str id_of(Result(Id, DeviceError) r) { return match (r) { Ok(i) => f"id {(Int) i.v}", Err(e) => device_error_text(e) }; }
+Str did(Result(Bool, DeviceError) r) { return match (r) { Ok(b) => "done", Err(e) => device_error_text(e) }; }
+Str count(Result(List(UInt(8)), DeviceError) r) { return match (r) { Ok(b) => f"{b.len()} bytes", Err(e) => device_error_text(e) }; }
+
+@requires(device)
+Int inside(EduSession s) {
+    println("first: " + id_of(regs_read_id(s.regs)));
+    println("second session: " + (match (edu_session(mine(), lambda(t) { 0 })) { Ok(v) => "opened", Err(e) => device_error_text(e) }));
+    println("still: " + id_of(regs_read_id(s.regs)));
+    println("shared memory: " + did(dma_write(s.dma, 8188, [1, 2, 3, 4])) + ", " + count(dma_read(s.dma, 8188, 4)));
+    println("past its end: " + did(dma_write(s.dma, 8190, [1, 2, 3, 4])));
+    println("before it: " + count(dma_read(s.dma, 0 - 4, 4)));
+    println("interrupt: " + (match (dma_wait(s.dma, 10)) { Ok(n) => "waited", Err(e) => device_error_text(e) }));
+    // A block laid in the shared memory; no bytes where it does not fit.
+    println("block in memory: " + id_of(regs_read_id(regs_in(s.dma, 4096))));
+    println("block past its end: " + id_of(regs_read_id(regs_in(s.dma, 8192 - 128))));
+    return 0;
+}
+
+@requires(device)
+Int main() {
+    println(match (edu_session(mine(), lambda(s) { inside(s) })) { Ok(v) => "ended", Err(e) => device_error_text(e) });
+    println("again: " + (match (edu_session(mine(), lambda(s) { id_of(regs_read_id(s.regs)) })) { Ok(v) => v, Err(e) => device_error_text(e) }));
+    PciAddr a = qemu_edu_given().addr;
+    // A handle kept past its session's end reaches nothing, not even while
+    // another session is open.
+    println(match (edu_session(mine(), lambda(s) { s })) {
+        Err(e) => device_error_text(e),
+        Ok(old) => "kept: " + id_of(regs_read_id(old.regs)) + "; " + count(dma_read(old.dma, 0, 4)) + "\n" + (match (edu_session(mine(), lambda(s) { "kept, another open: " + id_of(regs_read_id(old.regs)) + "; " + did(dma_write(old.dma, 0, [1])) + "; the other: " + id_of(regs_read_id(s.regs)) })) { Ok(v) => v, Err(e) => device_error_text(e) }),
+    });
+    println("another verb: " + (match (virtio_pci_window(a, 1)) { Ok(w) => "read", Err(e) => device_error_text(e) }));
+    // Resource 1 was not given: the first access ends the program.
+    PciWindow w = PciWindow {.addr = a, .resource = 1, .base = 0, .len = 0x100};
+    println(match (edu_session(EduWindows {.regs = w}, lambda(s) { id_of(regs_read_id(s.regs)) })) { Ok(v) => v, Err(e) => device_error_text(e) });
+    return 0;
+}

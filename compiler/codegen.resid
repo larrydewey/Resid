@@ -5471,14 +5471,14 @@ List(Str) start_entry_ir() {
 
 // The Hafen target's entry. The kernel starts a thread with nothing but a
 // stack; the program moves to its own (hafen_link_script), above an unmapped
-// gap, and hands the runtime its heap. Leaving goes through the runtime too
+// gap, and hands the runtime its heap and the word it was started with. Leaving goes through the runtime too
 // (exit_group's number, with room on the stack for the seventh argument),
 // so the one system call instruction of a Hafen program is
 // resid_hafen_sys's.
 List(Str) hafen_entry_ir() {
     Str nl = "\\0A";
-    Str st = "xor %ebp, %ebp" + nl + "mov $$__resid_stack_top, %rsp" + nl + "mov $$__resid_heap, %rdi" + nl + "mov $$__resid_heap_end, %rsi" + nl + "mov $$__resid_stack, %rdx" + nl + "call resid_start_hafen" + nl + "call main" + nl + "sub $$16, %rsp" + nl + "mov %eax, %esi" + nl + "mov $$231, %edi" + nl + "call resid_plat_syscall" + nl + "ud2";
-    return ["declare void @resid_start_hafen(i64, i64, i64)", "declare i64 @resid_plat_syscall(i64, i64, i64, i64, i64, i64, i64)", "define void @_start() naked noinline nounwind {", "  call void asm sideeffect \"" + st + "\", \"~{memory}\"()", "  unreachable", "}", "@llvm.compiler.used = appending global [3 x ptr] [ptr @main, ptr @resid_start_hafen, ptr @resid_plat_syscall], section \"llvm.metadata\""];
+    Str st = "xor %ebp, %ebp" + nl + "mov %rdi, %rcx" + nl + "mov $$__resid_stack_top, %rsp" + nl + "mov $$__resid_heap, %rdi" + nl + "mov $$__resid_heap_end, %rsi" + nl + "mov $$__resid_stack, %rdx" + nl + "call resid_start_hafen" + nl + "call main" + nl + "sub $$16, %rsp" + nl + "mov %eax, %esi" + nl + "mov $$231, %edi" + nl + "call resid_plat_syscall" + nl + "ud2";
+    return ["declare void @resid_start_hafen(i64, i64, i64, i64)", "declare i64 @resid_plat_syscall(i64, i64, i64, i64, i64, i64, i64)", "define void @_start() naked noinline nounwind {", "  call void asm sideeffect \"" + st + "\", \"~{memory}\"()", "  unreachable", "}", "@llvm.compiler.used = appending global [3 x ptr] [ptr @main, ptr @resid_start_hafen, ptr @resid_plat_syscall], section \"llvm.metadata\""];
 }
 
 // The Hafen system call: resid_hafen_sys(number, slot, extra, words). The
@@ -5525,7 +5525,8 @@ Str hafen_lines(List(Str) ls, Int i, StrBuf acc) {
 }
 
 // What a program holds that its target has no platform for, or "": on Hafen
-// every capability family but `hafen` itself (E0324); elsewhere a Hafen
+// every capability family but `hafen` itself and `device`, which reaches the
+// device a driver was given (E0324); elsewhere a Hafen
 // system call (E0323). Read off the code, so a grant nobody uses is no error.
 Str hafen_refused(List(Str) ls, Int i) {
     if (i >= ls.len()) { return ""; }
@@ -5533,7 +5534,7 @@ Str hafen_refused(List(Str) ls, Int i) {
     Str f0 = if (str_starts_with(ls[i], "@")) { "" } else { provider_family_of_line(ls[i]) };
     Str f = if (str_ends_with(f0, "!")) { str_slice(f0, 0, str_len(f0) - 1) } else { f0 };
     Bool pure = f == "" || f == "declassify" || f == "provision" || f == "assume";
-    Bool bad = if (tgt_hafen()) { !pure && f != "hafen" } else { f == "hafen" };
+    Bool bad = if (tgt_hafen()) { !pure && f != "hafen" && f != "device" } else { f == "hafen" };
     return if (bad) { f } else { hafen_refused(ls, i + 1) };
 }
 

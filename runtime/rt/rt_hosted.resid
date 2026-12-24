@@ -4,5 +4,6 @@
 // (hosted.resid) in place of host_none.resid's stand-ins.
 import "rt_all.resid";
 import "hosted.resid";
+import "drv_none.resid";
 import "foreign.resid";
 import "gpu_host.resid";

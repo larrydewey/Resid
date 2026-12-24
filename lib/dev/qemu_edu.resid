@@ -1,0 +1,15 @@
+// --- lib/dev/qemu_edu.resid - QEMU's "edu" test device
+// A PCI device with a small copying engine and nothing else (QEMU's
+// docs/specs/edu.rst): what shows that a device reaches only the memory
+// its driver lent it. It exists in no real machine.
+
+import "device.resid";
+import "device_write.resid";
+
+/// The descriptor of the edu device with two pages of memory to share with
+/// it, which it sees at 0x200000. Its registers are in resource 0.
+pub DmaDev qemu_edu() { return DmaDev {.name = "qemu.edu", .vendor = 0x1234, .device = 0x11e8, .size = 0x100, .dma = 8192, .iova = 0x200000, .stability = OutOfTree}; }
+
+/// The window of its registers when the device was given to this program by
+/// its maker, as a driver's is on Hafen. The address is not looked at there.
+pub PciWindow qemu_edu_given() { return PciWindow {.addr = PciAddr {.domain = 0, .bus = 0, .device = 0, .function = 0}, .resource = 0, .base = 0, .len = 0x100}; }

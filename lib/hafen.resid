@@ -112,6 +112,29 @@ pub HfErr hf_cap_delete(Int slot) { return sys(13, slot, 0, []).err; }
 @requires(hafen)
 pub HfErr hf_cap_revoke(Int slot) { return sys(15, slot, 0, []).err; }
 
+/// The word this program was started with; what it means is between the
+/// program and its maker.
+@requires(hafen)
+pub Int hf_start_arg() { return sys(0 - 1, 0, 0, []).words[0]; }
+
+/// What a page lent to a device came to: what the block gave, and how the
+/// taking back went (`HfBadCap` when the window was taken away meanwhile,
+/// which closed it).
+pub type HfLent(T) = { T value; HfErr end; };
+
+/// Lets the device behind the DMA window in slot `window` reach the page of
+/// memory in slot `frame`, as page `page` (0 to 511) of the window, while
+/// `f` runs, and no longer. The device may read it, and write it when
+/// `write`; the kernel refuses that (`HfRights`) for a frame held read-only.
+/// `Err` when the page could not be lent: then `f` does not run.
+@requires(hafen)
+pub Result(HfLent(T), HfErr) hf_dma_lend(Int window, Int frame, Int page, Bool write, T closure() f) {
+    HfErr e = sys(19, window, 0, [frame, page, if (write) { 1 } else { 0 }]).err;
+    if (!hf_ok(e)) { return Err(e); }
+    T v = f();
+    return Ok(HfLent {.value = v, .end = sys(20, window, 0, [page]).err});
+}
+
 /// Writes text to the kernel's console, whose capability is in `slot`.
 @requires(hafen)
 pub HfErr hf_console_put(Int slot, Str text) {

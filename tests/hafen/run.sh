@@ -36,7 +36,7 @@ build() { # build <name> [compiler arguments]: $W/<name>, its log beside it
 }
 
 # Built side by side, then judged.
-RUNS="hello words memory deep big spawn inplace generic"
+RUNS="hello edu device_limits words memory deep big spawn inplace generic"
 for n in $RUNS; do want "$n" && build "$n" & done
 want debug && { cp "$HERE/words.resid" "$W/words_debug.resid"
     "$COMPILER" "$W/words_debug.resid" --target x86_64-hafen --profile debug -o "$W/words_debug" > "$W/words_debug.log" 2>&1; } &

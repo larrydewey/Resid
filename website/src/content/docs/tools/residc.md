@@ -54,7 +54,8 @@ Linux under it: a static executable with a heap of 32 MB (`--heap-mb N`,
 8 to 1024) and a stack of 1 MB laid out in it, and one thread: a `spawn`
 whose result is read straight away runs on it, and any other gives `Err`. `print` goes to the system's log service; everything else a
 program does to the world is a call on a capability it holds, through
-`lib/hafen.resid`. A program that uses files, the network, the clock or
+`lib/hafen.resid`. A driver reaches the device it was given through the same
+`@registers` and `@device(dma = ...)` sessions as on Linux. A program that uses files, the network, the clock or
 another capability the system does not have is refused when it is built
 (E0324). `residc test` does not run such programs.
 

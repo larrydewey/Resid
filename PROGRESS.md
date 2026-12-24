@@ -27,6 +27,25 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzx. A driver's device on Hafen (2026-12-24)
+
+`PLAN-hafen-target.md` §5a, the first part of H2. A driver for Hafen declares
+its registers and shared memory as one for Linux does and gets them inside a
+session's block; the runtime makes each access in place, after the checks a
+Linux driver's host makes. `hf_dma_lend` lends a page to the device while a
+block runs. No address reaches the program.
+
+Hafen's `edu` driver written this way (`tests/hafen/edu.resid`) took the place
+of the Rust one in Hafen's demo image: the demo's 29 checks pass under QEMU
+with AMD's IOMMU, and the 25 of the Intel part. `tests/hafen/kernel.c` now
+plays the device and its DMA window too.
+
+Found on the way: a session's handle can leave its block (by design it is
+refused when it is used). The in-place accessors did not say which session
+asked, which on Linux cannot matter, since a driver's host has one; on Hafen a
+handle kept from a first session would have worked again in a second. They say
+it now (`dv_here`), and `tests/hafen/device_limits.resid` tries it.
+
 ### 0zzw. One lexer, one certificate rule (2026-12-24)
 
 Copies removed, and what they had hidden:
