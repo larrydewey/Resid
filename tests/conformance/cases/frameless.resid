@@ -1,0 +1,25 @@
+// A function of an attenuated module that can reach no capability check
+// runs without a frame (compiler/frameless.resid). Every way to hand such a
+// module an effect must still meet one.
+import "_frameless_mod.resid" @requires();
+
+Str said(Result(Int, RegionError) r) { return match r { Ok(v) => f"ran: {v}", Err(e) => e.message }; }
+
+@requires(clock(readonly))
+Int main() {
+    Int closure(Int) reads = lambda(x) { if (clock.monotonic_ns() >= 0) { x } else { 0 } };
+    Int closure(Int) adds = lambda(x) { x + 1 };
+    Result(Int, RegionError) a = spawn (clock(readonly)) { return by_name(reads, 1); };
+    Result(Int, RegionError) b = spawn (clock(readonly)) { return by_depth(reads, 1); };
+    Result(Int, RegionError) c = spawn (clock(readonly)) { return by_field(Held { .go = reads }, 1); };
+    Result(Int, RegionError) d = spawn (clock(readonly)) { return by_list([reads], 1); };
+    Result(Int, RegionError) g = spawn (clock(readonly)) { return by_spawn(reads, 1); };
+    println(said(a));
+    println(said(b));
+    println(said(c));
+    println(said(d));
+    println(said(g));
+    println(f"{by_name(adds, 1)} {by_depth(adds, 1)} {by_field(Held { .go = adds }, 1)} {by_list([adds], 1)} {by_spawn(adds, 1)}");
+    println(f"{total([3, 4, 5], 0, 0)} {reads(7)}");
+    return 0;
+}

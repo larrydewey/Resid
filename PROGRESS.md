@@ -27,6 +27,20 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzv. No frame where nothing can ask for one (2026-12-24)
+
+A module imported with `@requires()` ran four times slower than the same
+module imported plainly: each of its functions was a wrapper that enters and
+leaves a capability frame around a body that is never inlined. Phenom's world
+step found it, whose design imports every system that way (10 ms a tick, 2.6
+after). `compiler/frameless.resid` moves a function out of its sandbox once
+the program is checked and reduced, when its body and all it calls hold only
+what a list of harmless kinds, builtins and methods names; a closure called, a
+spawn, a provider, an annotation or an unknown name keeps the frame, and an
+instance or a predicate that the language calls by itself and that needs one
+keeps every frame. Tests: `frameless`, `frameless_show`, and the runtime
+suite looks at the IR.
+
 ### 0zzu. Channels between regions (2026-12-24)
 
 `PLAN-channels.md`, C1 to C3 (§11 there has the table). `lib/chan.resid`:

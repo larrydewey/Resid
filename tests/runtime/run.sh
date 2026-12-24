@@ -489,6 +489,14 @@ else
 fi
 # Freed large blocks: kept warm without a budget (32 MB at most), given back
 # at once under one, and never showing old contents in a new list.
+# A function of an attenuated import that can reach no capability check has
+# no frame, and one that calls a closure keeps it (compiler/frameless.resid).
+if (cd "$ROOT" && "$COMPILER" tests/conformance/cases/frameless.resid -o "$W/frameless") > "$W/frameless.log" 2>&1 \
+    && ! grep -qE '^define .*(total|weigh)\.sb\(' "$W/frameless.ll" && grep -qE '^define .*by_name\.sb\(' "$W/frameless.ll"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL frames only where a check can be reached: $(tail -1 "$W/frameless.log")"
+fi
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/warm_runs.resid -o "$W/warm_runs") > "$W/warm_runs.log" 2>&1 \
     && timeout 120 "$W/warm_runs" kept > "$W/warm_runs.out" 2>&1 && [ "$(cat "$W/warm_runs.out")" = "0 0 0 0 ok ok" ] \
     && RESID_MEM_LIMIT=200 timeout 120 "$W/warm_runs" given > "$W/warm_runs.out" 2>&1 && [ "$(cat "$W/warm_runs.out")" = "0 0 0 0 ok ok" ]; then

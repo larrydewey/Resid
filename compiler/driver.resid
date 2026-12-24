@@ -9960,6 +9960,7 @@ import "ekey.resid";
 import "attest.resid";
 import "verify_pins.resid";
 import "own.resid";
+import "frameless.resid";
 
 // ─── `<out>.resid-notes.cbor` sidecar (spec §27/§34) ───────────────
 // Byte-exact with the Rust pipeline's `resid_notes`/`resid_cache::cbor`
@@ -11709,7 +11710,9 @@ Int main() {
     Map(Str, Int) sechits0 = {};
     Map(Str, Int) sechits = if (secany && !testmode) { sec_fn_hits(lkp0.g) } else { sechits0 };
     List(Str) secents = if (secany && !testmode) { sec_entries(lkp0.g) } else { [] };
-    KP lkp = sec_erase(lkp0);
+    // Functions of a sandbox that can reach no capability check leave it
+    // (compiler/frameless.resid): they need no frame.
+    KP lkp = fr_run(sec_erase(lkp0));
     Str dump_path  =  pick_opt(argc, "--dump-reduced", "");
     if (dump_path != "") {
         Bool dumped = filesystem.write_all(dump_path, kg_print(lkp.g, lkp.id));

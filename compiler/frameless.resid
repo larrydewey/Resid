@@ -1,0 +1,270 @@
+// frameless.resid -- functions that need no capability frame (spec §21.3).
+//
+// A function declared in a sandbox (an attenuated import, a dependency under
+// its ceiling) runs with a frame that a provider call is checked against. A
+// function that can reach no such call gains nothing from the frame, and it
+// costs: the function is a wrapper around a body in a function of its own,
+// which is not inlined where it is called. A module imported with
+// `@requires()`, to have the compiler prove that it only computes, ran four
+// times slower than the same module imported plainly.
+//
+// Here, on the residual graph and after every check, a function that
+// provably never asks a frame anything moves out of its sandbox, into the
+// unit around it. The proof is a list of what is allowed, so what this file
+// does not know keeps its frame:
+//
+//   - its body holds only the node kinds of `fr_kind`: no spawn (it copies
+//     the frames), no lambda, no call of a value (a closure from outside
+//     runs under the frames of its caller), no `with`;
+//   - each call resolves to a program function that needs none either, to a
+//     variant, or to a builtin named in `fr_call`; each method call names
+//     such a function or a method of `fr_method`, on a receiver that is not a
+//     provider, and never the name of a record's field, which may hold a
+//     closure, or of a behavior's verb, which may be any instance's;
+//   - no function is named as a value;
+//   - it carries no annotation (a capability it declares, a native module's
+//     name, a device engine's mark, a reduction's bound);
+//   - what the language calls without a name in the program (a Show, Ord, Eq
+//     or Hash instance, a constrained type's predicate) needs no frame. If
+//     one does, no function moves.
+//
+// Moving a function changes nothing it computes: its calls, checked at
+// compile time under its ceiling, are the same calls.
+//
+// Imported by compiler/driver.resid.
+import "graph.resid";
+import "resolve.resid";
+
+// The kinds a body may hold.
+Bool fr_kind(Str k) {
+    return k == "block" || k == "if" || k == "ifx" || k == "while" || k == "for" || k == "brk" || k == "cont" || k == "ret" || k == "estmt" || k == "discard"
+        || k == "bind" || k == "rbind" || k == "destr" || k == "name" || k == "letpat" || k == "pat" || k == "match" || k == "arm" || k == "bexpr"
+        || k == "lit" || k == "ty" || k == "ref" || k == "field" || k == "index" || k == "slice" || k == "rangefrom" || k == "struct" || k == "finit"
+        || k == "list" || k == "map" || k == "set" || k == "entry" || k == "emptyb" || k == "named"
+        || k == "bin" || k == "un" || k == "paren" || k == "cast" || k == "tern" || k == "orelse" || k == "try" || k == "fstr" || k == "fpart" || k == "fspec" || k == "rt"
+        || k == "call" || k == "mcall";
+}
+
+// Builtins that compute from their arguments and call nothing back but an
+// instance of a behavior the language calls (fr_implicit).
+Bool fr_call(Str n) {
+    return n == "sqrt" || n == "abs" || n == "min" || n == "max" || n == "clamp" || n == "sort" || n == "assert" || n == "ListBuf" || n == "f16" || n == "f32" || n == "f64" || n == "f128"
+        || n == "splat" || n == "lanes" || n == "select" || n == "Some" || n == "Ok" || n == "Err" || n == "None" || fr_width(n)
+        || n == "str_len" || n == "str_slice" || n == "str_char_at" || n == "str_find_char" || n == "str_contains" || n == "str_starts_with" || n == "str_ends_with"
+        || n == "str_split" || n == "str_join" || n == "str_trim" || n == "str_replace" || n == "str_is_int" || n == "str_parse_int" || n == "str_from_code";
+}
+
+// i8 to i512 and u8 to u512, and the wrapping_ and saturating_ verbs.
+Bool fr_width(Str n) {
+    if (str_starts_with(n, "wrapping_") || str_starts_with(n, "saturating_")) { return true; }
+    return (str_starts_with(n, "i") || str_starts_with(n, "u")) && str_len(n) > 1 && str_is_int(str_slice(n, 1, str_len(n)));
+}
+
+// Methods of the built-in types that call nothing back but such an instance.
+Bool fr_method(Str n) {
+    return n == "len" || n == "with" || n == "concat" || n == "push" || n == "finish" || n == "get" || n == "insert" || n == "remove" || n == "contains" || n == "keys" || n == "values"
+        || n == "wrapping_add" || n == "wrapping_sub" || n == "wrapping_mul";
+}
+
+// The built-in behaviors (gcheck.resid's gm_builtin_behavior): text, sorting
+// and map keys call their instances without the program naming them. A verb
+// of any other behavior was resolved to the instance's function by now.
+Bool fr_implicit(Str b) { return b == "Show" || b == "Serialize" || b == "Eq" || b == "Ord" || b == "Hash"; }
+
+// Every declaration, through nested sandboxes: functions by node and by name
+// (0 for a name two have), the names of record fields and of behaviors'
+// verbs, instances and constrained types.
+type FrD = { List(Int) fns; Map(Str, Int) byname; Map(Str, Int) fields; List(Int) insts; List(Int) preds; Bool boxed; };
+
+FrD fr_decls(Kg g, Int id, Int i, Bool inside, FrD a) {
+    if (i >= g.ns[id].nk) { return a; }
+    Int d = kg_kid(g, id, i);
+    KN n = g.ns[d];
+    if (n.kind == "sandbox") { return fr_decls(g, id, i + 1, inside, fr_decls(g, d, 0, true, a)); }
+    if (n.kind == "fn") {
+        Map(Str, Int) by = a.byname.insert(n.text, if (a.byname.contains(n.text)) { 0 } else { d });
+        return fr_decls(g, id, i + 1, inside, FrD {.fns = a.fns.concat([d]), .byname = by, .fields = a.fields, .insts = a.insts, .preds = a.preds, .boxed = a.boxed || inside});
+    }
+    if (n.kind == "struct_t") { return fr_decls(g, id, i + 1, inside, FrD {.fns = a.fns, .byname = a.byname, .fields = fr_fields(g, d, 0, a.fields), .insts = a.insts, .preds = a.preds, .boxed = a.boxed}); }
+    if (n.kind == "bdecl") { return fr_decls(g, id, i + 1, inside, FrD {.fns = a.fns, .byname = a.byname, .fields = fr_fields(g, d, 0, a.fields), .insts = a.insts, .preds = a.preds, .boxed = a.boxed}); }
+    if (n.kind == "behavior") { return fr_decls(g, id, i + 1, inside, FrD {.fns = a.fns, .byname = a.byname, .fields = a.fields, .insts = a.insts.concat([d]), .preds = a.preds, .boxed = a.boxed}); }
+    if (n.kind == "ctype_t" || n.kind == "cwhere_t") { return fr_decls(g, id, i + 1, inside, FrD {.fns = a.fns, .byname = a.byname, .fields = a.fields, .insts = a.insts, .preds = a.preds.concat([d]), .boxed = a.boxed}); }
+    return fr_decls(g, id, i + 1, inside, a);
+}
+
+Map(Str, Int) fr_fields(Kg g, Int d, Int i, Map(Str, Int) m) {
+    if (i >= g.ns[d].nk) { return m; }
+    return fr_fields(g, d, i + 1, m.insert(g.ns[kg_kid(g, d, i)].text, 1));
+}
+
+// What a body reaches: the program functions it calls, and whether it holds
+// anything that is not known to be harmless.
+type FrB = { Bool bad; List(Int) calls; };
+
+FrB fr_bad() { return FrB {.bad = true, .calls = []}; }
+
+FrB fr_body(Kg g, RS rs, FrD d, Int id, FrB a) {
+    if (a.bad) { return a; }
+    KN n = g.ns[id];
+    if (!fr_kind(n.kind)) { return fr_bad(); }
+    if (n.kind == "call") { return fr_kids(g, rs, d, id, 0, fr_called(g, d, n.text, kg_def(rs, id), a)); }
+    if (n.kind == "mcall") { return fr_kids(g, rs, d, id, 0, fr_method_called(g, rs, d, id, a)); }
+    // A name for a value: a local, or a variant. A function named as a
+    // value would be called through a pointer, and a provider is not one.
+    if (n.kind == "ref") { return if (fr_ref_ok(g, n.text, kg_def(rs, id))) { a } else { fr_bad() }; }
+    return fr_kids(g, rs, d, id, 0, a);
+}
+
+FrB fr_kids(Kg g, RS rs, FrD d, Int id, Int i, FrB a) {
+    if (a.bad || i >= g.ns[id].nk) { return a; }
+    return fr_kids(g, rs, d, id, i + 1, fr_body(g, rs, d, kg_kid(g, id, i), a));
+}
+
+Bool fr_ref_ok(Kg g, Str name, Int def) {
+    if (def >= 0) { return g.ns[def].kind != "fn"; }
+    // Not a local: only a variant or a built-in constant, which start with
+    // an uppercase letter, or `value` and the like would be here.
+    Int c = if (str_len(name) > 0) { str_char_at(name, 0) } else { 0 };
+    return c >= 65 && c <= 90;
+}
+
+FrB fr_called(Kg g, FrD d, Str name, Int def, FrB a) {
+    if (def >= 0) {
+        Str k = g.ns[def].kind;
+        if (k == "variant") { return a; }
+        // a parameter, a binding: a closure
+        return if (k == "fn") { FrB {.bad = false, .calls = a.calls.concat([def])} } else { fr_bad() };
+    }
+    return if (!d.byname.contains(name) && !d.fields.contains(name) && fr_call(name)) { a } else { fr_bad() };
+}
+
+FrB fr_method_called(Kg g, RS rs, FrD d, Int id, FrB a) {
+    Str name = g.ns[id].text;
+    if (d.fields.contains(name)) { return fr_bad(); }
+    // `clock.x()`, `args.get(1)`: the receiver resolves to nothing local
+    Int r = kg_kid(g, id, 0);
+    if (g.ns[r].kind == "ref" && !fr_ref_ok(g, g.ns[r].text, kg_def(rs, r))) { return fr_bad(); }
+    Int f = d.byname.get(name) else { -1 };
+    if (f > 0) { return FrB {.bad = false, .calls = a.calls.concat([f])}; }
+    return if (f < 0 && fr_method(name)) { a } else { fr_bad() };
+}
+
+// Annotations a function may carry: which generic it is a copy of, and
+// `@needs`, which the copy has met.
+Bool fr_plain(Str aux) {
+    Str a = fr_without(fr_without(aux, "@inst("), "@needs(");
+    return !str_contains(a, "@");
+}
+
+// aux without the annotation that starts with `w`, up to its closing paren.
+Str fr_without(Str aux, Str w) {
+    Int at = str_index_of(aux, w, 0);
+    if (at < 0) { return aux; }
+    Int end = fr_close(aux, at + str_len(w), 1);
+    return if (end < 0) { aux } else { str_slice(aux, 0, at) + str_slice(aux, end, str_len(aux)) };
+}
+Int fr_close(Str s, Int i, Int depth) {
+    if (depth == 0) { return i; }
+    if (i >= str_len(s)) { return -1; }
+    Int c = str_char_at(s, i);
+    return fr_close(s, i + 1, if (c == 40) { depth + 1 } else { if (c == 41) { depth - 1 } else { depth } });
+}
+
+// Each function's callers, and the functions that are bad by themselves.
+type FrE = { Map(Int, List(Int)) callers; List(Int) bad; };
+
+FrE fr_edges(Kg g, RS rs, FrD d, Int i, FrE e) {
+    if (i >= d.fns.len()) { return e; }
+    Int f = d.fns[i];
+    FrB none = FrB {.bad = !fr_plain(g.ns[f].aux) || g.ns[f].nk < 2 || (d.byname.get(g.ns[f].text) else { 0 }) != f, .calls = []};
+    FrB b = fr_body(g, rs, d, kg_kid(g, f, g.ns[f].nk - 1), none);
+    if (b.bad) { return fr_edges(g, rs, d, i + 1, FrE {.callers = e.callers, .bad = e.bad.concat([f])}); }
+    return fr_edges(g, rs, d, i + 1, FrE {.callers = fr_add_all(e.callers, b.calls, 0, f), .bad = e.bad});
+}
+Map(Int, List(Int)) fr_add_all(Map(Int, List(Int)) m, List(Int) calls, Int i, Int f) {
+    if (i >= calls.len()) { return m; }
+    List(Int) had = m.get(calls[i]) else { [] };
+    return fr_add_all(m.insert(calls[i], had.concat([f])), calls, i + 1, f);
+}
+
+// Everything that calls a function in `work`, however far away, needs a
+// frame as it does.
+Map(Int, Int) fr_spread(Map(Int, List(Int)) callers, List(Int) work, Int i, Map(Int, Int) need) {
+    if (i >= work.len()) { return need; }
+    if (need.contains(work[i])) { return fr_spread(callers, work, i + 1, need); }
+    List(Int) more = callers.get(work[i]) else { [] };
+    return fr_spread(callers, work.concat(more), i + 1, need.insert(work[i], 1));
+}
+
+// Whether every instance the language calls by itself needs no frame.
+Bool fr_insts_ok(Kg g, FrD d, Map(Int, Int) need, Int i) {
+    if (i >= d.insts.len()) { return true; }
+    KN n = g.ns[d.insts[i]];
+    if (fr_implicit(n.text) && !fr_words_ok(d, need, fr_after_bar(n.aux), 0, 0)) { return false; }
+    return fr_insts_ok(g, d, need, i + 1);
+}
+
+// An instance's aux is prefix|types|functions.
+Str fr_after_bar(Str aux) {
+    List(Str) p = str_split(aux, "|");
+    return p[p.len() - 1];
+}
+
+// Every identifier in the functions' part that names a program function.
+Bool fr_words_ok(FrD d, Map(Int, Int) need, Str s, Int i, Int start) {
+    Bool w = i < str_len(s) && fr_word(str_char_at(s, i));
+    if (w) { return fr_words_ok(d, need, s, i + 1, start); }
+    Int f = if (i > start) { d.byname.get(str_slice(s, start, i)) else { -1 } } else { -1 };
+    if (f == 0 || (f > 0 && need.contains(f))) { return false; }
+    return if (i >= str_len(s)) { true } else { fr_words_ok(d, need, s, i + 1, i + 1) };
+}
+Bool fr_word(Int c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+
+// Whether every constrained type's predicate needs no frame.
+Bool fr_preds_ok(Kg g, RS rs, FrD d, Map(Int, Int) need, Int i) {
+    if (i >= d.preds.len()) { return true; }
+    FrB b = fr_body(g, rs, d, kg_kid(g, d.preds[i], 1), FrB {.bad = false, .calls = []});
+    if (b.bad || fr_any(need, b.calls, 0)) { return false; }
+    return fr_preds_ok(g, rs, d, need, i + 1);
+}
+Bool fr_any(Map(Int, Int) need, List(Int) fs, Int i) { return if (i >= fs.len()) { false } else { need.contains(fs[i]) || fr_any(need, fs, i + 1) }; }
+
+// The declarations of `id`, with the functions that need no frame taken out
+// of the sandboxes among them and put where the sandbox stood.
+type FrM = { Kg g; List(Int) ids; };
+
+FrM fr_lift(Kg g, Int id, Int i, Map(Int, Int) need, List(Int) acc) {
+    if (i >= g.ns[id].nk) { return FrM {.g = g, .ids = acc}; }
+    Int d = kg_kid(g, id, i);
+    if (g.ns[d].kind != "sandbox") { return fr_lift(g, id, i + 1, need, acc.concat([d])); }
+    FrM in = fr_lift(g, d, 0, need, []);
+    List(Int) stay = fr_part(in.g, in.ids, need, true, 0, []);
+    List(Int) out = fr_part(in.g, in.ids, need, false, 0, []);
+    if (out.len() == 0 && stay.len() == g.ns[d].nk) { return fr_lift(in.g, id, i + 1, need, acc.concat([d])); }
+    KN s = in.g.ns[d];
+    KP b = kg_add(in.g, "sandbox", s.text, s.aux, stay, s.sp, s.ep);
+    return fr_lift(b.g, id, i + 1, need, acc.concat([b.id]).concat(out));
+}
+List(Int) fr_part(Kg g, List(Int) ids, Map(Int, Int) need, Bool stay, Int i, List(Int) acc) {
+    if (i >= ids.len()) { return acc; }
+    Bool goes = g.ns[ids[i]].kind == "fn" && !need.contains(ids[i]);
+    return fr_part(g, ids, need, stay, i + 1, if (goes != stay) { acc.concat([ids[i]]) } else { acc });
+}
+
+/// The program with every function that provably reaches no capability
+/// check moved out of its sandboxes.
+pub KP fr_run(KP p) {
+    Map(Str, Int) e = {};
+    FrD d = fr_decls(p.g, p.id, 0, false, FrD {.fns = [], .byname = e, .fields = e, .insts = [], .preds = [], .boxed = false});
+    if (!d.boxed) { return p; }
+    RS rs = kg_resolve(p.g, p.id);
+    Map(Int, List(Int)) nobody = {};
+    FrE x = fr_edges(p.g, rs, d, 0, FrE {.callers = nobody, .bad = []});
+    Map(Int, Int) nothing = {};
+    Map(Int, Int) need = fr_spread(x.callers, x.bad, 0, nothing);
+    if (!fr_insts_ok(p.g, d, need, 0) || !fr_preds_ok(p.g, rs, d, need, 0)) { return p; }
+    FrM m = fr_lift(p.g, p.id, 0, need, []);
+    KN u = m.g.ns[p.id];
+    KP n = kg_add(m.g, u.kind, u.text, u.aux, m.ids, u.sp, u.ep);
+    return KP {.g = n.g, .id = n.id, .pos = p.pos, .err = p.err};
+}
