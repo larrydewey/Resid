@@ -202,14 +202,21 @@ to return the empty region through the queue.
 | Record of 8 numbers, same thread | 1 us | about 0.1 us |
 | The same, between two threads | 1 us | 0.5 to 0.6 us |
 | Waking a sleeping receiver (round trip) | 1.3 times C | 1.0 to 1.06 times (26.5 us; C 25.0 to 26.6) |
-| 4 MB list, same thread | 1.3 times one `memcpy` to fresh memory (0.53 to 0.57 ms) | 1.2 to 1.5 times (0.69 to 0.78 ms) |
-| The same, between two threads | the same | **missed**: 2.3 to 2.9 times (1.3 to 1.6 ms) |
+| 4 MB list, same thread | 1.3 times one `memcpy` to fresh memory (0.52 to 0.56 ms) | 0.6 times (0.30 ms); under a memory budget 1.0 to 1.3 |
+| The same, between two threads | the same | 0.6 to 0.7 times (0.34 to 0.37 ms); under a budget 1.2 to 1.5 |
 | A million messages of mixed sizes, 1 word to 2 MB | flat | 12 MB, under a 40 MB budget |
 
-- **The 4 MB limit** left out what two threads cost. The same handover in C
-  (copy, hand over, free) takes 0.9 to 1.5 ms here, so it misses the limit
-  too; the channel is 1.1 to 1.7 times that, from run to run. It is copied
-  once, as planned.
+- **The 4 MB limit** was first reported missed, at 2.3 to 2.9 times. Most of
+  that was the benchmark: its receiver took messages in a returned `match`,
+  so it kept all 500, 2 GB of them. Written as a loop it took 1.2 to 1.4
+  times (`bench/channel/big.resid`). What was left was the kernel: 1,024
+  faults a message, and all of it given back after. A program without a
+  memory budget now keeps up to 32 MB of freed large blocks for the next one
+  of their size (`warm_take`, `runtime/rt/region.resid`), which every large
+  list gains from. The same handover in C, to fresh memory each time, takes
+  0.60 ms (`bench/channel/handover.c`). Under a budget nothing is kept, and
+  the limit is met on one thread and about met on two. Tried and dropped: 2 MB
+  pages (no gain here), and asking for all the pages in one call (slower).
 - **Batches.** §7 feared a region for each small message, and it was right: a
   queue of 1024 records ran past the budget. Messages now lie one after
   another in a region of the channel's, used again once all of it was read.

@@ -1,0 +1,60 @@
+// 4 MB lists through a channel, within one thread and between two.
+// Microseconds a message. bench/channel/handover.c is the same in C.
+import "../../lib/chan.resid";
+import "../../lib/clock.resid";
+
+@requires(channel)
+Int sink(Rx(List(Int)) r, Int a) {
+    Int x = match (recv(r, 60000)) { Got(v) => v[v.len() - 1], Empty => 0 - 1, Closed => 0 - 2 };
+    if (x < 0) { return a; }
+    return sink(r, a + x);
+}
+
+@requires(channel)
+Int source(Tx(List(Int)) t, List(Int) l, Int i, Int n) {
+    if (i == n) { return n; }
+    Bool sent = match (send_within(t, l, 60000)) { Sent => true, Full(_) => false, Gone(_) => false };
+    if (!sent) { return i; }
+    return source(t, l, i + 1, n);
+}
+
+@requires(channel)
+Int alone(Ends(List(Int)) e, List(Int) l, Int i, Int n, Int a) {
+    if (i == n) { return a; }
+    _ = send(e.tx, l);
+    Int x = match (poll(e.rx)) { Got(v) => v[5], Empty => 0, Closed => 0 };
+    return alone(e, l, i + 1, n, a + x);
+}
+
+@requires(channel)
+Int pair(List(Int) l, Int room, Int n) {
+    Ends(List(Int)) e = chan(room);
+    Tx(List(Int)) t = e.tx;
+    Rx(List(Int)) r = e.rx;
+    Result(Int, RegionError) k = spawn (channel) { return sink(r, 0); };
+    _ = source(t, l, 0, n);
+    _ = close(t);
+    return match (k) { Ok(v) => v, Err(_) => 0 - 5 };
+}
+
+@requires(channel, clock(readonly))
+Int round(List(Int) l, Int left) {
+    if (left <= 0) { return 0; }
+    Int n = 500;
+    Ends(List(Int)) s = chan(4);
+    Int t0 = clock_monotonic_ns();
+    Int a = alone(s, l, 0, n, 0);
+    Int t1 = clock_monotonic_ns();
+    Int b = pair(l, 1, n);
+    Int t2 = clock_monotonic_ns();
+    Int c = pair(l, 4, n);
+    Int t3 = clock_monotonic_ns();
+    println(f"one thread {(t1 - t0) / n / 1000}  two, room for 1: {(t2 - t1) / n / 1000}  room for 4: {(t3 - t2) / n / 1000}  ({a} {b} {c})");
+    return round(l, left - 1);
+}
+
+@requires(channel, clock(readonly))
+Int main() {
+    List(Int) z = [];
+    return round(z.grow(524200, 3), 5);
+}

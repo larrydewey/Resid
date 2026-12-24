@@ -35,9 +35,13 @@ between regions, one sender and one receiver, under the new capability
 `channel`. An end is a `File` box, so files' ownership rules hold with no new
 ones. Waits always have a limit, and a thread that waits for a region shuts
 its ends to it first, so neither can hang. Small records take about 0.1 us on
-one thread and 0.5 us across two. The plan's limit for a 4 MB list is met on
-one thread only in the better runs (1.2 to 1.5 times a memcpy, limit 1.3) and
-missed across two (2.3 to 2.9; the same handover in C misses it as well).
+one thread and 0.5 us across two. A 4 MB list takes 0.30 ms on one thread and
+0.34 to 0.37 across two, where one memcpy to fresh memory takes 0.53 (the
+plan's limit is 1.3 times that): without a memory budget the runtime now keeps
+up to 32 MB of freed large blocks warm, for every program
+(`tests/runtime/mem/warm_runs.resid`). Under a budget it is 1.2 to 1.5 times
+across two. An earlier report of 2.3 to 2.9 was mostly the benchmark's own
+leak.
 `tests/chan/run.sh` 20, 1,000 random message types against the same values
 passed directly, `err_chan_*`, `examples/loader.resid`. Also fixed: a move
 stopped by an abort left its state for the thread's next move

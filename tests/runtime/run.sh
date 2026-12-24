@@ -487,6 +487,15 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/large_carry.resid -o "$W/large_c
 else
     fail=$((fail + 1)); echo "FAIL large objects carried through a loop: $(tail -1 "$W/large_carry.out" "$W/large_carry.log" 2>/dev/null | tr '\n' ' ')"
 fi
+# Freed large blocks: kept warm without a budget (32 MB at most), given back
+# at once under one, and never showing old contents in a new list.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/warm_runs.resid -o "$W/warm_runs") > "$W/warm_runs.log" 2>&1 \
+    && timeout 120 "$W/warm_runs" kept > "$W/warm_runs.out" 2>&1 && [ "$(cat "$W/warm_runs.out")" = "0 0 0 0 ok ok" ] \
+    && RESID_MEM_LIMIT=200 timeout 120 "$W/warm_runs" given > "$W/warm_runs.out" 2>&1 && [ "$(cat "$W/warm_runs.out")" = "0 0 0 0 ok ok" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL freed large blocks kept warm: $(tail -1 "$W/warm_runs.out" "$W/warm_runs.log" 2>/dev/null | tr '\n' ' ')"
+fi
 # SHA-512 (lib/crypto.resid's sha512_bytes) and Ed25519 over 1 MB stay
 # within 64 MB. Measured 2026-11-27: passes at 48 MB, aborts at 32; the
 # message alone is 8 MB as a List(Int).
