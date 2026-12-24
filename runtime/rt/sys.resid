@@ -514,14 +514,15 @@ Int dir_chunk(Int fd, Int buf, Int p, Int end, Int arr0, Int n, Int cap) {
 // A handle box (tag 12, one slot) holds the file descriptor, or -1, and
 // after its slot a word outside the box's slots (file_meta): bit 0 set
 // once a read through the File has failed (handle_fail; read_failed);
-// bits 1-2 where the path it was opened by lies (path_hint: 1 under /proc
+// bits 3-4 mark a channel's end (chan.resid: such a box has no descriptor
+// ever, and one word more); bits 1-2 where the path it was opened by lies (path_hint: 1 under /proc
 // or /sys, 2 elsewhere, 0 not known: no path, or a relative one); bits
 // 8 and up the region that owns it (file_owner_now when it was opened, or
 // the spawn's job it was moved into: resid_file_move). Every copy of the
 // File is the same box, so every copy sees all of it; the failed flag stays
 // set until the process ends (a closed File keeps it too).
 
-Int file_tag() { return 12; }
+pub Int file_tag() { return 12; }
 
 @export("resid_fs_open", "ptr(ptr)")
 pub Int rt_fs_open(Int path) {
@@ -618,7 +619,15 @@ pub Int rt_fs_read_failed(Int h) {
 @export("resid_file_move", "void(ptr,i64)")
 pub Int rt_file_move(Int h, Int j) {
     if (h == 0 || ult(h, 4096) || ld32(h) != file_tag() || file_moved(h)) { return 0; }
+    // A channel's end notes the regions it goes through (chan.resid).
+    _ = if ((file_meta(h) & 24) != 0) { chan_hook(h, j) } else { 0 };
     return st64(h + 24, (j << 8) | (file_meta(h) & 255));
+}
+
+// What channels are told (chan.resid, ch_hook), once a program has one.
+pub Int chan_hook(Int h, Int j) {
+    Int f = la64(resid_raw_global("rt_chan_hook", 8));
+    return if (f != 0) { resid_raw_call2(f, h, j) } else { 0 };
 }
 
 // The visitors' walk of a list's elements and a map's values (the

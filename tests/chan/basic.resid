@@ -1,0 +1,110 @@
+// A channel's plain behaviour: order, Full, Empty, Closed, and what each
+// way of ending does to the other side.
+import "../../lib/chan.resid";
+
+Str shown(RecvR r) { return match (r) { Got(v) => f"got {v}", Empty => "empty", Closed => "closed" }; }
+Str sent(SendR r) { return match (r) { Sent => "sent", Full(v) => f"full {v}", Shut(v) => f"closed {v}" }; }
+
+@requires(channel)
+Int sum(Rx r, Int acc) {
+    return match (recv(r, 60000)) { Got(v) => sum(r, acc + v), Empty => 0 - 1, Closed => acc };
+}
+
+@requires(channel)
+Int produce(Tx t, Int i, Int n) {
+    if (i == n) { return n; }
+    return match (send_within(t, i, 60000)) { Sent => produce(t, i + 1, n), Full(_) => 0 - 1, Shut(_) => i };
+}
+
+@requires(channel)
+Int echo(Rx r, Tx t) {
+    return match (recv(r, 60000)) { Got(v) => match (send_within(t, v * 2, 60000)) { Sent => echo(r, t), Full(_) => 1, Shut(_) => 2 }, Empty => 3, Closed => 4 };
+}
+
+// The message is sent after the region has started, by the step that made it.
+@requires(channel)
+Int consume_here() {
+    Ends e = chan(4);
+    Tx t = e.tx;
+    Rx r = e.rx;
+    Result(Int, RegionError) job = spawn (channel) { return produce(t, 0, 10000); };
+    Int s = sum(r, 0);
+    return match (job) { Ok(n) => n + s, Err(_) => 0 - 2 };
+}
+
+@requires(channel)
+Int consume_there() {
+    Ends e = chan(4);
+    Tx t = e.tx;
+    Rx r = e.rx;
+    Result(Int, RegionError) job = spawn (channel) { return sum(r, 0); };
+    Int n = produce(t, 0, 10000);
+    // Not closed: waiting for the region closes it.
+    return match (job) { Ok(s) => n + s, Err(_) => 0 - 2 };
+}
+
+@requires(channel)
+Int back_and_forth() {
+    Ends a = chan(1);
+    Ends b = chan(1);
+    Rx ar = a.rx;
+    Tx bt = b.tx;
+    Tx at = a.tx;
+    Rx br = b.rx;
+    Result(Int, RegionError) job = spawn (channel) { return echo(ar, bt); };
+    Int s = rounds(at, br, 0, 0);
+    return match (job) { Ok(n) => n * 1000000 + s, Err(_) => 0 - 2 };
+}
+
+@requires(channel)
+Int rounds(Tx t, Rx r, Int i, Int acc) {
+    if (i == 500) { return acc; }
+    return match (send_within(t, i, 60000)) { Sent => match (recv(r, 60000)) { Got(v) => rounds(t, r, i + 1, acc + v), Empty => 0 - 1, Closed => 0 - 2 }, Full(_) => 0 - 3, Shut(_) => 0 - 4 };
+}
+
+@requires(channel)
+Int aborts(Tx t) {
+    println(sent(send(t, 7)));
+    List(Int) l = [1];
+    return l[send_count(t)];
+}
+
+@requires(channel)
+Int send_count(Tx t) { return match (send(t, 8)) { Sent => 5, Full(_) => 6, Shut(_) => 7 }; }
+
+@requires(channel)
+Int abort_there() {
+    Ends e = chan(4);
+    Tx t = e.tx;
+    Rx r = e.rx;
+    Result(Int, RegionError) job = spawn (channel) { return aborts(t); };
+    println(shown(recv(r, 60000)));
+    println(shown(recv(r, 60000)));
+    println(shown(recv(r, 60000)));
+    return match (job) { Ok(_) => 0, Err(_) => 1 };
+}
+
+@requires(channel)
+Int main() {
+    Ends e = chan(2);
+    println(shown(poll(e.rx)));
+    println(sent(send(e.tx, 1)));
+    println(sent(send(e.tx, 2)));
+    println(sent(send(e.tx, 3)));
+    println(sent(send_within(e.tx, 3, 20)));
+    println(shown(poll(e.rx)));
+    println(sent(send(e.tx, 4)));
+    println(f"{close(e.tx)} {close(e.tx)}");
+    println(sent(send(e.tx, 5)));
+    println(shown(poll(e.rx)));
+    println(shown(poll(e.rx)));
+    println(shown(poll(e.rx)));
+    println(shown(recv(e.rx, 60000)));
+    Ends g = chan(2);
+    println(f"{close_rx(g.rx)} {shown(recv(g.rx, 60000))} {sent(send_within(g.tx, 6, 60000))}");
+    println(f"{consume_here()}");
+    println(f"{consume_there()}");
+    println(f"{back_and_forth()}");
+    println(f"{abort_there()}");
+    return 0;
+}

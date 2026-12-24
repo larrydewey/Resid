@@ -1,0 +1,99 @@
+// A thread asleep at a channel under a memory budget (RESID_MEM_LIMIT=40).
+//   caches  it holds free pages in its caches while main needs them: they
+//           come back at once
+//   jam     a region waits for memory that only main, asleep at a channel
+//           for a minute, could free: the region gives up at once, not
+//           after ten seconds, and main hears that nothing more comes
+//   short   the same with main asleep for two seconds only: it may free
+//           memory when it wakes, so the region waits, and gets it
+//   many    a million messages, and ten thousand channels, leave nothing
+import "../../lib/chan.resid";
+import "../../lib/clock.resid";
+
+List(Int) big(Int mb) { List(Int) l = []; return l.grow(mb * 131072, 1); }
+Int weigh(List(Int) l) { return l[l.len() - 1] + l.len(); }
+
+@requires(clock(readonly))
+Int ms() { return clock_monotonic_ns() / 1000000; }
+
+// g pieces of 100 KB: small pages, cached when freed (one big list is a
+// run of pages, never cached).
+Int bits(Int g, Int acc) {
+    List(Int) z = [];
+    if (g == 0) { return acc; }
+    List(Int) b = z.grow(12800, g);
+    return bits(g - 1, acc + b[3]);
+}
+
+@requires(channel)
+Int hoard(Tx said, Rx go) {
+    Int w = bits(60, 0);
+    _ = send(said, w);
+    return match (recv(go, 9000)) { Got(v) => v, Empty => 0 - 1, Closed => 0 - 2 };
+}
+
+@requires(channel, clock(readonly))
+Int caches() {
+    Ends a = chan(1);
+    Ends b = chan(1);
+    Tx said = a.tx;
+    Rx go = b.rx;
+    Result(Int, RegionError) j = spawn (channel) { return hoard(said, go); };
+    Int w = match (recv(a.rx, 9000)) { Got(v) => v, Empty => 0, Closed => 0 };
+    Int t = ms();
+    Int x = weigh(big(34));
+    println(f"room at once: {ms() - t < 1500} {w} {x}");
+    _ = send(b.tx, 5);
+    return match (j) { Ok(n) => n, Err(e) => 0 - 9 };
+}
+
+@requires(channel)
+Int asks(Tx t, Int mb, Int i) {
+    Int w = weigh(big(mb));
+    return match (send(t, w + i)) { Sent => 0, Full(_) => 1, Shut(_) => 2 };
+}
+
+// A loop whose step starts the region that waits for memory, then sleeps.
+@requires(channel, clock(readonly))
+Int steps(List(Int) held, Int limit, Int i, Int acc) {
+    if (i == 2) { return acc + weigh(held); }
+    Ends e = chan(1);
+    Tx tx = e.tx;
+    Rx rx = e.rx;
+    Int t = ms();
+    Result(Int, RegionError) j = spawn (channel) { return asks(tx, 20, i); };
+    Str s = match (recv(rx, limit)) { Got(v) => "a message", Empty => "nothing", Closed => "closed" };
+    Int took = ms() - t;
+    println(f"{s} after {if (took < 1000) { "no time" } else { if (took < 4000) { "two seconds" } else { "long" } }}");
+    return steps(held, limit, i + 1, acc);
+}
+
+@requires(channel)
+Int messages(Tx t, Rx r, Int i, Int n, Int acc) {
+    if (i == n) { return acc; }
+    _ = send(t, i);
+    return messages(t, r, i + 1, n, acc + match (poll(r)) { Got(v) => v, Empty => 0, Closed => 0 });
+}
+
+@requires(channel)
+Int channels(Int i, Int n, Int acc) {
+    if (i == n) { return acc; }
+    Ends e = chan(1000);
+    Int k = messages(e.tx, e.rx, 0, 3, 0);
+    _ = close(e.tx);
+    _ = close_rx(e.rx);
+    return channels(i + 1, n, acc + k);
+}
+
+@requires(args, channel, clock(readonly))
+Int main() {
+    Str m = args.get(1);
+    if (m == "caches") { println(f"{caches()}"); }
+    if (m == "jam") { println(f"{steps(big(16), 60000, 0, 0)}"); }
+    if (m == "short") { println(f"{steps(big(16), 2000, 1, 0)}"); }
+    if (m == "many") {
+        Ends e = chan(64);
+        println(f"{messages(e.tx, e.rx, 0, 1000000, 0)} {channels(0, str_parse_int(args.get(2)), 0)}");
+    }
+    return 0;
+}

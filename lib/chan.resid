@@ -1,0 +1,40 @@
+// Channels between a function and a region that runs beside it
+// (PLAN-channels.md). C1: messages are Ints.
+
+@opaque type Tx = { File h; };
+@opaque type Rx = { File h; };
+type Ends = { Tx tx; Rx rx; };
+
+@requires(channel)
+pub Ends chan(Int room) {
+    File t = resid_chan_new(room);
+    return Ends { .tx = Tx { .h = t }, .rx = Rx { .h = resid_chan_rx(t) } };
+}
+
+type SendR = Sent | Full(Int) | Shut(Int);
+type RecvR = Got(Int) | Empty | Closed;
+
+@requires(channel)
+pub SendR send(Tx t, Int v) { return send_within(t, v, 0); }
+
+@requires(channel)
+pub SendR send_within(Tx t, Int v, Int ms) {
+    Int r = resid_chan_send(t.h, v, ms);
+    return if (r == 0) { Sent } else { if (r == 1) { Full(v) } else { Shut(v) } };
+}
+
+@requires(channel)
+pub RecvR poll(Rx r) { return recv(r, 0); }
+
+@requires(channel)
+pub RecvR recv(Rx r, Int ms) {
+    Int k = resid_chan_recv(r.h, ms);
+    if (k == 0) { return Got(resid_chan_take(r.h)); }
+    return if (k == 1) { Empty } else { Closed };
+}
+
+@requires(channel)
+pub Bool close(Tx t) { return resid_chan_close(t.h); }
+
+@requires(channel)
+pub Bool close_rx(Rx r) { return resid_chan_close(r.h); }
