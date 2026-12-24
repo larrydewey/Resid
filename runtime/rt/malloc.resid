@@ -847,7 +847,7 @@ pub Int c_free_wiped(Int p) {
 // the old bytes. A test setting (tests/runtime/run.sh builds the runtime
 // with the compiler under it: an arena string read after its pop crashed
 // it, driver.resid).
-Bool unmap_freed() {
+pub Bool unmap_freed() {
     Int g = resid_raw_global("rt_unmap_freed", 8);
     Int v = ld64(g);
     if (v != 0) { return v == 1; }

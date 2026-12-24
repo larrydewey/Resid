@@ -1,0 +1,51 @@
+// Freed blocks of 2 to 16 MB stay warm for the next one of their size
+// (runtime/rt/region.resid, warm_take): at most 32 MB in all, none under a
+// memory budget, and nothing of a freed list ever shows in a new one.
+//   warm_runs kept      no budget
+//   warm_runs given     RESID_MEM_LIMIT set
+List(Int) build(Int n, Int k, ListBuf(Int) b) { if (n <= 0) { return b.finish(); } return build(n - 1, k, b.push(n * k)); }
+List(Int) list(Int n, Int k) { ListBuf(Int) b = ListBuf(); return build(n, k, b); }
+Int sum(List(Int) l, Int i, Int a) { if (i >= l.len()) { return a; } return sum(l, i + 1, a + l[i]); }
+Int one(Int n, Int k) { List(Int) l = list(n, k); return sum(l, 0, 0) - k * (n * (n + 1) / 2); }
+
+// Lists of 1 to 12 MB made and dropped: 0 when every one was right.
+Int drops(Int i, Int n, Int bad) {
+    if (i >= n) { return bad; }
+    Int x = one(131072 * (1 + i % 12), i + 1);
+    return drops(i + 1, n, bad + (if (x == 0) { 0 } else { 1 }));
+}
+// Four lists of about 24 MB together alive at once, then dropped.
+Int many(Int k) {
+    List(Int) a = list(800000, k);
+    List(Int) b = list(800000, k + 1);
+    List(Int) c = list(800000, k + 2);
+    List(Int) d = list(800000, k + 3);
+    return sum(a, 0, 0) + sum(d, 0, 0) - sum(b, 0, 0) - sum(c, 0, 0);
+}
+
+@requires(filesystem(readonly))
+Int word(Str path, Int at) { List(Str) w = str_split(str_trim(filesystem.read_all(path)), " "); return str_parse_int(w[at]); }
+@requires(filesystem(readonly))
+Int faults() { return word("/proc/self/stat", 9); }
+@requires(filesystem(readonly))
+Int resident() { return word("/proc/self/statm", 1) * 4 / 1024; }
+
+@requires(args, filesystem(readonly))
+Int main() {
+    Bool kept = args.get(1) == "kept";
+    Int bad = drops(0, 48, 0);
+    Result(Int, RegionError) j = spawn () { return drops(0, 24, 0); };
+    Int other = match (j) { Ok(v) => v, Err(_) => 0 - 1 };
+    Int m = many(1) + many(2);
+    Int r = resident();
+    Int f0 = faults();
+    Int same = one(400000, 3) + one(400000, 5) + one(400000, 7) + one(400000, 9);
+    Int f = faults() - f0;
+    Bool held = if (kept) { r < 40 } else { r < 24 };
+    // Four lists of 3 MB, 4 MB blocks grown by doubling: some 3,000 faults on fresh pages.
+    Bool warm = if (kept) { f < 800 } else { f > 1500 };
+    Str a = if (held) { "ok" } else { f"resident {r} MB" };
+    Str b = if (warm) { "ok" } else { f"{f} faults" };
+    println(f"{bad} {other} {m} {same} {a} {b}");
+    return 0;
+}

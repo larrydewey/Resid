@@ -1,0 +1,2 @@
+import "chan.resid";
+@requires(channel, filesystem(readonly)) Int main() { Ends(Option(File)) e = chan(1); _ = send(e.tx, Some(filesystem.open("/dev/null"))); return 0; }

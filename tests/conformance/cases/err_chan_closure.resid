@@ -1,0 +1,2 @@
+import "chan.resid";
+@requires(channel) Int main() { Ends(Int closure(Int)) e = chan(1); Int closure(Int) f = lambda(x) { x + 1 }; _ = send(e.tx, f); return 0; }

@@ -1,0 +1,2 @@
+import "chan.resid";
+@requires(channel, filesystem(readonly)) Int main() { List(Int) none = []; Tx(Int) t = Tx { .h = filesystem.open("/dev/null"), .none = none }; return 0; }

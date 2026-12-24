@@ -1,0 +1,12 @@
+// What comes out of a channel is External, though this program sent it: the
+// sender may have read it anywhere, and the label is the type's to carry.
+import "chan.resid";
+
+@requires(channel)
+Int main() {
+    Ends(Int) e = chan(1);
+    _ = send(e.tx, 5);
+    Int seen = match (poll(e.rx)) { Got(v) => v, Empty => 0, Closed => 0 };
+    println(f"{seen}");
+    return 0;
+}

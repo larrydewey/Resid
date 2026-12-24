@@ -1495,6 +1495,58 @@ such lists (its columns), on several threads:
   - A run started inside a piece uses that piece's thread.
 
 
+--------------------------------------------------
+19.2  Channels
+--------------------------------------------------
+
+The standard library's lib/chan.resid gives a region that
+runs on a way to take requests and give answers before it
+ends:
+
+  Ends(T) e = chan(n);         // room for n messages
+  send(e.tx, v)                // Sent, Full(v) or Gone(v)
+  send_within(e.tx, v, ms)
+  poll(e.rx)                   // Got(v), Empty or Closed
+  recv(e.rx, ms)
+  close(e.tx)   close_rx(e.rx)
+
+  - It needs the capability `channel`, which has no modes:
+    whether a message has come yet depends on timing, so a
+    function without the grant cannot see it.
+  - A channel has one sending end and one receiving end.
+    An end belongs to one region, as a File does (§19): a
+    region that names it takes it, its use afterwards is
+    refused, through an alias at run time, and a region
+    cannot return one.
+  - Messages arrive in the order they were sent. Between two
+    channels there is no order.
+  - `send` and `poll` never wait. `send_within` and `recv`
+    wait up to ms milliseconds. There is no wait without a
+    limit.
+  - A message is a copy. Neither side sees what the other
+    does with its value afterwards.
+  - A message may be of any type that can move between
+    regions. One that reaches a File, an end of a channel, a
+    closure or a Secret is refused: E0322.
+  - An end closes when its region ends, however it ends.
+    What was sent before can still be read; then `recv`
+    gives Closed. A send to an end that is gone gives the
+    message back (Gone).
+  - When a thread waits for a region to end, the ends it
+    holds whose other half went to that region, or through
+    it to one of its own, close first. The region then reads
+    what is left and Closed, so the two cannot wait for each
+    other. Two regions that wait for each other's messages
+    go on when their limits pass.
+  - The copy is charged to the memory budget and waits for
+    room as any allocation does (§19). One refused aborts
+    the sender, or the receiver when it is taken out, and
+    leaves the channel as it was.
+  - What is taken out is labelled External.
+  - The builtins underneath (`resid_chan_*`) are that file's
+    alone: E0321.
+
+
 ==================================================
 20. CAPABILITIES AND SECURITY
 ==================================================
@@ -1545,6 +1597,8 @@ Families:
                (resid_a11y_connect); with no modes
   foreign      a call into a shared C library, the GPU host's
                alone (§51.3); with no modes
+  channel      channels between regions, through
+               lib/chan.resid (§19.2); with no modes
   native_<m>   a call into native module m (§47); one
                family per module, with no modes
   declassify   publishing a secret: declassify(s, "reason")

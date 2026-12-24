@@ -126,9 +126,9 @@ Int own_set(Int p, Int n, Int id) {
 // one for each 8 MB of it, since a page a thread keeps stays charged and
 // resident and would refuse other threads' work: a thread the budget
 // would refuse, and a pooled worker when it finishes a job, give theirs back,
-// rg_cache_flush); other runs
-// go back to the kernel (MADV_DONTNEED) and onto the free list of their
-// order.
+// rg_cache_flush); of larger runs a few stay warm (warm_give, not under
+// a budget), and the others go back to the kernel (MADV_DONTNEED) and
+// onto the free list of their order.
 //
 // A run of more than one page is charged to the budget whole (run_take).
 // A single page is charged as it fills, ahead of what is handed out from
@@ -181,10 +181,44 @@ Int pages_take(Int k, Int id, Int np) {
     Int c = rg_cache();
     Int p = if (k == 0 && ld64(c) != 0) { ld64(c) } else { 0 };
     _ = if (p != 0) { st64(c, ld64(p)) + st64(c + 8, ld64(c + 8) - 1) } else { 0 };
-    Int q = if (p != 0) { p } else { run_take(k, np) };
+    Int w = if (k == 0) { 0 } else { warm_take(k, np) };
+    Int q = if (p != 0) { p } else { if (w != 0) { w } else { run_take(k, np) } };
     _ = own_set(q, 1 << k, id);
-    _ = if (p == 0 && !secret_mode()) { rg_dump(q, k, true) } else { 0 };
+    _ = if (p == 0 && w == 0 && !secret_mode()) { rg_dump(q, k, true) } else { 0 };
     return q;
+}
+
+// Runs of 2 to 16 MB freed a moment ago, kept as they are for the next
+// block of their size: at most 32 MB for the whole program, newest first.
+// A block that large is filled as it is made, and on fresh pages the
+// faults cost as much as the copy (a 4 MB list through a channel: 0.6 ms,
+// 0.3 on a warm run). Shared by all threads, since what a channel's
+// receiver frees its sender asks for. Not under a memory budget: what
+// lies here is charged to nobody, and a budget's caches give back by rules
+// of their own (malloc.resid, mem_caches_back). Nor where freed memory is
+// wiped or unmapped. {bytes held, the head for each order}, under rg_lock.
+Int warm() { return resid_raw_global("rt_rg_warm", 48); }
+
+Int warm_take(Int k, Int np) {
+    Int head = warm() + 8 + k * 8;
+    if (k > 4 || la64(head) == 0) { return 0; }
+    _ = mem_take(np * rg_page());
+    _ = rg_lock();
+    Int p = ld64(head);
+    _ = if (p != 0) { sr64(head, ld64(p)) + st64(warm(), ld64(warm()) - (1 << k)) } else { 0 };
+    _ = rg_unlock();
+    // Another thread took the last one: run_take charges for itself.
+    return (if (p == 0) { mem_back(k, np) } else { 0 }) * 0 + p;
+}
+
+Bool warm_give(Int p, Int k, Int np) {
+    if (k == 0 || k > 4 || limit_bytes() > 0 || secret_mode() || secret_wipe() || unmap_freed()) { return false; }
+    Int head = warm() + 8 + k * 8;
+    _ = rg_lock();
+    Bool fits = ld64(warm()) + (1 << k) <= 32;
+    _ = if (fits) { st64(p, ld64(head)) + sr64(head, p) + st64(warm(), ld64(warm()) + (1 << k)) } else { 0 };
+    _ = rg_unlock();
+    return fits && mem_back(k, np) * 0 == 0;
 }
 
 Int run_take(Int k, Int np) {
@@ -285,6 +319,7 @@ Int page_release(Int p, Int k, Int bump) {
     // Read before the wipe: a large run's charge, and the part of it its
     // block could have written (the rest was never touched).
     Int np = if (k == 0) { 1 } else { lg_charged(p, k) };
+    if (warm_give(p, k, np)) { return 0; }
     Int used = if (bump > p && bump <= p + size) { bump - p } else { np * rg_page() };
     _ = if (secret_wipe()) { resid_raw_fill(p, 0, used) } else { 0 };
     _ = if (secret_mode()) { resid_raw_syscall(150, p, size, 0, 0, 0, 0) } else { 0 };   // munlock
@@ -509,7 +544,10 @@ pub Int lg_adopt(Int p, Int ctx) {
     Int id = region_of(p);
     if (id == ld64(dst)) { return 2; }
     if (!mv_src(ctx, p)) { return 0; }
-    Int src = rec_of(id);
+    Int own = rec_of(id);
+    // A message's region is on no stack (chan.resid, ch_out).
+    Int far = ld64(mv_far());
+    Int src = if (own == 0 && far != 0 && ld64(far) == id) { far } else { own };
     if (src == 0) { return 0; }
     Int pg = p - lg_hdr();
     Int k = ld64(pg + 8);
@@ -523,10 +561,14 @@ pub Int lg_adopt(Int p, Int ctx) {
 // A move context names what moves and where to: the values in a region
 // whose id lies in [lo, hi] move into region `dst` (a record; 0, the
 // heap). The map runtime's moves (map.resid, Moving values) take one.
+// What lies in no region (the heap, constants) stays, but with lo -1: a
+// message to another thread (chan.resid) must share nothing with a sender
+// that may write it in place afterwards.
 
 pub Bool mv_src(Int ctx, Int p) {
     Int id = region_of(p);
-    return id != 0 && id >= ld64(ctx) && id <= ld64(ctx + 8);
+    if (id == 0) { return ld64(ctx) < 0; }
+    return id >= ld64(ctx) && id <= ld64(ctx + 8);
 }
 
 // Inline: the movers call it for every object they copy (left to LLVM,
@@ -569,6 +611,20 @@ pub Int mv_into_fw(Int ro, Int fw) {
     Int c = st + 8 + k * 32;
     return st64(c + 24, fw) * 0 + mv_ctx(c, lo, 9223372036854775807, dst);
 }
+
+// A move of a whole value into region record dst, wherever its parts lie,
+// what it shares copied once.
+pub Int mv_out(Int dst) { return mv_ctx(mv_into_fw(0, 1), 0 - 1, 9223372036854775807, dst); }
+
+// A region record off this thread's stack whose large runs a move may
+// adopt (lg_adopt), or 0.
+pub Int mv_far() { return resid_raw_tls("rg_mv_far", 8); }
+
+// The moves' state at a catch, and put back after an abort in the middle
+// of one (ctl.resid, under_catch): the contexts it left on the stack, and
+// no adoption, which later moves would have gone on with.
+pub Int mv_mark() { return ld64(mv_stack()); }
+pub Int mv_unwind(Int k) { return st64(mv_stack(), k) + st64(resid_raw_tls("rg_compact", 8), 0) + st64(mv_far(), 0); }
 
 // ctx is a context of the stack that forwards everything.
 pub Bool mv_into_fw_on(Int ctx) { return mv_into_fw_mode(ctx) == 1; }

@@ -27,6 +27,27 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzu. Channels between regions (2026-12-24)
+
+`PLAN-channels.md`, C1 to C3 (§11 there has the table). `lib/chan.resid`:
+`chan`, `send`, `send_within`, `poll`, `recv`, `close` for any type that moves
+between regions, one sender and one receiver, under the new capability
+`channel`. An end is a `File` box, so files' ownership rules hold with no new
+ones. Waits always have a limit, and a thread that waits for a region shuts
+its ends to it first, so neither can hang. Small records take about 0.1 us on
+one thread and 0.5 us across two. A 4 MB list takes 0.30 ms on one thread and
+0.34 to 0.37 across two, where one memcpy to fresh memory takes 0.53 (the
+plan's limit is 1.3 times that): without a memory budget the runtime now keeps
+up to 32 MB of freed large blocks warm, for every program
+(`tests/runtime/mem/warm_runs.resid`). Under a budget it is 1.2 to 1.5 times
+across two. An earlier report of 2.3 to 2.9 was mostly the benchmark's own
+leak.
+`tests/chan/run.sh` 20, 1,000 random message types against the same values
+passed directly, `err_chan_*`, `examples/loader.resid`. Also fixed: a move
+stopped by an abort left its state for the thread's next move
+(`under_catch`), and a File in a generic record was not moved into the region
+that captured it.
+
 ### 0zzt. Loops over a record's columns run without checks (2026-12-24)
 
 Phase Q3 of `PLAN-parallel-lists.md` (§12 there has the tables). A tail loop

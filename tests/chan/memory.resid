@@ -1,0 +1,158 @@
+// A thread asleep at a channel under a memory budget (RESID_MEM_LIMIT=40).
+//   caches  it holds free pages in its caches while main needs them: they
+//           come back at once
+//   jam     a region waits for memory that only main, asleep at a channel
+//           for a minute, could free: the region gives up at once, not
+//           after ten seconds, and main hears that nothing more comes
+//   short   the same with main asleep for two seconds only: it may free
+//           memory when it wakes, so the region waits, and gets it
+//   mixed   a million messages from one word to 2 MB, each text and list
+//           copied twice or handed over, in flat memory
+//   shared  a message that holds one 2 MB list a thousand times: one copy
+//   many    a million messages, and ten thousand channels, leave nothing
+import "../../lib/chan.resid";
+import "../../lib/clock.resid";
+
+List(Int) big(Int mb) { List(Int) l = []; return l.grow(mb * 131072, 1); }
+Int weigh(List(Int) l) { return l[l.len() - 1] + l.len(); }
+
+@requires(clock(readonly))
+Int ms() { return clock_monotonic_ns() / 1000000; }
+
+// g pieces of 100 KB: small pages, cached when freed (one big list is a
+// run of pages, never cached).
+Int bits(Int g, Int acc) {
+    List(Int) z = [];
+    if (g == 0) { return acc; }
+    List(Int) b = z.grow(12800, g);
+    return bits(g - 1, acc + b[3]);
+}
+
+@requires(channel)
+Int hoard(Tx(Int) said, Rx(Int) go) {
+    Int w = bits(60, 0);
+    _ = send(said, w);
+    return match (recv(go, 9000)) { Got(v) => v, Empty => 0 - 1, Closed => 0 - 2 };
+}
+
+@requires(channel, clock(readonly))
+Int caches() {
+    Ends(Int) a = chan(1);
+    Ends(Int) b = chan(1);
+    Tx(Int) said = a.tx;
+    Rx(Int) go = b.rx;
+    Result(Int, RegionError) j = spawn (channel) { return hoard(said, go); };
+    Int w = match (recv(a.rx, 9000)) { Got(v) => v, Empty => 0, Closed => 0 };
+    Int t = ms();
+    Int x = weigh(big(34));
+    println(f"room at once: {ms() - t < 1500} {w} {x}");
+    _ = send(b.tx, 5);
+    return match (j) { Ok(n) => n, Err(e) => 0 - 9 };
+}
+
+@requires(channel)
+Int asks(Tx(Int) t, Int mb, Int i) {
+    Int w = weigh(big(mb));
+    return match (send(t, w + i)) { Sent => 0, Full(_) => 1, Gone(_) => 2 };
+}
+
+// A loop whose step starts the region that waits for memory, then sleeps.
+@requires(channel, clock(readonly))
+Int steps(List(Int) held, Int limit, Int i, Int acc) {
+    if (i == 2) { return acc + weigh(held); }
+    Ends(Int) e = chan(1);
+    Tx(Int) tx = e.tx;
+    Rx(Int) rx = e.rx;
+    Int t = ms();
+    Result(Int, RegionError) j = spawn (channel) { return asks(tx, 20, i); };
+    Str s = match (recv(rx, limit)) { Got(v) => "a message", Empty => "nothing", Closed => "closed" };
+    Int took = ms() - t;
+    println(f"{s} after {if (took < 1000) { "no time" } else { if (took < 4000) { "two seconds" } else { "long" } }}");
+    return steps(held, limit, i + 1, acc);
+}
+
+@requires(channel)
+Int messages(Tx(Int) t, Rx(Int) r, Int i, Int n, Int acc) {
+    if (i == n) { return acc; }
+    _ = send(t, i);
+    return messages(t, r, i + 1, n, acc + match (poll(r)) { Got(v) => v, Empty => 0, Closed => 0 });
+}
+
+@requires(channel)
+Int channels(Int i, Int n, Int acc) {
+    if (i == n) { return acc; }
+    Ends(Int) e = chan(1000);
+    Int k = messages(e.tx, e.rx, 0, 3, 0);
+    _ = close(e.tx);
+    _ = close_rx(e.rx);
+    return channels(i + 1, n, acc + k);
+}
+
+List(List(Int)) times(List(Int) l, Int n, List(List(Int)) acc) {
+    if (n == 0) { return acc; }
+    return times(l, n - 1, acc.concat([l]));
+}
+
+@requires(channel)
+Int shared() {
+    Ends(List(List(Int))) e = chan(2);
+    List(List(Int)) none = [];
+    _ = send(e.tx, times(big(2), 1000, none));
+    return match (poll(e.rx)) { Got(v) => v.len() + weigh(v[999]), Empty => 0 - 1, Closed => 0 - 2 };
+}
+
+type Parcel = { Int n; List(Int) body; Str name; };
+
+Parcel parcel(Int i) {
+    List(Int) none = [];
+    Int n = if (i % 20000 == 0) { 262144 } else { if (i % 500 == 0) { 4000 } else { i % 12 } };
+    return Parcel { .n = n, .body = none.grow(n + 1, i), .name = f"parcel {i}" };
+}
+
+@requires(channel)
+Int packs(Tx(Parcel) t, Int i, Int n) {
+    if (i == n) { return n; }
+    // A loop is a returned self call in a statement of its own: one inside a
+    // returned `match` is a call, which keeps what each step made.
+    Bool ok = match (send_within(t, parcel(i), 60000)) { Sent => true, Full(_) => false, Gone(_) => false };
+    if (!ok) { return 0 - 1; }
+    return packs(t, i + 1, n);
+}
+
+@requires(channel)
+Int unpacks(Rx(Parcel) r, Int i, Int bad) {
+    // 1 a right parcel, 0 a wrong one, 2 closed, 3 nothing for a minute.
+    Int k = match (recv(r, 60000)) {
+        Got(p) => if (p.body[p.n] == i && p.body.len() == p.n + 1 && p.name == f"parcel {i}") { 1 } else { 0 },
+        Empty => 3,
+        Closed => 2
+    };
+    if (k == 2) { return i * 10 + bad; }
+    if (k == 3) { return 0 - 1; }
+    return unpacks(r, i + 1, bad + 1 - k);
+}
+
+@requires(channel)
+Int mixed(Int n) {
+    Ends(Parcel) e = chan(100);
+    Tx(Parcel) t = e.tx;
+    Rx(Parcel) r = e.rx;
+    Result(Int, RegionError) j = spawn (channel) { return unpacks(r, 0, 0); };
+    Int a = packs(t, 0, n);
+    return match (j) { Ok(b) => a + b, Err(_) => 0 - 9 };
+}
+
+@requires(args, channel, clock(readonly))
+Int main() {
+    Str m = args.get(1);
+    if (m == "caches") { println(f"{caches()}"); }
+    if (m == "jam") { println(f"{steps(big(16), 60000, 0, 0)}"); }
+    if (m == "short") { println(f"{steps(big(16), 2000, 1, 0)}"); }
+    if (m == "mixed") { println(f"{mixed(1000000)}"); }
+    if (m == "shared") { println(f"{shared()}"); }
+    if (m == "many") {
+        Ends(Int) e = chan(64);
+        println(f"{messages(e.tx, e.rx, 0, 1000000, 0)} {channels(0, str_parse_int(args.get(2)), 0)}");
+    }
+    return 0;
+}

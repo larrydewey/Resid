@@ -1,0 +1,167 @@
+// A whole tick of a small world: walkers that choose where to go, are sorted
+// into a grid, keep clear of each other and move over ground. Every system
+// is one function over a piece, so the same tick runs as plain calls (whole
+// columns at once, no threads) and through par_rows.
+//
+//   tick WALKERS TICKS PIECE SORT     (rows a piece; 0: plain calls)
+//
+// RESID_PAR_THREADS sets the threads. Prints the middle time of each system
+// and of the tick in microseconds, then a checksum of the world: it must not
+// depend on the threads.
+import "../../lib/par.resid";
+
+type Walkers = { List(Float(32)) x; List(Float(32)) y; List(Float(32)) z; List(Float(32)) vx; List(Float(32)) vz;
+    List(Float(32)) tx; List(Float(32)) tz; List(Int(32)) wait; };
+type Grid = { List(Int(32)) start; List(Int(32)) order; };
+type Think = { Float(32) dt; Int tick; };
+type Avoid = { Grid g; List(Float(32)) x; List(Float(32)) z; };
+
+Float(32) f(Float v) { return (Float(32))v; }
+Int side() { return 128; }
+Int cell1(Float(32) v) { Int c = (Int)((Float)v * 0.25); return if (c < 0) { 0 } else { if (c >= side()) { side() - 1 } else { c } }; }
+Int cell(Float(32) x, Float(32) z) { return cell1(z) * side() + cell1(x); }
+Int mix(Int a) { Int b = (a * 1103515245 + 12345) & 2147483647; Int c = b ^ (b >> 15); return (c * 69069 + 1) & 2147483647; }
+Float(32) place(Int a) { return f((Float)(mix(a) % 51200) * 0.01); }
+Float(32) near(Float(32) d, Float(32) q, Int k) { return if (k <= 0) { d } else { near(f(0.5) * (d + q / d), q, k - 1) }; }
+
+List(Int(32)) zeros_on(Int n, ListBuf(Int(32)) b) { return if (n <= 0) { b.finish() } else { zeros_on(n - 1, b.push((Int(32))0)) }; }
+List(Int(32)) zeros(Int n) { ListBuf(Int(32)) b = ListBuf(); return zeros_on(n, b); }
+List(Float(32)) still_on(Int n, ListBuf(Float(32)) b) { return if (n <= 0) { b.finish() } else { still_on(n - 1, b.push(f(0.0))) }; }
+List(Float(32)) still(Int n) { ListBuf(Float(32)) b = ListBuf(); return still_on(n, b); }
+
+// 1. Where to: a new target when the old one is reached, else towards it.
+Walkers think(Think t, Int lo, Walkers w, Int i) {
+    if (i >= w.x.len()) { return w; }
+    Float(32) dx = w.tx[i] - w.x[i];
+    Float(32) dz = w.tz[i] - w.z[i];
+    Float(32) q = dx * dx + dz * dz + f(0.01);
+    if (q < f(4.0)) {
+        Int s = (lo + i) * 7919 + t.tick * 104729;
+        return think(t, lo, Walkers { .x = w.x, .y = w.y, .z = w.z, .vx = w.vx, .vz = w.vz, .tx = w.tx.with(i, place(s)), .tz = w.tz.with(i, place(s + 1)), .wait = w.wait.with(i, (Int(32))30) }, i + 1);
+    }
+    Float(32) d = near(q * f(0.1) + f(1.0), q, 8);
+    return think(t, lo, Walkers { .x = w.x, .y = w.y, .z = w.z, .vx = w.vx.with(i, w.vx[i] * f(0.9) + dx / d * f(0.15)), .vz = w.vz.with(i, w.vz[i] * f(0.9) + dz / d * f(0.15)), .tx = w.tx, .tz = w.tz, .wait = w.wait }, i + 1);
+}
+
+// 2. The grid: a counting sort, on one thread.
+List(Int(32)) counted(List(Int(32)) c, List(Float(32)) x, List(Float(32)) z, Int i) {
+    if (i >= x.len()) { return c; }
+    Int k = cell(x[i], z[i]) + 1;
+    return counted(c.with(k, c[k] + (Int(32))1), x, z, i + 1);
+}
+List(Int(32)) summed(List(Int(32)) c, Int i) { if (i >= c.len()) { return c; } return summed(c.with(i, c[i] + c[i - 1]), i + 1); }
+type Sorting = { List(Int(32)) at; List(Int(32)) order; };
+Sorting placed(Sorting s, List(Float(32)) x, List(Float(32)) z, Int i) {
+    if (i >= x.len()) { return s; }
+    Int k = cell(x[i], z[i]);
+    Int p = (Int)s.at[k];
+    return placed(Sorting { .at = s.at.with(k, (Int(32))(p + 1)), .order = s.order.with(p, (Int(32))i) }, x, z, i + 1);
+}
+Grid grid(List(Float(32)) x, List(Float(32)) z) {
+    List(Int(32)) c = summed(counted(zeros(side() * side() + 1), x, z, 0), 1);
+    Sorting s = placed(Sorting { .at = c, .order = zeros(x.len()) }, x, z, 0);
+    return Grid { .start = c, .order = s.order };
+}
+
+// The rows laid out in the grid's order, so that neighbours in the world are
+// neighbours in memory (SORT = 1: every 64th tick).
+List(Float(32)) taken(List(Float(32)) c, List(Int(32)) o, Int i, ListBuf(Float(32)) b) { return if (i >= o.len()) { b.finish() } else { taken(c, o, i + 1, b.push(c[(Int)o[i]])) }; }
+List(Float(32)) laid(List(Float(32)) c, List(Int(32)) o) { ListBuf(Float(32)) b = ListBuf(); return taken(c, o, 0, b); }
+List(Int(32)) taken_i(List(Int(32)) c, List(Int(32)) o, Int i, ListBuf(Int(32)) b) { return if (i >= o.len()) { b.finish() } else { taken_i(c, o, i + 1, b.push(c[(Int)o[i]])) }; }
+Walkers sorted(Walkers w) {
+    List(Int(32)) o = grid(w.x, w.z).order;
+    ListBuf(Int(32)) b = ListBuf();
+    return Walkers { .x = laid(w.x, o), .y = laid(w.y, o), .z = laid(w.z, o), .vx = laid(w.vx, o), .vz = laid(w.vz, o), .tx = laid(w.tx, o), .tz = laid(w.tz, o), .wait = taken_i(w.wait, o, 0, b) };
+}
+
+// 3. Clear of the others: a push from each walker within two metres, looked
+// for in the nine cells around.
+type Push = { Float(32) x; Float(32) z; };
+Push one(Avoid a, Float(32) x, Float(32) z, Int p, Int end, Push s) {
+    if (p >= end) { return s; }
+    Int j = (Int)a.g.order[p];
+    Float(32) dx = x - a.x[j];
+    Float(32) dz = z - a.z[j];
+    Float(32) q = dx * dx + dz * dz;
+    Float(32) k = if (q < f(4.0)) { (f(4.0) - q) * f(0.02) } else { f(0.0) };
+    return one(a, x, z, p + 1, end, Push { .x = s.x + dx * k, .z = s.z + dz * k });
+}
+Push around(Avoid a, Float(32) x, Float(32) z, Int cx, Int cz, Int k, Push s) {
+    if (k >= 3) { return s; }
+    Int row = cz - 1 + k;
+    if (row < 0 || row >= side()) { return around(a, x, z, cx, cz, k + 1, s); }
+    Int l = if (cx > 0) { cx - 1 } else { 0 };
+    Int r = if (cx < side() - 1) { cx + 1 } else { cx };
+    Push t = one(a, x, z, (Int)a.g.start[row * side() + l], (Int)a.g.start[row * side() + r + 1], s);
+    return around(a, x, z, cx, cz, k + 1, t);
+}
+Walkers avoid(Avoid a, Walkers w, Int i) {
+    if (i >= w.x.len()) { return w; }
+    Push s = around(a, w.x[i], w.z[i], cell1(w.x[i]), cell1(w.z[i]), 0, Push { .x = f(0.0), .z = f(0.0) });
+    return avoid(a, Walkers { .x = w.x, .y = w.y, .z = w.z, .vx = w.vx.with(i, w.vx[i] + s.x), .vz = w.vz.with(i, w.vz[i] + s.z), .tx = w.tx, .tz = w.tz, .wait = w.wait }, i + 1);
+}
+
+// 4. Move, and stand on the ground.
+Float(32) ground(Float(32) x, Float(32) z) { Float(32) a = x * f(0.01) - f(2.5); Float(32) b = z * f(0.01) - f(2.5); return a * a * f(3.0) + a * b * f(2.0) + b * b; }
+Walkers move(Float(32) dt, Walkers w, Int i) {
+    if (i >= w.x.len()) { return w; }
+    Bool rest = w.wait[i] > (Int(32))0;
+    Float(32) x = if (rest) { w.x[i] } else { w.x[i] + w.vx[i] * dt };
+    Float(32) z = if (rest) { w.z[i] } else { w.z[i] + w.vz[i] * dt };
+    return move(dt, Walkers { .x = w.x.with(i, x), .y = w.y.with(i, ground(x, z)), .z = w.z.with(i, z), .vx = w.vx, .vz = w.vz, .tx = w.tx, .tz = w.tz,
+        .wait = w.wait.with(i, if (rest) { w.wait[i] - (Int(32))1 } else { w.wait[i] }) }, i + 1);
+}
+
+Piece(Walkers, Int) thinks(Think t, Int lo, Walkers w) { return Piece { .rows = think(t, lo, w, 0), .out = 0 }; }
+Piece(Walkers, Int) avoids(Avoid a, Int lo, Walkers w) { return Piece { .rows = avoid(a, w, 0), .out = 0 }; }
+Piece(Walkers, Int) moves(Float(32) dt, Int lo, Walkers w) { return Piece { .rows = move(dt, w, 0), .out = 0 }; }
+
+type World = { Walkers w; List(Int) t1; List(Int) t2; List(Int) t3; List(Int) t4; List(Int) all; };
+
+Walkers do_think(Walkers w, Think t, Int size) {
+    if (size <= 0) { return think(t, 0, w, 0); }
+    Swept(Walkers, Int) s = par_rows(w, t, size, thinks);
+    return s.rows;
+}
+Walkers do_avoid(Walkers w, Avoid a, Int size) {
+    if (size <= 0) { return avoid(a, w, 0); }
+    Swept(Walkers, Int) s = par_rows(w, a, size, avoids);
+    return s.rows;
+}
+Walkers do_move(Walkers w, Float(32) dt, Int size) {
+    if (size <= 0) { return move(dt, w, 0); }
+    Swept(Walkers, Int) s = par_rows(w, dt, size, moves);
+    return s.rows;
+}
+
+@requires(clock(readonly))
+World ticks(World q, Int k, Int n, Int size, Bool lay) {
+    if (k >= n) { return q; }
+    World o = if (lay && k % 64 == 0) { World { .w = sorted(q.w), .t1 = q.t1, .t2 = q.t2, .t3 = q.t3, .t4 = q.t4, .all = q.all } } else { q };
+    Int a = clock.monotonic_ns();
+    Walkers w1 = do_think(o.w, Think { .dt = f(0.016), .tick = k }, size);
+    Int b = clock.monotonic_ns();
+    Grid g = grid(w1.x, w1.z);
+    Int c = clock.monotonic_ns();
+    Walkers w2 = do_avoid(w1, Avoid { .g = g, .x = w1.x, .z = w1.z }, size);
+    Int d = clock.monotonic_ns();
+    Walkers w3 = do_move(w2, f(0.016), size);
+    Int e = clock.monotonic_ns();
+    return ticks(World { .w = w3, .t1 = o.t1.concat([b - a]), .t2 = o.t2.concat([c - b]), .t3 = o.t3.concat([d - c]), .t4 = o.t4.concat([e - d]), .all = o.all.concat([e - a]) }, k + 1, n, size, lay);
+}
+
+List(Float(32)) places(Int n, Int c, Int i, ListBuf(Float(32)) acc) { return if (i >= n) { acc.finish() } else { places(n, c, i + 1, acc.push(place(i * 4 + c))) }; }
+List(Float(32)) column(Int n, Int c) { ListBuf(Float(32)) b = ListBuf(); return places(n, c, 0, b); }
+Str mid(List(Int) t) { List(Int) s = sort(t); Int m = s[s.len() / 2]; return f"{m / 1000}.{m % 1000 / 100}"; }
+Int sum(List(Float(32)) c, Int i, Int h) { return if (i >= c.len()) { h } else { sum(c, i + 1, mix(h ^ (Int)((Float)c[i] * 65536.0))) }; }
+
+@requires(args, clock(readonly))
+Int main() {
+    Int n = str_parse_int(args.get(1));
+    Int k = str_parse_int(args.get(2));
+    Int size = str_parse_int(args.get(3));
+    Walkers w = Walkers { .x = column(n, 0), .y = still(n), .z = column(n, 1), .vx = still(n), .vz = still(n), .tx = column(n, 2), .tz = column(n, 3), .wait = zeros(n) };
+    World o = ticks(World { .w = w, .t1 = [], .t2 = [], .t3 = [], .t4 = [], .all = [] }, 0, k, size, args.get(4) == "1");
+    println(f"think {mid(o.t1)}  grid {mid(o.t2)}  avoid {mid(o.t3)}  move {mid(o.t4)}  tick {mid(o.all)}  sum {sum(o.w.x, 0, 1) ^ sum(o.w.z, 0, 2) ^ sum(o.w.vx, 0, 3)}");
+    return 0;
+}

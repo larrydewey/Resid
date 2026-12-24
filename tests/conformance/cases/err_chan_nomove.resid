@@ -1,0 +1,2 @@
+import "chan.resid";
+@requires(channel) Int main() { Ends(Map(Int, Int(256))) e = chan(1); Map(Int, Int(256)) m = {1: 2}; _ = send(e.tx, m); return 0; }

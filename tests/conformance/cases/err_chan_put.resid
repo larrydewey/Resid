@@ -1,0 +1,2 @@
+import "chan.resid";
+@requires(channel) Int main() { List(Int) none = []; Ends(Int) e = chan(1); return none.resid_chan_take(e.tx.h); }

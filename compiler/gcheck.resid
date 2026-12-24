@@ -2970,6 +2970,9 @@ GKM gk_mcall_r(GK k0, Int id, Str exp) {
     if (m == "with" && ty_is(bt, "List(")) { return gkm(gk_list_with(k, id, bt, na), true); }
     // xs.fill(from, n, x) and xs.grow(n, x): a run of one value (spec §17).
     if ((m == "fill" || m == "grow") && ty_is(bt, "List(")) { return gkm(gk_list_run(k, id, bt, m, na), true); }
+    // A message put into a channel or taken out (lib/chan.resid only,
+    // E0321); the receiver is an empty list that says the message's type.
+    if ((m == "resid_chan_put" || m == "resid_chan_take") && ty_is(bt, "List(")) { return gkm(gk_chan(k, id, elem_type(bt), m), true); }
     // A column of a parallel run (lib/par.resid only, E0320).
     if (m == "resid_par_pin" || m == "resid_par_done") {
         if (na != 1 || !par_col(bt)) { return gkm(gterr(k, "." + m + "(run) needs a list of numbers or Bools, got " + bt, id), false); }
@@ -4602,8 +4605,8 @@ Str gk_unknown_family(List(Str) fs, Int i) {
     if (i >= fs.len()) { return ""; }
     Str f = fs[i];
     Bool native = str_starts_with(f, "native_") && gk_module_name_ok(str_slice(f, 7, str_len(f)), 0);
-    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "gpu" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
-    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, gpu, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
+    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "gpu" || f == "channel" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
+    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, gpu, channel, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
     return gk_unknown_family(fs, i + 1);
 }
 
@@ -6730,6 +6733,26 @@ Int key_comma(Str t, Int i, Int depth) {
 // ws: the texts still to look at, from i; ps: the path to each.
 Str gk_file_path(Sigs fs, List(Str) ws, List(Str) ps, Int i, List(Str) seen) { return gk_reach_path(fs, "File", ws, ps, i, seen); }
 
+// A message of type t put into the channel (kid 1 its end), or taken out.
+GKT gk_chan(GK k, Int id, Str t, Str m) {
+    Bool put = m == "resid_chan_put";
+    if (k.g.ns[id].nk != (if (put) { 3 } else { 2 })) { return gterr(k, "." + m + " arity", id); }
+    GKT h = gk_expr(k, gk_kid(k, id, 1), "File");
+    if (h.err != "") { return h; }
+    if (h.ty != "File") { return gterr(h.k, "." + m + " needs an end of a channel, got " + h.ty, id); }
+    Str f = gk_file_path(k.fs, [t], [t], 0, []);
+    if (f != "") { return gterr(h.k, "E0322: a message cannot hold an open file or an end of a channel (" + f + "): each belongs to one region, and only a spawn that captures it moves it", id); }
+    Str c = gk_reach_path(k.fs, "closure", [t], [t], 0, []);
+    if (c != "") { return gterr(h.k, "E0322: a message cannot hold a closure (" + c + "): what it captured cannot be checked here; send the values it needs", id); }
+    Str s = gk_secret_path(k.fs, t);
+    if (s != "") { return gterr(h.k, "E0322: a message cannot hold a secret (" + s + "): it would leave the region that keeps it, as a region's result would (E0255)", id); }
+    if (!put) { return gt(h.k, t, id); }
+    GKT v = gk_marg_as(h.k, id, 1, t);
+    if (v.err != "") { return v; }
+    if (!ty_same(v.ty, t)) { return gterr(v.k, "a message of type " + t + " expected, got " + v.ty, id); }
+    return gt(v.k, "Int", id);
+}
+
 // The same walk for any identifier `tok` ("closure": a closure type).
 Str gk_reach_path(Sigs fs, Str tok, List(Str) ws, List(Str) ps, Int i, List(Str) seen) {
     if (i >= ws.len()) { return ""; }
@@ -7811,7 +7834,9 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     // An instance of lib/par.resid's Rows, whose verbs hand the runtime the
     // lists several threads write.
     Bool rows = kd == "behavior" && k.g.ns[id].text == "Rows" && op_par_rows(k, 0, nls, smap, root);
-    if (!lit && !chal && !prov && !frn && !gpu && !par && !rows) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
+    Bool cmsg = kd == "mcall" && str_starts_with(k.g.ns[id].text, "resid_chan_");
+    Bool chan = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_chan_") && kg_def(k.rs, id) < 0;
+    if (!lit && !chal && !prov && !frn && !gpu && !par && !rows && !chan && !cmsg) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
     Str p = imp_normalize(gk_src_path(k, id, nls, smap));
     if (rows) {
         Bool ib = if (p == root + "par.resid") { false } else { dv_diag("E0320", "an instance of lib/par.resid's Rows: what several threads write is that module's to say, so a program declares none", k.g, id, src, smap) };
@@ -7820,6 +7845,10 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     if (par) {
         Bool rb = if (p == root + "par.resid") { false } else { dv_diag("E0320", "`" + k.g.ns[id].text + "` writes a list several threads share: only the standard library's lib/par.resid calls it, and a program uses that module's par_rows", k.g, id, src, smap) };
         return op_scan(k, id + 1, nls, src, smap, root, acc || rb);
+    }
+    if (chan || cmsg) {
+        Bool cb = if (p == root + "chan.resid") { false } else { dv_diag("E0321", "`" + k.g.ns[id].text + "` is the runtime's end of a channel: only the standard library's lib/chan.resid calls it, and a program uses that module", k.g, id, src, smap) };
+        return op_scan(k, id + 1, nls, src, smap, root, acc || cb);
     }
     if (gpu) {
         Bool gb = if (p == root + "gpu.resid") { false } else { dv_diag("E0310", "`" + k.g.ns[id].text + "` is the runtime's end of a GPU host: only the standard library's lib/gpu.resid calls it, and a program uses that module", k.g, id, src, smap) };

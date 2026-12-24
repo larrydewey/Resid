@@ -1,0 +1,432 @@
+// Channels between regions (PLAN-channels.md; lib/chan.resid is the only
+// caller). A channel has one sender and one receiver. Each end is a File
+// box with no descriptor (sys.resid): it belongs to one region, moves into
+// a spawn that captures it, and every copy of it is the same box. Two bits
+// of the box's word say which end it is, and word +32 names the channel.
+//
+// The channel's record, on the heap, under its lock but where said:
+//    0 lock            8 capacity         16 messages taken   24 messages sent
+//   32 state: 1 nothing more is sent, 2 nothing more is received, 4 the
+//      sending end is given back, 8 the receiving end is
+//   40 the thread asleep for a message (its sp_ends record, plus 1 when it
+//      counts as blocked), or 0     48 the same for room
+//   56 the sending end's box         64 the receiving end's
+//   72 its stops (below), newest first     80 the next record to free
+//   88 the batch the sender writes into, or 0
+//  128 the messages, two words each: a value's word (a number itself, or
+//      where it lies) and the batch that holds it, or 0
+// A batch is a region on neither thread's stack that holds messages one
+// after another. The sender copies a message in, whole; the receiver
+// copies it out, whole, into its own region: neither ever points into the
+// other's memory, nor a message out of its batch. A batch block:
+//    0..63 the region's record   64 messages not yet taken out   72 all it held
+//   80 set when the sender is done with it   88 the bump after its page's
+//      header, for the rewind   96 set while a copy into it goes on
+// A stop says that one end of a channel was made in a region, or moved into
+// it. The table finds a region's stops by its number, so what a region's
+// end or a wait for it costs follows its own channels, not everybody's:
+//    0 region   8 next stop of the channel   16 next in the table's row
+//   24 channel  32 side   40 bit 0: its region has ended, bit 1: it was
+//      waited for; with both it leaves the table (nothing asks again)
+// It is freed when both ends are given back. An end is given back by a
+// close or when its region ends. Lock order: the table's, then a channel's.
+
+import "abi.resid";
+import "alloc.resid";
+import "ctl.resid";
+import "libc.resid";
+import "map.resid";
+import "malloc.resid";
+import "mem.resid";
+import "region.resid";
+import "sys.resid";
+import "text.resid";
+import "time.resid";
+
+Int ch_most() { return 65536; }
+// The table: {lock, channels alive}, then its rows.
+Int ch_all() { return resid_raw_global("rt_chans", 8208); }
+Int ch_row(Int j) { return ch_all() + 16 + (j & 1023) * 8; }
+
+// Side s: 0 the sending end, 1 the receiving end.
+Int ch_bit(Int s) { return 8 << s; }
+Int ch_sleep(Int c, Int s) { return c + 48 - s * 8; }
+
+// The side a box is an end of, or -1.
+Int ch_side(Int h) {
+    if (h == 0 || ld32(h) != file_tag()) { return 0 - 1; }
+    Int b = (file_meta(h) >> 3) & 3;
+    return if (b == 1) { 0 } else { if (b == 2) { 1 } else { 0 - 1 } };
+}
+
+// The channel of end h as side s of the running region, or 0 once given
+// back. Anything else is no end this region may use.
+Int ch_of(Int h, Int s) {
+    if (ch_side(h) != s) { return rt_abort("not this end of a channel"); }
+    if (file_moved(h)) { return rt_abort("this end of a channel was moved into a spawn region and cannot be used here (spec §19)"); }
+    return ld64(h + 32);
+}
+
+Int ch_box(Int c, Int s) {
+    Int h = xmalloc(40);
+    _ = st32(h, file_tag()) + st32(h + 4, 1) + st64(h + 8, resid_raw_addr("File")) + st64(h + 16, 0 - 1);
+    return st64(h + 24, (file_owner_now() << 8) | ch_bit(s)) * 0 + st64(h + 32, c) * 0 + h;
+}
+
+// A channel with room for cap messages: its sending end.
+@export("resid_chan_new", "ptr(i64)")
+pub Int rt_chan_new(Int cap0) {
+    // Before the first end can move, close or be left behind.
+    _ = sr64(resid_raw_global("rt_chan_hook", 8), resid_raw_fn("ch_hook"));
+    Int cap = clamp(cap0, 1, ch_most());
+    Int c = xmalloc(128 + cap * 16);
+    _ = resid_raw_fill(c, 0, 128) + st64(c + 8, cap);
+    Int tx = ch_box(c, 0);
+    Int rx = ch_box(c, 1);
+    _ = st64(c + 56, tx) + st64(c + 64, rx);
+    Int o = file_owner_now();
+    // The main function's own ends need no stop: it never ends, and nobody
+    // waits for it.
+    Int p0 = if (o != 0) { xmalloc(48) } else { 0 };
+    Int p1 = if (o != 0) { xmalloc(48) } else { 0 };
+    Int g = ch_all();
+    _ = fx_lock(g);
+    _ = resid_raw_fetch_add(g + 8, 1);
+    _ = if (o != 0) { ch_stop(p0, c, 0, o) + ch_stop(p1, c, 1, o) } else { 0 };
+    return fx_unlock(g) * 0 + tx;
+}
+
+// Stop p, for side s of c in region j. The table's lock is held.
+Int ch_stop(Int p, Int c, Int s, Int j) {
+    Int w = ch_row(j);
+    _ = st64(p, j) + st64(p + 8, ld64(c + 72)) + st64(p + 16, ld64(w)) + st64(p + 24, c) + st64(p + 32, s) + st64(p + 40, 0);
+    return st64(c + 72, p) + st64(w, p);
+}
+
+// The receiving end of a channel just made, from its sending end.
+@export("resid_chan_rx", "ptr(ptr)")
+pub Int rt_chan_rx(Int tx) {
+    Int c = ch_of(tx, 0);
+    if (c == 0) { return rt_abort("a channel that was closed"); }
+    return ld64(c + 64);
+}
+
+// ─── Sending and receiving ───────────────────────────────────────────
+
+// 0 the side may go on now, 1 not yet, 2 never again. Under the lock.
+Int ch_ready(Int c, Int s) {
+    Int n = ld64(c + 24) - ld64(c + 16);
+    Int st = ld64(c + 32);
+    if (s == 1) { return if (n > 0) { 0 } else { if ((st & 1) != 0) { 2 } else { 1 } }; }
+    if ((st & 3) != 0) { return 2; }
+    return if (n < ld64(c + 8)) { 0 } else { 1 };
+}
+
+// Whether this end may send now: 0 yes, 1 no room (within ms), 2 closed.
+@export("resid_chan_room", "i64(ptr,i64)")
+pub Int rt_chan_room(Int h, Int ms) {
+    Int c = ch_of(h, 0);
+    if (c == 0) { return 2; }
+    // Only this end moves word 24.
+    Int st = la64(c + 32);
+    if ((st & 3) == 0 && ld64(c + 24) - la64(c + 16) < ld64(c + 8)) { return 0; }
+    Int w = if ((st & 3) != 0) { 2 } else { if (ms <= 0) { 1 } else { ch_wait(c, 0, ch_until(ms)) } };
+    return if (w == 2) { ch_spent(h) } else { w };
+}
+
+// Sends the word v, which lies in batch b or is a number (b 0): 0 sent,
+// else as resid_chan_room.
+@export("resid_chan_send", "i64(ptr,i64,ptr)")
+pub Int rt_chan_send(Int h, Int v, Int b) {
+    Int c = ch_of(h, 0);
+    if (c == 0) { return 2; }
+    _ = fx_lock(c);
+    Int k = ch_ready(c, 0);
+    if (k != 0) { return fx_unlock(c) * 0 + k; }
+    Int n = ld64(c + 24);
+    Int at = ch_slot(c, n);
+    _ = st64(at, v) + st64(at + 8, b);
+    _ = if (b != 0) { st64(b + 64, ld64(b + 64) + 1) + st64(b + 72, ld64(b + 72) + 1) + (if (ch_full(b)) { st64(c + 88, 0) + sr64(b + 80, 1) } else { 0 }) } else { 0 };
+    _ = sr64(c + 24, n + 1);
+    Int e = ch_claim(c, 1);
+    return fx_unlock(c) * 0 + ch_wake(e);
+}
+
+Int ch_slot(Int c, Int n) { return c + 128 + n % ld64(c + 8) * 16; }
+
+// A batch takes no more after three quarters of its page, or once it holds
+// a large buffer: the receiver may take that over only when the sender is
+// done with the batch.
+Bool ch_full(Int b) { return ld64(b + 56) != 0 || ld64(b + 48) > rg_page() * 3 / 4 || ld64(b + 32) != 1; }
+
+// Sends the value whose word lies in arr's word 1: the compiler's helper
+// for its type copies all of it into the channel's batch. An abort in the
+// middle (the budget) leaves the queue as it was, and the batch marked: the
+// next send starts another.
+@export("resid_chan_send_m", "i64(ptr,ptr,ptr)")
+pub Int rt_chan_send_m(Int h, Int helper, Int arr) {
+    Int c = ch_of(h, 0);
+    if (c == 0) { return 2; }
+    Int b = ch_batch(c);
+    _ = ch_copy(helper, arr, b, 0) + st64(b + 96, 0);
+    return rt_chan_send(h, ld64(arr + 8), b);
+}
+
+// The batch the next message goes into, marked: the last one, from its
+// start again when the receiver has taken all of it, or a new one.
+Int ch_batch(Int c) {
+    Int b = ld64(c + 88);
+    if (b != 0 && ld64(b + 96) == 0) {
+        if (la64(b + 64) == 0 && ld64(b + 88) != 0) { _ = st64(b + 16, ld64(b + 88)) + st64(b + 48, 0) + st64(b + 72, 0); }
+        return st64(b + 96, 1) * 0 + b;
+    }
+    _ = if (b != 0) { fx_lock(c) + ch_done(c, b) + fx_unlock(c) } else { 0 };
+    Int n = xmalloc(104);
+    _ = resid_raw_fill(n, 0, 104) + rec_init(n, new_region_id()) + st64(n + 96, 1);
+    // Held by the channel before its first page: an abort loses nothing.
+    _ = st64(c + 88, n);
+    return st64(n + 88, alloc_in(n, 16)) * 0 + n;
+}
+
+// The sender is done with batch b: gone if nothing in it is unread, else
+// the receiver's to free. The channel's lock is held.
+Int ch_done(Int c, Int b) {
+    _ = st64(c + 88, 0);
+    return if (ld64(b + 64) == 0) { ch_drop(b) } else { sr64(b + 80, 1) };
+}
+
+Int ch_drop(Int b) { return sp_drop_region(b) + c_free(b); }
+
+// arr's word 1 moved into region record dst (0: the heap) by helper.
+Int ch_copy(Int helper, Int arr, Int dst, Int from) {
+    _ = rt_fault(9);
+    _ = st64(resid_raw_tls("rg_compact", 8), if (from != 0) { 1 } else { 0 }) + st64(mv_far(), from) + fwd_reset() + st64(mv_fail_word(), 0);
+    _ = resid_raw_call2(helper, arr, mv_out(dst)) * 0 + mv_done(0);
+    _ = st64(resid_raw_tls("rg_compact", 8), 0) + st64(mv_far(), 0) + fwd_reset();
+    return if (mv_failed()) { rt_abort("a message of a type that cannot be sent") } else { 0 };
+}
+
+// Whether a message is here for this end: 0 yes (resid_chan_take gives
+// it), 1 none (within ms), 2 none will come.
+@export("resid_chan_recv", "i64(ptr,i64)")
+pub Int rt_chan_recv(Int h, Int ms) {
+    Int c = ch_of(h, 1);
+    if (c == 0) { return 2; }
+    // Only this end moves word 16. The state is read before the count: a
+    // sender counts its last message before it closes.
+    Bool shut = (la64(c + 32) & 1) != 0;
+    if (la64(c + 24) != ld64(c + 16)) { return 0; }
+    Int w = if (shut) { 2 } else { if (ms <= 0) { 1 } else { ch_wait(c, 1, ch_until(ms)) } };
+    return if (w == 2) { ch_spent(h) } else { w };
+}
+
+// End h found nothing more to do, ever: given back, so a loop in the main
+// function that makes channels and uses them up keeps none. 2.
+@cold
+Int ch_spent(Int h) { return rt_chan_close(h) * 0 + 2; }
+
+// The message resid_chan_recv found: its word, the value copied into the
+// running region by helper (0 for a number). An abort leaves it unread.
+@export("resid_chan_take", "i64(ptr,ptr,ptr)")
+pub Int rt_chan_take(Int h, Int helper, Int arr) {
+    Int c = ch_of(h, 1);
+    Int n = if (c != 0) { ld64(c + 16) } else { 0 };
+    if (c == 0 || la64(c + 24) == n) { return rt_abort("no message to take"); }
+    // The sender writes this slot no more until word 16 passes it.
+    Int at = ch_slot(c, n);
+    Int b = ld64(at + 8);
+    Int v = if (b != 0) { ch_out(b, ld64(at), helper, arr) } else { ld64(at) };
+    _ = fx_lock(c);
+    _ = sr64(c + 16, n + 1);
+    _ = if (b != 0) { ch_took(b) } else { 0 };
+    Int e = ch_claim(c, 0);
+    return fx_unlock(c) * 0 + ch_wake(e) * 0 + v;
+}
+
+// One message of batch b is out. The channel's lock is held.
+Int ch_took(Int b) {
+    _ = sr64(b + 64, ld64(b + 64) - 1);
+    return if (ld64(b + 64) == 0 && ld64(b + 80) != 0) { ch_drop(b) } else { 0 };
+}
+
+// Message v out of batch b. A batch of one message that fills much of it
+// becomes the running region's, pages and all; of any the sender is done
+// with, large buffers change hands uncopied (lg_adopt).
+Int ch_out(Int b, Int v, Int helper, Int arr) {
+    Bool ours = la64(b + 80) != 0;
+    Int d = ag_scope_depth();
+    if (ours && d > 0 && ld64(b + 72) == 1 && ld64(b + 48) > rg_page() / 4) { return region_adopt_detached(b, rec_at(d - 1)) * 0 + v; }
+    _ = st64(arr + 8, v) + ch_copy(helper, arr, if (d > 0) { rec_at(d - 1) } else { 0 }, if (ours) { b } else { 0 });
+    return ld64(arr + 8);
+}
+
+// ─── Waiting ─────────────────────────────────────────────────────────
+// A thread asleep at a channel sleeps on its own word (sp_ends, 112), the
+// one a thread at a join with caches sleeps on, so whoever needs memory
+// wakes it too (ctl.resid, sp_jr). The other end takes its name out of the
+// channel under the lock and bumps the word after. A wait longer than the
+// time a memory waiter waits (sp_stall_ns) counts as blocked (sp_blocked):
+// that waiter would give up before this thread wakes by itself. Whoever
+// takes the name out counts it running again, before it can itself be
+// counted blocked.
+
+Int ch_until(Int ms) { return rt_clock_monotonic_ns() + min(ms, 86400000) * 1000000; }
+
+// Under the lock: the thread asleep on side s is claimed and its word
+// bumped; its word, for ch_wake, or 0. The word is written here, while the
+// thread cannot leave the channel (it takes the lock first): after the
+// lock its record may be gone.
+Int ch_claim(Int c, Int s) {
+    Int w = ld64(ch_sleep(c, s));
+    if (w == 0) { return 0; }
+    _ = st64(ch_sleep(c, s), 0) + (if ((w & 1) != 0) { sp_blocked(0 - 1) } else { 0 });
+    Int a = (w & (0 - 2)) + 112;
+    return resid_raw_fetch_add(a, 1) * 0 + a;
+}
+
+// After the lock: a word whose thread has gone wakes nobody. Always 0 (a
+// futex wake answers how many it woke).
+Int ch_wake(Int a) { return if (a != 0) { futex_wake(a) * 0 } else { 0 }; }
+
+// Until side s may go on, never will, or the clock passes until: ch_ready.
+@cold
+Int ch_wait(Int c, Int s, Int until) {
+    Bool lim = mem_limited();
+    _ = if (lim && sp_jr_wanted()) { mem_caches_back() } else { 0 };
+    Bool held = lim && mem_caches_held();
+    _ = if (held) { join_held(1) + sp_jr_in() } else { 0 };
+    return ch_doze(c, s, until, held);
+}
+
+Int ch_doze(Int c, Int s, Int until, Bool held) {
+    _ = fx_lock(c);
+    _ = ch_claim(c, s);
+    Int r = ch_ready(c, s);
+    Int left = until - rt_clock_monotonic_ns();
+    if (r != 1 || left <= 0) { return fx_unlock(c) * 0 + ch_undoze(held) * 0 + r; }
+    Int e = sp_ends();
+    Bool long = left > sp_stall_ns();
+    _ = if (long) { sp_blocked(1) } else { 0 };
+    _ = st64(ch_sleep(c, s), e | (if (long) { 1 } else { 0 }));
+    // Read before the lock is let go: a wake after it changes the word.
+    Int g = resid_raw_fetch_add(e + 112, 0) & 4294967295;
+    _ = fx_unlock(c);
+    Bool give = held && (sp_jr_wanted() || sp_jr_asked());
+    _ = if (give) { mem_caches_back() * 0 + ch_undoze(true) } else { 0 };
+    Int ts = resid_raw_tls("rt_chan_ts", 16);
+    _ = st64(ts, left / 1000000000) + st64(ts + 8, left % 1000000000);
+    _ = if (rt_fault_on(8)) { fault_nap() } else { 0 };
+    _ = resid_raw_syscall(202, e + 112, 128, g, ts, 0, 0);   // FUTEX_WAIT_PRIVATE while the word is g, timed
+    return ch_doze(c, s, until, held && !give);
+}
+
+Int ch_undoze(Bool held) { return if (held) { sp_jr_out() + join_held(0) } else { 0 }; }
+
+// ─── Closing ─────────────────────────────────────────────────────────
+
+// Side s will do no more (bit 1 or 2); with gone, its end is given back
+// too. True when both are, and the record is the caller's to free. The
+// table's lock is held.
+Bool ch_shut(Int c, Int s, Bool gone) {
+    _ = fx_lock(c);
+    Int st = ld64(c + 32) | (1 << s) | (if (gone) { 4 << s } else { 0 });
+    _ = sr64(c + 32, st);
+    // Both sides may be asleep: a wait that a parent's join ends is the
+    // other side's.
+    Int e0 = ch_claim(c, 0);
+    Int e1 = ch_claim(c, 1);
+    _ = if (gone) { st64(ld64(c + 56 + s * 8) + 32, 0) } else { 0 };
+    // Nobody will read what is still in the queue, or write more to it.
+    _ = if (gone && s == 1) { ch_empty(c, ld64(c + 16)) } else { 0 };
+    _ = if (gone && s == 0 && ld64(c + 88) != 0) { ch_done(c, ld64(c + 88)) } else { 0 };
+    _ = fx_unlock(c) + ch_wake(e0) + ch_wake(e1);
+    return (st & 12) == 12;
+}
+
+Int ch_empty(Int c, Int n) {
+    if (n == ld64(c + 24)) { return st64(c + 16, n); }
+    Int b = ld64(ch_slot(c, n) + 8);
+    return (if (b != 0) { ch_took(b) } else { 0 }) + ch_empty(c, n + 1);
+}
+
+// The records from c on, and their stops. The table's lock is held.
+Int ch_free(Int c) {
+    if (c == 0) { return 0; }
+    Int n = ld64(c + 80);
+    _ = ch_stops_free(ld64(c + 72)) + resid_raw_fetch_add(ch_all() + 8, 0 - 1) * 0 + c_free(c);
+    return ch_free(n);
+}
+
+Int ch_stops_free(Int p) {
+    if (p == 0) { return 0; }
+    Int n = ld64(p + 8);
+    _ = (if (ld64(p + 40) != 3) { ch_unrow(ch_row(ld64(p)), p) } else { 0 }) + c_free(p);
+    return ch_stops_free(n);
+}
+
+// Stop p out of its row; w is where the walk finds the next one.
+Int ch_unrow(Int w, Int p) {
+    if (ld64(w) == p) { return st64(w, ld64(p + 16)); }
+    return ch_unrow(ld64(w) + 16, p);
+}
+
+@export("resid_chan_close", "i8(ptr)")
+pub Int rt_chan_close(Int h) {
+    Int s = ch_side(h);
+    if (s < 0) { return rt_abort("not an end of a channel"); }
+    Int c = ch_of(h, s);
+    if (c == 0) { return 0; }
+    _ = fx_lock(ch_all());
+    _ = if (ch_shut(c, s, true)) { ch_free(c) } else { 0 };
+    return fx_unlock(ch_all()) * 0 + 1;
+}
+
+// What the rest of the runtime tells channels, through a word set by the
+// first one (so ctl.resid and sys.resid do not import this file):
+//   (h, j)  j > 0: end h moves into region j, before the box says so
+//   (0, j)  region j ended, or was refused its start: its ends are given back
+//   (1, j)  this thread waits for region j to end: its ends whose other
+//           half moved into j, or through it, will do no more
+pub Int ch_hook(Int h, Int j) {
+    if (h > 1) { return ch_moves(h, j); }
+    Int g = ch_all();
+    // The channels that concern this thread were counted before it got here.
+    if (la64(g + 8) == 0) { return 0; }
+    _ = fx_lock(g);
+    Int o = if (h == 0) { j } else { file_owner_now() };
+    return ch_free(ch_each(ch_row(j), j, o, h, 0)) * 0 + fx_unlock(g);
+}
+
+Int ch_moves(Int h, Int j) {
+    Int s = ch_side(h);
+    Int c = ld64(h + 32);
+    if (s < 0 || c == 0) { return 0; }
+    Int p = xmalloc(48);
+    _ = fx_lock(ch_all());
+    return ch_stop(p, c, s, j) + fx_unlock(ch_all());
+}
+
+// Region j's stops, from the one w holds on. It ended (h 0): the ends it
+// owns are given back. This thread waits for it (h 1): this thread's end
+// is shut where the other half went through j. The records to free after,
+// linked by word 80, after those in f: freeing one here would take stops
+// out from under the walk.
+Int ch_each(Int w, Int j, Int o, Int h, Int f) {
+    Int p = ld64(w);
+    if (p == 0) { return f; }
+    if (ld64(p) != j) { return ch_each(p + 16, j, o, h, f); }
+    Int c = ld64(p + 24);
+    Int s = if (h == 0) { ld64(p + 32) } else { 1 - ld64(p + 32) };
+    // A sending end is of no more use once shut; a receiving end may still
+    // have messages to read.
+    Bool d = ch_mine(c, s, o) && ch_shut(c, s, h == 0 || s == 0);
+    _ = if (d) { st64(c + 80, f) } else { 0 };
+    Int m = ld64(p + 40) | (1 << h);
+    _ = st64(p + 40, m);
+    _ = if (m == 3) { st64(w, ld64(p + 16)) } else { 0 };
+    return ch_each(if (m == 3) { w } else { p + 16 }, j, o, h, if (d) { c } else { f });
+}
+
+Bool ch_mine(Int c, Int s, Int o) {
+    return (ld64(c + 32) & (4 << s)) == 0 && (file_meta(ld64(c + 56 + s * 8)) >> 8) == o;
+}

@@ -1820,6 +1820,8 @@ GT lw_mcall(LW w, Int id, List(Str) env, GT c) {
     if (m == "len") { return lw_rt1(base, "i64", "@resid_list_len(ptr " + base.val + ")", "Int"); }
     if (m == "with" && is_list_fixed(base.ty)) { return lw_fixed_with(w, id, base, env); }
     if (m == "with" && ty_is(strip_owned_cg(base.ty), "List(")) { return lw_list_with(w, id, base, env); }
+    if (m == "resid_chan_put") { return lw_chan_put(w, id, base, env); }
+    if (m == "resid_chan_take") { return lw_chan_take(w, id, base, env); }
     if (m == "resid_par_pin" || m == "resid_par_done") {
         GT ra = lw_run_int(w, lw_kid(w, id, 1), env, base);
         if (ra.err != "") { return ra; }
@@ -6380,6 +6382,65 @@ ListBuf(Str) lw_cap_move_lines(LW w, List(Str) tys, List(Str) ids, Map(Str, Int)
     return lw_cap_move_lines(w, tys, ids, used, i + 1, lw_push_all(acc, one, 0));
 }
 
+// A message put into a channel (lib/chan.resid; runtime/rt/chan.resid). A
+// number or Bool goes as a word. Anything else is staged as a spawn's
+// capture is, one word in an array, and moved by a helper of its own (its
+// type's move, or its bytes) into the message's region, which the runtime
+// makes. A type with no move cannot be sent.
+GT lw_chan_put(LW w, Int id, GT base, List(Str) env) {
+    Str ty = elem_type(strip_owned_cg(base.ty));
+    GT h = lw_marg_as(w, id, 0, "File", env, base);
+    if (h.err != "") { return h; }
+    GT v = lw_marg_as(w, id, 1, ty, env, h);
+    if (v.err != "") { return v; }
+    Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, ty);
+    Bool wide = !is_fixed_type(bt) && cap_block(bt) > 0;
+    Str arr = f"%t{v.tmp + 1}";
+    // The frame holds a wide integer until it is copied: the heap block a
+    // capture stages it in would never be freed.
+    Str sl = f"%t{v.tmp + 2}";
+    List(Str) st = if (wide) {
+        [sl + " = alloca " + ll_ty(bt) + ", align 8", "store " + ll_ty(bt) + " " + v.val + ", ptr " + sl + ", align 8", f"%t{v.tmp + 3} = ptrtoint ptr " + sl + " to i64", f"%t{v.tmp + 4} = getelementptr i64, ptr " + arr + ", i64 1", f"store i64 %t{v.tmp + 3}, ptr %t{v.tmp + 4}"]
+    } else { clos_store_lines([v.val], [bt], 1, 0, arr, v.tmp + 2, nil_list()) };
+    GT s = lw_step(v, "", "Int", v.lines.concat([arr + " = alloca [2 x i64], align 8"]).concat(st), v.tmp + 5);
+    if (!is_fixed_type(bt) && !wide && ll_ty(bt) != "ptr") {
+        Str g = f"%t{s.tmp + 1}";
+        Str x = f"%t{s.tmp + 2}";
+        GT s2 = lw_step(s, "", "Int", s.lines.concat([g + " = getelementptr i64, ptr " + arr + ", i64 1", x + " = load i64, ptr " + g]), s.tmp + 2);
+        return lw_rt1(s2, "i64", "@resid_chan_send(ptr " + h.val + ", i64 " + x + ", ptr null)", "Int");
+    }
+    GT s3 = lw_chan_mover(w, id, ty, s);
+    if (s3.err != "") { return s3; }
+    return lw_rt1(s3, "i64", "@resid_chan_send_m(ptr " + h.val + ", ptr " + s3.val + ", ptr " + arr + ")", "Int");
+}
+
+// The helper that copies a message of type ty, whose word is an array's
+// word 1, by the move context it is given: its name in .val.
+GT lw_chan_mover(LW w, Int id, Str ty, GT s) {
+    Map(Str, Int) all = {"m": 1};
+    List(Str) body = lw_cap_move_lines(w, [ty], ["m"], all, 0, ListBuf()).finish();
+    if (body.len() == 0 || str_contains(body[0], "@resid_spawn_caps_fail")) { return gt_err("E0322: a message of type " + ty + " cannot be sent: the compiler cannot move a value of this type between regions", s); }
+    Str hn = f"@chm{w.g.ns[id].sp + 5 - w.base}.{id}";
+    Str hl = str_join([f"define internal ptr {hn}(ptr %arr, ptr %c) " + "{", "entry:"].concat(body).concat(["ret ptr null", "}"]), "\n");
+    return GT {.pos = s.pos, .val = hn, .ty = s.ty, .cnt = s.cnt, .err = "", .glines = s.glines.concat([hl]), .lines = s.lines, .tmp = s.tmp, .lbl = s.lbl, .tail = false};
+}
+
+// The message resid_chan_recv found, from its word.
+GT lw_chan_take(LW w, Int id, GT base, List(Str) env) {
+    Str ty = elem_type(strip_owned_cg(base.ty));
+    GT h = lw_marg_as(w, id, 0, "File", env, base);
+    if (h.err != "") { return h; }
+    Str bt = ct_base_of(w.fs.ctn, w.fs.ctb, ty);
+    Bool num = !is_fixed_type(bt) && cap_block(bt) == 0 && ll_ty(bt) != "ptr";
+    Str arr = f"%t{h.tmp + 1}";
+    GT m = if (num) { h } else { lw_chan_mover(w, id, ty, lw_step(h, "", "Int", h.lines.concat([arr + " = alloca [2 x i64], align 8"]), h.tmp + 1)) };
+    if (m.err != "") { return m; }
+    GT r = lw_rt1(m, "i64", "@resid_chan_take(ptr " + h.val + (if (num) { ", ptr null, ptr null)" } else { ", ptr " + m.val + ", ptr " + arr + ")" }), "Int");
+    Str x = f"%t{r.tmp + 1}";
+    List(Str) ls = cap_word_lines(bt, r.val, x);
+    return lw_step(r, if (ls.len() == 0) { r.val } else { x }, ty, r.lines.concat(ls), r.tmp + 1);
+}
+
 Map(Str, Int) lw_nowords() { Map(Str, Int) m = {}; return m; }
 
 // Every identifier-like word in node id's subtree, from each node's text
@@ -10020,11 +10081,17 @@ List(Str) lr_alias_texts(Funcs fs, List(Str) ns, Int i, List(Str) acc) {
     return lr_alias_texts(fs, ns, i + 1, acc.concat([t]));
 }
 
-// The names in ns that are tokens of the text and not yet seen.
+// The names in ns that are tokens of the text and not yet seen. A generic
+// type's instance is named whole (`Held(Int)`) and is no one token: any
+// instance of a generic the text names counts, a few too many at worst.
+// Before, a File in a generic record did not move into the spawn that
+// captured it, and the region's use of it failed (spawn_move_generic).
 List(Str) lr_named_in(List(Str) ns, List(Str) toks, List(Str) seen, Int i, List(Str) acc) {
     if (i >= ns.len()) { return acc; }
     Str n = ns[i];
-    Bool add = toks.contains(n) && !seen.contains(n) && !acc.contains(n);
+    Int br = str_find_char(n, 40, 0);
+    Str head = if (br > 0) { str_slice(n, 0, br) } else { n };
+    Bool add = toks.contains(head) && !seen.contains(n) && !acc.contains(n);
     return lr_named_in(ns, toks, seen, i + 1, if (add) { acc.concat([n]) } else { acc });
 }
 

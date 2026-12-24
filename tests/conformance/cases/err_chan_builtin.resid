@@ -1,0 +1,2 @@
+import "chan.resid";
+@requires(channel) Int main() { File h = resid_chan_new(1); return 0; }

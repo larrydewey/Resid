@@ -10,8 +10,8 @@ import re
 import sys
 
 # An unlock may be fx_unlock's: then fx_unlock holds the release.
-RELEASE = ["shm_unlock", "fdq_unlock", "orphan_unlock", "ch_unlock", "tr_unlock", "in_unlock", "fx_unlock"]
-ACQUIRE = ["futex_wait0", "futex_wait_zero", "sp_join_wait", "pool_park", "tm_raw_wait"]
+RELEASE = ["shm_unlock", "fdq_unlock", "orphan_unlock", "ch_unlock", "tr_unlock", "in_unlock", "fx_unlock", "rt_chan_send"]
+ACQUIRE = ["futex_wait0", "futex_wait_zero", "sp_join_wait", "pool_park", "tm_raw_wait", "rt_chan_recv"]
 
 text = open(sys.argv[1]).read()
 bodies = {}

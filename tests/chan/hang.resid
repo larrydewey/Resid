@@ -1,0 +1,155 @@
+// Random trees of two to six regions joined by channels, each end sending,
+// receiving, giving up, aborting or simply ending in an order of its own.
+// No program here waits in a circle of its own making, so a long wait that
+// runs out is a hang: the channel missed a wake, or an ending was not told.
+//
+//   hang SEED ROUNDS [own]
+//                       own: each round in a region of its own, whose end
+//                       gives back the ends it left open (main's never are,
+//                       before the program ends), and whose abort is its own
+//                       prints the rounds run and what they did; exit 1 on
+//                       a hang, a lost or repeated message, or a wrong end
+import "../../lib/chan.resid";
+
+// A message with parts of its own, so each has a region to lose or leak.
+type Note = { Int n; Str text; List(Int) more; };
+Note note(Int i) { return Note { .n = i, .text = f"note {i}", .more = [i, i * 2, i * 3] }; }
+Bool is_note(Note x, Int i) { return x.n == i && x.text == f"note {i}" && x.more[2] == i * 3; }
+
+Int long_ms() { return 20000; }
+
+Int next(Int r) { return (r * 1103515245 + 12345) % 2147483648; }
+Int pick(Int r, Int n) { return r / 65536 % n; }
+
+// What one end did: hang, wrong are failures; got and put are counts.
+type Did = { Int hang; Int wrong; Int got; Int put; };
+Did none() { return Did { .hang = 0, .wrong = 0, .got = 0, .put = 0 }; }
+Did both(Did a, Did b) { return Did { .hang = a.hang + b.hang, .wrong = a.wrong + b.wrong, .got = a.got + b.got, .put = a.put + b.put }; }
+Did hung(Did d) { return Did { .hang = d.hang + 1, .wrong = d.wrong, .got = d.got, .put = d.put }; }
+Did wrong(Did d) { return Did { .hang = d.hang, .wrong = d.wrong + 1, .got = d.got, .put = d.put }; }
+
+// Reads until closed, or until a random stop. Messages come in order: v
+// counts from 0.
+@requires(channel)
+Did drain(Rx(Note) r, Int seed, Bool stops, Int v, Did d) {
+    if (stops && pick(seed, 24) == 0) { return d; }
+    return match (recv(r, long_ms())) {
+        Got(x) => if (is_note(x, v)) { drain(r, next(seed), stops, v + 1, Did { .hang = d.hang, .wrong = d.wrong, .got = d.got + 1, .put = d.put }) } else { wrong(d) },
+        Empty => hung(d),
+        Closed => d
+    };
+}
+
+// Sends up to n; a stop closes, or just ends.
+@requires(channel)
+Did fill_up(Tx(Note) t, Int seed, Int i, Int n, Did d) {
+    if (i == n) { return if (pick(seed, 2) == 0 && !close(t)) { wrong(d) } else { d }; }
+    return match (send_within(t, note(i), long_ms())) {
+        Sent => fill_up(t, next(seed), i + 1, n, Did { .hang = d.hang, .wrong = d.wrong, .got = d.got, .put = d.put + 1 }),
+        Full(_) => hung(d),
+        Gone(x) => if (is_note(x, i)) { d } else { wrong(d) }
+    };
+}
+
+Int fall(Int seed) {
+    List(Int) l = [seed];
+    return if (pick(seed, 12) == 0) { l[1 + pick(seed, 3)] } else { 0 };
+}
+
+// A region with one end of each of two channels, perhaps passing one on to
+// a region of its own.
+@requires(channel)
+Did worker(Rx(Note) r, Tx(Note) t, Int seed) {
+    Int k = pick(seed, 6);
+    Int s = next(seed);
+    if (k == 0) { return both(drain(r, s, true, 0, none()), fill_up(t, next(s), 0, pick(s, 40), none())); }
+    if (k == 1) { return both(fill_up(t, s, 0, pick(s, 40), none()), drain(r, next(s), false, 0, none())); }
+    if (k == 2) { return gives_rx(r, t, s); }
+    if (k == 3) { return gives_tx(r, t, s); }
+    if (k == 4) { return both(none(), Did { .hang = 0, .wrong = 0, .got = 0, .put = fall(s * 12) }); }
+    Did a = fill_up(t, s, 0, pick(s, 10), none());
+    return if (fall(s) == 0) { both(a, drain(r, next(s), true, 0, none())) } else { a };
+}
+
+@requires(channel)
+Did gives_rx(Rx(Note) r, Tx(Note) t, Int s) {
+    Result(Did, RegionError) j = spawn (channel) { return drain(r, s, false, 0, none()); };
+    Did a = fill_up(t, next(s), 0, pick(s, 40), none());
+    return match (j) { Ok(b) => both(a, b), Err(_) => a };
+}
+
+@requires(channel)
+Did gives_tx(Rx(Note) r, Tx(Note) t, Int s) {
+    Result(Did, RegionError) j = spawn (channel) { return deeper(t, s); };
+    Did a = drain(r, next(s), pick(s, 2) == 0, 0, none());
+    return match (j) { Ok(b) => both(a, b), Err(_) => a };
+}
+
+@requires(channel)
+Did deeper(Tx(Note) t, Int s) {
+    Result(Did, RegionError) j = spawn (channel) { return fill_up(t, s, 0, pick(s, 30), none()); };
+    if (fall(next(s)) != 0) { return none(); }
+    return match (j) { Ok(b) => b, Err(_) => none() };
+}
+
+type Peer = { Tx(Note) t; Rx(Note) r; };
+
+// The top's part with one region: never a wait to send, as the region may
+// be waiting to send to it.
+@requires(channel)
+Did mine(Peer p, Int seed, Int i, Int v, Did d) {
+    Int k = pick(seed, 12);
+    if (k == 0) { return d; }
+    if (k == 1) { return if (close(p.t)) { drain(p.r, seed, true, v, d) } else { d }; }
+    if (k < 6) {
+        Bool ok = match (send(p.t, note(i))) { Sent => true, Full(_) => false, Gone(_) => false };
+        return mine(p, next(seed), if (ok) { i + 1 } else { i }, v, d);
+    }
+    return match (poll(p.r)) {
+        Got(x) => if (is_note(x, v)) { mine(p, next(seed), i, v + 1, d) } else { wrong(d) },
+        Empty => mine(p, next(seed), i, v, d),
+        Closed => d
+    };
+}
+
+// Region after region; each is waited for when its step returns, so the
+// waits come in the reverse order, with every channel above still open.
+@requires(channel)
+Did tree(Int n, Int seed) {
+    if (n == 0) { return none(); }
+    Ends(Note) down = chan(1 + pick(seed, 8));
+    Ends(Note) up = chan(1 + pick(next(seed), 8));
+    Rx(Note) dr = down.rx;
+    Tx(Note) ut = up.tx;
+    Peer p = Peer { .t = down.tx, .r = up.rx };
+    Int s = next(next(seed));
+    Result(Did, RegionError) j = spawn (channel) { return worker(dr, ut, s); };
+    Bool late = pick(s, 2) == 0;
+    Did a = if (late) { tree(n - 1, next(s) + n) } else { none() };
+    Did b = mine(p, next(s), 0, 0, a);
+    Did c = if (late) { b } else { both(b, tree(n - 1, next(s) + n)) };
+    return match (j) { Ok(w) => both(c, w), Err(_) => c };
+}
+
+@requires(channel)
+Did apart(Int n, Int seed) {
+    Result(Did, RegionError) j = spawn (channel) { return tree(n, seed); };
+    return match (j) { Ok(d) => d, Err(_) => none() };
+}
+
+@requires(channel)
+Did rounds(Int i, Int n, Int seed, Bool own, Did d) {
+    if (i == n) { return d; }
+    Int t = 1 + (seed + i) % 5;
+    Int s = (seed + i) * 7919 % 2147483648;
+    return rounds(i + 1, n, seed, own, both(d, if (own) { apart(t, s) } else { tree(t, s) }));
+}
+
+@requires(args, channel)
+Int main() {
+    Int seed = str_parse_int(args.get(1));
+    Int n = str_parse_int(args.get(2));
+    Did d = rounds(0, n, seed, args.count() > 3 && args.get(3) == "own", none());
+    println(f"rounds {n}: {d.got} received, {d.put} sent, {d.hang} hung, {d.wrong} wrong");
+    return if (d.hang + d.wrong == 0 && d.got > 0) { 0 } else { 1 };
+}

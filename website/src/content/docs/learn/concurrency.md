@@ -144,3 +144,64 @@ Int main() {
   a few operations, a plain loop over the whole column is faster.
 - Pick a piece that takes tens of microseconds, often a few thousand rows.
   Threads start only when enough work is left after the first piece.
+
+## A region that keeps talking
+
+A region gives one value, when it ends. A channel lets it take requests and
+give answers all the while, so a loop that must not wait can leave slow work
+to it:
+
+```resid
+import "chan.resid";
+
+@requires(channel)
+Int serve(Rx(Int) asked, Tx(Str) answers, Int n) {
+    Int more = match (recv(asked, 1000)) {
+        Got(x) => match (send_within(answers, f"{x} squared is {x * x}", 1000)) { Sent => 1, Full(_) => 0 - 1, Gone(_) => 0 - 1 },
+        Empty => 0,
+        Closed => 0 - 1
+    };
+    if (more < 0) { return n; }
+    return serve(asked, answers, n + more);
+}
+
+@requires(channel)
+Int main() {
+    Ends(Int) q = chan(8);
+    Ends(Str) r = chan(8);
+    Rx(Int) asked = q.rx;
+    Tx(Str) answers = r.tx;
+    Result(Int, RegionError) job = spawn (channel) { return serve(asked, answers, 0); };
+
+    _ = send(q.tx, 12);
+    _ = send(q.tx, 5);
+    println(match (recv(r.rx, 1000)) { Got(s) => s, Empty => "nothing yet", Closed => "closed" });
+    println(match (recv(r.rx, 1000)) { Got(s) => s, Empty => "nothing yet", Closed => "closed" });
+    _ = close(q.tx);
+    println(match (job) { Ok(n) => f"{n} served", Err(_) => "the region failed" });
+    return 0;
+}
+```
+
+```text title="Output"
+12 squared is 144
+5 squared is 25
+2 served
+```
+
+- `send` and `poll` answer at once. `send_within` and `recv` wait, up to the
+  milliseconds you give. When the channel is full, or the other end is gone,
+  you get your message back.
+- Each end belongs to one region, like an open file. Give the ends names of
+  their own before the spawn, as above: a region that says `q.rx` takes the
+  whole pair.
+- A message is a copy, so the two sides share nothing. It can be any value
+  except one that holds an open file, an end, a closure or a secret.
+- An end closes when its region ends. Before a function waits for a region,
+  its own ends to that region close, so the region sees `Closed` and can
+  finish. `main` never ends: close what you stop using.
+- Write the loop's call to itself as a statement of its own, as in `serve`.
+  Inside a returned `match` or `if` it is an ordinary call, and everything
+  each step made is kept until the last one returns.
+
+`examples/loader.resid` reads files this way for a loop that never waits.

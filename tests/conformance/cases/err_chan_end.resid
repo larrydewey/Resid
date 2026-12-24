@@ -1,0 +1,2 @@
+import "chan.resid";
+@requires(channel) Int main() { Ends(Rx(Int)) e = chan(1); Ends(Int) f = chan(1); _ = send(e.tx, f.rx); return 0; }

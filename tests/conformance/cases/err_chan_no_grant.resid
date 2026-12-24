@@ -1,0 +1,2 @@
+import "chan.resid";
+Int main() { Ends(Int) e = chan(1); return 0; }
