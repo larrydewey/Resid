@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ownership differential fuzzing: tests/own/fuzz.sh [-c COMPILER] [-j | -J | -r] [-p] FROM TO
+# Ownership differential fuzzing: tests/own/fuzz.sh [-c COMPILER] [-j | -J | -r | -l] [-p] FROM TO
 # Each seed's program (tests/own/gen.py; -j: tests/own/genjobs.py, which mixes
 # spawn regions with in-place updates; -J: the same without the spawns) is built three ways: with
 # --no-ownership --no-reuse (every update copies: the reference), with
@@ -10,6 +10,7 @@
 # element, and the reference is the same program with lists of Int.
 # -r (tests/own/genpar.py): records of columns through par_rows; the
 # reference runs on one thread, the others on 1 to 4 by the seed.
+# -l (tests/own/genrows.py): loops over the rows of records of columns.
 # Prints each disagreeing seed and a summary.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -17,11 +18,12 @@ COMPILER="$ROOT/build/boot/stage2.bin"
 GEN="gen.py"
 GENARG=""
 PACKED=""
-while getopts "c:jJrp" opt; do
+while getopts "c:jJrlp" opt; do
     case "$opt" in
         j) GEN="genjobs.py" ;;
         J) GEN="genjobs.py"; GENARG="--no-spawn" ;;
         r) GEN="genpar.py" ;;
+        l) GEN="genrows.py" ;;
         p) PACKED="--packed" ;;
         c) COMPILER="$(realpath "$OPTARG")" ;;
         *) exit 2 ;;

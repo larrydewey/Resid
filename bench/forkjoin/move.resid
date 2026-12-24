@@ -1,0 +1,80 @@
+// The work of pieces.c in Resid: six Float(32) columns, a light and a heavy
+// step, as a plain loop over the whole columns and as par_rows, at many
+// sizes. Microseconds a turn, the middle of the turns' times.
+// RESID_PAR_THREADS sets the threads; without it par_rows chooses.
+import "../../lib/par.resid";
+
+type Body = { List(Float(32)) x; List(Float(32)) y; List(Float(32)) z; List(Float(32)) vx; List(Float(32)) vy; List(Float(32)) vz; };
+
+Float(32) f(Float v) { return (Float(32))v; }
+
+Body light(Body b, Float(32) dt, Int i) {
+    if (i >= b.x.len()) { return b; }
+    Float(32) vy = b.vy[i] - f(0.163);
+    Float(32) y = b.y[i] + vy * dt;
+    Bool low = y < f(0.0);
+    return light(Body { .x = b.x.with(i, b.x[i] + b.vx[i] * dt), .y = b.y.with(i, if (low) { f(0.0) } else { y }), .z = b.z.with(i, b.z[i] + b.vz[i] * dt),
+        .vx = b.vx, .vy = b.vy.with(i, if (low) { f(0.0) } else { vy }), .vz = b.vz }, dt, i + 1);
+}
+
+Float(32) near(Float(32) d, Float(32) q, Int k) { return if (k <= 0) { d } else { near(f(0.5) * (d + q / d), q, k - 1) }; }
+
+Body heavy(Body b, Float(32) dt, Int i) {
+    if (i >= b.x.len()) { return b; }
+    Float(32) x = b.x[i];
+    Float(32) z = b.z[i];
+    Float(32) q = x * x + z * z + f(1.0);
+    Float(32) d = near(q, q, 8);
+    Float(32) vx = b.vx[i] - x / d;
+    Float(32) vz = b.vz[i] - z / d;
+    Float(32) vy = b.vy[i] - f(0.163);
+    Float(32) y = b.y[i] + vy * dt;
+    Bool low = y < f(0.0);
+    return heavy(Body { .x = b.x.with(i, x + vx * dt), .y = b.y.with(i, if (low) { f(0.0) } else { y }), .z = b.z.with(i, z + vz * dt),
+        .vx = b.vx.with(i, vx), .vy = b.vy.with(i, if (low) { f(0.0) } else { vy }), .vz = b.vz.with(i, vz) }, dt, i + 1);
+}
+
+Piece(Body, Int) lights(Float(32) dt, Int lo, Body b) { return Piece { .rows = light(b, dt, 0), .out = lo }; }
+Piece(Body, Int) heavies(Float(32) dt, Int lo, Body b) { return Piece { .rows = heavy(b, dt, 0), .out = lo }; }
+
+List(Float(32)) fresh(Int n, Int c, Int i, ListBuf(Float(32)) acc) { return if (i >= n) { acc.finish() } else { fresh(n, c, i + 1, acc.push(f((Float)(i * 7 % 1000) * 0.01 * (Float)c))) }; }
+List(Float(32)) column(Int n, Int c) { ListBuf(Float(32)) b = ListBuf(); return fresh(n, c, 0, b); }
+
+type Run = { Body b; List(Int) ns; };
+
+Body turn(Body b, Int kind, Int size) {
+    if (kind == 0) { return light(b, f(0.016), 0); }
+    if (kind == 1) { return heavy(b, f(0.016), 0); }
+    if (kind == 2) {
+        Swept(Body, Int) s = par_rows(b, f(0.016), size, lights);
+        return s.rows;
+    }
+    Swept(Body, Int) s = par_rows(b, f(0.016), size, heavies);
+    return s.rows;
+}
+
+@requires(clock(readonly))
+Run turns(Body b, Int kind, Int size, Int k, List(Int) ns) {
+    if (k <= 0) { return Run { .b = b, .ns = ns }; }
+    Int t0 = clock.monotonic_ns();
+    Body c = turn(b, kind, size);
+    Int t1 = clock.monotonic_ns();
+    return turns(c, kind, size, k - 1, ns.concat([t1 - t0]));
+}
+
+@requires(clock(readonly))
+Str told(Int rows, Int kind, Int size) {
+    Int k = if (rows > 500000) { 60 } else { 300 };
+    Run r = turns(Body { .x = column(rows, 1), .y = column(rows, 2), .z = column(rows, 3), .vx = column(rows, 4), .vy = column(rows, 5), .vz = column(rows, 6) }, kind, size, k, []);
+    List(Int) s = sort(r.ns);
+    Int m = s[k / 2];
+    return f"{m / 1000}.{m % 1000 / 100}";
+}
+
+@requires(clock(readonly))
+Int main() {
+    for (Int rows in [64, 256, 1000, 4000, 10000, 30000, 100000, 1000000]) {
+        println(f"{rows} rows  light: loop {told(rows, 0, 0)} rows {told(rows, 2, 1024)}  heavy: loop {told(rows, 1, 0)} rows {told(rows, 3, 1024)}");
+    }
+    return 0;
+}

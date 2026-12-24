@@ -7683,7 +7683,10 @@ List(Str) pke_test(Str c, Str t, Str reg, Int k) {
 
 // bytes: 0 no access seen yet, 1 word slots, else the packed entries it is
 // accessed through (pke_of).
-type OL = { Str reg; Bool ok; Bool wrote; Bool borrow; Map(Str, Int) fam; Int n; Int bytes; };
+// home: "" for a list that is itself a parameter; else the record parameter
+// whose field at byte off holds it (Lists in a record, below). use: some
+// line reads, measures or updates it as a list.
+type OL = { Str reg; Bool ok; Bool wrote; Bool borrow; Map(Str, Int) fam; Int n; Int bytes; Str home; Int off; Bool use; };
 
 // pre: the function before loop regions (the analysis), ls: after.
 List(Str) ol_apply(List(Str) pre, List(Str) ls, List(Str) tyl) {
@@ -7694,7 +7697,8 @@ List(Str) ol_apply(List(Str) pre, List(Str) ls, List(Str) tyl) {
     // Every walker below takes a head phi's first incoming as the entry's.
     if (b0 <= h0 + 1 || ol_phi_labels(pre[h0 + 1])[0] != "entry" || ol_phi_labels(ls[h + 1])[0] != "entry") { return ls; }
     List(OL) e0 = [];
-    List(OL) vs = ol_lists(pre, h0 + 1, h0 + 1, b0, tyl, e0);
+    List(OL) vs0 = ol_lists(pre, h0 + 1, h0 + 1, b0, tyl, e0);
+    List(OL) vs = if (olf_moved(ls, 0)) { vs0 } else { olf_records(pre, h0 + 1, h0 + 1, b0, tyl, vs0) };
     if (!ol_any_wrote(vs, 0)) { return ls; }
     ORF r = orf_analyze(pre, h0, b0, ol_fams(vs, 0, "", {"%none": -1}));
     // Header reloads alone do not pay for a second copy of the loop (it
@@ -7732,7 +7736,7 @@ List(OL) ol_lists(List(Str) f, Int i, Int h1, Int b, List(Str) tyl, List(OL) acc
     Bool lst = j >= 0 && j < tyl.len() && ty_is(tyl[j], "List(") && str_starts_with(l, reg + " = phi ptr ");
     if (!lst) { return ol_lists(f, i + 1, h1, b, tyl, acc); }
     Map(Str, Int) m0 = {};
-    OL v0 = ol_grow(f, b, OL {.reg = reg, .ok = true, .wrote = false, .borrow = false, .fam = m0.insert(reg, 1), .n = 1, .bytes = 0}, 0);
+    OL v0 = ol_grow(f, b, OL {.reg = reg, .ok = true, .wrote = false, .borrow = false, .fam = m0.insert(reg, 1), .n = 1, .bytes = 0, .home = "", .off = 0, .use = false}, 0);
     OL v1 = ol_check(f, b, v0);
     Bool ok = v1.ok && ol_heads_ok(f, h1, b, v1);
     return ol_lists(f, i + 1, h1, b, tyl, if (ok) { acc.concat([v1]) } else { acc });
@@ -7796,7 +7800,7 @@ OL ol_grow1(List(Str) f, Int i, OL v) {
     Str l = f[i];
     Str d = ol_dst(l);
     Bool add = d != "" && !v.fam.contains(d) && ol_joins(ol_rhs(l), v.fam);
-    OL v2 = if (add) { OL {.reg = v.reg, .ok = v.ok, .wrote = v.wrote, .borrow = v.borrow, .fam = v.fam.insert(d, 1), .n = v.n + 1, .bytes = v.bytes} } else { v };
+    OL v2 = if (add) { OL {.reg = v.reg, .ok = v.ok, .wrote = v.wrote, .borrow = v.borrow, .fam = v.fam.insert(d, 1), .n = v.n + 1, .bytes = v.bytes, .home = v.home, .off = v.off, .use = v.use} } else { v };
     return ol_grow1(f, i + 1, v2);
 }
 
@@ -7844,15 +7848,21 @@ OL ol_check(List(Str) f, Int i, OL v) {
         Bool ok = v.fam.contains(d) && ol_all_in(ol_phi_vals(rhs), 0, v.fam);
         return ol_check(f, i + 1, if (ok) { v } else { ol_bad(v) });
     }
+    // A rebuild's test whether a field keeps its pointer (olf_reuse_ok).
+    if (v.home != "" && str_starts_with(rhs, "icmp eq ptr ")) { return ol_check(f, i + 1, v); }
     if (k != 1) { return ol_bad(v); }
+    // Put back into the record field it came from, or into the record a
+    // block that returns is making.
+    if (str_starts_with(l, "store ptr ")) { return ol_check(f, i + 1, if (ol_store_home(l, v.fam) || (ol_store_of(l, v.fam) && ol_then_ret(f, i + 1))) { v } else { ol_bad(v) }); }
+    if (v.home != "" && v.fam.contains(d) && str_starts_with(rhs, "load ptr, ptr ")) { return ol_check(f, i + 1, v); }
     if (str_starts_with(l, "ret ptr ") && v.fam.contains(str_slice(l, 8, str_len(l)))) { return ol_check(f, i + 1, v); }
     Str m = ol_first_arg(rhs);
     if (d == "" || m == "" || !v.fam.contains(m)) { return ol_bad(v); }
     Str a = "(ptr " + m + ", ";
-    Bool rd = str_starts_with(rhs, "call ptr @resid_list_get" + a) || rhs == "call i64 @resid_list_len(ptr " + m + ")" || str_starts_with(rhs, "call i64 @resid_list_elems" + a) || str_starts_with(rhs, "call ptr @resid_list_rec_at" + a);
+    Bool rd = str_starts_with(rhs, "call ptr @resid_list_get" + a) || str_starts_with(rhs, "call ptr @resid_list_get_v" + a) || rhs == "call i64 @resid_list_len(ptr " + m + ")" || str_starts_with(rhs, "call i64 @resid_list_elems" + a) || str_starts_with(rhs, "call ptr @resid_list_rec_at" + a);
     Bool wr = str_starts_with(rhs, "call ptr @resid_list_set_w" + a + "i8 1, ") || str_starts_with(rhs, "call ptr @resid_list_set_rec" + a + "i8 1, ");
     Bool bw = str_starts_with(rhs, "call ptr @resid_list_rec_borrow" + a) || str_starts_with(rhs, "call ptr @resid_list_set_rec_wb" + a) || str_starts_with(rhs, "call ptr @resid_list_set_rec_wbf" + a);
-    Bool brd = pke_call(rhs, "get", a);
+    Bool brd = pke_call(rhs, "get", a) || pke_call(rhs, "get_v", a);
     Bool bwr = pke_call(rhs, "set", a + "i8 1, ");
     if (!rd && !wr && !bw && !brd && !bwr) { return ol_bad(v); }
     // A list is accessed as packed elements or as words, never both (the
@@ -7860,11 +7870,244 @@ OL ol_check(List(Str) f, Int i, OL v) {
     Bool ln = rhs == "call i64 @resid_list_len(ptr " + m + ")";
     Int bk = if (ln) { v.bytes } else { if (brd || bwr) { pke_of(rhs) } else { 1 } };
     if (v.bytes != 0 && bk != v.bytes) { return ol_bad(v); }
-    OL v2 = OL {.reg = v.reg, .ok = true, .wrote = v.wrote || wr || bwr || str_contains(rhs, "_wb(") || str_contains(rhs, "_wbf("), .borrow = v.borrow || bw, .fam = v.fam, .n = v.n, .bytes = bk};
+    OL v2 = OL {.reg = v.reg, .ok = true, .wrote = v.wrote || wr || bwr || str_contains(rhs, "_wb(") || str_contains(rhs, "_wbf("), .borrow = v.borrow || bw, .fam = v.fam, .n = v.n, .bytes = bk, .home = v.home, .off = v.off, .use = true};
     return ol_check(f, i + 1, v2);
 }
 
-OL ol_bad(OL v) { return OL {.reg = v.reg, .ok = false, .wrote = v.wrote, .borrow = v.borrow, .fam = v.fam, .n = v.n, .bytes = v.bytes}; }
+OL ol_bad(OL v) { return OL {.reg = v.reg, .ok = false, .wrote = v.wrote, .borrow = v.borrow, .fam = v.fam, .n = v.n, .bytes = v.bytes, .home = v.home, .off = v.off, .use = v.use}; }
+
+// `store ptr M, ptr A, align 8` of a member: [M, A], else [].
+List(Str) ol_store_parts(Str l) {
+    if (!str_starts_with(l, "store ptr %") || !str_ends_with(l, ", align 8")) { return []; }
+    List(Str) p = str_split(str_slice(l, 10, str_len(l) - 9), ", ptr ");
+    return if (p.len() == 2) { p } else { [] };
+}
+
+Bool ol_store_of(Str l, Map(Str, Int) fam) {
+    List(Str) p = ol_store_parts(l);
+    return p.len() == 2 && fam.contains(p[0]) && !fam.contains(p[1]);
+}
+
+// A member stored at an address of its own field ("=A" in fam).
+Bool ol_store_home(Str l, Map(Str, Int) fam) {
+    List(Str) p = ol_store_parts(l);
+    return p.len() == 2 && fam.contains(p[0]) && fam.contains("=" + p[1]) && (fam.get(p[0]) else { 0 }) == (fam.get("=" + p[1]) else { 0 });
+}
+
+// Whether the block of line i ends in a return.
+Bool ol_then_ret(List(Str) f, Int i) {
+    if (i >= f.len()) { return false; }
+    Str l = f[i];
+    if (str_starts_with(l, "ret ")) { return true; }
+    if (str_starts_with(l, "br ") || str_starts_with(l, "switch ") || l == "unreachable" || str_ends_with(l, ":")) { return false; }
+    return ol_then_ret(f, i + 1);
+}
+
+// ─── Lists in a record ─────────────────────────────────────────────────
+// A loop over a record of columns, rebuilt in place each step, loads each
+// column's list from the record and stores it back. Such a field is a list
+// of the copy like a parameter is: its members are what is loaded from the
+// field and what updates of those give, and storing one back into the same
+// field stores the pointer that is there, since an update in the copy is in
+// place. It holds only while nothing else can write the field, so the
+// record is used in no other way than through constant fields, passed back
+// as itself and returned. The guard loads the field once.
+
+// The record itself moves in this loop: its lists may too, so none is held.
+Bool olf_moved(List(Str) ls, Int i) {
+    if (i >= ls.len()) { return false; }
+    return str_contains(ls[i], "@resid_loop_own_move(") || olf_moved(ls, i + 1);
+}
+
+List(OL) olf_records(List(Str) f, Int i, Int h1, Int b, List(Str) tyl, List(OL) acc) {
+    if (i >= b) { return acc; }
+    Str l = f[i];
+    Str reg = str_slice(l, 0, str_find_char(l, 32, 0));
+    Int j = str_parse_int(str_slice(reg, 2, str_len(reg)));
+    Bool rec = j >= 0 && j < tyl.len() && !ty_is(tyl[j], "List(") && str_starts_with(l, reg + " = phi ptr ");
+    if (!rec) { return olf_records(f, i + 1, h1, b, tyl, acc); }
+    Map(Str, Int) m0 = {};
+    Map(Str, Str) m1 = {};
+    Map(Str, Int) same = olf_same(f, b, m0.insert(reg, 0));
+    Map(Str, Int) at = olf_addrs(f, b, same, m0);
+    Bool ok = at.keys().len() > 0 && olf_heads_ok(f, h1, b, reg, same, at) && olf_uses_ok(f, b, same, at);
+    // The record's own name is the address of its first field.
+    Map(Str, Int) adr = olf_plus(same.keys(), 0, at);
+    List(OL) fl = if (ok) { olf_fields(f, h1, b, reg, adr, olf_offs(f, b, adr, []), 0, []) } else { [] };
+    Bool re = fl.len() > 0 && olf_reuse_ok(f, b, orf_defs(f, b, m1), olf_held(fl, 0, m0));
+    return olf_records(f, i + 1, h1, b, tyl, if (re) { acc.concat(fl) } else { acc });
+}
+
+Map(Str, Int) olf_plus(List(Str) ks, Int i, Map(Str, Int) at) {
+    return if (i >= ks.len()) { at } else { olf_plus(ks, i + 1, at.insert(ks[i], 0)) };
+}
+
+// Each member -> its field's offset.
+Map(Str, Int) olf_held(List(OL) fl, Int i, Map(Str, Int) acc) {
+    return if (i >= fl.len()) { acc } else { olf_held(fl, i + 1, olf_held1(fl[i].fam.keys(), 0, fl[i].off, acc)) };
+}
+
+Map(Str, Int) olf_held1(List(Str) ks, Int i, Int off, Map(Str, Int) acc) {
+    return if (i >= ks.len()) { acc } else { olf_held1(ks, i + 1, off, acc.insert(ks[i], off)) };
+}
+
+// `call ptr @resid_rec_reuse_ny(ptr P, i64 S, i8 Z)`, the rebuild of a
+// record known to be unique, is P when Z says that every pointer field
+// keeps its pointer. Each such rebuild's Z must be known true in the copy:
+// two members of one field compared, as members are one pointer there.
+Bool olf_reuse_ok(List(Str) f, Int i, Map(Str, Str) defs, Map(Str, Int) held) {
+    if (i >= f.len()) { return true; }
+    Str rhs = ol_rhs(f[i]);
+    if (str_starts_with(rhs, olf_ny()) && !olf_kept(vl_after(rhs, ", i8 "), defs, held)) { return false; }
+    return olf_reuse_ok(f, i + 1, defs, held);
+}
+
+Str olf_ny() { return "call ptr @resid_rec_reuse_ny(ptr "; }
+
+Bool olf_kept(Str z, Map(Str, Str) defs, Map(Str, Int) held) {
+    Str r = defs.get(str_slice(z, 0, str_len(z) - 1)) else { "" };
+    if (!str_starts_with(r, "zext i1 ") || !str_ends_with(r, " to i8")) { return false; }
+    return olf_eq(str_slice(r, 8, str_len(r) - 6), defs, held);
+}
+
+Bool olf_eq(Str c, Map(Str, Str) defs, Map(Str, Int) held) {
+    Str r = defs.get(c) else { "" };
+    if (str_starts_with(r, "and i1 ")) {
+        List(Str) ab = str_split(str_slice(r, 7, str_len(r)), ", ");
+        return ab.len() == 2 && olf_eq(ab[0], defs, held) && olf_eq(ab[1], defs, held);
+    }
+    if (!str_starts_with(r, "icmp eq ptr ")) { return false; }
+    List(Str) xy = str_split(str_slice(r, 12, str_len(r)), ", ");
+    return xy.len() == 2 && held.contains(xy[0]) && held.contains(xy[1]) && (held.get(xy[0]) else { 0 }) == (held.get(xy[1]) else { 0 });
+}
+
+// `getelementptr i8, ptr B, i64 K` with B in m and K a literal: K, else -1.
+Int olf_gep(Str rhs, Map(Str, Int) m) {
+    Str pre = "getelementptr i8, ptr ";
+    if (!str_starts_with(rhs, pre)) { return -1; }
+    List(Str) p = str_split(str_slice(rhs, str_len(pre), str_len(rhs)), ", i64 ");
+    if (p.len() != 2 || !m.contains(p[0]) || !orf_lit(p[1])) { return -1; }
+    return str_parse_int(p[1]);
+}
+
+// The record under another name: `getelementptr i8, ptr P, i64 0` that is
+// itself passed back or taken further (a field's address is not), or its
+// rebuild (olf_reuse_ok).
+Map(Str, Int) olf_same(List(Str) f, Int i, Map(Str, Int) m) {
+    if (i >= f.len()) { return m; }
+    Str d = ol_dst(f[i]);
+    Bool add = d != "" && ((olf_gep(ol_rhs(f[i]), m) == 0 && !olf_accessed(f, i + 1, d)) || olf_rebuild(ol_rhs(f[i]), m));
+    return olf_same(f, i + 1, if (add) { m.insert(d, 0) } else { m });
+}
+
+Bool olf_rebuild(Str rhs, Map(Str, Int) m) { return str_starts_with(rhs, olf_ny()) && m.contains(ol_first_arg(rhs)); }
+
+// Whether d is the address of a load or store.
+Bool olf_accessed(List(Str) f, Int i, Str d) {
+    if (i >= f.len()) { return false; }
+    Str l = f[i];
+    if (str_contains(l, "ptr " + d + ", align ") && (str_starts_with(l, "store ") || str_starts_with(ol_rhs(l), "load "))) { return true; }
+    return olf_accessed(f, i + 1, d);
+}
+
+// Each field address -> its byte offset.
+Map(Str, Int) olf_addrs(List(Str) f, Int i, Map(Str, Int) same, Map(Str, Int) acc) {
+    if (i >= f.len()) { return acc; }
+    Str d = ol_dst(f[i]);
+    Int k = if (d != "" && !same.contains(d)) { olf_gep(ol_rhs(f[i]), same) } else { -1 };
+    return olf_addrs(f, i + 1, same, if (k >= 0) { acc.insert(d, k) } else { acc });
+}
+
+// The record's own head phi comes back as itself, and no other takes it.
+Bool olf_heads_ok(List(Str) f, Int i, Int b, Str reg, Map(Str, Int) same, Map(Str, Int) at) {
+    if (i >= b) { return true; }
+    Str l = f[i];
+    List(Str) ins = ol_phi_vals(l);
+    Bool ok = if (str_starts_with(l, reg + " = ")) { ol_all_in(ins, 1, same) } else { !ol_some_in(ins, 0, same) && !ol_some_in(ins, 0, at) };
+    return ok && olf_heads_ok(f, i + 1, b, reg, same, at);
+}
+
+// Every line naming the record makes a field's address or returns it, and
+// every line naming an address loads or stores through it, 8 bytes apart
+// from any other.
+Bool olf_uses_ok(List(Str) f, Int i, Map(Str, Int) same, Map(Str, Int) at) {
+    if (i >= f.len()) { return true; }
+    Str l = f[i];
+    if (!str_contains(l, "%")) { return olf_uses_ok(f, i + 1, same, at); }
+    List(Str) rs = ol_regs(l, 0, str_len(l), []);
+    Str d = ol_dst(l);
+    Str rhs = ol_rhs(l);
+    Int ks = ol_count_in(rs, 0, same) - (if (d != "" && same.contains(d)) { 1 } else { 0 });
+    Int ka = ol_count_in(rs, 0, at) - (if (d != "" && at.contains(d)) { 1 } else { 0 });
+    if (ks == 0 && ka == 0) { return olf_uses_ok(f, i + 1, same, at); }
+    if (ks + ka != 1) { return false; }
+    Str last = rs[rs.len() - 1];
+    Bool ok = if (ks == 1) { olf_gep(rhs, same) >= 0 || olf_rebuild(rhs, same) || rhs == "load ptr, ptr " + last + ", align 8" || (str_starts_with(l, "ret ptr ") && same.contains(last)) } else {
+        str_ends_with(l, "ptr " + last + ", align 8") && at.contains(last) && (at.get(last) else { 1 }) % 8 == 0 && (str_starts_with(l, "store ") || str_starts_with(rhs, "load ")) };
+    return ok && olf_uses_ok(f, i + 1, same, at);
+}
+
+// The offsets a pointer is loaded from.
+List(Int) olf_offs(List(Str) f, Int i, Map(Str, Int) at, List(Int) acc) {
+    if (i >= f.len()) { return acc; }
+    Int k = olf_load(f[i], at);
+    return olf_offs(f, i + 1, at, if (k >= 0 && !olf_has(acc, 0, k)) { acc.concat([k]) } else { acc });
+}
+
+Bool olf_has(List(Int) xs, Int i, Int k) { return i < xs.len() && (xs[i] == k || olf_has(xs, i + 1, k)); }
+
+// The offset a line loads a pointer from, else -1.
+Int olf_load(Str l, Map(Str, Int) at) {
+    Str rhs = ol_rhs(l);
+    if (ol_dst(l) == "" || !str_starts_with(rhs, "load ptr, ptr ") || !str_ends_with(rhs, ", align 8")) { return -1; }
+    return at.get(str_slice(rhs, 14, str_len(rhs) - 9)) else { -1 };
+}
+
+List(OL) olf_fields(List(Str) f, Int h1, Int b, Str home, Map(Str, Int) at, List(Int) offs, Int i, List(OL) acc) {
+    if (i >= offs.len()) { return acc; }
+    Int off = offs[i];
+    Map(Str, Int) m0 = {};
+    Map(Str, Int) fam = olf_loads(f, b, at, off, olf_homes(at.keys(), 0, at, off, m0));
+    Str reg = "%ol.f" + str_slice(home, 2, str_len(home)) + f".{off}";
+    OL v0 = ol_grow(f, b, OL {.reg = reg, .ok = true, .wrote = false, .borrow = false, .fam = fam, .n = fam.len(), .bytes = 0, .home = home, .off = off, .use = false}, 0);
+    OL v1 = ol_check(f, b, v0);
+    Bool ok = v1.ok && ol_heads_ok(f, h1, b, v1) && olf_stores_ok(f, b, at, off, v1.fam);
+    return olf_fields(f, h1, b, home, at, offs, i + 1, if (ok) { acc.concat([v1]) } else { acc });
+}
+
+// "=A" for each address A of the field at off, "@A" for each of any field.
+Map(Str, Int) olf_homes(List(Str) ks, Int i, Map(Str, Int) at, Int off, Map(Str, Int) acc) {
+    if (i >= ks.len()) { return acc; }
+    return olf_homes(ks, i + 1, at, off, if ((at.get(ks[i]) else { -1 }) == off) { acc.insert("=" + ks[i], 1).insert("@" + ks[i], 1) } else { acc.insert("@" + ks[i], 1) });
+}
+
+Map(Str, Int) olf_loads(List(Str) f, Int i, Map(Str, Int) at, Int off, Map(Str, Int) acc) {
+    if (i >= f.len()) { return acc; }
+    return olf_loads(f, i + 1, at, off, if (olf_load(f[i], at) == off) { acc.insert(ol_dst(f[i]), 1) } else { acc });
+}
+
+// Nothing but a member is stored in the field, and nothing but a pointer
+// is read from it.
+Bool olf_stores_ok(List(Str) f, Int i, Map(Str, Int) at, Int off, Map(Str, Int) fam) {
+    if (i >= f.len()) { return true; }
+    Str l = f[i];
+    Bool acc = str_starts_with(l, "store ") || str_starts_with(ol_rhs(l), "load ");
+    List(Str) rs = if (acc) { ol_regs(l, 0, str_len(l), []) } else { [] };
+    Bool here = rs.len() > 0 && (at.get(rs[rs.len() - 1]) else { -1 }) == off;
+    if (here && !ol_store_home(l, fam) && olf_load(l, at) != off) { return false; }
+    return olf_stores_ok(f, i + 1, at, off, fam);
+}
+
+// Whether p names a record whose fields the copy holds.
+Bool olf_field_of(Map(Str, Int) fam, Str p) { return fam.contains("@" + p); }
+
+// The guard's loads of the fields.
+List(Str) olf_guard(List(OL) vs, Int k, List(Str) acc) {
+    if (k >= vs.len()) { return acc; }
+    OL v = vs[k];
+    if (v.home == "") { return olf_guard(vs, k + 1, acc); }
+    return olf_guard(vs, k + 1, acc.concat([v.reg + ".a = getelementptr i8, ptr " + v.home + f", i64 {v.off}", v.reg + " = load ptr, ptr " + v.reg + ".a, align 8"]));
+}
 
 // ─── The copy ──────────────────────────────────────────────────────────
 
@@ -7877,7 +8120,7 @@ List(Str) ol_emit(List(Str) ls, Int h, Int b, List(OL) vs, ORF r) {
     List(Str) phis = ls[h + 1..b];
     List(Str) rk = ol_region_edges(ls, ol_phi_labels(phis[0]), 1, []);
     List(Str) slow_phis = ol_slow_phis(phis, 0, rk, ds, []);
-    List(Str) guard = ol_tests(vs, 0, []).concat(ol_counts(vs, 0, [])).concat(r.lines).concat(ol_and(ol_conds(vs.len(), 0, []).concat(r.conds), 1, ""));
+    List(Str) guard = olf_guard(vs, 0, []).concat(ol_tests(vs, 0, [])).concat(ol_counts(vs, 0, [])).concat(r.lines).concat(ol_and(ol_conds(vs, 0, []).concat(r.conds), 1, ""));
     List(Str) pre = ol_pre(vs, 0, []);
     List(Str) fast_phis = ol_fast_phis(phis, 0, ds, []);
     ListBuf(Str) o0 = ol_push(ls, 0, h + 1, ListBuf());
@@ -7885,7 +8128,7 @@ List(Str) ol_emit(List(Str) ls, Int h, Int b, List(OL) vs, ORF r) {
     ListBuf(Str) o2 = ol_slow(ls, b, o1);
     ListBuf(Str) o3 = ol_push(["tco.head.ol:"].concat(fast_phis), 0, -1, o2);
     Map(Str, Int) fam = ol_fams(vs, 0, ".ol", {"%none": -1});
-    return ol_direct(ol_fast(ls, b, ds, fam, rk, r, "", o3).finish(), 0);
+    return ol_direct(ol_fast(ls, b, vs, ds, fam, rk, r, "", o3).finish(), 0);
 }
 
 ListBuf(Str) ol_push(List(Str) xs, Int i, Int e, ListBuf(Str) acc) {
@@ -7991,6 +8234,7 @@ Str ol_fast_ins(List(Str) vals, List(Str) labs, Int j, Map(Str, Int) ds, Str acc
 // each other flat (-1 or -2); %ol.cK.
 List(Str) ol_tests(List(OL) vs, Int k, List(Str) acc) {
     if (k >= vs.len()) { return acc; }
+    if (ol_plain(vs[k])) { return ol_tests(vs, k + 1, acc); }
     OL v = vs[k];
     Str w = f"%ol.w{k}";
     Str hd = f"%ol.h{k}";
@@ -8009,13 +8253,17 @@ Str ol_elems(Str n) { return "%ol.e" + str_slice(n, 5, str_len(n)); }
 // Each list's count, %ol.nK (the copy's too).
 List(Str) ol_counts(List(OL) vs, Int k, List(Str) acc) {
     if (k >= vs.len()) { return acc; }
+    if (ol_plain(vs[k])) { return ol_counts(vs, k + 1, acc); }
     return ol_counts(vs, k + 1, acc.concat([f"%ol.n{k} = load i64, ptr " + vs[k].reg, f"%ol.e{k}.p = getelementptr i8, ptr " + vs[k].reg + ", i64 12", f"%ol.e{k}.r = load i32, ptr %ol.e{k}.p", f"%ol.e{k}.m = and i32 %ol.e{k}.r, 2147483647", f"%ol.e{k} = zext i32 %ol.e{k}.m to i64"]));
 }
 
-List(Str) ol_conds(Int n, Int k, List(Str) acc) {
-    if (k >= n) { return acc; }
-    return ol_conds(n, k + 1, acc.concat([f"%ol.c{k}"]));
+List(Str) ol_conds(List(OL) vs, Int k, List(Str) acc) {
+    if (k >= vs.len()) { return acc; }
+    return ol_conds(vs, k + 1, if (ol_plain(vs[k])) { acc } else { acc.concat([f"%ol.c{k}"]) });
 }
+
+// A record's field no line of the loop uses as a list, which it may not be.
+Bool ol_plain(OL v) { return v.home != "" && !v.use; }
 
 // The conditions and-ed, then the branch.
 List(Str) ol_and(List(Str) cs, Int i, Str acc) {
@@ -8028,6 +8276,7 @@ List(Str) ol_and(List(Str) cs, Int i, Str acc) {
 // The root, read once: %ol.sK the first slot.
 List(Str) ol_pre(List(OL) vs, Int k, List(Str) acc) {
     if (k >= vs.len()) { return acc; }
+    if (ol_plain(vs[k])) { return ol_pre(vs, k + 1, acc); }
     Str r = vs[k].reg;
     List(Str) ls = [f"%ol.q{k} = getelementptr i8, ptr " + r + ", i64 16", f"%ol.r{k} = load ptr, ptr %ol.q{k}", f"%ol.s{k} = getelementptr i8, ptr %ol.r{k}, i64 24"];
     return ol_pre(vs, k + 1, acc.concat(ls));
@@ -8043,23 +8292,23 @@ ListBuf(Str) ol_slow(List(Str) ls, Int i, ListBuf(Str) acc) {
 
 // The copy, renamed, with the members' accesses on the registers read at
 // the guard. `cur` is the block being copied.
-ListBuf(Str) ol_fast(List(Str) ls, Int i, Map(Str, Int) ds, Map(Str, Int) fam, List(Str) rk, ORF rf, Str cur, ListBuf(Str) acc) {
+ListBuf(Str) ol_fast(List(Str) ls, Int i, List(OL) vs, Map(Str, Int) ds, Map(Str, Int) fam, List(Str) rk, ORF rf, Str cur, ListBuf(Str) acc) {
     if (i >= ls.len()) { return acc; }
     Str l = ls[i];
     Bool lab = str_ends_with(l, ":") && !str_contains(l, " ");
-    if (lab) { return ol_fast(ls, i + 1, ds, fam, rk, rf, str_slice(l, 0, str_len(l) - 1), acc.push(str_slice(l, 0, str_len(l) - 1) + ".ol:")); }
+    if (lab) { return ol_fast(ls, i + 1, vs, ds, fam, rk, rf, str_slice(l, 0, str_len(l) - 1), acc.push(str_slice(l, 0, str_len(l) - 1) + ".ol:")); }
     // An overflow check the range facts prove.
     Str ock = "call void @resid_overflow_check(i8 ";
-    if (str_starts_with(l, ock) && rf.zs.contains(str_slice(l, str_len(ock), str_len(l) - 1))) { return ol_fast(ls, i + 1, ds, fam, rk, rf, cur, acc); }
+    if (str_starts_with(l, ock) && rf.zs.contains(str_slice(l, str_len(ock), str_len(l) - 1))) { return ol_fast(ls, i + 1, vs, ds, fam, rk, rf, cur, acc); }
     Str r = ol_ren(l, ds);
     // A compaction in the copy goes back to the checked head; its join
     // keeps only the edge that did not compact.
     Bool comp = str_ends_with(cur, ".c") && rk.contains(str_slice(cur, 0, str_len(cur) - 2));
-    if (comp && str_starts_with(l, "br label %")) { return ol_fast(ls, i + 1, ds, fam, rk, rf, cur, acc.push("br label %tco.head")); }
+    if (comp && str_starts_with(l, "br label %")) { return ol_fast(ls, i + 1, vs, ds, fam, rk, rf, cur, acc.push("br label %tco.head")); }
     Bool join = str_ends_with(cur, ".k") && rk.contains(str_slice(cur, 0, str_len(cur) - 2));
-    if (join && str_contains(r, " = phi ")) { return ol_fast(ls, i + 1, ds, fam, rk, rf, cur, acc.push(ol_drop_in(r, "%" + str_slice(cur, 0, str_len(cur) - 2) + ".c.ol"))); }
+    if (join && str_contains(r, " = phi ")) { return ol_fast(ls, i + 1, vs, ds, fam, rk, rf, cur, acc.push(ol_drop_in(r, "%" + str_slice(cur, 0, str_len(cur) - 2) + ".c.ol"))); }
     Str d0 = ol_dst(l);
-    return ol_fast(ls, i + 1, ds, fam, rk, rf, cur, ol_push(ol_op(r, fam, d0 != "" && rf.inb.contains(d0)), 0, -1, acc));
+    return ol_fast(ls, i + 1, vs, ds, fam, rk, rf, cur, ol_push(ol_op(r, vs, fam, d0 != "" && rf.inb.contains(d0)), 0, -1, acc));
 }
 
 // A phi without its incoming edge from label `lab`.
@@ -8078,8 +8327,8 @@ Str ol_drop_at(List(Str) parts, Int k, Str lab, Str acc, Bool first) {
 
 // One renamed line of the copy, its member access rewritten (inb: its
 // index is proven in bounds, so no check).
-List(Str) ol_op(Str l, Map(Str, Int) fam, Bool inb) {
-    List(Str) xs = ol_op0(l, fam);
+List(Str) ol_op(Str l, List(OL) vs, Map(Str, Int) fam, Bool inb) {
+    List(Str) xs = ol_op0(l, vs, fam);
     return if (inb) { ol_no_check(xs, 0, []) } else { xs };
 }
 
@@ -8088,9 +8337,13 @@ List(Str) ol_no_check(List(Str) xs, Int i, List(Str) acc) {
     return ol_no_check(xs, i + 1, if (str_starts_with(xs[i], "call void @resid_ol_check(")) { acc } else { acc.concat([xs[i]]) });
 }
 
-List(Str) ol_op0(Str l, Map(Str, Int) fam) {
+List(Str) ol_op0(Str l, List(OL) vs, Map(Str, Int) fam) {
+    // A record's field: what the guard loaded, and it stays there.
+    if (ol_store_home(l, fam)) { return []; }
     Str d = ol_dst(l);
     Str rhs = ol_rhs(l);
+    if (str_starts_with(rhs, olf_ny()) && olf_field_of(fam, ol_first_arg(rhs))) { return [d + " = getelementptr i8, ptr " + ol_first_arg(rhs) + ", i64 0"]; }
+    if (fam.contains(d) && str_starts_with(rhs, "load ptr, ptr ")) { return [d + " = getelementptr i8, ptr " + vs[fam.get(d) else { 0 }].reg + ", i64 0"]; }
     Str m = ol_first_arg(rhs);
     if (d == "" || m == "" || !fam.contains(m)) { return [l]; }
     Int k = fam.get(m) else { 0 };
@@ -8100,11 +8353,11 @@ List(Str) ol_op0(Str l, Map(Str, Int) fam) {
     Str alias = d + " = getelementptr i8, ptr " + m + ", i64 0";
     if (str_starts_with(rhs, "call i64 @resid_list_len(")) { return [d + " = add i64 " + n + ", 0"]; }
     if (str_starts_with(rhs, "call i64 @resid_list_elems(")) { return [d + " = add i64 " + ol_elems(n) + ", 0"]; }
-    if (str_starts_with(rhs, "call ptr @resid_list_get(") && a.len() == 2) {
+    if ((str_starts_with(rhs, "call ptr @resid_list_get(") && a.len() == 2) || (str_starts_with(rhs, "call ptr @resid_list_get_v(") && a.len() == 4)) {
         return ["call void @resid_ol_check(" + a[1] + ", i64 " + n + ")", d + ".a = getelementptr i64, ptr " + s + ", " + a[1], d + " = load ptr, ptr " + d + ".a"];
     }
     Int pk = pke_of(rhs);
-    if (pke_call(rhs, "get", "(") && a.len() == 2) {
+    if ((pke_call(rhs, "get", "(") && a.len() == 2) || (pke_call(rhs, "get_v", "(") && a.len() == 4)) {
         return ["call void @resid_ol_check(" + a[1] + ", i64 " + n + ")", pke_at(d, pk, s, a[1])].concat(pke_load(d, pk));
     }
     if (pke_call(rhs, "set", "(") && a.len() == 4) {
@@ -8783,7 +9036,8 @@ Str orf_index(Str rhs, Map(Str, Int) fam) {
     Str m = ol_first_arg(rhs);
     if (m == "" || !fam.contains(m)) { return ""; }
     List(Str) a = ol_args(rhs);
-    Str t = if ((str_starts_with(rhs, "call ptr @resid_list_get(") || pke_call(rhs, "get", "(")) && a.len() == 2) { a[1] } else {
+    Bool rd = ((str_starts_with(rhs, "call ptr @resid_list_get(") || pke_call(rhs, "get", "(")) && a.len() == 2) || ((str_starts_with(rhs, "call ptr @resid_list_get_v(") || pke_call(rhs, "get_v", "(")) && a.len() == 4);
+    Str t = if (rd) { a[1] } else {
         if ((str_starts_with(rhs, "call ptr @resid_list_set_w(") && a.len() == 4) || (pke_call(rhs, "set", "(") && a.len() == 4) || (str_starts_with(rhs, "call ptr @resid_list_set_rec(") && a.len() == 5)) { a[2] } else {
             if ((str_starts_with(rhs, "call ptr @resid_list_rec_at(") && a.len() == 3) || (str_starts_with(rhs, "call ptr @resid_list_rec_borrow(") && a.len() == 4)) { a[1] } else { "" } } };
     return if (str_starts_with(t, "i64 ")) { str_slice(t, 4, str_len(t)) } else { "" };
@@ -8932,10 +9186,10 @@ Int orf_count(List(Str) xs, Int i, Str x) {
     return (if (xs[i] == x) { 1 } else { 0 }) + orf_count(xs, i + 1, x);
 }
 
-// Block `lab` is a single return.
+// Block `lab` returns.
 Bool orf_ret_block(List(Str) f, Str lab) {
     Int at = lw_find_line(f, lab + ":", 0);
-    return at >= 0 && at + 1 < f.len() && str_starts_with(f[at + 1], "ret ");
+    return at >= 0 && ol_then_ret(f, at + 1);
 }
 
 ORF orf_add(ORF r, List(Str) lines, Str cond) {
@@ -14448,7 +14702,7 @@ pub List(Str) rz_module_x(List(Str) ls, List(Str) extra) {
     Map(Str, Int) defs = rz_defs(an, 0, e0);
     Map(Str, Int) self0 = rz_self(an, 0, defs, e0);
     Map(Str, Int) alloc = rz_fix(an, defs, self0, 0);
-    List(Str) l2 = rz_walk(ls, alloc, 0, ListBuf()).finish();
+    List(Str) l2 = rz_walk(ls, defs, alloc, 0, ListBuf()).finish();
     // The functions that may start a spawn (a call through a pointer may,
     // in a program that spawns at all).
     RZP sp = rz_spawners(an, defs);
@@ -14748,13 +15002,37 @@ Bool rz_calls_alloc(List(Str) ls, Int i, Int e, Map(Str, Int) defs, Map(Str, Int
     return rz_calls_alloc(ls, i + 1, e, defs, alloc);
 }
 
-ListBuf(Str) rz_walk(List(Str) ls, Map(Str, Int) alloc, Int i, ListBuf(Str) acc) {
+// Whether all lines [i, e) allocate is the record an exit of the tail loop
+// returns: a record made in the block that then leaves the loop's region.
+// The steps make no garbage, so the region would hold nothing else.
+Bool rz_exit_only(List(Str) ls, Int i, Int e, Map(Str, Int) defs, Map(Str, Int) alloc) {
+    if (i >= e) { return true; }
+    Str f = rz_callee(ls[i]);
+    Bool a = f == "*" || (f != "" && if (defs.contains(f)) { alloc.contains(f) && !rz_region_call(f, ls[i]) } else { !rz_rt_free(f, ls[i]) });
+    if (a && !(f == "resid_gmalloc" && rz_then_exit(ls, i + 1, e))) { return false; }
+    return rz_exit_only(ls, i + 1, e, defs, alloc);
+}
+
+// Whether the block of line i leaves the tail loop's region.
+Bool rz_then_exit(List(Str) ls, Int i, Int e) {
+    if (i >= e) { return false; }
+    Str l = ls[i];
+    if (str_contains(l, " = call ptr @resid_loop_exit(i64 %lml, ")) { return true; }
+    if (str_starts_with(l, "br ") || str_starts_with(l, "switch ") || str_starts_with(l, "ret ") || l == "unreachable" || str_ends_with(l, ":")) { return false; }
+    return rz_then_exit(ls, i + 1, e);
+}
+
+ListBuf(Str) rz_walk(List(Str) ls, Map(Str, Int) defs, Map(Str, Int) alloc, Int i, ListBuf(Str) acc) {
     if (i >= ls.len()) { return acc; }
     Str l = ls[i];
-    if (!str_starts_with(l, "define ") || str_contains(l, "\n")) { return rz_walk(ls, alloc, i + 1, acc.push(l)); }
+    if (!str_starts_with(l, "define ") || str_contains(l, "\n")) { return rz_walk(ls, defs, alloc, i + 1, acc.push(l)); }
     Int e = vl_fn_end(ls, i + 1);
-    Bool free = !alloc.contains(rz_name(l));
-    return rz_walk(ls, alloc, e, rz_fn(ls, i, e, free, [], acc));
+    Bool free = !alloc.contains(rz_name(l)) || rz_exit_only(ls, i + 1, e, defs, alloc);
+    // The unchecked copy of a list loop may allocate nothing where the
+    // checked loop does: its steps make no garbage, so nothing is due.
+    Int c = if (free) { -1 } else { ol_find(ls, "tco.head.ol:", i, e) };
+    if (c >= 0 && rz_exit_only(ls, c, e, defs, alloc)) { return rz_walk(ls, defs, alloc, e, rz_never_due(ls, c, e, ol_push(ls, i, c, acc))); }
+    return rz_walk(ls, defs, alloc, e, rz_fn(ls, i, e, free, [], acc));
 }
 
 // Lines i..e of one function (its `define` included), the region calls
@@ -14769,6 +15047,13 @@ ListBuf(Str) rz_fn(List(Str) ls, Int i, Int e, Bool free, List(Str) hs, ListBuf(
     List(Str) h2 = if (enter) { hs.concat([ol_dst(l)]) } else { hs };
     Bool pop = str_starts_with(l, "call void @resid_scope_pop(i64 ") && str_ends_with(l, ")") && h2.contains(str_slice(l, 31, str_len(l) - 1));
     return rz_fn(ls, i + 1, e, free, h2, if (pop) { acc } else { acc.push(rz_line(l)) });
+}
+
+ListBuf(Str) rz_never_due(List(Str) ls, Int i, Int e, ListBuf(Str) acc) {
+    if (i >= e) { return acc; }
+    Str rhs = ol_rhs(ls[i]);
+    Bool due = str_starts_with(rhs, "call i64 @resid_loop_due2(") || str_starts_with(rhs, "call i1 @resid_loop_due(");
+    return rz_never_due(ls, i + 1, e, acc.push(if (due) { rz_line(ls[i]) } else { ls[i] }));
 }
 
 Str rz_line(Str l) {

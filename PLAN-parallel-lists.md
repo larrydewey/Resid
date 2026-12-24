@@ -156,7 +156,7 @@ written by hand would. `par_rows_try` is the plan's form, with the copy.
 | 40 operations | 800 us | 800 us | 590 us | 310 us | 397 us |
 
 Left to itself it starts no thread for the light work. The light work's copies
-cost more than the work: Q3 is where that is dealt with.
+cost more than the work: Q3 is where that is dealt with (§12).
 
 Two things were needed that the plan did not name. A function's name is now a
 value, because a lambda in the function that owns the columns would end the
@@ -178,3 +178,39 @@ Reading a slice of a record's column counted as holding the record. Lists of
 returns a record literal of its parameter's type was taken as one that may
 rewrite the parameter. The first two are fixed for every program; the derived
 code avoids the third by naming its piece. A test holds the bound.
+
+## 12. Q3 as built
+
+Most of the time was not the threads'. A loop over a record of six columns,
+the way a system is written, took 9.7 ns a row for the light step where C
+needs about 1.7 with the same instructions: a column that is only read, one
+that sits in a record, and a record returned at the end each kept the
+compiler from the copy without checks that a single column's loop gets. All
+three are in that copy now, for every program, parallel or not.
+
+What `par_rows` itself wasted was the cache: each piece's private copies went
+to fresh memory, 4 MB before any was used again. A piece whose result is a
+number or a Bool now leaves its memory to the next one.
+
+`bench/forkjoin/move.resid` against `pieces.c`, 100,000 rows of six columns,
+the cloud container's 4 processors, microseconds, the middle of 300 turns:
+
+| | light, 1 thread | light, 4 | heavier, 1 | heavier, 4 |
+|---|---:|---:|---:|---:|
+| Resid, plain loop, before | 975 | | 2,767 | |
+| Resid, plain loop | 66 to 100 | | 310 to 450 | |
+| `par_rows`, before | 2,013 | 482 | 5,243 | 953 |
+| `par_rows` | 245 | 170 | 560 | 235 |
+| C, private copy, SSE4.1 (what Resid builds for) | 269 | 215 | 1,386 | 478 |
+| C, private copy, AVX2 | 132 | 158 | 300 | 194 to 220 |
+
+The machine is shared and some rows moved by half between runs. Both limits
+hold there: 235 is under 1.5 times the C column of §3 (189), and left to
+itself `par_rows` was at most a few percent slower than on one thread at the
+eight sizes from 64 rows to a million.
+
+**The plain loop is still the faster one for work that is light or fits in
+the cache**: 10,000 rows of the light step take 5 us in a loop and 23 through
+`par_rows`, whose copies cost more than the work. At 100,000 rows of the
+heavier step four threads win by a quarter. A schedule should send a system
+to `par_rows` by its measured time, not by its row count.

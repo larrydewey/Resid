@@ -140,5 +140,7 @@ Int main() {
 - The function runs with no capability, so all it can do is compute.
 - A piece that fails fails the call. `par_rows_try` gives it as an `Err`,
   but copies the list each time where `par_rows` can write it in place.
+- Each thread copies its piece before it works on it. When a row takes only
+  a few operations, a plain loop over the whole column is faster.
 - Pick a piece that takes tens of microseconds, often a few thousand rows.
   Threads start only when enough work is left after the first piece.

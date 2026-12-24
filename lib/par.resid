@@ -106,10 +106,8 @@ Bool pr_f32_put(ParRun r, Int slot, List(Float(32)) piece) { return resid_par_pu
 List(Float(32)) pr_f32_done(List(Float(32)) c, ParRun r) { return c.resid_par_done(r.id); }
 Rows(List(Float(32))) = { .rows_count = pr_f32_count, .rows_pin = pr_f32_pin, .rows_cut = pr_f32_cut, .rows_put = pr_f32_put, .rows_done = pr_f32_done };
 
-/// What one piece gave beside its rows. `put` is true, and is what ties the
-/// finished columns to what was written into them for the labels pass
-/// (pr_sealed): the runtime writes them, which no expression shows.
-type ParOut(R) = { Int piece; R out; Bool put; };
+/// What one piece gave beside its rows.
+type ParOut(R) = { Int piece; R out; };
 
 /// What some of the workers gave: their pieces' results in piece order, or
 /// the failure of the lowest piece that failed (its number, else -1).
@@ -123,9 +121,18 @@ List(ParOut(R)) pr_work(ParRun r, C cols, X air, Int size, Int rows, Piece(C, R)
     if (p < 0) { return acc; }
     Int lo = p * size;
     Int hi = if (rows - lo < size) { rows } else { lo + size };
+    R out = pr_piece(r, cols, air, f, slot, lo, hi);
+    return pr_work(r, cols, air, size, rows, f, slot, left - 1, acc.concat([ParOut { .piece = p, .out = out }]));
+}
+
+// One piece, cut, worked on and written back. A call of its own: when R is
+// a number or a Bool, what the piece made is freed as it returns, so the
+// next piece's copies lie in the same memory, still in the cache.
+@needs(Rows(C))
+R pr_piece(ParRun r, C cols, X air, Piece(C, R) closure(X, Int, C) f, Int slot, Int lo, Int hi) {
     Piece(C, R) got = f(air, lo, rows_cut(cols, lo, hi));
-    Bool put = rows_put(r, slot, got.rows);
-    return pr_work(r, cols, air, size, rows, f, slot, left - 1, acc.concat([ParOut { .piece = p, .out = got.out, .put = put }]));
+    _ = rows_put(r, slot, got.rows);
+    return got.out;
 }
 
 // Worker 0, on the calling thread: in a region all the same, so a piece
@@ -229,9 +236,10 @@ pub Result(Swept(C, R), RegionError) par_rows_try(C cols, X air, Int size, Piece
     return Ok(Swept { .rows = out, .outs = pr_outs(got.outs, 0, none) });
 }
 
-// The run, once its pieces are written.
-ParRun pr_sealed(ParRun r, List(ParOut(R)) outs) { return ParRun { .id = if (pr_puts(outs, 0)) { r.id } else { 0 } }; }
-Bool pr_puts(List(ParOut(R)) outs, Int i) { return i >= outs.len() || (outs[i].put && pr_puts(outs, i + 1)); }
+// The run, once its pieces are written. It takes what the workers gave: the
+// runtime writes the columns, which no expression shows, and this is what
+// ties them, for the labels pass, to the regions that made their rows.
+ParRun pr_sealed(ParRun r, List(ParOut(R)) outs) { return ParRun { .id = if (outs.len() > 0 || r.id > 0) { r.id } else { 0 } }; }
 
 // No worker failed and yet a piece is missing: cannot happen, and is a
 // failure like any other if it does.

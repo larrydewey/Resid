@@ -58,5 +58,22 @@ for n in 1 4; do
     printf 'done 21 4000021 1.5\n' > "$WORK/want"
     check "a loop's record is written in place, $n threads" "$WORK/want" env RESID_MEM_LIMIT=220 RESID_PAR_THREADS=$n "$WORK/inplace_rec"
 done
+# Outside data written into the rows reaches the finished columns' label.
+( cd "$WORK" && cp "$T/label.resid" . && "$COMPILER" label.resid --profile check -o label >label.log 2>&1 && "$COMPILER" "$ROOT/tools/resid-why.resid" --profile debug -o why >/dev/null 2>&1 && ./why label --label seen >label.out 2>&1 )
+printf 'bind seen @ label.resid:17:5: External\n' > "$WORK/want"
+check "what a piece writes keeps its label" "$WORK/want" head -1 "$WORK/label.out"
+# The caller's view would be right by the pieces' results alone (one record
+# holds both), so look at the library's own finished columns too: this is
+# what pr_sealed carries.
+( cd "$WORK" && ./why label --label out 2>&1 | grep '^bind out .*lib/par.resid.*External' | sed 's/ @.*: / /' >label.own )
+echo 'bind out External' > "$WORK/want"
+check "the finished columns carry it themselves" "$WORK/want" cat "$WORK/label.own"
+# A loop over the rows of a record of columns has its copy without checks,
+# and nothing in the copy asks for a compaction (about ten times slower
+# without; compiler/lower.resid, Lists in a record).
+( cd "$WORK" && "$COMPILER" "$ROOT/bench/forkjoin/move.resid" -o move >move.log 2>&1 )
+awk '/^define/{n=$0; sub(/.*@/,"",n); sub(/\(.*/,"",n); c=0} /^tco.head.ol:/{c=1; print n} c&&/resid_loop_due/{print n, "due"}' "$WORK/move.ll" | sort > "$WORK/copies"
+printf 'heavy__o\nlight__o\n' > "$WORK/want"
+check "loops over a record's rows are copied without checks" "$WORK/want" cat "$WORK/copies"
 echo "par: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
