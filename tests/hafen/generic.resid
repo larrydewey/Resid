@@ -1,0 +1,14 @@
+// Records of generic type, whose compiled helpers have parentheses in their
+// names.
+type Box(T) = { T v; List(T) more; };
+
+List(Box(Str)) boxes(Int i, Int n, ListBuf(Box(Str)) acc) {
+    if (i >= n) { return acc.finish(); }
+    return boxes(i + 1, n, acc.push(Box {.v = f"b{i}", .more = [f"{i}", f"{i * i}"]}));
+}
+
+Int main() {
+    List(Box(Str)) l = boxes(0, 3000, ListBuf());
+    println(l[2999].v + " " + l[2999].more[1]);
+    return 0;
+}

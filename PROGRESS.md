@@ -27,6 +27,33 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzv. Programs for the Hafen microkernel (2026-12-24)
+
+`PLAN-hafen-target.md`, H1: `--target x86_64-hafen` and `lib/hafen.resid`, the
+first target with no Linux under it. The runtime is the ordinary one on a
+platform file (`runtime/rt/hafen.resid`): its system calls go to one function,
+which carries out the few that Hafen can and answers -ENOSYS to the rest.
+Hafen's demo program `hello`, written in Resid (`tests/hafen/hello.resid`),
+passes all 28 of Hafen's demo checks in QEMU. `tests/hafen/run.sh` runs
+programs under a ptrace stand-in for the kernel and reads the promises about
+the file off the file (one system call instruction, no writable code, no red
+zone, no thread pointer).
+
+The conformance programs with a plain expected output were also built for the
+target and run under the stand-in: of 510, 145 are refused for a capability
+Hafen has nothing behind (E0324), 338 give the same output, and 27 do not:
+they need a thread, randomness, a deep stack, more memory than the default 32
+MB, or print their own path. That run found that a quoted function name with parentheses was
+cut by the `noredzone` rewrite.
+
+The x86-64, AArch64 and hosted runtimes are byte-identical to before.
+
+Also fixed: a clean checkout did not build. The compiler looked for a call of
+`resid_gpu_open` in every line of a program's code, found the text it
+searches for in its own constants, and so asked for a GPU host to pin, which
+`boot.sh` builds only afterwards; the committed seed held the hash of the
+host on the machine that made it.
+
 ### 0zzu. Channels between regions (2026-12-24)
 
 `PLAN-channels.md`, C1 to C3 (§11 there has the table). `lib/chan.resid`:

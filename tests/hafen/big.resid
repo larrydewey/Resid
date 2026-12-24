@@ -1,0 +1,8 @@
+// Asks for more memory than there is: an abort that says so.
+List(Int) grow(Int i, ListBuf(Int) acc) { return if (i < 0) { acc.finish() } else { grow(i + 1, acc.push(i)) }; }
+
+Int main() {
+    println("grow");
+    println(f"{grow(0, ListBuf()).len()}");
+    return 0;
+}

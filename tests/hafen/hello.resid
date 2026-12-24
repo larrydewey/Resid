@@ -1,0 +1,55 @@
+// Hafen's demo program (user/hello of the Hafen repository), in Resid: what
+// a program holding one capability can and cannot do.
+import "hafen.resid";
+
+Str verdict(Bool ok, Str good) { return if (ok) { good } else { "FAIL" }; }
+
+@requires(hafen)
+Bool told(Str what, HfErr got, Str want) {
+    Str n = hf_err_name(got);
+    println(what + " -> " + n + " (" + verdict(n == want, "denied, as expected") + ")");
+    return n == want;
+}
+
+@requires(hafen)
+Bool ask_console() {
+    HfReply r = hf_call_for_cap(1, [3], 2);
+    if (!hf_ok(r.err) || r.words[0] != 0 || r.caps != 1) {
+        println("check 4: FAIL, no console capability received");
+        return false;
+    }
+    return hf_ok(hf_console_put(2, "[hello] check 4: root passed me a console capability over IPC; this line is printed directly\n"));
+}
+
+// Work that only the timer can interrupt.
+Int spin(Int n, Int x) {
+    if (n == 0) { return x; }
+    Int y = x ^ (x >> 7);
+    return spin(n - 1, y ^ ((y << 9) & 1152921504606846975));
+}
+
+Bool ticks(Int i) {
+    if (i > 3) { return true; }
+    if (spin(3000000, i) == 0) { return false; }
+    println(f"check 5: still scheduled while rogue spins (tick {i} of 3)");
+    return ticks(i + 1);
+}
+
+@requires(hafen)
+Int main() {
+    println("hi; root started me and gave me one capability: send-only on slot 1");
+    Bool a = told("check 1: write console without a cap", hf_console_put(0, "if you can read this, isolation is broken\n"), "E_BAD_CAP");
+    Bool b = told("check 2: receive on a send-only cap", hf_recv(1).err, "E_RIGHTS");
+    Bool c = told("check 3: create memory without an untyped cap", hf_retype(8, hf_obj_frame(), 9), "E_BAD_CAP");
+    Bool d = ask_console();
+    HfErr m = hf_mint(2, 3, 0, 0);
+    println("check 4b: copied the console capability into slot 3 -> " + hf_err_name(m));
+    Bool e = ticks(1);
+    // Reporting done makes root stop sharing the console with me.
+    HfErr done = hf_call(1, [2]).err;
+    HfErr e1 = hf_console_put(2, "[hello] FAIL: still have the console after revocation\n");
+    HfErr e2 = hf_console_put(3, "[hello] FAIL: my copy survived revocation\n");
+    Bool gone = hf_err_name(e1) == "E_BAD_CAP" && hf_err_name(e2) == "E_BAD_CAP";
+    println("check 6: after root stopped sharing: console -> " + hf_err_name(e1) + ", my copy -> " + hf_err_name(e2) + " (" + verdict(gone, "both revoked, as expected") + ")");
+    return 0;
+}

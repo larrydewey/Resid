@@ -1,0 +1,11 @@
+// A spawn whose result is read before anything else happens runs on the
+// program's own thread, since no other can be started.
+Int work(Int n, Int a) { return if (n == 0) { a } else { work(n - 1, (a * 31 + n) % 1000003) }; }
+
+Int main() {
+    Int n = rt 1000;
+    Result(Int, RegionError) r = spawn () { return work(n, 7); };
+    Int got = r else { 0 - 1 };
+    println(f"{got == work(n, 7)} {got >= 0}");
+    return 0;
+}

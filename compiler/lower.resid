@@ -3493,9 +3493,17 @@ pub Bool tgt_a64() { return resid_raw_load64(tgt_word()) == 1; }
 pub Int hosted_word() { return resid_raw_global("resid_hosted", 8); }
 pub Bool tgt_hosted() { return resid_raw_load64(hosted_word()) == 1; }
 
+// The Hafen target (PLAN-hafen-target.md): a static program for the Hafen
+// microkernel. There is no Linux under it: the runtime's system calls go to
+// one function (resid_plat_syscall, runtime/rt/hafen.resid), which carries
+// out the few it can and refuses the rest, and thread-local storage is
+// plain storage, since a program has one thread and no thread pointer.
+pub Int hafen_word() { return resid_raw_global("resid_hafen", 8); }
+pub Bool tgt_hafen() { return resid_raw_load64(hafen_word()) == 1; }
+
 // The runtime's file for the target, in the runtime's directory: what is
 // linked, and what a program reaching lib/verify/ is pinned to (E0290).
-pub Str tgt_rt_file() { return if (tgt_hosted()) { "rt-hosted.ll" } else if (tgt_a64()) { "rt-aarch64.ll" } else { "rt.ll" }; }
+pub Str tgt_rt_file() { return if (tgt_hafen()) { "rt-hafen.ll" } else if (tgt_hosted()) { "rt-hosted.ll" } else if (tgt_a64()) { "rt-aarch64.ll" } else { "rt.ll" }; }
 
 // System call numbers: the runtime names a call by its x86-64 number; on
 // AArch64 it is renumbered here (-1 where the call does not exist there).
@@ -3549,9 +3557,10 @@ GT lw_raw(LW w, Int id, Str n, List(Str) env, GT c) {
         Str r = f"%t{t}";
         if (op == "fn") { return lw_step(c, r, "Int", c.lines.concat([r + " = ptrtoint ptr @" + nm + " to i64"]), t); }
         Str sz = lw_text(w, lw_kid(w, id, 1));
-        Str tl = if (op == "tls") { "thread_local(localexec) " } else { "" };
+        Bool tv = op == "tls" && !tgt_hafen();
+        Str tl = if (tv) { "thread_local(localexec) " } else { "" };
         Str gl = "@rtg." + nm + " = internal " + tl + "global [" + sz + " x i8] zeroinitializer, align 16";
-        Str addr = if (op == "tls") { "call ptr @llvm.threadlocal.address.p0(ptr @rtg." + nm + ")" } else { "getelementptr i8, ptr @rtg." + nm + ", i64 0" };
+        Str addr = if (tv) { "call ptr @llvm.threadlocal.address.p0(ptr @rtg." + nm + ")" } else { "getelementptr i8, ptr @rtg." + nm + ", i64 0" };
         GT g1 = GT {.pos = 0, .val = r, .ty = "Int", .cnt = 0, .err = "", .glines = c.glines.concat([gl]), .lines = c.lines.concat([r + "p = " + addr, r + " = ptrtoint ptr " + r + "p to i64"]), .tmp = t, .lbl = c.lbl, .tail = false};
         return g1;
     }
@@ -3635,6 +3644,7 @@ GT lw_raw(LW w, Int id, Str n, List(Str) env, GT c) {
     }
     if (op == "syscall") {
         Str args = "i64 " + v[0] + ", i64 " + v[1] + ", i64 " + v[2] + ", i64 " + v[3] + ", i64 " + v[4] + ", i64 " + v[5] + ", i64 " + v[6];
+        if (tgt_hafen()) { return lw_step(g, r, "Int", g.lines.concat([r + " = call i64 @resid_plat_syscall(" + args + ")"]), t); }
         return lw_step(g, r, "Int", g.lines.concat([r + " = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}\"(" + args + ")"]), t);
     }
     // arch(): 0 on x86-64, 1 on AArch64; nr(n): the target's number for

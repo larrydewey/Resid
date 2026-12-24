@@ -172,5 +172,7 @@ List(Str) gpu_hex(List(Int) h, Int i, ListBuf(Str) acc) {
 
 Bool gpu_opens(List(Str) ls, Int i) {
     if (i >= ls.len()) { return false; }
-    return str_contains(ls[i], "call ptr @resid_gpu_open(") || gpu_opens(ls, i + 1);
+    // A constant's text (`@.s = ...`) is no call: this very line is one in
+    // the compiler's own code.
+    return (!str_starts_with(ls[i], "@") && str_contains(ls[i], "call ptr @resid_gpu_open(")) || gpu_opens(ls, i + 1);
 }

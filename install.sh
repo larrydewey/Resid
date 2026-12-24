@@ -72,6 +72,11 @@ if [ -f "$BOOT/rt-hosted.ll" ]; then
     cp "$BOOT/rt-hosted.ll" "$TARGET/.rt-hosted.ll.new"
     mv -f "$TARGET/.rt-hosted.ll.new" "$TARGET/rt-hosted.ll"
 fi
+# And for programs of the Hafen microkernel (`residc --target x86_64-hafen`).
+if [ -f "$BOOT/rt-hafen.ll" ]; then
+    cp "$BOOT/rt-hafen.ll" "$TARGET/.rt-hafen.ll.new"
+    mv -f "$TARGET/.rt-hafen.ll.new" "$TARGET/rt-hafen.ll"
+fi
 if [ -f "$BOOT/aarch64/libclang_rt.builtins.a" ]; then
     mkdir -p "$TARGET/aarch64"
     cp "$BOOT/aarch64/libclang_rt.builtins.a" "$TARGET/aarch64/libclang_rt.builtins.a"

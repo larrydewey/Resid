@@ -30,6 +30,7 @@ cp "$ROOT/tests/attest/fixtures/testing.resid" "$H/lib/verify/"
 cp "$BOOT/rt.ll" "$H/" 2>/dev/null || cp "$ROOT/build/boot/rt.ll" "$H/"
 [ -f "$BOOT/rt-aarch64.ll" ] && cp "$BOOT/rt-aarch64.ll" "$H/"
 [ -f "$BOOT/rt-hosted.ll" ] && cp "$BOOT/rt-hosted.ll" "$H/"
+[ -f "$BOOT/rt-hafen.ll" ] && cp "$BOOT/rt-hafen.ll" "$H/"
 export RESID_HOME="$H"
 pass=0; fail=0
 

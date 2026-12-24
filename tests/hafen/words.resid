@@ -1,0 +1,19 @@
+// The answer's parts, words of every size, long and unended lines, and an
+// exit status.
+import "hafen.resid";
+
+Str dots(Int n) { return if (n == 0) { "" } else { "." + dots(n - 1) }; }
+
+@requires(hafen)
+Int main() {
+    HfReply r = hf_call(1, [100, 0 - 1]);
+    println(f"{r.words[0]} {r.words[1]} {r.words[2]} {r.words[3]} badge {r.badge} caps {r.caps} " + hf_err_name(r.err));
+    println(hf_err_name(hf_call(9, []).err) + " " + hf_err_name(hf_reply_recv(1, []).err) + " " + hf_err_name(hf_yield()));
+    println(hf_err_name(hf_cap_delete(5)) + " " + hf_err_name(hf_cap_revoke(5)));
+    println(dots(23));
+    println(dots(24) + "|");
+    println("");
+    println("one\n\ntwo");
+    print("no newline");
+    return 42;
+}
