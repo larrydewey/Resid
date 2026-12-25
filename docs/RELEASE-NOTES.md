@@ -2,16 +2,16 @@
 
 From v0.17.0. Fixes values that changed when they should not, one of them a memory-safety bug, and constraint types that were not checked. It also brings what was merged since: work shared between threads, channels, packed 32-bit lists, the GPU host's first parts and the Hafen target.
 
-**Update if you use v0.15.0 to v0.17.0.** The first item below is a use of dead stack memory in ordinary code.
+**Update if you use v0.5.0 to v0.17.0.** The first item below is a use of dead stack memory in ordinary code.
 
 ## Security and correctness
 
-- **A record could be returned from a dead stack frame** (v0.15.0 to v0.17.0; memory unsafe). A record that is only read lives in its function's frame. Ownership could rebuild such a record in place and return it, so the caller read a frame that was gone: `Pt q = bump(Pt { .x = k, .y = k + 1 }, k); return bump(q, k + 1);`. It is made on the heap now.
+- **A record could be returned from a dead stack frame** (v0.5.0 to v0.17.0; memory unsafe). A record that is only read lives in its function's frame. Ownership could rebuild such a record in place and return it, so the caller read a frame that was gone: `Pt q = bump(Pt { .x = k, .y = k + 1 }, k); return bump(q, k + 1);`. It is made on the heap now.
 - **A rebuilt record could keep an old value** (v0.5.0 to v0.17.0; wrong values). `Pen { .x = p.sx, .sx = p.sx }`, which gives one field another field's value, could leave `.x` as it was.
 - **A constraint type was not checked everywhere.** With `type Tier = Int where value >= 1 && value <= 7`, a function returning `Tier` could return 9, and so could a `Tier` bound inside the value of an `if` or a `match`. Every place that makes a Tier checks it now.
 - **An immutable list could change** (v0.15.0 to v0.17.0; wrong values) when a call's result took a second name and was then updated through one of them.
-- **An immutable record could change** (v0.17.0; wrong values) when a value holding it twice was passed on without a name.
-- **A spawn could read the next step's record** (v0.17.0; wrong values) when the spawn named only a field of it (`x.xs`).
+- **An immutable record could change** (v0.5.0 to v0.17.0; wrong values) when a value holding it twice was passed on without a name.
+- **A spawn could read the next step's record** (wrong values) when the spawn named only a field of it (`x.xs`). Seen after v0.17.0 only; the test for it passes on every release.
 - **Locks and job results on ARM** (v0.17.0). Seven runtime locks were released, and a job's end was read, without the ordering AArch64 needs. Found by reading; never seen to fail, and not run on ARM hardware. x86-64 is not affected.
 - **`{{` in one f-string and `}}` in a later one** compiled and printed the code between them.
 

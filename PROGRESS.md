@@ -406,7 +406,8 @@ qemu-aarch64. Not run on ARM hardware.
 
 ### 0zzi. A record a spawn reads a field of, rewritten under it (2026-12-23)
 
-- **A job read the next step's record** (in v0.17.0; wrong values; no freed
+- **A job read the next step's record** (after v0.17.0; the test passes on
+  every release; wrong values; no freed
   memory read under `RESID_UNMAP_FREED`). The statically-unique pass (W2,
   `su_m`, `su_reads` in `compiler/lower.resid`) refuses a record that a
   closure or spawn body mentions, but asked with `lo_has`, for which a field
@@ -431,7 +432,7 @@ change), `tests/own/cases/job_handover_packed`, and `tests/own/fuzz.sh -p`.
 
 ### 0zzg. A value holding one record twice, passed on unnamed (2026-12-22)
 
-- **An immutable value changed** (in v0.17.0; wrong values, no freed memory
+- **An immutable value changed** (v0.5.0 to v0.17.0; wrong values, no freed memory
   read). A function that binds and returns no tracked value was left out of
   the ownership analysis (`OPre.has`), so a call it makes with a temporary
   (`f(g(x))`) was never counted among f's call sites. When `g` returns a
