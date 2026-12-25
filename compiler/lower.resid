@@ -257,22 +257,24 @@ List(Str) lw_same_drop(List(Str) lines, Str src, List(Str) st) {
     Map(Str, Str) none = {};
     Map(Str, Str) want = lw_sd_want(st, 0, none);
     if (want.keys().len() == 0) { return st; }
+    // Where each was loaded from: one value may go to several fields, and
+    // only the one it came from holds it already.
     Map(Str, Str) hit = lw_sd_scan(lines, lines.len() - 1, src, want, none, none, 0);
     if (hit.keys().len() == 0) { return st; }
     return lw_sd_keep(st, 0, hit, ListBuf()).finish();
 }
 
-// Each field value that is a register, with its slot's byte offset.
+// Each field value that is a register.
 Map(Str, Str) lw_sd_want(List(Str) st, Int i, Map(Str, Str) acc) {
     if (i >= st.len()) { return acc; }
     List(Str) p = str_split(st[i], "|");
     Bool reg = p.len() == 3 && str_starts_with(p[2], "%") && !str_starts_with(p[1], "fx");
-    return lw_sd_want(st, i + 1, if (reg) { acc.insert(p[2], f"{str_parse_int(p[0]) * 8}") } else { acc });
+    return lw_sd_want(st, i + 1, if (reg) { acc.insert(p[2], "1") } else { acc });
 }
 
 // Backward over the function's lines: a wanted value loaded through a
-// pointer (via: pointer -> value), then that pointer made at the value's
-// offset into src (hit). A load straight from src is offset 0.
+// pointer (via: pointer -> value), then that pointer made at an offset into
+// src (hit: value -> offset). A load straight from src is offset 0.
 Map(Str, Str) lw_sd_scan(List(Str) ls, Int i, Str src, Map(Str, Str) want, Map(Str, Str) via, Map(Str, Str) hit, Int n) {
     if (i < 0 || n > 4000) { return hit; }
     Str l = ls[i];
@@ -283,13 +285,14 @@ Map(Str, Str) lw_sd_scan(List(Str) ls, Int i, Str src, Map(Str, Str) want, Map(S
     if (want.contains(d) && str_starts_with(rhs, "load ")) {
         Int k = str_index_of(rhs, ", ptr ", 0);
         Str p = if (k < 0) { "" } else { lw_sd_first(str_slice(rhs, k + 6, str_len(rhs))) };
-        Bool direct = p == src && (want.get(d) else { "" }) == "0";
-        Map(Str, Str) h2 = if (direct) { hit.insert(d, "1") } else { hit };
+        Bool direct = p == src;
+        Map(Str, Str) h2 = if (direct) { hit.insert(d, "0") } else { hit };
         return lw_sd_scan(ls, i - 1, src, want, if (p == "" || direct) { via } else { via.insert(p, d) }, h2, n + 1);
     }
     Str v = via.get(d) else { "" };
-    if (v != "" && rhs == "getelementptr i8, ptr " + src + ", i64 " + (want.get(v) else { "-" })) {
-        return lw_sd_scan(ls, i - 1, src, want, via, hit.insert(v, "1"), n + 1);
+    Str at = "getelementptr i8, ptr " + src + ", i64 ";
+    if (v != "" && str_starts_with(rhs, at)) {
+        return lw_sd_scan(ls, i - 1, src, want, via, hit.insert(v, str_slice(rhs, str_len(at), str_len(rhs))), n + 1);
     }
     return lw_sd_scan(ls, i - 1, src, want, via, hit, n + 1);
 }
@@ -302,7 +305,7 @@ Str lw_sd_first(Str s) {
 ListBuf(Str) lw_sd_keep(List(Str) st, Int i, Map(Str, Str) hit, ListBuf(Str) acc) {
     if (i >= st.len()) { return acc; }
     List(Str) p = str_split(st[i], "|");
-    Bool same = p.len() == 3 && hit.contains(p[2]);
+    Bool same = p.len() == 3 && (hit.get(p[2]) else { "" }) == f"{str_parse_int(p[0]) * 8}";
     return lw_sd_keep(st, i + 1, hit, if (same) { acc } else { acc.push(st[i]) });
 }
 
