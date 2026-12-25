@@ -1,0 +1,210 @@
+// The Hafen target's platform (PLAN-hafen-target.md). Hafen is a capability
+// microkernel: a program starts with memory the linker laid out, one
+// capability (slot 1, an endpoint of the log service, send only) and nothing
+// else. There is no Linux: on this target the compiler lowers every
+// resid_raw_syscall to a call of resid_plat_syscall below, by the call's
+// x86-64 number. It carries out what a program needs to run (memory from a
+// fixed heap, print as messages to the log service, the end) and answers
+// -ENOSYS to everything else, so a part of the runtime with no platform here
+// fails as it would on a kernel without that call. Only this file makes a
+// Hafen system call, through the one instruction in resid_hafen_sys.
+
+// The Hafen system call (hafen_sys_asm in compiler/codegen.resid): the
+// number, the slot, the extra word, and six words of which the first four
+// are the message; they come back as the answer's message, the badge and
+// the capabilities received. The result is the kernel's error, 0 for none.
+@import("resid_hafen_sys", "i64(i64,i64,i64,ptr)")
+pub Int hf_sys(Int nr, Int slot, Int extra, Int w) { return 0; }
+
+// The heap's words: 0 its first byte, 1 its pages of 4 KB, 2 their table (a
+// byte a page, 1 while mapped), 3 whether the log holds a line this program
+// has not ended.
+Int hf_heap() { return resid_raw_global("rt_hafen", 32); }
+
+// Called by _start on the program's own stack, before anything else:
+// [heap, end) is zeroed memory, whole MB of it (--heap-mb), and the stack
+// ends at `floor`. Regions take the heap's pages of 1 MB from the bottom up
+// and mmap takes pages of 4 KB from the top down (hf_map), below the tables,
+// so neither has a share the other cannot use. The regions' range is set up
+// here since the usual one (rg_init) reserves a gigabyte or more of
+// addresses. Loop regions compact without slack (rg_slack), as under a
+// budget short of room: garbage that is only address space on Linux is
+// memory here.
+@export("resid_start_hafen", "void(i64,i64,i64)")
+pub Int rt_start_hafen(Int heap, Int end, Int floor) {
+    Int n = (end - heap) >> 12;
+    Int mb = n >> 8;
+    Int used = (n + mb * 10 + 4095) >> 12;
+    Int map = end - (used << 12);
+    Int tab = map + n;
+    Int g = rg_g();
+    _ = st64(g + 192, (n - used) >> 8) + st64(g + 16, tab) + st64(g + 200, tab + mb * 8) + st64(g + 208, tab + mb * 9) + st64(g, heap);
+    _ = st64(rg_slack_w(), 4);
+    Int h = hf_heap();
+    _ = st64(h, heap) + st64(h + 8, n) + st64(h + 16, map);
+    _ = resid_raw_fill(map + n - used, 1, used);
+    _ = st64(resid_raw_tls("stk_floor", 8), floor);
+    // No arguments, no environment; not set-id (AT_SECURE plus one).
+    _ = st64(argv_w() + 8, resid_raw_global("rt_hafen_none", 16));
+    _ = set_envp(resid_raw_global("rt_hafen_none", 16));
+    _ = st64(pagesz_w(), 4096) + st64(secure_w(), 1);
+    return intern_init();
+}
+
+// The system calls the runtime makes, by their x86-64 Linux numbers.
+@export("resid_plat_syscall", "i64(i64,i64,i64,i64,i64,i64,i64)")
+@noinline
+pub Int rt_plat_syscall(Int nr, Int a, Int b, Int c, Int d, Int e, Int f) {
+    if (nr == 1) { return hf_write(a, b, c); }                              // write
+    if (nr == 20) { return hf_writev(a, b, c, 0); }                         // writev
+    if (nr == 9) { return if (e == 0 - 1) { hf_map(b) } else { 0 - 38 }; }  // mmap, anonymous only
+    if (nr == 11) { return hf_unmap(a, b); }                                // munmap
+    if (nr == 28) { return if (c == 4) { hf_wipe(a, b) } else { 0 }; }      // madvise: MADV_DONTNEED empties
+    if (nr == 25) { return 0 - 12; }                                        // mremap: the caller copies
+    if (nr == 39 || nr == 186) { return 1; }                                // getpid, gettid
+    if (nr == 202) { return hf_futex(a, b, c, d); }                         // futex
+    if (nr == 24) { return hf_sys(5, 0, 0, hf_words()) * 0; }               // sched_yield: YIELD
+    if (nr == 60 || nr == 231) { return hf_exit(a & 255); }                 // exit, exit_group
+    return 0 - 38;                                                          // ENOSYS
+}
+
+Int hf_words() { return resid_raw_global("rt_hafen_msg", 48); }
+
+// ─── The log ─────────────────────────────────────────────────────────
+// Standard output and error are the log service at slot 1. A message is
+// {1 | length << 8 | end of line << 16, 24 bytes of text}; the service
+// answers each, so what is printed before a later call was logged before it.
+
+Int hf_write(Int fd, Int p, Int n) {
+    if (fd != 1 && fd != 2) { return 0 - 9; }     // EBADF
+    return if (hf_log(p, n)) { n } else { 0 - 5 };   // EIO
+}
+
+Int hf_writev(Int fd, Int iov, Int n, Int sum) {
+    if (n <= 0) { return sum; }
+    Int r = hf_write(fd, ld64(iov), ld64(iov + 8));
+    return if (r < 0) { r } else { hf_writev(fd, iov + 16, n - 1, sum + r) };
+}
+
+Bool hf_log(Int p, Int n) {
+    if (n <= 0) { return true; }
+    Int k = hf_run(p, 0, min(n, 24));
+    Bool nl = k < n && ld8(p + k) == 10;
+    Int w = hf_words();
+    _ = resid_raw_fill(w, 0, 48);
+    _ = st64(w, 1 | (k << 8) | (if (nl) { 65536 } else { 0 }));
+    _ = mcopy(w + 8, p, k);
+    if (hf_sys(3, 1, 0, w) != 0) { return false; }   // CALL
+    _ = st64(hf_heap() + 24, if (nl) { 0 } else { 1 });
+    Int took = if (nl) { k + 1 } else { k };
+    return hf_log(p + took, n - took);
+}
+
+// The bytes at p before a newline, n at most.
+Int hf_run(Int p, Int i, Int n) { return if (i >= n || ld8(p + i) == 10) { i } else { hf_run(p, i + 1, n) }; }
+
+// EXIT carries no status, so one that is not 0 is logged first.
+Int hf_exit(Int code) {
+    _ = if (ld64(hf_heap() + 24) != 0) { hf_log(resid_raw_addr("\n"), 1) } else { true };
+    _ = if (code != 0) { hf_exit_note(code) } else { true };
+    return hf_sys(7, 0, 0, hf_words());
+}
+
+Bool hf_exit_note(Int code) {
+    Int b = resid_raw_global("rt_hafen_code", 32);
+    Int n = itoa_into(b, code);
+    _ = st8(b + n, 10);
+    return hf_log(resid_raw_addr("exit status "), 12) && hf_log(b, n + 1);
+}
+
+// ─── Memory ──────────────────────────────────────────────────────────
+// Whole pages, the highest free run that fits, down to the regions' next
+// page. The regions' range ends below the lowest page ever mapped (word 24
+// of rg_g), so no address is both. What is given back is zeroed at once, so
+// memory handed out is always zero, as mmap's is.
+//
+// The allocator maps slabs of 1, 2, 4 and then 8 MB (new_slab), counting
+// them in word 53 of its state (malloc.resid, heap_tls): fewer calls where
+// untouched memory is free. In a small fixed heap the larger ones do not fit
+// though little is in use, so the count starts again at every map and a slab
+// is 1 MB.
+
+Int hf_map(Int n) {
+    Int h = hf_heap();
+    Int g = rg_g();
+    Int k = hf_pages(n);
+    Int i = if (k == 0) { 0 - 1 } else { hf_fit(ld64(h + 16), ld64(h + 8), 0, k, ld64(g + 8) << 8) };
+    if (i < 0) { return 0 - 12; }   // ENOMEM
+    _ = resid_raw_fill(ld64(h + 16) + i, 1, k);
+    _ = st64(g + 192, min(ld64(g + 192), i >> 8));
+    _ = st64(resid_raw_tls("rt_heap", 448) + 424, 0);
+    return ld64(h) + (i << 12);
+}
+
+// n bytes in pages; 0 for a size no heap has.
+Int hf_pages(Int n) { return if (n <= 0 || n > 1099511627776) { 0 } else { (n + 4095) >> 12 }; }
+
+// The first page of the highest run of k free pages at or above page `low`;
+// `run` free ones start at page i.
+Int hf_fit(Int map, Int i, Int run, Int k, Int low) {
+    if (run == k) { return i; }
+    if (i <= low) { return 0 - 1; }
+    return hf_fit(map, i - 1, if (ld8(map + i - 1) == 0) { run + 1 } else { 0 }, k, low);
+}
+
+Int hf_unmap(Int p, Int n) {
+    Int h = hf_heap();
+    Int k = hf_pages(n);
+    Int i = (p - ld64(h)) >> 12;
+    if ((p & 4095) != 0 || k == 0 || i < ld64(rg_g() + 192) << 8 || i + k > ld64(h + 8)) { return 0 - 22; }   // EINVAL
+    _ = resid_raw_fill(p, 0, k << 12);
+    _ = resid_raw_fill(ld64(h + 16) + i, 0, k);
+    return 0;
+}
+
+// Zeroes [p, p + n), which must lie in the heap.
+Int hf_wipe(Int p, Int n) {
+    Int h = hf_heap();
+    Int end = ld64(h) + (ld64(h + 8) << 12);
+    if (n <= 0 || p < ld64(h) || p > end || n > end - p) { return 0 - 22; }
+    return resid_raw_fill(p, 0, n) * 0;
+}
+
+// ─── Waiting ─────────────────────────────────────────────────────────
+// One thread: a wait that nothing else can end and no time limits would
+// last for ever, so it ends the program. A timed one is over at once.
+Int hf_futex(Int p, Int op, Int v, Int ts) {
+    if ((op & 127) != 0) { return 0; }                       // FUTEX_WAKE: nobody waits
+    if (ld32(p) != (v & 4294967295)) { return 0 - 11; }      // EAGAIN
+    if (ts != 0) { return 0 - 110; }                         // ETIMEDOUT
+    _ = hf_log(resid_raw_addr("resid: abort: a wait nothing can end\n"), 37);
+    return hf_exit(134);
+}
+
+// ─── The program's own calls ─────────────────────────────────────────
+// lib/hafen.resid's: [error, badge, four words, capabilities received]. A
+// message shorter than four words is filled with zeros.
+@export("resid_hafen_call", "ptr(i64,i64,i64,ptr)")
+pub Int rt_hafen_call(Int nr, Int slot, Int extra, Int msg) {
+    Int w = hf_words();
+    _ = resid_raw_fill(w, 0, 48);
+    _ = hf_words_in(w, msg, 0, min(c_list_len(msg), 4));
+    Int e = hf_sys(nr, slot, extra, w);
+    Int out = resid_raw_global("rt_hafen_out", 56);
+    _ = st64(out, rt_box_i64(e)) + st64(out + 8, rt_box_i64(ld64(w + 32)));
+    _ = hf_words_out(out + 16, w, 0);
+    _ = st64(out + 48, rt_box_i64(ld64(w + 40)));
+    return c_list_new(7, out, resid_raw_addr("List"));
+}
+
+Int hf_words_in(Int w, Int msg, Int i, Int n) {
+    if (i >= n) { return 0; }
+    _ = st64(w + i * 8, word_at(msg, i, 5));
+    return hf_words_in(w, msg, i + 1, n);
+}
+
+Int hf_words_out(Int out, Int w, Int i) {
+    if (i >= 4) { return 0; }
+    _ = st64(out + i * 8, rt_box_i64(ld64(w + i * 8)));
+    return hf_words_out(out, w, i + 1);
+}

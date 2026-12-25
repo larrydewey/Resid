@@ -1,0 +1,2 @@
+@requires(filesystem(readonly))
+Int main() { println(filesystem.read_all("/etc/passwd")); return 0; }

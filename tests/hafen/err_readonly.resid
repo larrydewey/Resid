@@ -1,0 +1,4 @@
+import "hafen.resid";
+
+@requires(hafen(readonly))
+Int main() { println(hf_err_name(hf_yield())); return 0; }

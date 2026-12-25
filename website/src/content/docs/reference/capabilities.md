@@ -27,6 +27,7 @@ therefore enters a program only at `main` or a `test` block.
 | `display` | the display builtins (`resid_disp_*`): the window-server connection, its bytes and descriptors, shared memory and waiting (no modes) |
 | `gpu` | a graphics processor, through `lib/gpu.resid`; the program starts the pinned GPU host for it, with no `process` or `filesystem` grant |
 | `channel` | channels between regions, `lib/chan.resid` (no modes) |
+| `hafen` | calls to the Hafen microkernel, `lib/hafen.resid`, for `--target x86_64-hafen` (`hafen(readonly)` covers none of them) |
 | `foreign` | calls into a shared C library, which only the GPU host in `lib/host/` may make (no modes) |
 | `native_<m>` | calls into [native module](/Resid/reference/native-modules/) `m` (no modes) |
 | `declassify` | `declassify(s, "reason")`: publishing a [secret value](/Resid/reference/secrets/) (no modes); each call is recorded on the graph with its reason |

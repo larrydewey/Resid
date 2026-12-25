@@ -1,0 +1,11 @@
+hi; root started me and gave me one capability: send-only on slot 1
+check 1: write console without a cap -> E_BAD_CAP (denied, as expected)
+check 2: receive on a send-only cap -> E_RIGHTS (denied, as expected)
+check 3: create memory without an untyped cap -> E_BAD_CAP (denied, as expected)
+[hello] check 4: root passed me a console capability over IPC; this line is printed directly
+check 4b: copied the console capability into slot 3 -> OK
+check 5: still scheduled while rogue spins (tick 1 of 3)
+check 5: still scheduled while rogue spins (tick 2 of 3)
+check 5: still scheduled while rogue spins (tick 3 of 3)
+check 6: after root stopped sharing: console -> E_BAD_CAP, my copy -> E_BAD_CAP (both revoked, as expected)
+<exit>

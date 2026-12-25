@@ -1,0 +1,8 @@
+// Runs off its stack, which must end the program and nothing else.
+Int down(Int n) { return if (n == 0 - 1) { 0 } else { 1 + down(n + 1) ^ 3 }; }
+
+Int main() {
+    println("down");
+    println(f"{down(0)}");
+    return 0;
+}

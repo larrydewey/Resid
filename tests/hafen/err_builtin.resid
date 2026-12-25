@@ -1,0 +1,2 @@
+@requires(hafen)
+Int main() { return resid_hafen_call(5, 0, 0, [0])[0]; }

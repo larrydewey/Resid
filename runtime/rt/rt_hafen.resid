@@ -1,0 +1,6 @@
+// The runtime of the Hafen target (--target x86_64-hafen,
+// PLAN-hafen-target.md), lowered into build/boot/rt-hafen.ll: the same
+// modules as rt.resid, on the platform hafen.resid gives them.
+import "rt_all.resid";
+import "host_none.resid";
+import "hafen.resid";

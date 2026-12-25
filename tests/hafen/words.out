@@ -1,0 +1,12 @@
+101 -1 4611686018427387904 0 badge 7 caps 0 OK
+E_BAD_CAP E_RIGHTS OK
+E_BAD_CAP E_BAD_CAP
+.......................
+........................|
+
+one
+
+two
+no newline
+exit status 42
+<exit>

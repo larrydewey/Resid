@@ -4642,8 +4642,8 @@ Str gk_unknown_family(List(Str) fs, Int i) {
     if (i >= fs.len()) { return ""; }
     Str f = fs[i];
     Bool native = str_starts_with(f, "native_") && gk_module_name_ok(str_slice(f, 7, str_len(f)), 0);
-    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "gpu" || f == "channel" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
-    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, gpu, channel, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
+    Bool ok = f == "" || f == "filesystem" || f == "environment" || f == "args" || f == "process" || f == "network" || f == "terminal" || f == "clock" || f == "device" || f == "display" || f == "gpu" || f == "channel" || f == "hafen" || f == "foreign" || f == "accessibility" || f == "declassify" || f == "provision" || f == "assume" || native;
+    if (!ok) { return "unknown capability family `" + f + "` (filesystem, environment, args, process, network, terminal, clock, device, display, gpu, channel, hafen, foreign, accessibility, declassify, provision, assume, native_<module>)"; }
     return gk_unknown_family(fs, i + 1);
 }
 
@@ -7875,7 +7875,8 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     Bool rows = kd == "behavior" && k.g.ns[id].text == "Rows" && op_par_rows(k, 0, nls, smap, root);
     Bool cmsg = kd == "mcall" && str_starts_with(k.g.ns[id].text, "resid_chan_");
     Bool chan = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_chan_") && kg_def(k.rs, id) < 0;
-    if (!lit && !chal && !prov && !frn && !gpu && !par && !rows && !chan && !cmsg) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
+    Bool hfn = (kd == "call" || kd == "ref") && str_starts_with(k.g.ns[id].text, "resid_hafen_") && kg_def(k.rs, id) < 0;
+    if (!lit && !chal && !prov && !frn && !gpu && !par && !rows && !chan && !cmsg && !hfn) { return op_scan(k, id + 1, nls, src, smap, root, acc); }
     Str p = imp_normalize(gk_src_path(k, id, nls, smap));
     if (rows) {
         Bool ib = if (p == root + "par.resid") { false } else { dv_diag("E0320", "an instance of lib/par.resid's Rows: what several threads write is that module's to say, so a program declares none", k.g, id, src, smap) };
@@ -7888,6 +7889,10 @@ Bool op_scan(GK k, Int id, List(Int) nls, Str src, Str smap, Str root, Bool acc)
     if (chan || cmsg) {
         Bool cb = if (p == root + "chan.resid") { false } else { dv_diag("E0321", "`" + k.g.ns[id].text + "` is the runtime's end of a channel: only the standard library's lib/chan.resid calls it, and a program uses that module", k.g, id, src, smap) };
         return op_scan(k, id + 1, nls, src, smap, root, acc || cb);
+    }
+    if (hfn) {
+        Bool hb = if (p == root + "hafen.resid") { false } else { dv_diag("E0323", "`" + k.g.ns[id].text + "` is a Hafen system call: only the standard library's lib/hafen.resid makes it, and a program uses that module", k.g, id, src, smap) };
+        return op_scan(k, id + 1, nls, src, smap, root, acc || hb);
     }
     if (gpu) {
         Bool gb = if (p == root + "gpu.resid") { false } else { dv_diag("E0310", "`" + k.g.ns[id].text + "` is the runtime's end of a GPU host: only the standard library's lib/gpu.resid calls it, and a program uses that module", k.g, id, src, smap) };

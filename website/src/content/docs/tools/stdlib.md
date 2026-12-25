@@ -54,6 +54,7 @@ aGk=
 | `http.resid` | an HTTP/1.1 client (`http_get`) |
 | `httpserv.resid` | an HTTP/1.1 server: request parsing, keep-alive, chunked bodies, routing, `http_accept_loop`, streamed replies with `http_stream_loop` (see [HTTP server](/Resid/tools/http-server/)) |
 | `chan.resid` | channels: `chan`, `send`, `send_within`, `poll`, `recv`, `close`, so a region that runs on can take requests and give answers |
+| `hafen.resid` | programs of the Hafen microkernel (`--target x86_64-hafen`): messages and capabilities (`hf_send`, `hf_call`, `hf_recv`, `hf_mint`, `hf_cap_revoke`, ...) |
 | `par.resid` | `par_rows`: a function over the pieces of a list of numbers, or of a record of such lists, on several threads, the same answer with any number of them |
 | `spdm_requester.resid`, `spdm_msg.resid`, `spdm_session.resid`, `spdm_transport.resid` | an SPDM 1.0-1.3 requester (DMTF DSP0274/DSP0277) over MCTP, PCI DOE or TCP: negotiation, certificates, challenge, measurements, sessions |
 | `challenge.resid`, `challenge_bind.resid`, `challenge_export.resid` | challenge records: fresh values for device requests, spent once (`challenge_issue`) |
