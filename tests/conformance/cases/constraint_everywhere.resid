@@ -1,0 +1,69 @@
+// A constraint type is one of its base wherever that is wanted, and a value
+// of the base becomes one, checked, wherever the type is.
+type Tier = Int where value >= 1 && value <= 3;
+type Top = Tier where value >= 3;
+type Small = UInt(8) where value < 10;
+type Part = Float where value >= 0.0 && value <= 1.0;
+type Name = Str where value.len() > 0;
+type Some3 = List(Int) where value.len() >= 3;
+type Id = Int;
+type Ore = { Str name; Tier tier; Id id; };
+type Boxed(T) = { T it; };
+type Drop = Lost | Found(Tier) | Both(Tier, Name);
+
+Tier tier_of(Int n) { return n; }
+Tier capped(Int n) { if (n > 3) { return 3; } return if (n < 1) { 1 } else { n }; }
+Tier down(Tier t, Int n) { if (n <= 0) { return t; } return down(t, n - 1); }
+Int plus(Tier t, Int n) { return t + n; }
+Int doubled(Tier t) { return t * 2; }
+Option(Tier) may(Int n) { if (n == 0) { return None; } return Some(n); }
+Result(Tier, Str) read(Int n) { if (n == 0) { return Err("none"); } return Ok(n); }
+Result(Int, Str) next(Int n) { Tier t = read(n)?; return Ok(t + 1); }
+T same(T x) { return x; }
+List(T) with_one(List(T) xs, T x) { return xs.concat([x]); }
+Int total(List(Int) xs) { return xs.sum(); }
+Id made(Int n) { return n; }
+Name named(Str s) { return s; }
+Str shown(Drop d) { return match d { Lost => "lost", Found(t) => f"found {t + 1}", Both(t, n) => f"{n} {t}" }; }
+
+@requires(args)
+Int main() {
+    Int k = args.count() + 1;
+    List(Str) xs = ["a", "b", "c"];
+    Tier t = k;
+    // Arguments, a receiver, results.
+    println(f"{plus(k, 10)} {plus(t, 1)} {k.doubled()} {t.doubled()} {tier_of(k) + capped(9)} {capped(0)} {down(k, 100000)}");
+    // Fields, and names that are only names.
+    Ore o = Ore { .name = "tin", .tier = k, .id = made(1) };
+    Ore p = Ore { .name = "iron", .tier = 3, .id = 2 };
+    println(f"{o} {xs[o.id]} {xs[made(0)]} {xs[p.tier - 1]} {o.tier < p.tier} {p.tier == 3}");
+    // Slots, payloads, and what is read back out.
+    List(Tier) ts = [k, 1, capped(k)];
+    List(Tier) us = ts.with(1, k).concat([k]);
+    println(f"{us} {total(us)} {ts[0] + us[3]} {us.contains(k)} {with_one(us, 3)} {with_one(us, k).len()}");
+    for (Int n in us) { if (n == 3) { println("three"); } }
+    for (Tier n in ts) { println(f"{doubled(n)}"); }
+    println(f"{may(0)} {may(k)} {may(k) else { 0 }} {may(0) else { 0 }} {next(k)} {next(0)}");
+    println(shown(Found(k)) + ", " + shown(Both(k, "oak")) + ", " + shown(Lost));
+    Map(Str, Tier) m = {"a": k, "b": 3};
+    println(f"{m.insert("c", k).get("c") else { 0 }} {m.get("z") else { 0 }} {m.get("b") else { 1 }}");
+    Tier closure(Int) up = lambda(a) { a + 1 };
+    Int closure(Tier) twice = lambda(a) { a * 2 };
+    println(f"{up(1)} {twice(k)} {twice(up(k))}");
+    // One made of another holds to both.
+    Top top = k + 1;
+    println(f"{plus(top, 0)} {same(top)}");
+    Small s = 7;
+    List(Small) ss = [1, s, 9];
+    Part half = same(0.5);
+    println(f"{s} {ss} {half}");
+    Name who = named("x" + "y");
+    Some3 many = [1, 2, k];
+    println(f"{who.len()} {who} {many.len()} {total(many)}");
+    Boxed(Tier) b = Boxed { .it = k };
+    println(f"{b.it} {if (k > 1) { capped(k) } else { 0 }}");
+    ListBuf(Tier) buf = ListBuf();
+    List(Tier) built = buf.push(k).push(3).finish();
+    println(f"{built}");
+    return 0;
+}

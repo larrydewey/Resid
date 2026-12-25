@@ -80,7 +80,7 @@ network]`.
 | `E0298` | a register block is malformed: `@registers` without `size = N`, with an argument other than `size`, `device` and `write`, or not on a record type, a register without `@at(offset)` or not of a `@word` type declared before it, an offset that is not a multiple of the register's size or passes the block, two registers that overlap or share a name |
 | `E0290` | a program that reaches `lib/verify/` built against a closure or runtime this compiler was not released with (or with `-rt`/`-rtr`); `--verify-lib-dev` lifts it |
 | `E0299` | a declaration of a built-in record other than the built-in one: `RegionError` must be `{ Str message; }` and `SourceLoc` `{ Str file; Int line; Int col; }`, since the runtime and the compiler make their values with those fields |
-| `E0301` | a known value violates its constraint type |
+| `E0301` | a known value violates the constraint type it is used as (a binding, an argument, a returned value, a field, an item, a payload) |
 | `E0310` | a GPU host's builtin (`resid_gpu_*`) outside the standard library's `lib/gpu.resid` |
 | `E0313` | a foreign call (`resid_foreign_*`) outside the standard library's `lib/host/`, or one whose function name or C type is not a string literal the compiler can read |
 | `E0314` | a program holds a foreign call, but its entry is not in the standard library's `lib/host/` or it is not built for the hosted target |

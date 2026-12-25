@@ -1,0 +1,79 @@
+// Every place a plain value becomes one of a constraint type checks it: a
+// bad one, known only at run time, stops each region here.
+type Tier = Int where value >= 1 && value <= 3;
+type Low = Tier where value <= 2;
+type Some3 = List(Int) where value.len() >= 3;
+type Code = Str(8) where value.len() == 3;
+type Two = List(Int, 4) where value[0] > 0;
+type Part = Float where value >= 0.0 && value <= 1.0;
+type Fine = Result(Int, RegionError) where match value { Ok(v) => v > 3, Err(e) => false };
+type Boxed(T) = { T it; };
+type Keep = { Tier t; Two two; };
+type Drop = Lost | Found(Tier);
+behavior Rank(T) { Tier rank(T x); }
+Rank(Str) = str_rank;
+Tier str_rank(Str s) { return s.len(); }
+
+Tier returned(Int n) { return n; }
+Tier early(Int n) { if (n < 1) { return n; } return 1; }
+Tier branch(Int n) { return if (n < 1) { n } else { 1 }; }
+Tier arm(Option(Int) o) { return match o { Some(n) => n, None => 1 }; }
+Int plus(Tier t) { return t + 1; }
+Two two(Int n) { return [n, 1]; }
+Code code(Str s) { return (Str(8)) s; }
+Some3 grown(List(Int) xs, Int n) { return xs.concat([n]); }
+Part share(Float f) { return f * 2.0; }
+List(Tier) pushed(Int n) { ListBuf(Tier) b = ListBuf(); return b.push(1).push(n).finish(); }
+T same(T x) { return x; }
+Tier down(Tier t, Int n) { if (n == 0) { return t; } return down(t - 1, n - 1); }
+Int summed(List(Int) xs) { for (Int x in xs) { Tier t = x; } return xs.sum(); }
+
+Str said(Result(Str, RegionError) r) { return match r { Ok(s) => s, Err(e) => e.message }; }
+
+@requires(args)
+Int main() {
+    Int k = args.count() - 1;
+    println("return: " + said(spawn () { return f"{returned(k)}"; }));
+    println("early: " + said(spawn () { return f"{early(k)}"; }));
+    println("branch: " + said(spawn () { return f"{branch(k)}"; }));
+    println("arm: " + said(spawn () { return f"{arm(Some(k))}"; }));
+    println("argument: " + said(spawn () { return f"{plus(k)}"; }));
+    println("receiver: " + said(spawn () { return f"{k.plus()}"; }));
+    println("tail call: " + said(spawn () { return f"{down(3, k + 3)}"; }));
+    println("verb: " + said(spawn () { return f"{rank("four")}"; }));
+    println("generic: " + said(spawn () { Tier t = same(k); return f"{t}"; }));
+    println("field: " + said(spawn () { return f"{Keep { .t = k, .two = [1] }}"; }));
+    println("fixed field: " + said(spawn () { return f"{Keep { .t = 1, .two = [k] }}"; }));
+    println("generic field: " + said(spawn () { Boxed(Tier) b = Boxed { .it = k }; return f"{b}"; }));
+    println("payload: " + said(spawn () { Drop d = Found(k); return "made"; }));
+    println("some: " + said(spawn () { Option(Tier) o = Some(k); return f"{o}"; }));
+    println("item: " + said(spawn () { List(Tier) xs = [1, k]; return f"{xs}"; }));
+    println("inner item: " + said(spawn () { List(List(Tier)) xs = [[1], [k]]; return f"{xs}"; }));
+    println("with: " + said(spawn () { List(Tier) xs = [1]; return f"{xs.with(0, k)}"; }));
+    println("concat: " + said(spawn () { List(Tier) xs = [1]; return f"{xs.concat([k])}"; }));
+    println("fill: " + said(spawn () { List(Tier) xs = [1]; return f"{xs.fill(0, 1, k)}"; }));
+    println("push: " + said(spawn () { return f"{pushed(k)}"; }));
+    println("key: " + said(spawn () { Map(Tier, Int) m = {k: 1}; return f"{m}"; }));
+    println("value: " + said(spawn () { Map(Str, Tier) m = {"a": 1}; return f"{m.insert("b", k)}"; }));
+    println("set: " + said(spawn () { Set(Tier) m = {1, k}; return f"{m}"; }));
+    println("default: " + said(spawn () { Option(Tier) o = None; Tier t = o else { k }; return f"{t}"; }));
+    println("closure: " + said(spawn () { Tier closure(Int) f = lambda(a) { a }; return f"{f(k)}"; }));
+    println("closure argument: " + said(spawn () { Int closure(Tier) f = lambda(a) { a }; return f"{f(k)}"; }));
+    println("in an if: " + said(spawn () { Int n = if (k == 0) { Tier t = k; t + 1 } else { 1 }; return f"{n}"; }));
+    println("in a for: " + said(spawn () { Int n = summed([1, k]); return f"{n}"; }));
+    println("both: " + said(spawn () { Low t = k; return f"{t}"; }) + "; " + said(spawn () { Low t = k + 3; return f"{t}"; }));
+    println("list: " + said(spawn () { return f"{grown([1], k)}"; }));
+    println("empty list: " + said(spawn () { List(Int) none = []; Some3 xs = none; return f"{xs}"; }));
+    println("fixed list: " + said(spawn () { Two t = [k, 1]; return f"{t}"; }) + "; " + said(spawn () { return f"{two(k)}"; }));
+    println("fixed text: " + said(spawn () { return f"{code("four")}"; }));
+    println("float: " + said(spawn () { return f"{share(0.75 + (Float) k)}"; }));
+    Result(Tier, RegionError) r = spawn () { return k; };
+    println(f"region: {r}");
+    println("region's result: " + said(spawn () { Fine f = spawn () { return k; }; return f"{f}"; }));
+    // Where the plain type will do, nothing is checked.
+    List(Tier) ts = [1, 2];
+    Map(Tier, Str) names = {1: "one"};
+    Option(Tier) no = None;
+    println(f"{ts.contains(k)} {names.contains(k)} {names.get(k) else { "-" }} {no else { k }} {names.remove(k).len()}");
+    return 0;
+}

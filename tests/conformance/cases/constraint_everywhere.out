@@ -1,0 +1,15 @@
+12 3 4 4 5 1 2
+Ore { name: "tin", tier: 2, id: 1 } b a c true true
+[2, 2, 2, 2] 8 4 true [2, 2, 2, 2, 3] 5
+4
+2
+4
+None Some(2) 2 0 Ok(3) Err("none")
+found 3, oak 2, lost
+2 0 3
+2 4 6
+3 3
+7 [1, 7, 9] 0.5
+2 xy 3 5
+2 2
+[2, 3]

@@ -884,8 +884,10 @@ Ord(Int))). To give a type its own instances, declare a
 record: type Card = { Raw inner; }. A value of a plain
 alias takes the instances of the type it names (Pin's
 Eq, Ord, Hash, Show and Encode are Int's; p == q and
-p + 1 compare and add Ints), while a program's own call
-still keeps a plain alias apart from what it names.
+p + 1 compare and add Ints), and a plain alias and what
+it names are one type everywhere (an Int is a Pin). A
+constraint type is not: §12 says where a value becomes
+one.
 
 An alias of a secret or a handle is the secret or the
 handle to every rule about them (type SK = Secret(Int);
@@ -983,6 +985,26 @@ generic record used at concrete types is laid out per type.
 An unknown type name of more than one letter is an error.
 Constraint: type Positive = Int[value > 0];
             type Positive = Int where value > 0;
+
+A value of the base type is accepted wherever a value of a
+constraint type is wanted, and the constraint is checked
+there: a binding, an argument, a method's receiver, a
+returned value (a closure's and a region's too), a record's
+field, an item of a list, map or set literal, a variant's
+payload, a pushed or inserted item. A known value that
+fails is an error (E0301); any other is checked when the
+program gets there, and one that fails aborts with the
+constraint's name. A value of a constraint type is made in
+no other way, so one that exists satisfies its constraint.
+A constraint over a constraint type checks both.
+
+A value of a constraint type is one of its base type
+everywhere else: in an operator, an index, a condition, an
+f-string, or where the base type is wanted. So is a list,
+Option, Result, Map or Set of them: a List(Positive) is
+read as a List(Int). The other way each item would need the
+check, so a List(Int) is not a List(Positive); nor is a
+closure taking or giving one type a closure of the other.
 
 Residual types are permitted. Edge-case rules R1–R5 remain
 in force.
