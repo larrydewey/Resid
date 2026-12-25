@@ -142,12 +142,12 @@ pub Result(TdxQuote, VerifyError) tdx_check(List(UInt(8)) quote, Anchor root, Ev
     List(List(Int)) certs = pem_certificates(p.pem);
     if (certs.len() != 3) { return Err(BadChain("the PCK chain is not leaf, CA and root")); }
     if (!eq_ints(certs[2], root.der)) { return Err(BadChain("the PCK chain does not end at the anchor's certificate")); }
-    Cert top = tdx_cert(root.der, "root")?;
-    Cert ca = tdx_cert(certs[1], "PCK CA")?;
-    Cert pck = tdx_cert(certs[0], "PCK")?;
+    Cert top = evidence_cert(root.der, "root")?;
+    Cert ca = evidence_cert(certs[1], "PCK CA")?;
+    Cert pck = evidence_cert(certs[0], "PCK")?;
     if (!chain_verify_parsed(top, top, t.at)) { return Err(BadChain("the root is not a current self-signed CA")); }
     if (!chain_verify_parsed(ca, top, t.at)) { return Err(BadChain("the root did not sign the PCK CA, or one is not current")); }
-    if (!tdx_signs_leaf(pck, ca, t.at)) { return Err(BadChain("the PCK CA did not sign the PCK certificate, or one is not current")); }
+    if (!chain_verify_parsed(pck, ca, t.at)) { return Err(BadChain("the PCK CA did not sign the PCK certificate, or one is not current")); }
     if (pck.key.kind != pubkey_ec() || curve_bytes(pck.key.curve) != 32) { return Err(BadChain("the PCK key is not P-256")); }
     if (!ecdsa_verify_raw(P256, Sha256, pck.key.point, p.qe_report, p.qe_sig)) { return Err(BadSignature("the PCK key did not sign the QE report")); }
     List(Int) qrd = p.qe_report[320..384];
@@ -200,17 +200,6 @@ List(Int) sgx_comps(List(Int) b, Der tcb, Int i, List(Int) acc) {
     return sgx_comps(b, tcb, i + 1, acc.concat([der_small_uint(b, v)]));
 }
 
-Result(Cert, VerifyError) tdx_cert(List(Int) der, Str what) {
-    return match (x509_parse(der)) { Ok(c) => Ok(c), Err(e) => Err(BadChain(what + ": " + e)) };
-}
-
-Bool tdx_signs_leaf(Cert c, Cert i, Instant now) {
-    if (!eq_list(c.issuer, i.subject)) { return false; }
-    if (!cert_valid_at(c, now) || !cert_valid_at(i, now)) { return false; }
-    if (!cert_is_ca(i) || !cert_key_usage(i, 5)) { return false; }
-    return sig_verify(c.signed.alg, i.key, c.signed.tbs, c.signed.sig);
-}
-
 Bool tdx_zero(List(Int) b, Int i) { return i >= b.len() || (b[i] == 0 && tdx_zero(b, i + 1)); }
 
 // ─── Collateral ─────────────────────────────────────────────────────
@@ -246,9 +235,9 @@ pub Result(JsonAt, VerifyError) tdx_signed_json(List(Int) text, Str name, List(I
     List(Int) sig = cose_hex_decode(sighex);
     List(List(Int)) certs = pem_certificates(tdx_ascii(chain, 0, chain.len(), StrBuf()));
     if (certs.len() != 2 || !eq_ints(certs[1], root.der)) { return Err(BadChain(name + ": the issuer chain is not the signer and the anchor's root")); }
-    Cert top_c = tdx_cert(root.der, "root")?;
-    Cert signer = tdx_cert(certs[0], name + " signer")?;
-    if (!tdx_signs_leaf(signer, top_c, t.at)) { return Err(BadChain(name + ": the root did not sign the signing certificate, or one is not current")); }
+    Cert top_c = evidence_cert(root.der, "root")?;
+    Cert signer = evidence_cert(certs[0], name + " signer")?;
+    if (!chain_verify_parsed(signer, top_c, t.at)) { return Err(BadChain(name + ": the root did not sign the signing certificate, or one is not current")); }
     if (signer.key.kind != pubkey_ec() || curve_bytes(signer.key.curve) != 32) { return Err(BadChain(name + ": the signing key is not P-256")); }
     if (sig.len() != 64 || !ecdsa_verify_raw(P256, Sha256, signer.key.point, text[body.start..body.end], sig)) { return Err(BadSignature(name + " is not signed by its signing certificate")); }
     Int issue = tdx_time(json_str(body, "issueDate"));

@@ -140,6 +140,8 @@ kept rare by the authority split of §1.
 8. Freestanding profile: `Platform`, bounded memory, the state-loop
    kernel on QEMU `virt` (UART, timer), then the virtio drivers of step 5
    unchanged.
+   A first piece is built: programs of the Hafen microkernel
+   (`PLAN-hafen-target.md`), the ordinary runtime on a platform file.
 9. A native GPU family.
 
 Steps 1 to 5 and steps 6 to 7 are independent of each other.

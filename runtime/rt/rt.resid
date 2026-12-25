@@ -5,3 +5,4 @@
 // @export entries are visible outside the module.
 import "rt_all.resid";
 import "host_none.resid";
+import "drv_none.resid";

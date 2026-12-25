@@ -1,0 +1,6 @@
+import "hafen.resid";
+
+HfErr quiet() { return hf_yield(); }
+
+@requires(hafen)
+Int main() { println(hf_err_name(quiet())); return 0; }

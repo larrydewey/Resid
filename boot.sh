@@ -36,6 +36,9 @@ RT_A64_LL="${OUT}/rt-aarch64.ll"
 # And for the hosted target (--target x86_64-linux-hosted), which links the
 # system C library: its own entry file, runtime/rt/rt_hosted.resid.
 RT_HOST_LL="${OUT}/rt-hosted.ll"
+# And for the Hafen microkernel (--target x86_64-hafen, PLAN-hafen-target.md):
+# runtime/rt/rt_hafen.resid.
+RT_HAFEN_LL="${OUT}/rt-hafen.ll"
 
 # Force stdlib resolution to this checkout's freshly-synced build/boot/
 export RESID_HOME="${OUT}"
@@ -84,7 +87,7 @@ build_rt() { # build_rt <compiler> <out-base> [target]: runtime IR to <out-base>
     local rc=0
     local log="${2}.log"
     local src="$RT_SRC"
-    case "${3:-}" in *-hosted) src="${RT_SRC%rt.resid}rt_hosted.resid" ;; esac
+    case "${3:-}" in *-hosted) src="${RT_SRC%rt.resid}rt_hosted.resid" ;; *-hafen) src="${RT_SRC%rt.resid}rt_hafen.resid" ;; esac
     timeout 7200 "$1" "$src" --runtime-module ${3:+--target "$3"} -o "$2" > "$log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         [ "$rc" -eq 124 ] && echo "  (no exit after 900s — raise the timeout in build_rt)" >&2
@@ -128,11 +131,13 @@ if [ "$BOOTSTRAP_SELF" -eq 1 ]; then
         build_rt "$PREV_BIN" "${OUT}/reseed_rt${i}"
         build_rt "$PREV_BIN" "${OUT}/reseed_rta${i}" aarch64
         build_rt "$PREV_BIN" "${OUT}/reseed_rth${i}" x86_64-linux-hosted
+        build_rt "$PREV_BIN" "${OUT}/reseed_rtf${i}" x86_64-hafen
         RT_SAME=0
-        cmp -s "${OUT}/reseed_rt${i}.ll" "$RT_LL" && cmp -s "${OUT}/reseed_rta${i}.ll" "$RT_A64_LL" && cmp -s "${OUT}/reseed_rth${i}.ll" "$RT_HOST_LL" && RT_SAME=1
+        cmp -s "${OUT}/reseed_rt${i}.ll" "$RT_LL" && cmp -s "${OUT}/reseed_rta${i}.ll" "$RT_A64_LL" && cmp -s "${OUT}/reseed_rth${i}.ll" "$RT_HOST_LL" && cmp -s "${OUT}/reseed_rtf${i}.ll" "$RT_HAFEN_LL" && RT_SAME=1
         cp "${OUT}/reseed_rt${i}.ll" "$RT_LL"
         cp "${OUT}/reseed_rta${i}.ll" "$RT_A64_LL"
         cp "${OUT}/reseed_rth${i}.ll" "$RT_HOST_LL"
+        cp "${OUT}/reseed_rtf${i}.ll" "$RT_HAFEN_LL"
         # The compiler pins the runtime and the verify closure
         # (compiler/verify_pins.resid): regenerate before compiling.
         if command -v python3 >/dev/null 2>&1; then python3 tools/attest/verify_pins.py --write > /dev/null; fi
@@ -147,7 +152,7 @@ if [ "$BOOTSTRAP_SELF" -eq 1 ]; then
             refresh_install
             echo ""
             echo "Verify with a clean ./boot.sh (no args) and commit the new seed:"
-            echo "  git add -f build/boot/seed.ll build/boot/rt.ll build/boot/rt-aarch64.ll build/boot/rt-hosted.ll build/boot/stage2.bin && git commit"
+            echo "  git add -f build/boot/seed.ll build/boot/rt.ll build/boot/rt-aarch64.ll build/boot/rt-hosted.ll build/boot/rt-hafen.ll build/boot/stage2.bin && git commit"
             exit 0
         fi
         PREV_LL="$NEXT_LL"
@@ -180,7 +185,9 @@ build_rt "${OUT}/stage1.bin" "${OUT}/rta_check" aarch64
 cmp -s "${OUT}/rta_check.ll" "$RT_A64_LL" || die "AArch64 runtime IR differs from build/boot/rt-aarch64.ll — re-seed with --bootstrap-from-self"
 build_rt "${OUT}/stage1.bin" "${OUT}/rth_check" x86_64-linux-hosted
 cmp -s "${OUT}/rth_check.ll" "$RT_HOST_LL" || die "hosted runtime IR differs from build/boot/rt-hosted.ll — re-seed with --bootstrap-from-self"
-ok "runtime IR reproduced (x86-64, AArch64 and hosted)"
+build_rt "${OUT}/stage1.bin" "${OUT}/rtf_check" x86_64-hafen
+cmp -s "${OUT}/rtf_check.ll" "$RT_HAFEN_LL" || die "Hafen runtime IR differs from build/boot/rt-hafen.ll — re-seed with --bootstrap-from-self"
+ok "runtime IR reproduced (x86-64, AArch64, hosted and Hafen)"
 
 # ── 2. stage1 -> stage2 (must reproduce the committed seed) ──────────────
 # The compiler links to -o itself and writes its IR to <out>.ll, so each

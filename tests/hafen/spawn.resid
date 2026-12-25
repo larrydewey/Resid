@@ -1,0 +1,10 @@
+// There is no second thread for a spawn: one that does not run in place
+// (inplace.resid) gives an error value, and the program goes on.
+Int work(Int n, Int acc) { return if (n == 0) { acc } else { work(n - 1, (acc * 31 + n) % 1000003) }; }
+
+Int main() {
+    Result(Int, RegionError) a = spawn () { return work(100000, 7); };
+    println(match (a) { Ok(v) => f"ran: {v}", Err(e) => e.message });
+    println(f"still here {work(3, 0)}");
+    return 0;
+}

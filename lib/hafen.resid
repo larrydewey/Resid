@@ -1,0 +1,157 @@
+// --- lib/hafen.resid - programs of the Hafen microkernel (capability `hafen`)
+// For `--target x86_64-hafen` alone. A Hafen program has no files, network
+// or clock of its own: it holds capabilities, each in a numbered slot, and
+// everything it does to the world is a call on one of them. The kernel
+// checks each call; a slot that holds nothing answers `HfBadCap`.
+//
+//     import "hafen.resid";
+//
+//     @requires(hafen)
+//     Int main() {
+//         println("hello from Resid");        // the log service, slot 1
+//         HfReply r = hf_call(1, [2, 0, 0, 0]);
+//         println(hf_err_name(r.err));
+//         return 0;
+//     }
+//
+// print and println need no grant: they are the log service's messages.
+
+/// What the kernel answered a call with.
+pub type HfErr = HfOk | HfBadCap | HfRights | HfInvalid | HfDead | HfNoReply | HfNoMemory | HfSlotFull | HfNoIommu | HfOther(Int);
+
+/// The answer to a call: the error, the sender's badge, four message words
+/// and how many capabilities came with it.
+pub type HfReply = { HfErr err; Int badge; List(Int) words; Int caps; };
+
+/// The right to send on an endpoint; rights add up, for `hf_mint`.
+pub Int hf_right_send() { return 1; }
+/// The right to receive on an endpoint.
+pub Int hf_right_recv() { return 2; }
+/// The right to pass capabilities along with messages.
+pub Int hf_right_grant() { return 4; }
+
+/// An endpoint, for `hf_retype`.
+pub Int hf_obj_endpoint() { return 1; }
+/// A page of memory, for `hf_retype`.
+pub Int hf_obj_frame() { return 2; }
+/// An address space, for `hf_retype`.
+pub Int hf_obj_addrspace() { return 3; }
+/// A thread, for `hf_retype`.
+pub Int hf_obj_thread() { return 4; }
+
+HfErr err_of(Int e) {
+    return if (e == 0) { HfOk } else if (e == 1) { HfBadCap } else if (e == 2) { HfRights } else if (e == 3) { HfInvalid }
+        else if (e == 4) { HfDead } else if (e == 5) { HfNoReply } else if (e == 6) { HfNoMemory } else if (e == 7) { HfSlotFull }
+        else if (e == 8) { HfNoIommu } else { HfOther(e) };
+}
+
+/// The kernel's name for an error.
+pub Str hf_err_name(HfErr e) {
+    return match (e) {
+        HfOk => "OK",
+        HfBadCap => "E_BAD_CAP",
+        HfRights => "E_RIGHTS",
+        HfInvalid => "E_INVALID",
+        HfDead => "E_DEAD",
+        HfNoReply => "E_NO_REPLY",
+        HfNoMemory => "E_NO_MEMORY",
+        HfSlotFull => "E_SLOT_FULL",
+        HfNoIommu => "E_NO_IOMMU",
+        HfOther(n) => "E_?",
+    };
+}
+
+/// Whether a call went through.
+pub Bool hf_ok(HfErr e) { return match (e) { HfOk => true, _ => false }; }
+
+@requires(hafen)
+HfReply sys(Int nr, Int slot, Int extra, List(Int) m) {
+    List(Int) r = resid_hafen_call(nr, slot, extra, m);
+    return HfReply {.err = err_of(r[0]), .badge = r[1], .words = [r[2], r[3], r[4], r[5]], .caps = r[6]};
+}
+
+/// Sends up to four words on the endpoint in `slot`, waiting for a receiver.
+@requires(hafen)
+pub HfErr hf_send(Int slot, List(Int) m) { return sys(1, slot, 0, m).err; }
+
+/// Waits for a message on the endpoint in `slot`.
+@requires(hafen)
+pub HfReply hf_recv(Int slot) { return sys(2, slot, 0, []); }
+
+/// Sends a message and waits for its answer.
+@requires(hafen)
+pub HfReply hf_call(Int slot, List(Int) m) { return sys(3, slot, 0, m); }
+
+/// `hf_call`, taking a capability the answer brings into slot `into`.
+@requires(hafen)
+pub HfReply hf_call_for_cap(Int slot, List(Int) m, Int into) { return sys(3, slot, (into + 1) << 16, m); }
+
+/// Answers the last message received, then waits for the next.
+@requires(hafen)
+pub HfReply hf_reply_recv(Int slot, List(Int) m) { return sys(4, slot, 0, m); }
+
+/// Lets another program run.
+@requires(hafen)
+pub HfErr hf_yield() { return sys(5, 0, 0, []).err; }
+
+/// Makes a kernel object of kind `kind` in slot `dest`, from the untyped
+/// memory in slot `untyped`.
+@requires(hafen)
+pub HfErr hf_retype(Int untyped, Int kind, Int dest) { return sys(8, untyped, 0, [kind, dest]).err; }
+
+/// Copies the capability in `src` to this program's slot `dest`, with the
+/// given rights and badge.
+@requires(hafen)
+pub HfErr hf_mint(Int src, Int dest, Int rights, Int badge) { return sys(12, src, 0, [65535, dest, rights, badge]).err; }
+
+/// Empties `slot`.
+@requires(hafen)
+pub HfErr hf_cap_delete(Int slot) { return sys(13, slot, 0, []).err; }
+
+/// Deletes every copy made from the capability in `slot`, wherever it went.
+@requires(hafen)
+pub HfErr hf_cap_revoke(Int slot) { return sys(15, slot, 0, []).err; }
+
+/// The word this program was started with; what it means is between the
+/// program and its maker.
+@requires(hafen)
+pub Int hf_start_arg() { return sys(0 - 1, 0, 0, []).words[0]; }
+
+/// What a page lent to a device came to: what the block gave, and how the
+/// taking back went (`HfBadCap` when the window was taken away meanwhile,
+/// which closed it).
+pub type HfLent(T) = { T value; HfErr end; };
+
+/// Lets the device behind the DMA window in slot `window` reach the page of
+/// memory in slot `frame`, as page `page` (0 to 511) of the window, while
+/// `f` runs, and no longer. The device may read it, and write it when
+/// `write`; the kernel refuses that (`HfRights`) for a frame held read-only.
+/// `Err` when the page could not be lent: then `f` does not run.
+@requires(hafen)
+pub Result(HfLent(T), HfErr) hf_dma_lend(Int window, Int frame, Int page, Bool write, T closure() f) {
+    HfErr e = sys(19, window, 0, [frame, page, if (write) { 1 } else { 0 }]).err;
+    if (!hf_ok(e)) { return Err(e); }
+    T v = f();
+    return Ok(HfLent {.value = v, .end = sys(20, window, 0, [page]).err});
+}
+
+/// Writes text to the kernel's console, whose capability is in `slot`.
+@requires(hafen)
+pub HfErr hf_console_put(Int slot, Str text) {
+    ListBuf(UInt(8)) b = ListBuf();
+    return put_from(slot, resid_bytes_append_str(b, text).finish(), 0);
+}
+
+@requires(hafen)
+HfErr put_from(Int slot, List(UInt(8)) b, Int at) {
+    Int n = min(b.len() - at, 32);
+    if (n <= 0) { return HfOk; }
+    HfErr e = sys(6, slot, n, [word_of(b, at, 0), word_of(b, at + 8, 0), word_of(b, at + 16, 0), word_of(b, at + 24, 0)]).err;
+    return if (hf_ok(e)) { put_from(slot, b, at + n) } else { e };
+}
+
+// Eight bytes at `at`, the first lowest; zeros past the end.
+Int word_of(List(UInt(8)) b, Int at, Int i) {
+    if (i >= 8 || at + i >= b.len()) { return 0; }
+    return ((Int) b[at + i] << (i * 8)) | word_of(b, at, i + 1);
+}

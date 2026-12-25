@@ -1,0 +1,16 @@
+// `{{` and `}}` are text outside a hole, balanced or not (spec §14): a
+// lone pair neither opens a hole nor keeps the string from ending at its
+// quote. A hole ends at the `}` that matches its `{`.
+type Pt = { Int x; };
+type Way = Up | Down;
+Int gx(Pt p, Int y) { return p.x + y; }
+
+Int main() {
+    Int one = rt 1;
+    println(f"open {{"); println(f"}} close");
+    println(f"{{{one + 1}}}");
+    println(f"{gx(Pt {.x = one}, 2)} {gx(Pt {.x = 3}, one)}}}");
+    Way w = if (one == 1) { Up } else { Down };
+    println(f"{match w { Up => "up", Down => "down" }}{{");
+    return 0;
+}

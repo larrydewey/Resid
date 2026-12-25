@@ -27,6 +27,72 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzz. A driver's device on Hafen (2026-12-24)
+
+`PLAN-hafen-target.md` §5a, the first part of H2. A driver for Hafen declares
+its registers and shared memory as one for Linux does and gets them inside a
+session's block; the runtime makes each access in place, after the checks a
+Linux driver's host makes. `hf_dma_lend` lends a page to the device while a
+block runs. No address reaches the program.
+
+Hafen's `edu` driver written this way (`tests/hafen/edu.resid`) took the place
+of the Rust one in Hafen's demo image: the demo's 29 checks pass under QEMU
+with AMD's IOMMU, and the 25 of the Intel part. `tests/hafen/kernel.c` now
+plays the device and its DMA window too.
+
+Found on the way: a session's handle can leave its block (by design it is
+refused when it is used). The in-place accessors did not say which session
+asked, which on Linux cannot matter, since a driver's host has one; on Hafen a
+handle kept from a first session would have worked again in a second. They say
+it now (`dv_here`), and `tests/hafen/device_limits.resid` tries it.
+
+### 0zzy. One lexer, one certificate rule (2026-12-24)
+
+Copies removed, and what they had hidden:
+
+- `compiler/typecheck.resid` held 707 lines that `tools/merge_driver.py`
+  dropped as "identical copies" of `codegen.resid`'s; ten were not, and the
+  fix for `{{` in the f-string scan was in the dropped one. So
+  `println(f"a {{ b"); println(f"}} c");` compiled, and printed the code
+  between the strings. The script now refuses a name declared in both.
+- The lexer is `compiler/lex.resid`, for the compiler, `resid-fmt` and
+  `resid-graph`. The tools' copies had the same f-string bug; the
+  formatter's also cut `'\n'` short, and the graph tool's did not know
+  `..=`, `<<` and `>>`.
+- "This certificate is signed by that one" was written five times;
+  `lib/verify/` now calls `chain_verify_parsed` (`lib/chain.resid`), and
+  parses through `evidence_cert` (`core.resid`).
+
+Kept on purpose: the benchmarks and examples, which stand alone, and the
+public copies of the secret-typed cryptography.
+
+### 0zzx. Programs for the Hafen microkernel (2026-12-24)
+
+`PLAN-hafen-target.md`, H1: `--target x86_64-hafen` and `lib/hafen.resid`, the
+first target with no Linux under it. The runtime is the ordinary one on a
+platform file (`runtime/rt/hafen.resid`): its system calls go to one function,
+which carries out the few that Hafen can and answers -ENOSYS to the rest.
+Hafen's demo program `hello`, written in Resid (`tests/hafen/hello.resid`),
+passes all 28 of Hafen's demo checks in QEMU. `tests/hafen/run.sh` runs
+programs under a ptrace stand-in for the kernel and reads the promises about
+the file off the file (one system call instruction, no writable code, no red
+zone, no thread pointer).
+
+The conformance programs with a plain expected output were also built for the
+target and run under the stand-in: of 510, 145 are refused for a capability
+Hafen has nothing behind (E0324), 338 give the same output, and 27 do not:
+they need a thread, randomness, a deep stack, more memory than the default 32
+MB, or print their own path. That run found that a quoted function name with parentheses was
+cut by the `noredzone` rewrite.
+
+The x86-64, AArch64 and hosted runtimes are byte-identical to before.
+
+Also fixed: a clean checkout did not build. The compiler looked for a call of
+`resid_gpu_open` in every line of a program's code, found the text it
+searches for in its own constants, and so asked for a GPU host to pin, which
+`boot.sh` builds only afterwards; the committed seed held the hash of the
+host on the machine that made it.
+
 ### 0zzw. A list shortened where it lies (2026-12-24)
 
 `xs[0..n]` copies n elements, so Phenom's structure step copied every column

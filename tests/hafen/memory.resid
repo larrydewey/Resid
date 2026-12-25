@@ -1,0 +1,24 @@
+// The heap: lists, maps and strings that grow and go, for longer than the
+// heap would last if nothing were given back.
+List(Int) squares(Int i, Int n, ListBuf(Int) acc) {
+    return if (i >= n) { acc.finish() } else { squares(i + 1, n, acc.push(i * i)) };
+}
+
+Int sum(List(Int) l, Int i, Int acc) { return if (i >= l.len()) { acc } else { sum(l, i + 1, acc + l[i]) }; }
+
+Int rounds(Int k, Int acc) {
+    if (k == 0) { return acc; }
+    List(Int) l = squares(0, 20000, ListBuf());
+    return rounds(k - 1, (acc + sum(l, 0, 0)) % 1000003);
+}
+
+Map(Str, Int) fill(Map(Str, Int) m, Int i, Int n) { return if (i >= n) { m } else { fill(m.insert(f"key {i}", i), i + 1, n) }; }
+
+Int look(Map(Str, Int) m, Int i, Int n, Int acc) { return if (i >= n) { acc } else { look(m, i + 1, n, acc + (m.get(f"key {i}") else { -1000000 })) }; }
+
+Int main() {
+    println(f"rounds {rounds(400, 0)}");
+    println(f"map {look(fill({}, 0, 2000), 0, 2000, 0)}");
+    println(f"half {1.0 / 2.0}");
+    return 0;
+}

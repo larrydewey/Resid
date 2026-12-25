@@ -1599,6 +1599,8 @@ Families:
                alone (§51.3); with no modes
   channel      channels between regions, through
                lib/chan.resid (§19.2); with no modes
+  hafen        a call to the Hafen microkernel (§51.4);
+               hafen(readonly) covers none
   native_<m>   a call into native module m (§47); one
                family per module, with no modes
   declassify   publishing a secret: declassify(s, "reason")
@@ -3188,7 +3190,8 @@ v3.14 (draft): shared memory and the hosted target (§51),
 the first parts of GPU access (§50); foreign
 calls (§51.3) and the family `foreign`; E0313, E0314, E0315;
 the program's side of a GPU host (§50), the family `gpu`
-and E0310.
+and E0310; the Hafen target (§51.4), the family `hafen`,
+E0323 and E0324.
 
 
 ==================================================
@@ -4318,3 +4321,27 @@ type is refused before the call.
 A library that writes outside the bytes it was given, where
 the runtime can tell, ends the process. One thread makes all
 calls, the one that opened the library.
+
+--------------------------------------------------
+51.4  The Hafen target
+--------------------------------------------------
+
+`--target x86_64-hafen` builds a program for the Hafen
+microkernel. The language is the same; what is under it is
+not Linux. The program has one thread, so a `spawn` whose
+result is read before anything else happens runs on it, and
+any other gives the Err of a region that could not start. It
+has memory of a fixed size (`--heap-mb`), so an allocation
+past it aborts, as one past a memory budget does.
+
+A program reaches the system only through capabilities it
+was given, by the calls of lib/hafen.resid (family `hafen`).
+The builtin under them, `resid_hafen_call`, may be named only
+by that file of the standard library, by absolute path, and a
+program that holds a call of it is built only for this target
+(E0323). `print` and `println` send to the system's log and
+need no grant, as elsewhere.
+
+A program for this target whose code uses any other family
+with an effect (`filesystem`, `network`, `clock`, ...) is
+refused (E0324): the target has nothing behind it.

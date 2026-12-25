@@ -215,6 +215,22 @@ if "$COMPILER" tools/resid-graph.resid -o "$CK/rg" >/dev/null 2>&1; then
 else
     fail=$((fail + 1)); echo "FAIL resid-graph build"
 fi
+# The tools read source with the compiler's lexer (compiler/lex.resid): an
+# escaped char and a lone `{{` end where they do for the compiler, and the
+# formatter's output is its own fixed point.
+if "$COMPILER" tools/resid-fmt.resid -o "$CK/fmt" >/dev/null 2>&1; then
+    printf '%s\n' '/// Kept.' 'Int f(Int c) {   return c; }' '' 'Int main() {' "    Int nl = f('\\n');" '    println(f"a {{ {nl} b");' '    println(f"}} c");' '    for (Int i in 1..=2) { println(f"{i << 1}"); }' '    return 0;' '}' > "$CK/lexed.resid"
+    cp "$CK/lexed.resid" "$CK/lexed_fmt.resid"
+    if "$CK/fmt" "$CK/lexed_fmt.resid" -w >/dev/null 2>&1 && "$CK/fmt" "$CK/lexed_fmt.resid" --check >/dev/null 2>&1 \
+        && grep -qx '/// Kept.' "$CK/lexed_fmt.resid" && "$COMPILER" "$CK/lexed_fmt.resid" -o "$CK/lexed" >/dev/null 2>&1 \
+        && [ "$("$CK/lexed")" = "$(printf 'a { 10 b\n} c\n2\n4')" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "FAIL resid-fmt: $("$CK/fmt" "$CK/lexed.resid" 2>&1 | head -5)"
+    fi
+else
+    fail=$((fail + 1)); echo "FAIL resid-fmt build"
+fi
 # The §3.4 invariants hold on debug builds' graphs.
 for c in tests/graph/cases/debug_locals.resid tests/graph/cases/notes_sample.resid tests/graph/cases/sandbox_graph.resid tests/conformance/cases/range_facts_discharge.resid tests/reduce/cases/*.resid; do
     b="$CK/inv_$(basename "$c" .resid)"

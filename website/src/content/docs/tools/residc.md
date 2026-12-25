@@ -4,7 +4,7 @@ description: The compiler's commands, options, profiles, outputs and environment
 ---
 
 ```text
-residc <file.resid> [-o out] [--profile release|debug|check] [-O0|-O1|-O2|-O3|-Os|-Oz] [--target x86_64|aarch64|x86_64-linux-hosted]
+residc <file.resid> [-o out] [--profile release|debug|check] [-O0|-O1|-O2|-O3|-Os|-Oz] [--target x86_64|aarch64|x86_64-linux-hosted|x86_64-hafen]
 residc test [<file.resid>] [--root DIR] [--filter REGEX] [--format pretty|tap|json]
 residc keygen [dir]
 residc verify <binary> [--pub HEX] [--anchored] [--sources DIR]
@@ -48,6 +48,16 @@ behaves as the static build does and exports no symbol. It needs the C
 library at run time, so prefer the default for everything else. A program
 may not define a function the runtime calls in the C library, such as
 `fork` (E0315).
+
+`x86_64-hafen` builds a program for the Hafen microkernel, which has no
+Linux under it: a static executable with a heap of 32 MB (`--heap-mb N`,
+8 to 1024) and a stack of 1 MB laid out in it, and one thread: a `spawn`
+whose result is read straight away runs on it, and any other gives `Err`. `print` goes to the system's log service; everything else a
+program does to the world is a call on a capability it holds, through
+`lib/hafen.resid`. A driver reaches the device it was given through the same
+`@registers` and `@device(dma = ...)` sessions as on Linux. A program that uses files, the network, the clock or
+another capability the system does not have is refused when it is built
+(E0324). `residc test` does not run such programs.
 
 On an x86-64 host with qemu-user registered in binfmt_misc the binary runs
 directly. What differs on AArch64:

@@ -3,10 +3,9 @@
 
 Recipe (M6 stage-2):
   base   = codegen.resid minus CLI bits (pick_out, Int main)
-  chunk  = typecheck.resid from its Environment banner onward, minus Int main,
-           with colliding names renamed ck_* / sigs_empty / Sigs and shared
-           helpers (parse_type, skip_body, skip_decl, str_find_char, op_prec,
-           type PRes) deduped out
+  chunk  = typecheck.resid from its Environment banner onward, with
+           colliding names renamed ck_* / sigs_empty / Sigs. It holds no
+           copy of a helper codegen.resid has: a name in both is an error
   tail   = existing driver.resid driver section (pick_opt + main), which
            owns the declare-header list (hdr_core)
 """
@@ -57,13 +56,11 @@ def decl_ranges(lines):
     return out
 
 
-def drop_decls(lines, names):
-    ranges = decl_ranges(lines)
-    kill = set()
-    for (a, b, n) in ranges:
-        if n in names:
-            kill.update(range(a, b + 1))
-    return [l for k, l in enumerate(lines) if k not in kill]
+def no_copies(base, chunk):
+    """A declaration in both halves is a copy one of which would be ignored."""
+    both = {n for _, _, n in decl_ranges(base)} & {n for _, _, n in decl_ranges(chunk)}
+    if both:
+        sys.exit("merge_driver: declared in codegen.resid and typecheck.resid: " + ", ".join(sorted(both)))
 
 
 def rename_chunk(text):
@@ -113,50 +110,8 @@ def main():
     cs = next(i for i, l in enumerate(tc) if 'Environment' in l)
     # include preceding blank separation cleanly
     chunk = tc[cs:]
-    chunk = cut_main(chunk)
-    chunk = drop_decls(chunk, {
-        'PRes', 'parse_type', 'parse_type_arg',
-        'parse_type_args_rest', 'parse_closure_tail', 'skip_body', 'skip_decl',
-        'str_find_char',
-        # Constraint-type helpers (spec §12): identical copies
-        # in both halves; keep the codegen (base) versions.
-        'find_sqclose_d', 'find_semi0', 'extract_ctext',
-        'ct_is_at', 'ct_is', 'ct_rank_at', 'ct_rank',
-        # Parameter name collection: codegen has its own
-        'collect_pnames',
-        'ct_base_of', 'ct_text_of',
-        # Fixed-capacity type predicates (spec §44):
-        # identical copies in both halves; keep the
-        # codegen (base) versions.
-        'is_str_fixed', 'is_bytes_fixed', 'is_list_fixed',
-        'fixed_elem', 'fixed_cap', 'is_fixed_type',
-        '_all_digits',
-        # Behavior helpers: identical copies in both
-        # halves; keep the codegen (base) versions.
-        'behavior_decl_at', 'read_instance',
-        'strip_reverse',
-        # Test-framework Expect container (SPEC-testing.md §5):
-        # identical copies in both halves; keep the codegen (base) versions.
-        'is_expect_type', 'expect_elem',
-        'is_fn_type', 'fn_arrow_idx', 'fn_inner', 'fn_ret',
-        'fn_param_list',
-        # E.1 growable-accumulator key helper: identical copies in both
-        # halves; keep the codegen (base) version. (typecheck.resid's
-        # analyze_growable currently populates its own Sigs.growable only
-        # — codegen.resid's Funcs.growable is a separate, not-yet-bridged
-        # structure; see PLAN-resid-only.md's E.1 self-hosted-port notes.)
-        'growable_key',
-        # Sandbox capability-list parsing (spec §21):
-        # identical copies in both halves; keep the
-        # codegen (base) versions. (The checker's
-        # richer family/readonly/meet-caps helpers
-        # used for enforcement are NOT duplicated in
-        # codegen and so are not in this list.)
-        'cap_list_at', 'ceil_join',
-        # op_prec is NOT dropped — rename_chunk will rename it to ck_op_prec
-        # so typecheck can call ck_op_prec without conflicting with base's op_prec
-    })
     chunk_t = rename_chunk('\n'.join(chunk)).split('\n')
+    no_copies(base, chunk_t)
 
     # 3. tail: minimal driver entry point (imports + helpers + pick_opt + main)
     # extracted fresh from old driver, NOT carried over verbatim (old driver
