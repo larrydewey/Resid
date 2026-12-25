@@ -1,2 +1,2 @@
 E0226
-for the type it names, Int
+declare Pretty(Int) = f;

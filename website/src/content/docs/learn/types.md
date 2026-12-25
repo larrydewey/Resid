@@ -107,15 +107,40 @@ Int main() {
 ```
 
 A known value that breaks the constraint is a compile-time error (`E0301`);
-a runtime value that breaks it aborts at the binding with a message naming
-the constraint. The predicate is reduced like any other expression, so a
+a runtime value that breaks it aborts there with a message naming the
+constraint. A plain value is accepted, and checked, wherever a constrained one
+is wanted, so a function that takes a `Tier` never sees a bad one:
+
+```resid
+type Tier = Int where value >= 1 && value <= 3;
+type Ore = { Str name; Tier tier; };
+
+Int swings(Tier t) { return t * 4; }          // a Tier is an Int
+Tier harder(Tier t) { return if (t < 3) { t + 1 } else { 3 }; }  // checked
+
+@requires(args)
+Int main() {
+    Int n = args.count();
+    Ore tin = Ore {.name = "tin", .tier = n}; // checked
+    println(f"{tin.name}: {swings(n)} swings, then {swings(harder(tin.tier))}");
+    return 0;
+}
+```
+
+```text title="Output"
+tin: 4 swings, then 8
+```
+
+A list of constrained values is read as a list of plain ones, but a
+`List(Int)` is not a `List(Tier)`: its items were never checked. The predicate is reduced like any other expression, so a
 `Float` constraint is checked just as an `Int` one is — but only a `Float(64)`
 predicate reduces: another float width, a division by zero, or a value with no
 decimal literal to write it as stays a run-time check.
 
 ## Type aliases
 
-`type Meters = Int;` names a type without adding a constraint.
+`type Meters = Int;` names a type without adding a constraint. An `Int` is a
+`Meters` and a `Meters` is an `Int`.
 
 ## Generic types
 

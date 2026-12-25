@@ -19,10 +19,10 @@ type GA = { Kg g; Int unit; Str made; Bool changed; Str dv; };
 
 // Aliases hiding a secret or a handle are resolved first, once, so
 // checking and every pass after it (reduction, secret mode, labels,
-// lowering) see what they name (gk_resolve_hidden).
+// lowering) see what they name (gk_resolve_aliases).
 pub GMO gm_run(KP p0, Str src, Str smap, Bool cols) {
     if (p0.err != "") { return GMO {.kp = p0, .c = gk_run_cols(p0, src, smap, cols), .dv = ""}; }
-    KP p = fv_values(rw_derive(gk_resolve_hidden(p0)));
+    KP p = fv_values(rw_derive(gk_resolve_aliases(p0)));
     return gm_round(p.g, p.id, src, smap, cols, 0, ",", "", "", gk_newlines(src, 0, ListBuf()));
 }
 
@@ -284,13 +284,30 @@ GE gm_ops(Kg g, List(Str) log, Int i, Map(Int, KN) acc) {
     return gm_ops(g2, log, i + 1, acc.insert(id, rn));
 }
 
+// The start of the name a checked value is bound to.
+pub Str gm_ct_name(Str t) { return "v__" + t + "_"; }
+
 // "U|id|O": a sort gains `using = O`; "R|id": a call's two arguments
-// swap (Reverse); "D|id": a call drops its trailing `using = ...`. Each
-// applies to the node as already respelled.
+// swap (Reverse); "D|id": a call drops its trailing `using = ...`;
+// "K|id|T": a value of T's base becomes one of constraint type T, checked
+// by a binding (gk_fit). Each applies to the node as already respelled.
 GE gm_ops_more(Kg g, List(Str) log, Int i, List(Str) f, Map(Int, KN) acc) {
-    Int id = if (f.len() >= 2 && (f[0] == "U" || f[0] == "R" || f[0] == "D" || f[0] == "M")) { str_parse_int(f[1]) } else { -1 };
+    Int id = if (f.len() >= 2 && (f[0] == "U" || f[0] == "R" || f[0] == "D" || f[0] == "M" || f[0] == "K")) { str_parse_int(f[1]) } else { -1 };
     if (id < 0 || id >= kg_count(g)) { return gm_ops(g, log, i + 1, acc); }
     KN n = acc.get(id) else { g.ns[id] };
+    if (f[0] == "K" && f.len() >= 3) {
+        // `{ T v = e; v }`, e the node as it was. The name is one
+        // no program writes twice; an error at the binding says the value.
+        KP v = kg_add(g, n.kind, n.text, n.aux, g.kids[n.a0 .. n.a0 + n.nk], n.sp, n.ep);
+        List(Int) none = [];
+        KP ty = kg_add(v.g, "ty", f[2], "", none, n.sp, n.sp);
+        Str nm = gm_ct_name(f[2]) + f"{id}_{kg_count(g)}";
+        KP b = kg_add(ty.g, "bind", nm, "", [ty.id, v.id], n.sp, n.ep);
+        KP rf = kg_add(b.g, "ref", nm, "", none, n.sp, n.ep);
+        Int a0 = rf.g.kids.len();
+        Kg g2 = Kg {.ns = rf.g.ns, .kids = rf.g.kids.concat([b.id, rf.id]), .docs = rf.g.docs};
+        return gm_ops(g2, log, i + 1, acc.insert(id, KN {.kind = "bexpr", .text = "", .aux = "", .a0 = a0, .nk = 2, .sp = n.sp, .ep = n.ep, .kc = kg_kc("bexpr")}));
+    }
     if (f[0] == "D") { return gm_ops(g, log, i + 1, acc.insert(id, KN {.kind = n.kind, .text = n.text, .aux = n.aux, .a0 = n.a0, .nk = n.nk - 1, .sp = n.sp, .ep = n.ep, .kc = n.kc})); }
     if (f[0] == "M" && n.kind == "mcall" && n.nk >= 1) {
         List(Int) nk = g.kids[n.a0 + 1 .. n.a0 + n.nk];

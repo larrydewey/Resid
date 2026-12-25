@@ -1,0 +1,4 @@
+// Items never checked: a List(Int) is no List(Tier), its literal is.
+type Tier = Int where value >= 1 && value <= 3;
+Int first(List(Tier) xs) { return xs[0]; }
+Int main() { List(Int) xs = [1, 2]; println(f"{first(xs)}"); return 0; }

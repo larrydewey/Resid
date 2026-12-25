@@ -1,3 +1,114 @@
+# Resid v0.17.1
+
+From v0.17.0. Fixes values that changed when they should not, one of them a memory-safety bug, and constraint types that were not checked. It also brings what was merged since: work shared between threads, channels, packed 32-bit lists, the GPU host's first parts and the Hafen target.
+
+**Update if you use v0.15.0 to v0.17.0.** The first item below is a use of dead stack memory in ordinary code.
+
+## Security and correctness
+
+- **A record could be returned from a dead stack frame** (v0.15.0 to v0.17.0; memory unsafe). A record that is only read lives in its function's frame. Ownership could rebuild such a record in place and return it, so the caller read a frame that was gone: `Pt q = bump(Pt { .x = k, .y = k + 1 }, k); return bump(q, k + 1);`. It is made on the heap now.
+- **A rebuilt record could keep an old value** (v0.5.0 to v0.17.0; wrong values). `Pen { .x = p.sx, .sx = p.sx }`, which gives one field another field's value, could leave `.x` as it was.
+- **A constraint type was not checked everywhere.** With `type Tier = Int where value >= 1 && value <= 7`, a function returning `Tier` could return 9, and so could a `Tier` bound inside the value of an `if` or a `match`. Every place that makes a Tier checks it now.
+- **An immutable list could change** (v0.15.0 to v0.17.0; wrong values) when a call's result took a second name and was then updated through one of them.
+- **An immutable record could change** (v0.17.0; wrong values) when a value holding it twice was passed on without a name.
+- **A spawn could read the next step's record** (v0.17.0; wrong values) when the spawn named only a field of it (`x.xs`).
+- **Locks and job results on ARM** (v0.17.0). Seven runtime locks were released, and a job's end was read, without the ordering AArch64 needs. Found by reading; never seen to fail, and not run on ARM hardware. x86-64 is not affected.
+- **`{{` in one f-string and `}}` in a later one** compiled and printed the code between them.
+
+## Language
+
+- **A plain value is accepted wherever a constraint type is wanted**, and the rule is checked there: arguments, returned values, record fields, list items, payloads, `push`, `insert`, `with`. A value the compiler knows is refused with E0301; any other is checked at run time, and the program aborts if the rule does not hold.
+- **A `Tier` works as an `Int` everywhere**, and so does a `List(Tier)` as a `List(Int)`. The reverse, a whole `List(Int)` as a `List(Tier)`, is refused: build it item by item.
+- **A plain alias is the type it names** in every call (`type Id = Int`).
+- A generic function can be a behavior at one concrete type (`Show(Box(Int)) = shown`), and an instance may need itself.
+- The name of a function without type parameters is a value.
+- A record field may have the name of a private function of its module.
+
+## New
+
+- **`lib/par.resid`: several threads on one list.** `par_rows` runs a function over pieces of a list of numbers, or of a record of such lists, and writes them back in place. The answer does not depend on the number of threads.
+- **`lib/chan.resid`: channels between spawn regions**, one sender and one receiver, under the new capability `channel`.
+- **Lists handed to spawn regions without a copy**, lent to them, and handed back.
+- **`List(Int(32))` and `List(Float(32))` take 4 bytes an element**, the layout a GPU buffer has.
+- **`--target x86_64-hafen` and `lib/hafen.resid`**: programs and drivers for the Hafen microkernel.
+- **`--target x86_64-linux-hosted`, `lib/gpu.resid` and the GPU host.** A program can open a device, share memory with the host and submit commands. The host checks commands but does not run them yet, so nothing is drawn.
+
+## Speed
+
+- A list its function owns gets shorter in place (`xs = xs[..n]`).
+- Functions of a module imported with `@requires()` pay for a capability check only when something in them could ask for one.
+- Loops over a record's columns run without a check at each item.
+
+## Known limits
+
+- A constraint type's check costs a comparison at each place that makes one.
+- `par_rows` is slower than a plain loop when the work for each row is light.
+
+## Tests
+
+Run on a Linux x86-64 container with the release compiler, which was built from a reseed to a byte-identical fixed point:
+
+- All pass: runtime 143, crypto 21,930, ct 108 (constant time under valgrind), tls 266, attest 95, provenance 70, reduce 29, http 6, labels 15, lsp 20, foreign 30, regex 2,000 cases, ml 1,949, gpu 72, hafen 60, par 47, chan 20, ledger 27, and every complete example in the documentation.
+- The ownership fuzz compares each random program's default build with one without ownership and reuse: 1,200 programs plain, 800 with threads, 400 without, and 1,000 over records, lent lists and `par_rows`. No difference.
+- With failures, the same ones as before this work: conformance 1,066 pass and 9 fail, device 62 and 20 (7 skipped), own 32 and 1, graph 1,512 and 1, pkg 130 and 1, devgen 17 and 1. The container has no Yama `ptrace_scope`, which device hosts need, and no IPv6 loopback, and its system headers differ from the pinned ones.
+- **Not run**: real ARM hardware (qemu only), SPDM against spdm-emu, and a kernel with Yama.
+
+## Bootstrap
+
+`build/boot/seed.ll`, the four runtime files and `stage2.bin` are reseeded; `./boot.sh` reaches its fixed point.
+
+# Resid v0.17.0
+
+From v0.16.0. Constant-time modular arithmetic for secret big integers, constant-time Paillier built on it, and a compiler fix that keeps wide multiplications from swamping code generation.
+
+## What's new
+
+- **`lib/ctmont.resid`: constant-time modular arithmetic.** It works on `Secret(UInt(1024))`, `Secret(UInt(2048))` and `Secret(UInt(4096))` words, written once over the `CtmWord(W, D, P, L)` behavior.
+  - Montgomery contexts for secret or public odd moduli.
+  - Montgomery multiplication: one wide product at 1024 and 2048 bits; at 4096 bits, CIOS over two 2048-bit limbs.
+  - Exponentiation for secret exponents with a fixed window (4 bits up to 512-bit exponents, 5 beyond). The table is read with a full masked scan, and the exponent is always read over its declared width.
+  - A window for public exponents.
+  - Add, subtract, reduce, double-width reduce, and inverse mod 2^k.
+
+  Nothing in it branches on a secret or indexes memory by one.
+- **`lib/cggmp_secret_paillier.resid`: constant-time Paillier, rewritten over ctmont, for 2048-bit N.**
+  - Encryption under any key.
+  - Encryption and decryption under one's own key by CRT mod p² and q².
+  - λ decryption, kept for comparison.
+  - Homomorphic sum and scaling.
+
+  It never declassifies.
+- **Speed.** Figures are per call on the development laptop; `bench/ctmont/` has both programs and the full tables.
+
+  | Operation | v0.16.0 | v0.17.0 |
+  |---|---:|---:|
+  | Modexp 4096 / 2048, variable time (`bignum`) | 26.9 ms | — |
+  | Modexp 4096 / 2048, constant time (old masked ladder) | 59.5 ms | — |
+  | Modexp 4096 / 2048, constant time (`ctmont`) | — | 20.9 ms |
+  | Paillier decryption, variable time | 27.0 ms | — |
+  | Paillier decryption, constant time (CRT) | — | 5.2 ms |
+  | Paillier encryption under own key, constant time (CRT) | — | 9.5 ms |
+- **`SECRET-AUDIT.md`** lists every secret operation in the CGGMP code: whether its base, exponent and modulus are secret or public, and which constant-time function carries it. It also lists the oracle's variable-time hazards and how each is to be removed. The CGGMP protocol itself still runs on the public, variable-time oracle; moving it onto these functions comes next.
+
+## Compiler
+
+- **Wide multiplications stay out of line.** A function containing an integer multiply of 2048 bits or more is now compiled `noinline`.
+  - Why: LLVM's inliner counted such a multiply as one instruction, but code generation expands it into thousands. Inlined copies took one test file to over 500 s and 5 GB in the link; it now builds in 5 s.
+  - The driver's small-function inlining leaves these functions alone.
+  - No syntax changes: `@noinline` stays internal to the runtime.
+  - As a side effect, `bignum.resid`'s exponentiation is about 20% faster at 1024 and 2048 bits.
+
+## Tests
+
+- `tests/crypto` adds `ctmont_test` and `cggmp_secret_paillier_test`. Both compare against Python's `int`/`pow` at every width and on real 2048-bit keys.
+- `tests/ct` adds `ctmontprobe.resid`, which reaches every new secret function under memcheck: 108 cases pass, with no new waivers.
+- The conformance suite adds `wide_mul_noinline`.
+- All release suites pass on the desktop: conformance 1021, crypto 21 930, ct 108, graph 1441, runtime 132, tls 276, attest 95, ml 1949, pkg 132, device 86 (3 hardware cases skipped), provenance 79, and the rest. spdm is skipped without its emulator. Symbolon's agent and Pylon's pylond compile and sign with this compiler.
+
+## Bootstrap
+
+`build/boot/seed.ll` and `stage2.bin` are reseeded; `./boot.sh` reaches its fixed point.
+
 # Resid v0.16.0
 
 From v0.15.1. Three sets of fixes: aliases (RB-46), Files and spawn regions, and spawns in loops and under a memory budget (`RESID_MEM_LIMIT`, spec §19), which also fixes v0.15.0's spawn regression.

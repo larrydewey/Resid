@@ -1,0 +1,3 @@
+type Tier = Int where value >= 1 && value <= 3;
+type Ore = { Tier t; };
+Int main() { Ore o = Ore { .t = 9 }; println(f"{o}"); return 0; }

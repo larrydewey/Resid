@@ -296,6 +296,7 @@ GV gx_expr(GXT ft, Int id, RdE env, GS st) {
     if (k == "try") { return gx_try(ft, id, env, st); }
     if (k == "orelse") { return gx_orelse(ft, id, env, st); }
     if (k == "tern") { return gx_tern(ft, id, env, st); }
+    if (k == "bexpr") { return gx_blockv(ft, id, env, st); }
     return gx_badv(st);
 }
 
@@ -1391,8 +1392,11 @@ GV gx_eblock(GXT ft, Int bx, Int i, RdE env, GS st) {
     if (gx_kind(st, kid) != "bind") { return gx_badv(st); }
     Str ty = st.g.ns[gx_kid(st, kid, 0)].text;
     Str name = st.g.ns[kid].text;
-    GV v = gx_expr(ft, gx_kid(st, kid, 1), env, st);
-    if (v.bad) { return v; }
+    GV v0 = gx_expr(ft, gx_kid(st, kid, 1), env, st);
+    if (v0.bad) { return v0; }
+    // As a statement's binding (gx_bind).
+    Int ci = gx_ct_idx(ft.cts, ty, 0);
+    GV v = if (ci >= 0 && v0.k) { gx_with_st(v0, gx_ct_check(ft, kid, name, ty, ci, v0)) } else { v0 };
     Str cty = if (v.k) { rd_coerce_v(v.ty, ty, v.v) } else { "" };
     RdE env2 = if (cty != "") { rd_env_add(env, name, v.v, cty) } else { rd_env_add(env, name, "", "") };
     GV rest = gx_eblock(ft, bx, i + 1, env2, v.st);
@@ -1402,6 +1406,21 @@ GV gx_eblock(GXT ft, Int bx, Int i, RdE env, GS st) {
     }
     GXN bt = if (v.ch) { gx_re(rest.st, kid, [gx_kid(st, kid, 0), v.r]) } else { gx_n(rest.st, kid) };
     return GV {.k = v.k && rest.k, .v = rest.v, .ty = rest.ty, .r = rest.r, .ch = v.ch || rest.ch, .bad = false, .bs = [bt.id].concat(rest.bs), .sx = "", .px = -1, .st = bt.st};
+}
+
+// A block as an expression of its own: a value that became one of a
+// constraint type (gk_fit).
+GV gx_blockv(GXT ft, Int id, RdE env, GS st) {
+    if (st.g.ns[id].aux == ";") { return gx_badv(st); }
+    GV x = gx_eblock(ft, id, 0, env, st);
+    if (x.bad) { return x; }
+    if (x.k) { return gx_folded_r(x.v, x.ty, id, true, x.st, "select"); }
+    if (x.bs.len() == 0) {
+        GXN p = gx_paren(x.st, x.r, id);
+        return gx_unk(p.id, true, p.st);
+    }
+    GXN b = gx_bexpr_node(x.st, id, x);
+    return gx_unk(b.id, x.ch, b.st);
 }
 
 // The bexpr node for a reduced expression block.
@@ -2075,6 +2094,10 @@ Int gx_ct_idx(List(Str) cts, Str ty, Int i) {
     return gx_ct_idx(cts, ty, i + 1);
 }
 
+// A binding the checker made for a value that became one of constraint
+// type ty (gk_fit): the message names the value alone.
+Bool gx_ct_made(Str name, Str ty) { return str_starts_with(name, gm_ct_name(ty)); }
+
 GS gx_ct_check(GXT ft, Int id, Str name, Str ty, Int ci, GV v) {
     List(Str) parts = str_split(ft.cts[ci], str_from_code(31));
     RdE cenv = rd_env_add(rd_env_empty(), "value", v.v, rd_coerce_v(v.ty, parts[1], v.v));
@@ -2086,8 +2109,8 @@ GS gx_ct_check(GXT ft, Int id, Str name, Str ty, Int ci, GV v) {
     Str src = ft.src;
     Tok nm = lex_tok(src, v.st.g.ns[gx_kid(v.st, id, 0)].ep);
     Tok eq = lex_tok(src, nm.pos);
-    Int line = str_count(str_slice(src, 0, eq.pos), "\n") + 1;
-    Str msg = "error[E0301]: constraint of " + ty + " (" + parts[2] + ") does not hold for " + name + " = " + rd_render(v.v, v.ty) + f" at line {line}";
+    Int line = str_count(str_slice(src, 0, if (gx_ct_made(name, ty)) { v.st.g.ns[id].sp } else { eq.pos }), "\n") + 1;
+    Str msg = "error[E0301]: constraint of " + ty + " (" + parts[2] + ") does not hold for " + (if (gx_ct_made(name, ty)) { "" } else { name + " = " }) + rd_render(v.v, v.ty) + f" at line {line}";
     return gx_st_memo(r.st, "__ERR__", msg);
 }
 
@@ -2516,9 +2539,12 @@ YV gy_eblock(GYC c, Int bx, Int i, RdE env, GY st) {
     if (c.g.ns[kid].kc != 30) { return gy_fail(st); }
     YV v = gy_expr(c, gy_kid(c, kid, 1), env, st);
     if (!v.ok) { return gy_fail(v.st); }
-    Str cty = rd_coerce_v(v.ty, c.g.ns[gy_kid(c, kid, 0)].text, v.v);
-    if (cty == "") { return gy_fail(v.st); }
-    return gy_eblock_n(c, bx, i + 1, rd_env_add(env, c.g.ns[kid].text, v.v, cty), v.st);
+    Str ty = c.g.ns[gy_kid(c, kid, 0)].text;
+    Int ci = gx_ct_idx(c.ft.cts, ty, 0);
+    GY s2 = if (ci >= 0) { gy_ct_check(c, kid, c.g.ns[kid].text, ty, ci, v) } else { v.st };
+    Str cty = rd_coerce_v(v.ty, ty, v.v);
+    if (cty == "") { return gy_fail(s2); }
+    return gy_eblock_n(c, bx, i + 1, rd_env_add(env, c.g.ns[kid].text, v.v, cty), s2);
 }
 
 YV gy_eblock_n(GYC c, Int bx, Int i, RdE env, GY st) { return gy_eblock(c, bx, i, env, st); }
@@ -2853,8 +2879,8 @@ GY gy_ct_check(GYC c, Int id, Str name, Str ty, Int ci, YV v) {
     Str src = c.ft.src;
     Tok nm = lex_tok(src, c.g.ns[gy_kid(c, id, 0)].ep);
     Tok eq = lex_tok(src, nm.pos);
-    Int line = str_count(str_slice(src, 0, eq.pos), "\n") + 1;
-    return gy_memo(r.st, "__ERR__", "error[E0301]: constraint of " + ty + " (" + parts[2] + ") does not hold for " + name + " = " + rd_render(v.v, v.ty) + f" at line {line}");
+    Int line = str_count(str_slice(src, 0, if (gx_ct_made(name, ty)) { c.g.ns[id].sp } else { eq.pos }), "\n") + 1;
+    return gy_memo(r.st, "__ERR__", "error[E0301]: constraint of " + ty + " (" + parts[2] + ") does not hold for " + (if (gx_ct_made(name, ty)) { "" } else { name + " = " }) + rd_render(v.v, v.ty) + f" at line {line}");
 }
 
 YR gy_estmt(GYC c, Int blk, Int i, Int id, RdE env, GY st) {

@@ -87,6 +87,8 @@ GT lw_expr_s(LW w, Int id, List(Str) env, GT c, Bool start_ok) {
     if (k == "spawn") { return lw_spawn(w, id, env, c); }
     if (k == "lambda") { return gt_err("closure literal needs a closure(..) expected type", c); }
     if (k == "set") { return lw_set_lit(w, id, env, c); }
+    // A value that became one of a constraint type (gk_fit).
+    if (k == "bexpr") { return lw_arm(w, id, env, c); }
     return lw_gerr(k, c);
 }
 
@@ -533,12 +535,15 @@ GT lw_bexpr(LW w, Int id, Int i, List(Str) env, GT c) {
     Str dtyb = ct_erase_f(w.fs, lw_text(w, lw_kid(w, k, 0)));
     Int ve = lw_kid(w, k, w.g.ns[k].nk - 1);
     LW wv = lw_wanting(w, "");
-    GT v = if (lw_kind(w, ve) == "lambda" && is_fn_type(dtyb)) { lw_lambda(wv, ve, dtyb, env, c) } else { lw_expr(wv, ve, env, c) };
+    GT v = if (lw_kind(w, ve) == "lambda" && is_fn_type(dtyb)) { lw_lambda(wv, ve, dtyb, env, c) } else { lw_expr_as(wv, ve, dtyb, env, c) };
     if (v.err != "") { return v; }
     Str dn = num_norm_cg(dtyb);
     Bool adoptable = int_fam(dtyb) && int_fam(v.ty);
     Bool fl_adopt = ((is_float_cg(dtyb) && is_float_cg(v.ty)) || (is_dec_cg(dtyb) && is_dec_cg(v.ty))) && dn != num_norm_cg(v.ty);
-    GT cv = pick_widen(adoptable || fl_adopt, v, dn);
+    GT cv0 = pick_widen(adoptable || fl_adopt, v, dn);
+    if (cv0.err != "") { return cv0; }
+    GT cv = lw_ct_guard(w, lw_written_ty(w, lw_kid(w, k, 0)), lw_bind_ty(dtyb, cv0.ty), cv0, env);
+    if (cv.err != "") { return cv; }
     Bool adopt = adoptable && cv.err == "";
     Str recty0 = pick_str(adopt, dn, pick_str(fl_adopt, dn, v.ty));
     Str recty = lw_bind_ty(dtyb, recty0);
@@ -5012,8 +5017,25 @@ Str lw_bind_ty(Str dtyb, Str vty) {
     return vty;
 }
 
-// sg_bind (the plain path).
+// A binding; one made below without reaching its check (a fixed-capacity
+// value, an empty list) is checked here.
 ST lw_bind(LW w, Int id, List(Str) env, ST g) {
+    Str wt = lw_written_ty(w, lw_kid(w, id, 0));
+    if (!lw_ct_has(w.fs, wt)) { return lw_bind_plain(w, id, false, env, g); }
+    Str vk = lw_kind(w, lw_kid(w, id, w.g.ns[id].nk - 1));
+    ST b = lw_bind_plain(w, id, true, env, g);
+    Str dtyb = ct_erase_f(w.fs, lw_text(w, lw_kid(w, id, 0)));
+    if (b.err != "" || !lw_bind_early(w, id, dtyb)) { return b; }
+    Str ent = env_lookup(b.env, lw_text(w, id));
+    GT v = lw_step(gt_of_st(b), cg_env_val(ent), cg_env_ty(ent), b.lines, b.tmp);
+    GT c = lw_ct_guard(w, wt, v.ty, v, env);
+    if (c.err != "") { return st_err(c.err, g); }
+    return st_of_gt(c, b, b.env);
+}
+
+// sg_bind (the plain path). chk: the type has a constraint, so a spawn is
+// waited for here.
+ST lw_bind_plain(LW w, Int id, Bool chk, List(Str) env, ST g) {
     Int n = w.g.ns[id].nk;
     Str name = lw_text(w, id);
     Str dty = lw_text(w, lw_kid(w, id, 0));
@@ -5035,7 +5057,7 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
     }
     // `R r = spawn (...) { ... };`: the region runs while the function goes
     // on; `r` names the running region until its first use waits for it.
-    if (vk == "spawn") {
+    if (vk == "spawn" && !chk) {
         GT sp = lw_spawn_mode(lw_wanting(w, dtyb), ve, env, gt_of_st(g), true, env_lookup(env, f"__spread_{id}") == "", env_lookup(env, f"__spinl_{id}") != "");
         if (sp.err != "") { return st_err(sp.err, g); }
         return ST {.pos = 0, .dead = g.dead, .err = "", .env = env_add(env, "__fut_" + name + ":" + sp.val + ":" + dtyb), .glines = sp.glines, .hlines = g.hlines, .lines = sp.lines, .tmp = sp.tmp, .lbl = sp.lbl, .rety = g.rety};
@@ -5056,7 +5078,7 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
     Bool fl_adopt = ((is_float_cg(dtyb) && is_float_cg(v.ty)) || (is_dec_cg(dtyb) && is_dec_cg(v.ty))) && dn != num_norm_cg(v.ty);
     GT cv = pick_widen(adoptable || fl_adopt, v, dn);
     Bool adopt = adoptable && cv.err == "";
-    GT v2 = lw_ct_guard(w, lw_written_ty(w, lw_kid(w, id, 0)), cv, env);
+    GT v2 = lw_ct_guard(w, lw_written_ty(w, lw_kid(w, id, 0)), lw_bind_ty(dtyb, cv.ty), cv, env);
     Str recty0 = pick_str(adopt, dn, pick_str(fl_adopt, dn, v.ty));
     Str recty = lw_bind_ty(dtyb, recty0);
     Str ent2 = name + ":" + v2.val + ":" + recty;
@@ -5073,18 +5095,33 @@ ST lw_bind(LW w, Int id, List(Str) env, ST g) {
 // A value bound to a constraint type is checked at run time: the
 // predicate over `value`, else an abort naming the constraint. (A known
 // value was already checked by reduction, E0301.)
-GT lw_ct_guard(LW w, Str ty, GT v, List(Str) env) {
+GT lw_ct_guard(LW w, Str ty, Str vty, GT v, List(Str) env) {
     Int ci = lw_ct_at(w.fs, ty, 0);
     if (ci < 0 || str_trim(w.fs.ctc[ci]) == "") { return v; }
     Str pred = str_trim(w.fs.ctc[ci]);
-    GT c = lw_src_expr(w, pred, "value", v, env);
-    if (c.err != "") { return v; }
+    GT c = lw_src_expr(w, pred, "value", lw_step(v, v.val, vty, v.lines, v.tmp), env);
+    if (c.err != "") { return c; }
     Str msg = "constraint of " + ty + " (" + pred + ") does not hold";
     GT m = fst_literal(msg, 0, str_len(msg), "", lw_step(c, c.val, c.ty, c.lines, c.tmp));
     Str ok = f"L{m.lbl + 1}";
     Str bad = f"L{m.lbl + 2}";
     List(Str) ls = m.lines.concat(["br i1 " + c.val + ", label %" + ok + ", label %" + bad, bad + ":", "call void @resid_abort(ptr " + m.val + ")", "unreachable", ok + ":"]);
     return GT {.pos = 0, .val = v.val, .ty = v.ty, .cnt = 0, .err = "", .glines = m.glines, .lines = ls, .tmp = m.tmp, .lbl = m.lbl + 2, .tail = false};
+}
+
+Bool lw_ct_has(Funcs fs, Str ty) {
+    Int ci = if (fs.ctn.len() == 0) { -1 } else { lw_ct_at(fs, ty, 0) };
+    return ci >= 0 && str_trim(fs.ctc[ci]) != "";
+}
+
+// Whether lw_bind_plain makes this binding (of type dtyb) in its storage,
+// before the check of the plain path.
+Bool lw_bind_early(LW w, Int id, Str dtyb) {
+    Int ve = lw_kid(w, id, w.g.ns[id].nk - 1);
+    Str vk = lw_kind(w, ve);
+    if (vk == "list") { return is_list_fixed(dtyb) || w.g.ns[ve].nk == 0; }
+    Str vlk = if (vk == "lit") { w.g.ns[ve].aux } else { "" };
+    return (is_str_fixed(dtyb) && (vlk == "str" || vlk == "raw")) || (is_bytes_fixed(dtyb) && vlk == "bytes");
 }
 
 Int lw_ct_at(Funcs fs, Str ty, Int i) {
@@ -5383,7 +5420,7 @@ ST lw_for(LW w, Int id, List(Str) env, Bool in_main, ST g) {
         List(Str) b20c = if (!body2.dead) { body2.lines.concat(["br label %" + lbl_c2]) } else { body2.lines };
         LIT it2 = lw_iter(w, id, b20c, f9.len(), [bodyn], g.rety, "f" + n2s, "for loop over " + vname, "");
         List(Str) b24 = it2.lines.concat([lbl_c2 + ":"]).concat(lw_iter_back(it2.on, "f" + n2s)).concat([iv2 + " = add i64 " + iv + ", 1", "store i64 " + iv2 + ", ptr " + ixa, "br label %" + lbl_b2]).concat(lw_iter_exit(it2.on, "f" + n2s, lbl_d2));
-        return ST {.pos = 0, .dead = g.dead, .err = "", .env = env, .glines = body2.glines, .hlines = body2.hlines, .lines = b24, .tmp = body2.tmp, .lbl = nlbl2, .rety = g.rety};
+        return ST {.pos = 0, .dead = g.dead, .err = "", .env = env, .glines = body2.glines, .hlines = body2.hlines, .lines = b24, .tmp = body2.tmp, .lbl = imax(nlbl2, body2.lbl), .rety = g.rety};
     }
     if (vty != "Int") { return st_err("for-in var must be Int", g); }
     GT b = lw_expr(w, lw_kid(w, it, 1), env, a);

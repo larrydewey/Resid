@@ -1,0 +1,40 @@
+return: constraint of Tier (value >= 1 && value <= 3) does not hold
+early: constraint of Tier (value >= 1 && value <= 3) does not hold
+branch: constraint of Tier (value >= 1 && value <= 3) does not hold
+arm: constraint of Tier (value >= 1 && value <= 3) does not hold
+argument: constraint of Tier (value >= 1 && value <= 3) does not hold
+receiver: constraint of Tier (value >= 1 && value <= 3) does not hold
+tail call: constraint of Tier (value >= 1 && value <= 3) does not hold
+verb: constraint of Tier (value >= 1 && value <= 3) does not hold
+generic: constraint of Tier (value >= 1 && value <= 3) does not hold
+field: constraint of Tier (value >= 1 && value <= 3) does not hold
+fixed field: constraint of Two (value[0] > 0) does not hold
+generic field: constraint of Tier (value >= 1 && value <= 3) does not hold
+payload: constraint of Tier (value >= 1 && value <= 3) does not hold
+some: constraint of Tier (value >= 1 && value <= 3) does not hold
+item: constraint of Tier (value >= 1 && value <= 3) does not hold
+inner item: constraint of Tier (value >= 1 && value <= 3) does not hold
+with: constraint of Tier (value >= 1 && value <= 3) does not hold
+concat: constraint of Tier (value >= 1 && value <= 3) does not hold
+fill: constraint of Tier (value >= 1 && value <= 3) does not hold
+push: constraint of Tier (value >= 1 && value <= 3) does not hold
+key: constraint of Tier (value >= 1 && value <= 3) does not hold
+value: constraint of Tier (value >= 1 && value <= 3) does not hold
+set: constraint of Tier (value >= 1 && value <= 3) does not hold
+default: constraint of Tier (value >= 1 && value <= 3) does not hold
+closure: constraint of Tier (value >= 1 && value <= 3) does not hold
+closure argument: constraint of Tier (value >= 1 && value <= 3) does not hold
+in an if: constraint of Tier (value >= 1 && value <= 3) does not hold
+in a for: constraint of Tier (value >= 1 && value <= 3) does not hold
+both: constraint of Tier (value >= 1 && value <= 3) does not hold; constraint of Low (value <= 2) does not hold
+list: constraint of Some3 (value.len() >= 3) does not hold
+empty list: constraint of Some3 (value.len() >= 3) does not hold
+fixed list: constraint of Two (value[0] > 0) does not hold; constraint of Two (value[0] > 0) does not hold
+fixed text: constraint of Code (value.len() == 3) does not hold
+float: constraint of Part (value >= 0.0 && value <= 1.0) does not hold
+region: Err(RegionError { message: "constraint of Tier (value >= 1 && value <= 3) does not hold" })
+region's result: constraint of Fine (match value {
+Ok(v) => v > 3,
+Err(e) => false
+}) does not hold
+false false - 0 1

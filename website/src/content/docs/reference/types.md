@@ -62,14 +62,23 @@ type Positive = Int[value > 0];
 type Positive = Int where value > 0;
 ```
 
-A constraint type is its base type plus a predicate over `value`. A value
-bound to it is checked: at compile time when known (`E0301` on failure),
-otherwise at the binding at run time (an abort naming the constraint). A
-constrained value is usable wherever its base type is.
+A constraint type is its base type plus a predicate over `value`. A base
+value is accepted wherever a constrained one is wanted, and checked there: at
+compile time when known (`E0301` on failure), otherwise at run time (an abort
+naming the constraint). That covers bindings, arguments, receivers, returned
+values, record fields, items of list, map and set literals, variant payloads,
+and pushed or inserted items. A constrained value is made in no other way.
+
+A constrained value is usable wherever its base type is, and a `List`,
+`Option`, `Result`, `Map` or `Set` of them wherever one of the base type is.
+The other way is a compile-time error: a `List(Int)` is not a
+`List(Positive)`, since each item would need the check. Build a new list
+instead. A constraint type over another one checks both.
 
 ## Aliases
 
-`type Meters = Int;` gives a type another name.
+`type Meters = Int;` gives a type another name. The two are the same type: an
+`Int` is accepted as a `Meters` and the other way round.
 
 ## Equality
 
