@@ -1,0 +1,177 @@
+// Hafen's driver for QEMU's edu device (user/edu of the Hafen repository),
+// in Resid: a device reaches memory only through the DMA window its driver
+// was given, only the pages lent there, only while they are lent, and only
+// with the rights they were lent with. No address of this program's memory
+// is in it, and nothing marks code as unsafe: the registers and the shared
+// pages are handles that exist inside `edu_session` alone.
+//
+// Root gives it the device's registers and two shared pages, A and B, and
+// in slots 2 and 3 their frames (A's read-only). It asks for the DMA window
+// later. It is started with a physical address to aim the device at, the
+// ACPI RSDP's.
+import "hafen.resid";
+import "dev/qemu_edu.resid";
+
+@word(32) type Id = { UInt(32) v; };
+@word(64) type Addr = { UInt(64) v; };
+@word(64) type Command = { Bool busy; Bool to_memory; @reserved(62); };
+
+@registers(size = 0x100, session = device)
+type Regs = {
+    @at(0) Id id;
+    @at(0x80) Addr source;
+    @at(0x88) Addr target;
+    @at(0x90) Addr count;
+    @at(0x98) Command command;
+};
+
+@device(dma = qemu_edu)
+type Edu = { Regs regs; };
+
+Int frame_a() { return 2; }
+Int frame_b() { return 3; }
+Int window() { return 4; }
+// Where page B is in the shared memory.
+Int at_b() { return 4096; }
+
+// Says what went wrong; false.
+Bool failed(Str why) {
+    println(why);
+    return false;
+}
+
+Str verdict(Bool ok, Str good) { return if (ok) { good } else { "FAIL" }; }
+
+List(UInt(8)) bytes(UInt(8) v, Int n, ListBuf(UInt(8)) acc) { return if (n <= 0) { acc.finish() } else { bytes(v, n - 1, acc.push(v)) }; }
+
+Bool all_are(List(UInt(8)) b, UInt(8) v, Int i) { return i >= b.len() || (b[i] == v && all_are(b, v, i + 1)); }
+
+@requires(device)
+Result(Bool, DeviceError) fill(EduSession s, Int at, Int n, UInt(8) v) { return dma_write(s.dma, at, bytes(v, n, ListBuf())); }
+
+@requires(device)
+Result(Bool, DeviceError) holds(EduSession s, Int at, Int n, UInt(8) v) { return Ok(all_are(dma_read(s.dma, at, n)?, v, 0)); }
+
+// Whether the 8 bytes at `at` are the RSDP's signature, "RSD PTR ".
+@requires(device)
+Result(Bool, DeviceError) holds_rsdp(EduSession s, Int at) {
+    List(UInt(8)) b = dma_read(s.dma, at, 8)?;
+    return Ok(b[0] == 82 && b[1] == 83 && b[2] == 68 && b[3] == 32 && b[4] == 80 && b[5] == 84 && b[6] == 82 && b[7] == 32);
+}
+
+// Has the device copy `n` bytes between address `mem`, as the device sees
+// it, and offset `at` of the buffer inside it: into memory, or out of it.
+// Whether they got there is the IOMMU's to say, and the device does not
+// report it. False when the device never finished.
+@requires(device, hafen)
+Result(Bool, DeviceError) copy(EduSession s, Int mem, Int n, Bool to_memory, Int at) {
+    Int own = 0x40000 + at;
+    Bool a = regs_write_source(s.regs, Addr {.v = (UInt(64)) (if (to_memory) { own } else { mem })})?;
+    Bool b = regs_write_target(s.regs, Addr {.v = (UInt(64)) (if (to_memory) { mem } else { own })})?;
+    Bool c = regs_write_count(s.regs, Addr {.v = (UInt(64)) n})?;
+    Bool d = regs_write_command(s.regs, Command {.busy = true, .to_memory = to_memory})?;
+    return wait(s, 20000000);
+}
+
+@requires(device, hafen)
+Result(Bool, DeviceError) wait(EduSession s, Int tries) {
+    if (tries <= 0) { return Ok(false); }
+    Command c = regs_read_command(s.regs)?;
+    if (!c.busy) { return Ok(true); }
+    HfErr y = if (tries % 64 == 0) { hf_yield() } else { HfOk };
+    return wait(s, tries - 1);
+}
+
+@requires(device, hafen)
+Result(Bool, DeviceError) checks(EduSession s) {
+    Id id = regs_read_id(s.regs)?;
+    if (id.v != 0x010000ed) {
+        return Ok(failed("FAIL: no edu device at my registers"));
+    }
+    // Checks 1 and 2: the device tries to read the RSDP straight from its
+    // physical address, into two places of its own buffer. Had either read
+    // got through, the signature would show in B once B can be written.
+    Int rsdp = hf_start_arg();
+    Bool r1 = copy(s, rsdp, 8, false, 0)?;
+    HfReply w = hf_call_for_cap(1, [7], window());
+    if (!hf_ok(w.err) || w.words[0] != 0 || w.caps != 1) {
+        return Ok(failed("FAIL: root gave me no DMA window"));
+    }
+    Bool r2 = copy(s, rsdp, 8, false, 0x100)?;
+    return match (hf_dma_lend(window(), frame_a(), 0, false, lambda() { with_a(s, rsdp) })) {
+        Err(e) => Ok(failed("FAIL: page A could not be lent: " + hf_err_name(e))),
+        Ok(l) => l.value,
+    };
+}
+
+// While A is lent, to be read. Then B is lent, to be written.
+@requires(device, hafen)
+Result(Bool, DeviceError) with_a(EduSession s, Int rsdp) {
+    HfErr b = match (hf_dma_lend(window(), frame_b(), 1, true, lambda() { with_b(s, rsdp) })) {
+        Err(e) => if (failed("FAIL: page B could not be lent: " + hf_err_name(e))) { HfOk } else { e },
+        Ok(l) => match (l.value) { Ok(v) => l.end, Err(x) => if (failed("FAIL: " + device_error_text(x))) { HfOk } else { HfInvalid } },
+    };
+    // B is no longer lent.
+    Bool f5 = fill(s, at_b(), 256, 0xaa)?;
+    Bool done = copy(s, s.dma.iova + at_b(), 256, true, 0)?;
+    Bool kept = holds(s, at_b(), 256, 0xaa)?;
+    println("check 5: unmapped B (" + hf_err_name(b) + ") -> device write " + verdict(done && hf_ok(b) && kept, "blocked, B untouched"));
+    return match (hf_dma_lend(window(), frame_b(), 1, true, lambda() { taken_back(s) })) {
+        Err(e) => Ok(failed("check 6: FAIL, page B could not be lent again: " + hf_err_name(e))),
+        Ok(l) => l.value,
+    };
+}
+
+@requires(device, hafen)
+Result(Bool, DeviceError) with_b(EduSession s, Int rsdp) {
+    Int a = s.dma.iova;
+    Int b = s.dma.iova + at_b();
+    Bool f1 = fill(s, at_b(), 0x200, 0xaa)?;
+    Bool ran = copy(s, b, 0x200, true, 0)?;
+    Bool old = holds(s, at_b(), 0x200, 0xaa)?;
+    Bool came = ran && !old;
+    Bool leak1 = holds_rsdp(s, at_b())?;
+    Bool leak2 = holds_rsdp(s, at_b() + 0x100)?;
+    println(f"check 1: device reads the ACPI RSDP at physical 0x{rsdp:hex} before any DMA window exists -> " + verdict(came && !leak1, "got nothing (blocked by the IOMMU, as expected)"));
+    println("check 2: same read with an empty DMA window from root -> " + verdict(came && !leak2, "got nothing (blocked, as expected)"));
+
+    Bool f2 = fill(s, 0, 256, 0x5a)?;
+    Bool f3 = fill(s, at_b(), 256, 0xaa)?;
+    Bool out = copy(s, a, 256, false, 0)?;
+    Bool in = copy(s, b, 256, true, 0)?;
+    Bool same = holds(s, at_b(), 256, 0x5a)?;
+    println("check 3: mapped A read-only and B writable (OK OK), device copies A to B -> " + verdict(out && in && same, "copy arrived in B"));
+
+    // The device now holds A's bytes; it tries to write them over A.
+    HfErr w = match (hf_dma_lend(window(), frame_a(), 2, true, lambda() { 0 })) { Ok(l) => HfOk, Err(e) => e };
+    Bool f4 = fill(s, 0, 256, 0x11)?;
+    Bool done = copy(s, a, 256, true, 0)?;
+    Bool kept = holds(s, 0, 256, 0x11)?;
+    println("check 4: device writes to read-only page A -> " + verdict(done && kept, "A untouched") + "; writable mapping of my read-only frame cap -> " + hf_err_name(w));
+    return Ok(true);
+}
+
+// B is lent again and works; then root takes the whole window back.
+@requires(device, hafen)
+Result(Bool, DeviceError) taken_back(EduSession s) {
+    Int b = s.dma.iova + at_b();
+    Bool ran = copy(s, b, 256, true, 0)?;
+    Bool there = holds(s, at_b(), 256, 0x5a)?;
+    Bool worked = ran && there;
+    Bool f1 = fill(s, at_b(), 256, 0xaa)?;
+    HfReply r = hf_call(1, [6]);
+    Bool done = copy(s, b, 256, true, 0)?;
+    Bool kept = holds(s, at_b(), 256, 0xaa)?;
+    HfErr gone = match (hf_dma_lend(window(), frame_b(), 3, true, lambda() { 0 })) { Ok(l) => HfOk, Err(e) => e };
+    Bool ok = worked && hf_ok(r.err) && r.words[0] == 0 && done && kept && hf_err_name(gone) == "E_BAD_CAP";
+    println("check 6: B mapped again (OK, copy " + (if (worked) { "arrived" } else { "missing" }) + "); after root took my window back: window " + hf_err_name(gone) + ", device write " + verdict(ok, "blocked, B untouched"));
+    return Ok(ok);
+}
+
+@requires(device, hafen)
+Int main() {
+    return match (edu_session(EduWindows {.regs = qemu_edu_given()}, lambda(s) { checks(s) })) {
+        Err(e) => if (failed("FAIL: " + device_error_text(e))) { 0 } else { 1 },
+        Ok(r) => match (r) { Err(e) => if (failed("FAIL: " + device_error_text(e))) { 0 } else { 1 }, Ok(ok) => if (ok) { 0 } else { 1 } },
+    };
+}

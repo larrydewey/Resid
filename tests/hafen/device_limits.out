@@ -1,0 +1,15 @@
+first: id 16777453
+second session: qemu.edu: bad input: a session is open already: a Hafen program has one at a time
+still: id 16777453
+shared memory: done, 4 bytes
+past its end: dma: bad input: the bytes are not inside the memory
+before it: dma: bad input: the bytes are not inside the memory
+interrupt: dma: bad input: the session's host refused the access
+block in memory: id 0
+block past its end: regs.id: bad input: the access is not inside the window
+ended
+again: id 16777453
+kept: regs.id: bad input: the session's host refused the access; dma: bad input: the session has ended
+kept, another open: regs.id: bad input: the session's host refused the access; dma: bad input: the session has ended; the other: id 16777453
+another verb: virtio_pci.config: bad input: the device host refused the request (78)
+<fault SEGV 0x51000000>

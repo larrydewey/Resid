@@ -71,7 +71,7 @@ Int dv_sec_max() { return 64; }           // secret outputs in one reply
 // without the Yama ptrace policy, hs_yama_ok); 12 the host did not finish
 // within the call's wall-clock limit (Timeout; the parent's, never the
 // host's).
-Int de_refused() { return 10; }
+pub Int de_refused() { return 10; }
 Int de_host() { return 11; }
 Int de_timeout() { return 12; }
 
@@ -137,7 +137,7 @@ Int dp_box(Int p, Int slots, Int i, Int n) {
 }
 
 // The reply [1, code, value].
-Int dev_err_reply(Int code, Int v) {
+pub Int dev_err_reply(Int code, Int v) {
     Int b = xmalloc(16);
     _ = st8(b, 1) + st8(b + 1, code) + le_put(b + 2, v, 8);
     Int out = dp_list(b, 10);
@@ -221,7 +221,7 @@ Int rd_take(Int r, Int n) {
 // 6 version, 7 write, 8 requests, 9 request words (arch, number), 10 the
 // host's struct, 11 the host's buffers (a word per field), 12 their
 // lengths (a word per field).
-Int dget(Int d, Int i) { return ld64(d + i * 8); }
+pub Int dget(Int d, Int i) { return ld64(d + i * 8); }
 Int dset(Int d, Int i, Int v) { return st64(d + i * 8, v); }
 
 // Field word k of field i of step s.
@@ -1256,7 +1256,7 @@ Int ds_find(Int id, Int i) {
 Int ds_deadline() { return hs_deadline(min(dv_deadline_ms(11), 5000)); }
 
 // [0, one output, a number, v]: a session's number, or a word loaded.
-Int ds_num_reply(Int v) {
+pub Int ds_num_reply(Int v) {
     Int b = xmalloc(16);
     _ = st8(b, 0) + le_put(b + 1, 1, 4) + st8(b + 5, 0) + le_put(b + 6, v, 8);
     Int out = dp_list(b, 14);
@@ -1264,7 +1264,7 @@ Int ds_num_reply(Int v) {
 }
 
 // [0, no outputs]: a store made, a session ended.
-Int ds_done_reply() {
+pub Int ds_done_reply() {
     Int b = xmalloc(8);
     _ = st8(b, 0) + le_put(b + 1, 0, 4);
     Int out = dp_list(b, 5);
@@ -1589,8 +1589,9 @@ Int ds_drv_call(Int buf, Int n) {
 // The words: 0 the driver's entry, 1 whether this process is a driver's
 // host, 2 the resources mapped, 3 how many, 4 which is the device's
 // memory, 5 the interrupt's event, 6 the message room, 7 the program's
-// pid, 8 what the driver was started with, 9 its length.
-Int drv_w() { return resid_raw_global("dv_drv", 96); }
+// pid, 8 what the driver was started with, 9 its length; 10 and 11 are the
+// Hafen platform's (hafen.resid).
+pub Int drv_w() { return resid_raw_global("dv_drv", 96); }
 
 @export("resid_driver_register", "void(ptr)")
 pub Int rt_driver_register(Int f) { return st64(drv_w(), f); }
@@ -1600,20 +1601,21 @@ pub Int rt_driver_register(Int f) { return st64(drv_w(), f); }
 // whether this process is a driver's host; 1 a load and 2 a store ask
 // whether that word of resource `map` may be reached, by ds_word_at's
 // rules. A load that may not be made gives 0, a store that may not 0.
+// `map` also says which session asks (dv_here in lib/dev/device.resid).
 @export("resid_device_drv_can", "i64(i64,i64,i64,i64)")
 pub Int rt_device_drv_can(Int map, Int off, Int bytes, Int kind) {
     Int g = drv_w();
     if (ld64(g + 8) != 1) { return 0; }
     if (kind == 0) { return 1; }
     if (kind != 1 && kind != 2) { return 0; }
-    return if (ds_word_at(ld64(g + 16), ld64(g + 24), 1, kind, bytes, map, off) != 0) { 1 } else { 0 };
+    return if (ds_word_at(ld64(g + 16), ld64(g + 24), 1, kind, bytes, drv_res(map), off) != 0) { 1 } else { 0 };
 }
 
 @export("resid_device_drv_load", "i64(i64,i64,i64)")
 pub Int rt_device_drv_load(Int map, Int off, Int bytes) {
     Int g = drv_w();
     if (ld64(g + 8) != 1) { return 0; }
-    Int at = ds_word_at(ld64(g + 16), ld64(g + 24), 1, 1, bytes, map, off);
+    Int at = ds_word_at(ld64(g + 16), ld64(g + 24), 1, 1, bytes, drv_res(map), off);
     return if (at == 0) { 0 } else { mm_load(at, bytes) };
 }
 
@@ -1621,7 +1623,7 @@ pub Int rt_device_drv_load(Int map, Int off, Int bytes) {
 pub Int rt_device_drv_store(Int map, Int off, Int bytes, Int value) {
     Int g = drv_w();
     if (ld64(g + 8) != 1) { return 0; }
-    Int at = ds_word_at(ld64(g + 16), ld64(g + 24), 1, 2, bytes, map, off);
+    Int at = ds_word_at(ld64(g + 16), ld64(g + 24), 1, 2, bytes, drv_res(map), off);
     return if (at == 0) { 0 } else { mm_store(at, bytes, value) * 0 + 1 };
 }
 
@@ -1657,7 +1659,9 @@ Int drv_call(Int buf, Int n, Int k4) {
         Int out = dp_list(ob, 10 + an);
         return c_free(ob) * 0 + out;
     }
+    if (k4 == 13 || k4 == 14) { return drv_session(buf, n); }
     if (k4 != 12 && k4 != 15 && k4 != 16 && k4 != 17 && k4 != 18) { return dev_err_reply(de_refused(), 78); }   // a driver reaches its own device only
+    if (n < 14 || !drv_current(le_get(buf + 6, 8))) { return dev_err_reply(de_refused(), 71); }
     // One operation as a batch of one, or the batch itself.
     Int one = xmalloc(32);
     _ = resid_raw_fill(one, 0, 32);
@@ -3258,7 +3262,7 @@ Int ds_wait(Int efd, Int ms, Int m) {
 
 // The room for a session's messages: 128 bytes for one, then 64 KiB for
 // a batch's operations and 64 KiB for its answers.
-Int ds_msg_room() { return 131200; }
+pub Int ds_msg_room() { return 131200; }
 
 // Where a word access is made, or 0 when it is refused: the resource is
 // one of the session's, a store needs a session that writes, the width

@@ -89,7 +89,7 @@ network]`.
 | `E0321` | a channel's builtin (`resid_chan_*`) outside the standard library's `lib/chan.resid`; use that module |
 | `E0322` | a message of a type that cannot be sent through a channel: it reaches an open file, an end of a channel, a closure or a secret, or the compiler cannot move it between regions (a map whose values are wide integers) |
 | `E0323` | a Hafen system call (`resid_hafen_call`) outside the standard library's `lib/hafen.resid`, or a program that uses that module built for another target than `x86_64-hafen` |
-| `E0324` | a program for the Hafen target (`--target x86_64-hafen`) uses a capability that target has nothing behind, such as `filesystem` or `network` |
+| `E0324` | a program for the Hafen target (`--target x86_64-hafen`) uses a capability that target has nothing behind, such as `filesystem` or `network` (it has `hafen` and `device`) |
 | `E0401` | a builder is not consumed on some path |
 | `E0402` | a builder is used twice |
 | `E0403` | a builder is used inside a loop (its body or a `while` condition) or lambda it was not created in |

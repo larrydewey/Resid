@@ -18,20 +18,20 @@ pub Int hf_sys(Int nr, Int slot, Int extra, Int w) { return 0; }
 
 // The heap's words: 0 its first byte, 1 its pages of 4 KB, 2 their table (a
 // byte a page, 1 while mapped), 3 whether the log holds a line this program
-// has not ended.
-Int hf_heap() { return resid_raw_global("rt_hafen", 32); }
+// has not ended, 4 the word the program was started with.
+Int hf_heap() { return resid_raw_global("rt_hafen", 40); }
 
 // Called by _start on the program's own stack, before anything else:
 // [heap, end) is zeroed memory, whole MB of it (--heap-mb), and the stack
-// ends at `floor`. Regions take the heap's pages of 1 MB from the bottom up
+// ends at `floor`; `arg` is the word its maker started it with. Regions take the heap's pages of 1 MB from the bottom up
 // and mmap takes pages of 4 KB from the top down (hf_map), below the tables,
 // so neither has a share the other cannot use. The regions' range is set up
 // here since the usual one (rg_init) reserves a gigabyte or more of
 // addresses. Loop regions compact without slack (rg_slack), as under a
 // budget short of room: garbage that is only address space on Linux is
 // memory here.
-@export("resid_start_hafen", "void(i64,i64,i64)")
-pub Int rt_start_hafen(Int heap, Int end, Int floor) {
+@export("resid_start_hafen", "void(i64,i64,i64,i64)")
+pub Int rt_start_hafen(Int heap, Int end, Int floor, Int arg) {
     Int n = (end - heap) >> 12;
     Int mb = n >> 8;
     Int used = (n + mb * 10 + 4095) >> 12;
@@ -41,7 +41,9 @@ pub Int rt_start_hafen(Int heap, Int end, Int floor) {
     _ = st64(g + 192, (n - used) >> 8) + st64(g + 16, tab) + st64(g + 200, tab + mb * 8) + st64(g + 208, tab + mb * 9) + st64(g, heap);
     _ = st64(rg_slack_w(), 4);
     Int h = hf_heap();
-    _ = st64(h, heap) + st64(h + 8, n) + st64(h + 16, map);
+    _ = st64(h, heap) + st64(h + 8, n) + st64(h + 16, map) + st64(h + 32, arg);
+    // This process is a driver's: its device is reached in place (below).
+    _ = st64(drv_w() + 8, 1) + st64(drv_w() + 40, 0 - 1);
     _ = resid_raw_fill(map + n - used, 1, used);
     _ = st64(resid_raw_tls("stk_floor", 8), floor);
     // No arguments, no environment; not set-id (AT_SECURE plus one).
@@ -183,13 +185,14 @@ Int hf_futex(Int p, Int op, Int v, Int ts) {
 
 // ─── The program's own calls ─────────────────────────────────────────
 // lib/hafen.resid's: [error, badge, four words, capabilities received]. A
-// message shorter than four words is filled with zeros.
+// message shorter than four words is filled with zeros. Number -1 is no
+// system call: its first word is the one the program was started with.
 @export("resid_hafen_call", "ptr(i64,i64,i64,ptr)")
 pub Int rt_hafen_call(Int nr, Int slot, Int extra, Int msg) {
     Int w = hf_words();
     _ = resid_raw_fill(w, 0, 48);
     _ = hf_words_in(w, msg, 0, min(c_list_len(msg), 4));
-    Int e = hf_sys(nr, slot, extra, w);
+    Int e = if (nr == 0 - 1) { st64(w, ld64(hf_heap() + 32)) * 0 } else { hf_sys(nr, slot, extra, w) };
     Int out = resid_raw_global("rt_hafen_out", 56);
     _ = st64(out, rt_box_i64(e)) + st64(out + 8, rt_box_i64(ld64(w + 32)));
     _ = hf_words_out(out + 16, w, 0);
@@ -207,4 +210,74 @@ Int hf_words_out(Int out, Int w, Int i) {
     if (i >= 4) { return 0; }
     _ = st64(out + i * 8, rt_box_i64(ld64(w + i * 8)));
     return hf_words_out(out, w, i + 1);
+}
+
+// ─── The device ──────────────────────────────────────────────────────
+// A driver on Hafen is given its device by its maker, already mapped, in a
+// range of addresses kept for that: resource r of the device (its BAR) at
+// 0x50000000 + r * 16 MB, and the memory it shares with the device at
+// 0x56000000, at most 2 MB, what a DMA window holds. Nothing of the
+// program's own lies there: the linker script ends the heap, the highest
+// thing it lays out, at or below 0x50000000 (--heap-mb is at most 1024).
+//
+// So the process is already what a driver's host is on Linux (device.resid,
+// "a driver in the host"), and a session is only which of those addresses
+// may be reached: opening one fills the table drv_call and the accessors
+// check each access against, ending it empties the table. No address
+// reaches the program. A resource its maker did not map, or not whole, is a
+// fault at the first access outside, which ends the program; so is every
+// other wrong idea a program has of its device. Which device it is, its
+// maker decided: nothing here can read a PCI function's ids, so the ids in
+// the descriptor are not checked.
+//
+// drv_w's word 10 is the open session's number, 0 for none, and word 11 the
+// last one given out.
+Int hf_dev_tab() { return resid_raw_global("rt_hafen_dev", 128); }
+
+pub Int drv_session(Int buf, Int n) {
+    return if (ld8(buf + 4) == 13) { hf_dev_close(buf, n) } else { hf_dev_open(buf, n) };
+}
+
+// A handle kept past its session's end names a number no later session has:
+// refused, whatever is open by then.
+pub Int drv_res(Int map) { return if (map >> 8 == ld64(drv_w() + 80) - 1) { map & 255 } else { 0 - 1 }; }
+
+pub Bool drv_current(Int id) { return id > 0 && id == ld64(drv_w() + 80); }
+
+Int hf_dev_open(Int buf, Int n) {
+    Int g = drv_w();
+    if (ld64(g + 80) != 0) { return dev_err_reply(de_refused(), 81); }
+    Int d = pq_parse(buf, n);
+    Int why = dget(d, 28);
+    Int more = if (why == 0) { dget(d, 36) } else { 0 };
+    Int tab = hf_dev_tab();
+    Bool fits = why == 0 && hf_dev_res(tab, 0, dget(d, 39) & 255, dget(d, 10)) && hf_dev_more(tab, dget(d, 35), 0, more) && dget(d, 37) <= 2097152;
+    _ = if (fits) { st64(tab + (more + 1) * 16, 1442840576) + st64(tab + (more + 1) * 16 + 8, dget(d, 37)) } else { 0 };
+    _ = pq_free(d);
+    if (!fits) { return dev_err_reply(de_refused(), if (why != 0) { why } else { 82 }); }
+    Int id = ld64(g + 88) + 1;
+    _ = st64(g + 16, tab) + st64(g + 24, more + 2) + st64(g + 32, more + 1) + st64(g + 48, xmalloc(ds_msg_room()));
+    _ = st64(g + 80, id) + st64(g + 88, id);
+    return ds_num_reply(id);
+}
+
+// Entry i of the table: resource `res`, `size` bytes of it.
+Bool hf_dev_res(Int tab, Int i, Int res, Int size) {
+    if (i > 5 || res > 5 || size > 16777216) { return false; }
+    _ = st64(tab + i * 16, 1342177280 + (res << 24)) + st64(tab + i * 16 + 8, size);
+    return true;
+}
+
+Bool hf_dev_more(Int tab, Int ms, Int i, Int n) {
+    if (i >= n) { return true; }
+    return hf_dev_res(tab, i + 1, ld64(ms + i * 16), ld64(ms + i * 16 + 8)) && hf_dev_more(tab, ms, i + 1, n);
+}
+
+Int hf_dev_close(Int buf, Int n) {
+    Int g = drv_w();
+    if (n != 14) { return dev_err_reply(de_refused(), 1); }
+    if (ld64(g + 80) == 0 || le_get(buf + 6, 8) != ld64(g + 80)) { return dev_err_reply(de_refused(), 71); }
+    _ = c_free(ld64(g + 48));
+    _ = st64(g + 80, 0) + st64(g + 24, 0) + st64(g + 32, 0) + st64(g + 48, 0);
+    return ds_done_reply();
 }

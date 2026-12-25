@@ -27,6 +27,45 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzz. A driver's device on Hafen (2026-12-24)
+
+`PLAN-hafen-target.md` §5a, the first part of H2. A driver for Hafen declares
+its registers and shared memory as one for Linux does and gets them inside a
+session's block; the runtime makes each access in place, after the checks a
+Linux driver's host makes. `hf_dma_lend` lends a page to the device while a
+block runs. No address reaches the program.
+
+Hafen's `edu` driver written this way (`tests/hafen/edu.resid`) took the place
+of the Rust one in Hafen's demo image: the demo's 29 checks pass under QEMU
+with AMD's IOMMU, and the 25 of the Intel part. `tests/hafen/kernel.c` now
+plays the device and its DMA window too.
+
+Found on the way: a session's handle can leave its block (by design it is
+refused when it is used). The in-place accessors did not say which session
+asked, which on Linux cannot matter, since a driver's host has one; on Hafen a
+handle kept from a first session would have worked again in a second. They say
+it now (`dv_here`), and `tests/hafen/device_limits.resid` tries it.
+
+### 0zzy. One lexer, one certificate rule (2026-12-24)
+
+Copies removed, and what they had hidden:
+
+- `compiler/typecheck.resid` held 707 lines that `tools/merge_driver.py`
+  dropped as "identical copies" of `codegen.resid`'s; ten were not, and the
+  fix for `{{` in the f-string scan was in the dropped one. So
+  `println(f"a {{ b"); println(f"}} c");` compiled, and printed the code
+  between the strings. The script now refuses a name declared in both.
+- The lexer is `compiler/lex.resid`, for the compiler, `resid-fmt` and
+  `resid-graph`. The tools' copies had the same f-string bug; the
+  formatter's also cut `'\n'` short, and the graph tool's did not know
+  `..=`, `<<` and `>>`.
+- "This certificate is signed by that one" was written five times;
+  `lib/verify/` now calls `chain_verify_parsed` (`lib/chain.resid`), and
+  parses through `evidence_cert` (`core.resid`).
+
+Kept on purpose: the benchmarks and examples, which stand alone, and the
+public copies of the secret-typed cryptography.
+
 ### 0zzx. Programs for the Hafen microkernel (2026-12-24)
 
 `PLAN-hafen-target.md`, H1: `--target x86_64-hafen` and `lib/hafen.resid`, the
