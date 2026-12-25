@@ -27,6 +27,25 @@
   was built on its crates, were deleted on 2026-09-26; both are in git
   history.
 
+### 0zzza. A constraint is checked everywhere (2026-12-25)
+
+A value of the base type is accepted wherever a constraint type is wanted
+(`type Tier = Int where value >= 1 && value <= 3`: an argument, a returned
+value, a field, an item, a payload) and checked there: E0301 when it is known,
+an abort at run time otherwise. A Tier, or a list of them, reads as its base
+type everywhere. The other way for a whole list, and closures, are refused.
+
+Two places did not check at all, up to v0.17.0: a function returning a Tier,
+and a binding inside an `if` or `match` value. Found while Phenom's baker was
+written. Two more on the way: a predicate that did not lower was skipped
+silently and is an error now, and a `for` over a list could give its body's
+labels twice. How it works is in `AGENTS.md`, "Constraint types".
+
+Suites are at v0.17.0's failures and nothing else: conformance 1066 (9 fail),
+own 32 (1), graph 1512 (1), pkg 130 (1), devgen 17 (1), device 62 (20), the
+rest clean; the ownership fuzz found nothing in 3400 programs. This is
+v0.17.1.
+
 ### 0zzz. A driver's device on Hafen (2026-12-24)
 
 `PLAN-hafen-target.md` §5a, the first part of H2. A driver for Hafen declares
