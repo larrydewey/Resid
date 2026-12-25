@@ -11607,7 +11607,7 @@ LOP lo_fix(Kg g, List(Int) ds, Funcs fs, LOP lop, Int n) {
 }
 
 // reuse false: no record or list is tracked (Map/Set stay linear).
-pub LOP lo_program(Kg g, Int unit, Funcs fs, Bool reuse) {
+pub LOP lo_program(Kg g, Int unit, Funcs fs, Bool reuse, Map(Int, Map(Int, Str)) own) {
     // Lists are tracked only in a program that replaces list elements.
     Bool lists = reuse && lo_uses_with(g, 0);
     Map(Str, List(Str)) nofu = {};
@@ -11617,7 +11617,7 @@ pub LOP lo_program(Kg g, Int unit, Funcs fs, Bool reuse) {
     LOP pc = LOP {.lin = pi.lin, .mut = pi.mut, .ret = pi.ret, .sm = pi.sm, .hdr = pi.hdr, .lists = pi.lists, .carry = cf_fix(g, ds, fs, cf_zero(g, ds, 0, lo_nomap()), 0, pi), .fu = fu_all(g, ds, 0, nofu), .ft = pi.ft, .lm = pi.lm, .ne = pi.ne, .su = pi.su, .sp = pi.sp};
     LOP p1 = lo_fix(g, ds, fs, pc, 0);
     List(Int) afs = lo_all_fns(g, unit, 0, ListBuf()).finish();
-    LOP pf = LOP {.lin = p1.lin, .mut = p1.mut, .ret = p1.ret, .sm = p1.sm, .hdr = lo_hdrs(g, afs, 0, p1, fs, lo_nomap()), .lists = lists, .carry = p1.carry, .fu = p1.fu, .ft = p1.ft, .lm = p1.lm, .ne = ne_fix(g, afs, fs, ne_init(g, afs, 0, fs, lo_nomap()), 0), .su = su_none(), .sp = p1.sp};
+    LOP pf = LOP {.lin = p1.lin, .mut = p1.mut, .ret = p1.ret, .sm = p1.sm, .hdr = lo_hdrs(g, afs, 0, p1, fs, lo_nomap()), .lists = lists, .carry = p1.carry, .fu = p1.fu, .ft = p1.ft, .lm = p1.lm, .ne = ne_fix(g, afs, fs, ne_init(g, afs, 0, fs, ne_owned(own, afs, 0, lo_nomap())), 0), .su = su_none(), .sp = p1.sp};
     // Statically unique records (W2): needs the final hdr and flags.
     return LOP {.lin = pf.lin, .mut = pf.mut, .ret = pf.ret, .sm = pf.sm, .hdr = pf.hdr, .lists = pf.lists, .carry = pf.carry, .fu = pf.fu, .ft = pf.ft, .lm = pf.lm, .ne = pf.ne, .su = su_program(g, unit, afs, fs, pf), .sp = pf.sp};
 }
@@ -12267,7 +12267,29 @@ Map(Str, Str) su_bround(Kg g, List(Int) ds, Int i, Map(Int, SUF) lfs, Funcs fs, 
 // literal element), or an argument for a parameter that is only read in
 // turn (ne masks, 'Y' per such parameter: a greatest fixpoint), never an
 // argument of a tail call. A frame record's header is not unique, so no
-// literal reuses it.
+// literal that tests it reuses the record. One that ownership rebuilds in
+// place tests nothing: its value is the frame's own record, so it must stay
+// where the source might (ne_ok, with ownership's verdicts under ne_key). A
+// callee that rebuilds a parameter so and returns it handed its caller's
+// frame out before (v0.15.0 to v0.17.0): a read of a dead frame.
+
+// Where m holds the name that struct node id rebuilds in place.
+Str ne_key(Int id) { return f"\x01{id}"; }
+
+Map(Str, Str) ne_owned(Map(Int, Map(Int, Str)) own, List(Int) ds, Int i, Map(Str, Str) acc) {
+    if (i >= ds.len()) { return acc; }
+    Map(Int, Str) o = own.get(ds[i]) else { lw_noro() };
+    return ne_owned(own, ds, i + 1, ne_owned1(o, o.keys(), 0, acc));
+}
+
+Map(Str, Str) ne_owned1(Map(Int, Str) o, List(Int) ks, Int i, Map(Str, Str) acc) {
+    if (i >= ks.len()) { return acc; }
+    Str v = o.get(ks[i]) else { "" };
+    return ne_owned1(o, ks, i + 1, acc.insert(ne_key(ks[i]), if (str_starts_with(v, "\x02")) { str_slice(v, 1, str_len(v)) } else { v }));
+}
+
+// Whether id is a literal rebuilt in place from v's record.
+Bool ne_rebuilds(Kg g, Int id, Str v, Map(Str, Str) m) { return g.ns[id].kind == "struct" && (m.get(ne_key(id)) else { "" }) == v; }
 
 Map(Str, Str) ne_init(Kg g, List(Int) ds, Int i, Funcs fs, Map(Str, Str) acc) {
     if (i >= ds.len()) { return acc; }
@@ -12316,20 +12338,39 @@ Bool ne_ok(Kg g, Int id, Str v, Funcs fs, Map(Str, Str) m) {
     Int n = g.ns[id].nk;
     Str t = g.ns[id].text;
     if (k == "field" && n > 0 && ne_ref(g, kg_kid(g, id, 0), v)) { return true; }
+    if (ne_rebuilds(g, id, v, m)) { return false; }
     if (k == "lambda" || k == "spawn") { return !lo_names(g, id, v); }
     if (k == "ret" && n > 0 && ne_tail(g, lo_unparen(g, kg_kid(g, id, 0)), v)) { return false; }
     Bool user = (k == "call" || k == "mcall") && fn_index(fs, t) >= 0;
-    if (k == "mcall" && !user && t == "with" && n == 3 && ne_ref(g, kg_kid(g, id, 2), v)) { return ne_ok(g, kg_kid(g, id, 0), v, fs, m) && ne_ok(g, kg_kid(g, id, 1), v, fs, m); }
-    if (k == "mcall" && !user && t == "push" && n == 2 && ne_ref(g, kg_kid(g, id, 1), v)) { return ne_ok(g, kg_kid(g, id, 0), v, fs, m); }
+    if (k == "mcall" && !user && t == "with" && n == 3 && ne_stored(g, kg_kid(g, id, 2), v, fs, m)) { return ne_ok(g, kg_kid(g, id, 0), v, fs, m) && ne_ok(g, kg_kid(g, id, 1), v, fs, m); }
+    if (k == "mcall" && !user && t == "push" && n == 2 && ne_stored(g, kg_kid(g, id, 1), v, fs, m)) { return ne_ok(g, kg_kid(g, id, 0), v, fs, m); }
     if (k == "list") { return ne_args(g, id, 0, "", true, v, fs, m); }
     if (user) { return ne_args(g, id, 0, m.get(t) else { "" }, false, v, fs, m); }
     if (lo_here(g, id, v)) { return false; }
     return ne_kids(g, id, 0, v, fs, m);
 }
 
+// What a store copies: v itself, or a rebuild of its record that only reads
+// v besides.
+Bool ne_stored(Kg g, Int id, Str v, Funcs fs, Map(Str, Str) m) {
+    Int e = lo_unparen(g, id);
+    return ne_ref(g, e, v) || (ne_rebuilds(g, e, v, m) && ne_kids(g, e, 0, v, fs, m));
+}
+
+// Statement i of block id: `T t = T {..}` rebuilt from v's record, where t
+// too is only read in the rest of the block; or any other.
+Bool ne_kid(Kg g, Int id, Int i, Str v, Funcs fs, Map(Str, Str) m) {
+    Int s = kg_kid(g, id, i);
+    if (g.ns[s].kind == "bind" && g.ns[s].nk > 1) {
+        Int e = lo_unparen(g, kg_kid(g, s, g.ns[s].nk - 1));
+        if (ne_rebuilds(g, e, v, m)) { return ne_kids(g, e, 0, v, fs, m) && ne_rest(g, id, i + 1, g.ns[s].text, fs, m); }
+    }
+    return ne_ok(g, s, v, fs, m);
+}
+
 Bool ne_kids(Kg g, Int id, Int i, Str v, Funcs fs, Map(Str, Str) m) {
     if (i >= g.ns[id].nk) { return true; }
-    if (!ne_ok(g, kg_kid(g, id, i), v, fs, m)) { return false; }
+    if (!ne_kid(g, id, i, v, fs, m)) { return false; }
     return ne_kids(g, id, i + 1, v, fs, m);
 }
 
@@ -12337,7 +12378,7 @@ Bool ne_kids(Kg g, Int id, Int i, Str v, Funcs fs, Map(Str, Str) m) {
 Bool ne_args(Kg g, Int id, Int i, Str mask, Bool all, Str v, Funcs fs, Map(Str, Str) m) {
     if (i >= g.ns[id].nk) { return true; }
     Int a = kg_kid(g, id, i);
-    Bool ok = if (ne_ref(g, a, v)) { all || (i < str_len(mask) && str_char_at(mask, i) == 89) } else { ne_ok(g, a, v, fs, m) };
+    Bool ok = if (ne_ref(g, a, v) || (all && ne_stored(g, a, v, fs, m))) { all || (i < str_len(mask) && str_char_at(mask, i) == 89) } else { ne_ok(g, a, v, fs, m) };
     if (!ok) { return false; }
     return ne_args(g, id, i + 1, mask, all, v, fs, m);
 }
@@ -12390,7 +12431,7 @@ Map(Int, Int) ne_bind(Kg g, Int blk, Int i, Int s, Funcs fs, Map(Str, Str) m, Ma
 
 Bool ne_rest(Kg g, Int blk, Int i, Str v, Funcs fs, Map(Str, Str) m) {
     if (i >= g.ns[blk].nk) { return true; }
-    if (!ne_ok(g, kg_kid(g, blk, i), v, fs, m)) { return false; }
+    if (!ne_kid(g, blk, i, v, fs, m)) { return false; }
     return ne_rest(g, blk, i + 1, v, fs, m);
 }
 
@@ -13725,7 +13766,7 @@ pub PG lw_program(Kg gk0, Int unit, Funcs fs0, PG g0, Bool dbg, GAF df, Bool fac
     Int _uf = resid_raw_store64(user_fixed_word(), if (lw_names_fixed(fs.stn, 0) || lw_names_fixed(fs.sun, 0)) { 1 } else { 0 });
     // Every scalar alias's register is its base's (codegen.resid, sa_ll).
     Int _sa = sa_reset() + lw_sa_fill(fs, 0);
-    LOP lo0 = lo_program(g, unit, fs, reuse);
+    LOP lo0 = lo_program(g, unit, fs, reuse, own);
     // Copies of functions with more SU parameters (W2, stage 1b).
     SPX sx = su_clones(g, unit, fs, lo0, lo0.su.spec.keys(), 0, SPX {.g = g, .fs = fs, .lo = lo0, .ids = []});
     LOP lo = sx.lo;
