@@ -171,6 +171,21 @@ Int lpc(List(Pc) xs, Int i, Int acc) {
     return lpc(xs, i + 1, (acc * 5 + xs[i].a.x % 1000003 * 7 + xs[i].a.y % 1000003 * 3 + xs[i].n % 1000003) % 1000003);
 }
 Pa pa_bump(Pa p) { return Pa {.x = p.x + 1, .y = p.y}; }
+// One field's value put into others as well, or fields changed about.
+Pa pa_dup(Pa p) { return Pa {.x = p.y, .y = p.y}; }
+Pa pa_turn(Pa p, Int n) {
+    if (n <= 0) { return p; }
+    if (n % 4 == 0) { return pa_turn(Pa {.x = p.x, .y = p.x}, n - 1); }
+    if (n % 4 == 1) { return pa_turn(Pa {.x = p.y, .y = p.x}, n - 1); }
+    if (n % 4 == 2) { return pa_turn(Pa {.x = p.y, .y = p.y}, n - 1); }
+    return pa_turn(Pa {.x = p.x + n, .y = p.y + p.x % 1000}, n - 1);
+}
+// Records made in a frame, rebuilt there or by a callee, and handed out.
+Pa pa_made(Int n) { Pa q = pa_swap(Pa {.x = n, .y = n + 1}, n); return pa_swap(q, n + 1); }
+Pa pa_swap(Pa p, Int n) { if (n % 2 == 0) { return Pa {.x = p.y, .y = p.x}; } return Pa {.x = p.x + n, .y = p.y}; }
+Pa pa_here(Int n) { Pa a = Pa {.x = n, .y = n + 1}; Pa b = Pa {.x = a.y + 1, .y = a.x}; return b; }
+Pa pa_from(Pa p) { Pa a = Pa {.x = p.y, .y = p.x % 1000}; Pa b = pa_swap(a, a.y); return pa_swap(b, 1); }
+Pb pb_len(Pb b, Int v) { Int n = b.xs.len(); return Pb {.x = n, .xs = b.xs.with(0, n + v)}; }
 Pa pa_keep(Pa p) { return p; }
 Pa pa_pick(Pa p, Pa q, Int c) { return if (c > 2) { p } else { q }; }
 Pb pb_push(Pb b, Int v) { return Pb {.x = b.x + v, .xs = b.xs.concat([v])}; }
@@ -433,6 +448,14 @@ Int ph_fresh_index(Int i) {
 OPS = [
     ("Pa", ["Pa"], "pa_bump({0})"),
     ("Pa", ["Pa"], "pa_keep({0})"),
+    ("Pa", ["Pa"], "pa_dup({0})"),
+    ("Pa", ["Pa"], "Pa {{.x = {0}.y, .y = {0}.y}}"),
+    ("Pa", ["Pa"], "pa_turn({0}, {i} + 3)"),
+    ("Pa", ["Pa"], "pa_turn(Pa {{.x = {0}.y, .y = {i}}}, {i} + 3)"),
+    ("Pa", [], "pa_made({i})"),
+    ("Pa", [], "pa_here({i})"),
+    ("Pa", ["Pa"], "pa_from({0})"),
+    ("Pb", ["Pb"], "pb_len({0}, {i})"),
     ("Pa", ["Pa", "Pa"], "pa_pick({0}, {1}, {i})"),
     ("Pa", ["Pa"], "pa_twice({0})"),
     ("Pa", ["Pa", "Pa"], "pa_both({0}, {1})"),

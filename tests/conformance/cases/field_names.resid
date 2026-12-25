@@ -1,0 +1,9 @@
+// A record's field named like a private function of its module, or like a
+// function two modules export, keeps its name.
+import "_field_names_a.resid" as a;
+import "_field_names_b.resid" as b;
+Int main() {
+    Fr f = made(3);
+    println(f"{f.steps} {f.shared} {a.shared(1)} {b.shared(4)} {boxed(7)}");
+    return 0;
+}

@@ -1,0 +1,35 @@
+// A record rebuilt in place that puts one of its fields into another too:
+// the other must be written, though the first holds its value already.
+type Pen = { Int x; Int sx; Bool open; };
+type Both = { Float a; Str s; Float b; Str t; };
+type Drawn = { Pen p; List(Int) xy; };
+Drawn ended(Pen p, List(Int) xy) {
+    Pen q = Pen { .x = p.x, .sx = p.sx, .open = false };
+    return Drawn { .p = q, .xy = xy };
+}
+Drawn path(List(Int) cs, Int i, Pen p, List(Int) xy) {
+    if (i >= cs.len()) { return ended(p, xy); }
+    Int c = cs[i];
+    if (c == 0) {
+        Drawn e = ended(Pen { .x = p.sx, .sx = p.sx, .open = p.open }, xy);
+        return path(cs, i + 1, e.p, e.xy);
+    }
+    if (c < 0) { return path(cs, i + 1, Pen { .x = p.x, .sx = p.x, .open = p.open }, xy); }
+    Int x = p.x + c;
+    return path(cs, i + 1, Pen { .x = x, .sx = p.sx, .open = true }, xy.concat([x]));
+}
+Both turn(Both o, Int n) {
+    if (n <= 0) { return o; }
+    if (n % 3 == 0) { return turn(Both { .a = o.b, .s = o.t, .b = o.b, .t = o.t }, n - 1); }
+    if (n % 3 == 1) { return turn(Both { .a = o.b, .s = o.t, .b = o.a, .t = o.s }, n - 1); }
+    return turn(Both { .a = o.a + 1.0, .s = o.s + "x", .b = o.a, .t = o.s }, n - 1);
+}
+@requires(args)
+Int main() {
+    Int k = if (args.get(1) == "") { 5 } else { 6 };
+    Drawn d = path([k, 0, 1, 0, 2, -1, 3, 0, 4], 0, Pen { .x = 10, .sx = 10, .open = false }, []);
+    println(f"{d.xy} {d.p.x} {d.p.sx}");
+    Both o = turn(Both { .a = 1.5, .s = "a", .b = (Float)k, .t = "b" }, k + 3);
+    println(f"{o.a} {o.s} {o.b} {o.t}");
+    return 0;
+}

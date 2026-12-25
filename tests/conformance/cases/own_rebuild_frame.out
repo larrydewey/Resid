@@ -1,0 +1,4 @@
+Pt { x: 16, y: 17 } Pt { x: 6, y: 10 } Pt { x: 6, y: 6 }
+Pt { x: 3, y: 11 } Pt { x: 8, y: 4 } Held { p: Pt { x: 10, y: 7 }, n: 5 }
+Some(Pt { x: 6, y: 5 }) Pt { x: 15, y: 8 } Pt { x: 9, y: 16 }
+[Pt { x: 1, y: 5 }, Pt { x: 3, y: 11 }] 610 5

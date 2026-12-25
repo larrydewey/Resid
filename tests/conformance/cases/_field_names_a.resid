@@ -1,0 +1,8 @@
+// A private function and a field with one name, and an exported one.
+pub type Fr = { Int wide; List(Int) steps; Bool shared; };
+Fr steps(Fr f, Int n) { return if (n <= 0) { f } else { steps(Fr { .wide = f.wide, .steps = f.steps.concat([n]), .shared = f.shared }, n - 1) }; }
+pub Fr made(Int n) { return steps(Fr { .wide = 1, .steps = [], .shared = shared(n) }, n); }
+pub Bool shared(Int n) { return n > 2; }
+type Bx(T) = { T kept; };
+T kept(Bx(T) b) { return b.kept; }
+pub Int boxed(Int v) { Bx(Int) b = Bx { .kept = v }; return kept(b); }
