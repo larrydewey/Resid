@@ -1,0 +1,3 @@
+// Declares a type named like one in _hole_name_b.resid.
+type Kept = { Int a; };
+pub Int kept_a() { return Kept { .a = 1 }.a; }

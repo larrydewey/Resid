@@ -489,6 +489,14 @@ else
 fi
 # Freed large blocks: kept warm without a budget (32 MB at most), given back
 # at once under one, and never showing old contents in a new list.
+# A function of an attenuated import that can reach no capability check has
+# no frame, and one that calls a closure keeps it (compiler/frameless.resid).
+if (cd "$ROOT" && "$COMPILER" tests/conformance/cases/frameless.resid -o "$W/frameless") > "$W/frameless.log" 2>&1 \
+    && ! grep -qE '^define .*(total|weigh)\.sb\(' "$W/frameless.ll" && grep -qE '^define .*by_name\.sb\(' "$W/frameless.ll"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL frames only where a check can be reached: $(tail -1 "$W/frameless.log")"
+fi
 if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/warm_runs.resid -o "$W/warm_runs") > "$W/warm_runs.log" 2>&1 \
     && timeout 120 "$W/warm_runs" kept > "$W/warm_runs.out" 2>&1 && [ "$(cat "$W/warm_runs.out")" = "0 0 0 0 ok ok" ] \
     && RESID_MEM_LIMIT=200 timeout 120 "$W/warm_runs" given > "$W/warm_runs.out" 2>&1 && [ "$(cat "$W/warm_runs.out")" = "0 0 0 0 ok ok" ]; then
@@ -1315,6 +1323,15 @@ if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_with.resid -o "$W/list_with
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo "FAIL owned updates of a frozen list: $(tail -1 "$W/list_with.out" "$W/list_with.log" 2>/dev/null | tr '\n' ' ')"
+fi
+# A list shortened where it lies (compiler/shorten.resid): a copy a step
+# would be 24 GB.
+if (cd "$ROOT" && "$COMPILER" tests/runtime/mem/list_shorten.resid -o "$W/list_shorten") > "$W/list_shorten.log" 2>&1 \
+    && RESID_MEM_LIMIT=16 timeout 120 "$W/list_shorten" > "$W/list_shorten.out" 2>&1 \
+    && [ "$(cat "$W/list_shorten.out")" = "50000 1 1 49998 10000 9999" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL owned lists shortened in place: $(tail -1 "$W/list_shorten.out" "$W/list_shorten.log" 2>/dev/null | tr '\n' ' ')"
 fi
 # xs.grow shares its buffer's tip as an append does (map.resid,
 # list_grow), so a run of grows is amortized and leaves no copies behind.

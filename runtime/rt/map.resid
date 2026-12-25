@@ -2657,6 +2657,32 @@ pub Int rt_list_fill(Int l, Int owned, Int from, Int n, Int v) {
     return words_fill(f + 24 + from * 8, n, bar_keep(f, v)) * 0 + t;
 }
 
+// The first n elements of a list of numbers or Bools (shorten.resid): an
+// owned transient, whose buffer only it holds, keeps its buffer and loses
+// the count; anything else is copied, as a slice is, and an owned copy is
+// a transient, so the next update writes it in place. What lay past the
+// count is never read: a list grows by writing first.
+@export("resid_list_first", "ptr(ptr,i8,i64)")
+pub Int rt_list_first(Int l, Int owned, Int n) {
+    if (owned == 0 || n <= 0 || lcount(l) == 0) { return rt_list_slice(l, 0, n); }
+    if (!ltransient(l)) { return first_fresh(l, min(n, lcount(l))); }
+    if (n >= lcount(l)) { return l; }
+    Int f = lroot(l);
+    return st64(f, n) * 0 + st64(f + 16, n) * 0 + st64(l, n) * 0 + l;
+}
+
+// with_fresh of l's first n elements, n > 0.
+Int first_fresh(Int l, Int n) {
+    if (lpk(l)) {
+        Int r = bl_slice(l, 0, n);
+        return st32(r + 8, 0 - 2) * 0 + r;
+    }
+    Int f = flat_new(n);
+    _ = if (lflat(l)) { mcopy(f + 24, lroot(l) + 24, n * 8) } else { with_fill(l, f, 0, n) };
+    _ = st64(f, n) + st64(f + 16, n);
+    return set_list(list_hdr(), n, 0 - 2, f, ltype(l));
+}
+
 // The list a fill of n slots from `from` writes into, after the range
 // check: 0 <= from <= len and 0 <= n <= len - from, else the abort of an
 // out-of-range index (from, or from + n).

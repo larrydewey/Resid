@@ -1,0 +1,17 @@
+// Imported with @requires() by frameless_sort.resid: instances the language
+// calls by itself, each reaching a closure held in a record.
+type Bx(T) = { Int closure(Int) go; T v; };
+type Rk = { Int closure(Int) go; Int n; };
+@needs(Show(T))
+Str shown(Bx(T) s) { Int closure(Int) g = s.go; return f"{g(1)} {s.v}"; }
+Show(Bx(T)) = shown;
+Ord(Rk) = { .compare = by_go, .least = lo_go, .greatest = hi_go };
+Rk lo_go(Rk a, Rk b) { return if (by_go(a, b) <= 0) { a } else { b }; }
+Rk hi_go(Rk a, Rk b) { return if (by_go(a, b) >= 0) { a } else { b }; }
+Int by_go(Rk a, Rk b) { Int closure(Int) g = a.go; return g(a.n) - g(b.n); }
+Eq(Rk) = same_go;
+Bool same_go(Rk a, Rk b) { return by_go(a, b) == 0; }
+pub Str text(Bx(Int) s) { return f"<{s}>"; }
+Int first(List(Rk) s) { return s[0].n; }
+pub Int least_of(List(Rk) s) { return first(sort(s)); }
+pub Int alone(Int a) { return a + 1; }

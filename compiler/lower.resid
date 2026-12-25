@@ -1829,6 +1829,11 @@ GT lw_mcall(LW w, Int id, List(Str) env, GT c) {
         Str kind = if (m == "resid_par_pin") { f", i64 {lst_kind(elem_type(strip_owned_cg(base.ty)))}" } else { "" };
         return lw_rt1(ra, "ptr", "@" + m + "(ptr " + base.val + ", i8 " + own + ", i64 " + ra.val + kind + ")", base.ty);
     }
+    if (m == "resid_list_first") {
+        GT n = lw_run_int(w, lw_kid(w, id, 1), env, base);
+        if (n.err != "") { return n; }
+        return lw_rt1(n, "ptr", "@resid_list_first(ptr " + base.val + ", i8 " + (if (lo_is(w, id, 1)) { "1" } else { "0" }) + ", i64 " + n.val + ")", base.ty);
+    }
     if ((m == "fill" || m == "grow") && ty_is(strip_owned_cg(base.ty), "List(")) { return lw_list_run(w, id, base, m, env); }
     Bool crec = m == "concat" && lst_rec(w.fs, elem_type(strip_owned_cg(base.ty))) > 0;
     if (m == "concat" && lo_is(w, id, 1) && (lw_list_keepable(elem_type(strip_owned_cg(base.ty))) || crec)) {
@@ -11117,8 +11122,8 @@ Bool lo_rd_kids_upto(Kg g, Int id, Int i, Int n, LV lov, LOP lop) {
 }
 
 // A consuming update: Map/Set insert and remove, List with, concat, fill
-// and grow.
-Bool lo_step(Str m) { return m == "insert" || m == "remove" || m == "with" || m == "concat" || m == "fill" || m == "grow" || m == "resid_par_pin" || m == "resid_par_done"; }
+// and grow, and a list shortened (shorten.resid).
+Bool lo_step(Str m) { return m == "insert" || m == "remove" || m == "with" || m == "concat" || m == "fill" || m == "grow" || m == "resid_par_pin" || m == "resid_par_done" || m == "resid_list_first"; }
 
 Bool lo_args_after(Kg g, Int c, Int i, LV lov, Bool bare, LOP lop) {
     if (i >= g.ns[c].nk) { return true; }

@@ -1,0 +1,7 @@
+// Imported with @requires() by frameless_show.resid. The text of a Shown
+// calls the closure it holds, which no name in `by_text` says.
+type Shown = { Int closure(Int) go; };
+Show(Shown) = shown;
+Str shown(Shown s) { Int closure(Int) g = s.go; return f"{g(1)}"; }
+pub Str by_text(Shown s) { return f"<{s}>"; }
+pub Str by_list(List(Shown) s) { return f"{s}"; }

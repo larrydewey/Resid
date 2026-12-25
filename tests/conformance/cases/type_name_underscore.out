@@ -1,0 +1,6 @@
+4 5
+6 12
+In_box { it: My_rec { z: 4 }, more: None } 7
+Ok(My_rec { z: 4 }) no
+{3: My_rec { z: 4 }} Some(Kept { z: 9 })
+[My_rec { z: 4 }, My_rec { z: 4 }] 2

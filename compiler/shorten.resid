@@ -1,0 +1,92 @@
+// shorten.resid -- a list shortened where it lies.
+//
+// `xs[0..n]` copies n elements. Where a value is rebuilt with one of its own
+// columns shortened, the column that was there is usually dead:
+//
+//     return Rows { .id = r.id[0..n], .x = r.x[0..n] };   // a field
+//     return shrink(xs[..xs.len() - 1], ...);             // a self call
+//
+// Here such a slice becomes the method `resid_list_first`, a consuming update
+// as `with` is, on the residual graph just before ownership is worked out.
+// Ownership then says whether the list may be shortened in place; where it
+// may not, the runtime copies the same elements the slice would have.
+//
+// Only those two shapes, so that a slice that merely reads a list stays a
+// read, and only lists of numbers and Bools: their elements hold nothing.
+//
+// Imported by compiler/driver.resid.
+import "graph.resid";
+
+// xs of `xs[0..n]` or `xs[..n]`, and n; -1 when id is neither.
+Int sh_list(Kg g, Int id) {
+    if (g.ns[id].kind == "slice" && g.ns[id].nk == 2) { return kg_kid(g, id, 0); }
+    return if (sh_range(g, id) >= 0) { kg_kid(g, id, 0) } else { -1 };
+}
+Int sh_end(Kg g, Int id) { return if (g.ns[id].kind == "slice") { kg_kid(g, id, 1) } else { kg_kid(g, sh_range(g, id), 1) }; }
+Int sh_range(Kg g, Int id) {
+    if (g.ns[id].kind != "index" || g.ns[id].nk != 2) { return -1; }
+    Int r = kg_kid(g, id, 1);
+    if (g.ns[r].kind != "bin" || g.ns[r].text != ".." || g.ns[r].nk != 2) { return -1; }
+    KN lo = g.ns[kg_kid(g, r, 0)];
+    return if (lo.kind == "lit" && lo.text == "0") { r } else { -1 };
+}
+
+// A list of numbers or Bools that is no fixed-capacity value.
+Bool sh_type(Funcs fs, Str t0) {
+    Str t = strip_owned_cg(ct_erase_f(fs, t0));
+    return ty_is(t, "List(") && !is_fixed_type(t) && !is_fn_type(t) && lst_raw(elem_type(t)) > 0;
+}
+
+// The slice at id is of a list held in a name's field f (or, f == "", in
+// the name v).
+Bool sh_of(Kg g, Int id, Str f, Str v) {
+    Int x = sh_list(g, id);
+    if (x < 0) { return false; }
+    if (f == "") { return g.ns[x].kind == "ref" && g.ns[x].text == v; }
+    return g.ns[x].kind == "field" && g.ns[x].text == f && g.ns[kg_kid(g, x, 0)].kind == "ref";
+}
+
+// The slices to shorten under id, in fn (its name; pars: its parameters).
+List(Int) sh_find(Kg g, Funcs fs, Int id, Int f, List(Int) acc) {
+    KN n = g.ns[id];
+    if (n.kind == "struct" || (n.kind == "call" && n.text == g.ns[f].text && n.nk == g.ns[f].nk - 2)) { return sh_kids(g, fs, id, 0, f, sh_shaped(g, fs, id, f, 0, acc)); }
+    return sh_kids(g, fs, id, 0, f, acc);
+}
+List(Int) sh_kids(Kg g, Funcs fs, Int id, Int i, Int f, List(Int) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    return sh_kids(g, fs, id, i + 1, f, sh_find(g, fs, kg_kid(g, id, i), f, acc));
+}
+List(Int) sh_shaped(Kg g, Funcs fs, Int id, Int f, Int i, List(Int) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    Int k = kg_kid(g, id, i);
+    if (g.ns[id].kind == "struct") {
+        Int si = struct_index(fs, g.ns[id].text);
+        Bool ok = si >= 0 && g.ns[k].kind == "finit" && sh_of(g, kg_kid(g, k, 0), g.ns[k].text, "") && sh_type(fs, field_ty(fs.stf[si], g.ns[k].text));
+        return sh_shaped(g, fs, id, f, i + 1, if (ok) { acc.concat([kg_kid(g, k, 0)]) } else { acc });
+    }
+    Int p = kg_kid(g, f, i + 1);
+    Bool ok = g.ns[p].kind == "param" && sh_of(g, k, "", g.ns[p].text) && sh_type(fs, g.ns[kg_kid(g, p, 0)].text);
+    return sh_shaped(g, fs, id, f, i + 1, if (ok) { acc.concat([k]) } else { acc });
+}
+
+List(Int) sh_fns(Kg g, Funcs fs, Int id, Int i, List(Int) acc) {
+    if (i >= g.ns[id].nk) { return acc; }
+    Int d = kg_kid(g, id, i);
+    if (g.ns[d].kind == "sandbox") { return sh_fns(g, fs, id, i + 1, sh_fns(g, fs, d, 0, acc)); }
+    if (g.ns[d].kind != "fn" || g.ns[d].nk < 2) { return sh_fns(g, fs, id, i + 1, acc); }
+    return sh_fns(g, fs, id, i + 1, sh_find(g, fs, kg_kid(g, d, g.ns[d].nk - 1), d, acc));
+}
+
+// Each slice in ids becomes the method, under its own id.
+Kg sh_made(Kg g, List(Int) ids, Int i) {
+    if (i >= ids.len()) { return g; }
+    KN n = g.ns[ids[i]];
+    Int x = sh_list(g, ids[i]);
+    if (x < 0) { return sh_made(g, ids, i + 1); }
+    Int e = sh_end(g, ids[i]);
+    KP m = kg_add(g, "mcall", "resid_list_first", "", [x, e], n.sp, n.ep);
+    return sh_made(Kg {.ns = m.g.ns.with(ids[i], m.g.ns[m.id]), .kids = m.g.kids, .docs = m.g.docs}, ids, i + 1);
+}
+
+/// The graph with the slices that may be shortened in place marked.
+pub Kg sh_run(Kg g, Int unit, Funcs fs) { return sh_made(g, sh_fns(g, fs, unit, 0, []), 0); }

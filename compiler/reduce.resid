@@ -264,7 +264,7 @@ pub Str rd_coerce(Str have, Str want) {
     // A value made by a constructor knows the type arguments its payloads
     // give (Ok, Err, a generic variant): "_" stands for the others.
     Int ho = str_find_char(h, 40, 0);
-    if (ho > 0 && str_contains(h, "_") && str_slice(h, 0, ho + 1) == str_slice(w, 0, min(ho + 1, str_len(w)))) {
+    if (ho > 0 && ty_names(h, "_") && str_slice(h, 0, ho + 1) == str_slice(w, 0, min(ho + 1, str_len(w)))) {
         List(Str) hs = rd_targs(h);
         List(Str) ws = rd_targs(w);
         if (hs.len() == ws.len() && rd_args_cover(hs, ws, 0)) { return w; }
@@ -284,7 +284,7 @@ pub List(Str) rd_unify(Str p, Str t, List(Str) gps, List(Str) bs) {
     Int k = rd_param_at(gps, p, 0);
     if (k >= 0) {
         // A type not fully known yet fixes nothing.
-        if (str_contains(t, "_") || str_contains(t, "?")) { return bs; }
+        if (ty_names(t, "_") || str_contains(t, "?")) { return bs; }
         if (bs[k] == "_") { return bs[0..k].concat([t]).concat(bs[k + 1..bs.len()]); }
         return if (bs[k] == t) { bs } else { rd_short(bs) };
     }

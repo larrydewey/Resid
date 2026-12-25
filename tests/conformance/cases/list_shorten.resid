@@ -1,0 +1,31 @@
+// A list shortened where it lies (compiler/shorten.resid): a record rebuilt
+// with a column cut, and a self call on a cut parameter. An older name for
+// the same list keeps every element, and what grows back is what was put in.
+type Cols = { List(Int) id; List(Int(32)) x; List(Float(32)) y; List(Bool) up; List(Str) name; };
+Cols shorter(Cols c, Int n) { return Cols { .id = c.id[0..n], .x = c.x[..n], .y = c.y[0..n], .up = c.up[0..n], .name = c.name[0..n] }; }
+Int total(List(Int) xs, Int sum) { return if (xs.len() == 0) { sum } else { total(xs[..xs.len() - 1], sum + xs[xs.len() - 1]) }; }
+List(Int) pops(List(Int) xs, Int k) { return if (k <= 0) { xs } else { pops(xs[0..xs.len() - 1].concat([k]).with(0, k), k - 1) }; }
+Cols made(Int n) {
+    ListBuf(Int) a = ListBuf(); ListBuf(Int(32)) b = ListBuf(); ListBuf(Float(32)) c = ListBuf(); ListBuf(Bool) d = ListBuf(); ListBuf(Str) e = ListBuf();
+    return fill(n, 0, a, b, c, d, e);
+}
+Cols fill(Int n, Int i, ListBuf(Int) a, ListBuf(Int(32)) b, ListBuf(Float(32)) c, ListBuf(Bool) d, ListBuf(Str) e) {
+    if (i >= n) { return Cols { .id = a.finish(), .x = b.finish(), .y = c.finish(), .up = d.finish(), .name = e.finish() }; }
+    return fill(n, i + 1, a.push(i), b.push((Int(32))i), c.push((Float(32))(Float)i), d.push(i % 2 == 0), e.push(f"{i}"));
+}
+Cols touched(Cols c, Int v) { return Cols { .id = c.id.with(0, v), .x = c.x.with(0, (Int(32))v), .y = c.y, .up = c.up.with(0, v % 2 == 1), .name = c.name }; }
+Cols grown(Cols c, Int v) { return Cols { .id = c.id.concat([v]), .x = c.x.concat([(Int(32))v]), .y = c.y.concat([(Float(32))(Float)v]), .up = c.up.concat([true]), .name = c.name.concat(["g"]) }; }
+Int old(Cols c, Int n) { Cols d = grown(shorter(c, n), 77); return c.id.len() * 100 + d.id.len() + c.id[c.id.len() - 1]; }
+Int main() {
+    Int seven = rt 7;
+    Cols a = touched(made(seven), 5);
+    Cols b = grown(shorter(a, 4), 9);
+    println(f"{a} {b}");
+    Cols c = grown(shorter(touched(made(seven), 5), 4), 9);
+    Cols d = shorter(c, 0);
+    println(f"{c} {d} {shorter(c, 99)} {shorter(c, -3)} {grown(d, 1)}");
+    println(f"{total(made(100).id, 0)} {pops(made(seven).id, 3)}");
+    Cols e = touched(made(seven), 2);
+    println(f"{old(e, 3)} {e.id} {shorter(shorter(e, 5), 2).x}");
+    return 0;
+}

@@ -1,0 +1,11 @@
+// Only the instance's own need is taken as met: Eq(Task) is missing.
+type Task = { Int p; };
+Int by_p(Task a, Task b) { return a.p - b.p; }
+@needs(Ord(T), Eq(T))
+T lo(T a, T b) { return if (compare(a, b) <= 0 || a == b) { a } else { b }; }
+Ord(Task) = { .compare = by_p, .least = lo, .greatest = lo };
+Int main() {
+    Task a = Task { .p = 1 };
+    println(f"{least(a, a).p}");
+    return 0;
+}
